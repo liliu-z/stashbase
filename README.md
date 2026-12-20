@@ -2,10 +2,14 @@
 
 **Stop re-explaining your work to AI.**
 
-[![Website](https://img.shields.io/badge/website-stashbase.ai-0a66c2.svg)](https://stashbase.ai)
-[![Release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=release)](https://github.com/liliu-z/stashbase/releases/latest)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-support%20%26%20chat-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/zsRZH4PTq9)
+[![Website](assets/readme/badge-website.svg)](https://stashbase.ai)
+[![Latest release](assets/readme/badge-release.svg)](https://github.com/liliu-z/stashbase/releases/latest)
+[![License: Apache 2.0](assets/readme/badge-license.svg)](LICENSE)
+[![Discord](assets/readme/badge-discord.svg)](https://discord.gg/zsRZH4PTq9)
+
+[![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
+[![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
+[![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
 StashBase is a free, open-source desktop workspace for recurring work. Keep your
 instructions, templates, and past work in local files, and reuse them with

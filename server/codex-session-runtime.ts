@@ -12,6 +12,7 @@ import {
   commandSessionKey,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
+import { classifyAutoProjectCommand } from './agent-shell-policy.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
 /**
  * Live Codex WebSocket session runtime.
@@ -96,6 +97,7 @@ interface PendingApproval {
   params?: JsonObject;
   sessionKey?: SessionApprovalKey | null;
   toolOperation?: ReturnType<typeof agentToolOperation>;
+  reason?: Parameters<typeof observeAgentPermission>[1]['reason'];
 }
 
 class CodexTurnCancelledError extends Error {
@@ -742,19 +744,46 @@ export class CodexSession extends AgentSessionBase {
           this.respond(id, { decision: 'accept' });
           break;
         }
-        const approvalId = `codex-${String(id)}`;
-        const itemId = stringValue(params.itemId) || approvalId;
-        this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
-        this.observePermission('card_shown', toolOperation, 'command');
-        this.send({
-          t: 'permission',
-          id: approvalId,
-          toolUseId: itemId,
-          name: 'Bash',
-          title: approvalTitle(params.reason, params.command, 'Allow Codex to run this command?'),
-          input,
-          approvalScopes: commandCanRemember(params) || sessionKey ? ['session'] : [],
-        });
+        const showCommandCard = (reason: Parameters<typeof observeAgentPermission>[1]['reason'] = 'command') => {
+          const approvalId = `codex-${String(id)}`;
+          const itemId = stringValue(params.itemId) || approvalId;
+          this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation, reason });
+          this.observePermission('card_shown', toolOperation, reason);
+          this.send({
+            t: 'permission',
+            id: approvalId,
+            toolUseId: itemId,
+            name: 'Bash',
+            title: approvalTitle(params.reason, params.command, 'Allow Codex to run this command?'),
+            input,
+            approvalScopes: commandCanRemember(params) || sessionKey ? ['session'] : [],
+          });
+        };
+        const command = stringValue(params.command).trim();
+        const requestsElevatedSandbox = Boolean(
+          params.additionalPermissions
+          || params.networkApprovalContext
+          || params.sandboxPermissions
+          || params.permissions,
+        );
+        if (command && !requestsElevatedSandbox) {
+          const project = this.activeCwd();
+          const commandCwd = stringValue(params.cwd) || undefined;
+          const capturedTurnId = this.activeTurnId;
+          void classifyAutoProjectCommand(command, project, commandCwd).then((result) => {
+            if (this.closed || this.interruptRequested || this.activeTurnId !== capturedTurnId || this.activeCwd() !== project) {
+              return;
+            }
+            if (this.accessMode === 'turbo' || result.allowed || this.approvals.isAllowed(sessionKey)) {
+              this.observePermission('local_allow', toolOperation);
+              this.respond(id, { decision: 'accept' });
+              return;
+            }
+            showCommandCard(result.reason);
+          });
+          break;
+        }
+        showCommandCard(requestsElevatedSandbox ? 'shell_privilege' : 'command');
         break;
       }
       case 'item/fileChange/requestApproval': {
@@ -945,7 +974,7 @@ export class CodexSession extends AgentSessionBase {
     const always = msg.scope === 'session' || msg.always === true;
     if (pending.method === 'item/commandExecution/requestApproval') {
       if (allow && always && pending.sessionKey) this.approvals.grant(pending.sessionKey);
-      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, 'command');
+      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, pending.reason ?? 'command');
       this.respond(pending.requestId, { decision: allow ? (always && commandCanRemember(pending.params ?? {}) ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }
@@ -967,11 +996,11 @@ export class CodexSession extends AgentSessionBase {
       const nativeScopes = mcpApprovalScopes(pending.params ?? {});
       const nativeSupported = scope === undefined || nativeScopes.some(value => value === scope);
       const localRemember = scope === 'session' && !nativeSupported && Boolean(pending.sessionKey);
-      if (allow && (scope === 'session' || scope === 'always') && pending.sessionKey) {
-        this.approvals.grant(pending.sessionKey);
-      }
       const persisted = nativeSupported && scope !== undefined;
       const remembered = persisted || localRemember;
+      if (allow && remembered && pending.sessionKey) {
+        this.approvals.grant(pending.sessionKey);
+      }
       // Never convert an explicit user Allow into a decline when a persistence
       // scope is unsupported; degrade cleanly to allow-once instead.
       this.observePermission(

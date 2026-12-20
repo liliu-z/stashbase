@@ -40,12 +40,14 @@ export interface OnboardingExperience {
 
 export function useOnboardingExperience({
   entry,
+  featuredTemplate = null,
   templatesBand,
   project,
   isRestoringSession,
   onCloseSettings,
 }: {
   entry: ProjectEntry;
+  featuredTemplate?: { readonly id: string; readonly name: string } | null | undefined;
   templatesBand: ReactNode;
   project: ProjectRegistrySnapshot | null;
   isRestoringSession: boolean;
@@ -225,7 +227,13 @@ export function useOnboardingExperience({
       <ProjectWelcome
         {...dependencies.project}
         entry={entry}
+        featuredTemplate={featuredTemplate}
         isRestoringSession={isRestoringSession || checkingFirstRun}
+        onOpenFeaturedTemplate={
+          featuredTemplate
+            ? () => entry.createWithModules([featuredTemplate.id], featuredTemplate.name)
+            : undefined
+        }
         revealLabel={dependencies.workspace.revealLabel}
         templates={templatesBand}
       />

@@ -1,12 +1,12 @@
 name: Upstream compatibility audit
 
 on:
-  # Off-peak daily schedule: 00:37 UTC (08:37 CST / late afternoon US Pacific).
-  # Runs after most US West Coast CLI releases, before the Asia workday starts,
-  # avoids top-of-hour GitHub Actions cron spikes, and staggers away from
-  # release-channels.yml (`17 */6 * * *`).
+  # Off-peak daily schedule: 23:37 UTC (07:37 CST / mid-to-late afternoon US Pacific).
+  # Runs ahead of the global 00:00 UTC midnight cron backlog (which frequently delays
+  # or drops scheduled workflows), before the Asia workday starts, and staggered away
+  # from release-channels.yml (`17 */6 * * *`) and crash-spike (`12,42 * * * *`).
   schedule:
-    - cron: '37 0 * * *'
+    - cron: '37 23 * * *'
   workflow_call:
     inputs:
       only:

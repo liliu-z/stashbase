@@ -16,9 +16,15 @@ import {
 
 import { AgentSetupRefused, AgentUpdateRefused } from './connect-agent';
 
-/** Refusals only the Agent's context resolution can meet: the file is gone, or
- *  its format is one the Agent cannot be given. */
-export type AgentContextExtra = 'not-found' | 'unsupported';
+/** Refusals only the Agent's context resolution or attachment upload can meet:
+ *  the file is gone, its format cannot be given, it exceeds upload bounds, or
+ *  Chromium cannot read the local file handle. */
+export type AgentContextExtra =
+  | 'not-found'
+  | 'too-large'
+  | 'too-many'
+  | 'unreadable'
+  | 'unsupported';
 
 export type AgentHistoryExtra = 'installation-required';
 type AgentFailureExtra = AgentContextExtra | AgentHistoryExtra;
@@ -29,7 +35,11 @@ const MESSAGES: Readonly<Record<AgentFailureKind, string>> = {
   'invalid-response': 'The agent service returned an unexpected response.',
   'not-found': 'That file is no longer in this project.',
   'scope-lost': 'That project is no longer available in this window.',
+  'too-large': 'Attachments are limited to 64 MB per file and 256 MB total.',
+  'too-many': 'Attach at most 50 files at once.',
   unauthorized: 'This window can no longer perform that action.',
+  unreadable:
+    'One or more files could not be read. Folders and cloud-only files cannot be attached directly.',
   unsupported: 'This file type cannot be given to the agent.',
   unavailable: 'StashBase could not reach the agent service.',
 };
@@ -38,6 +48,9 @@ const MESSAGES: Readonly<Record<AgentFailureKind, string>> = {
  *  everything else is a capability that could not answer. */
 const INPUT_KINDS: readonly AgentFailureKind[] = [
   'not-found',
+  'too-large',
+  'too-many',
+  'unreadable',
   'unsupported',
   'installation-required',
 ];

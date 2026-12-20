@@ -18,6 +18,7 @@ export function useUpdatePreview(enabled: boolean) {
         failure: null,
         offer: {
           actionLabel: offer.action?.label ?? null,
+          ...(offer.detailRequired ? { detailRequired: true } : {}),
           message: offer.sentence,
           recovers: offer.action?.kind === 'check',
         },

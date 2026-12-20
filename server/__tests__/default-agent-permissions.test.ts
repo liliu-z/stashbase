@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { isSafeProjectReadOnlyCommand } from '../agent-shell-policy.ts';
+import { isAllowedAgentFileRead, isOrdinaryTempRead } from '../agent-file-permissions.ts';
+import {
+  classifyAutoProjectCommand,
+  isAutoAllowedProjectCommand,
+  type AutoShellGuardrailReason,
+} from '../agent-shell-policy.ts';
 import { reviewDefaultAgentPermission } from '../default-agent-permissions.ts';
 
 const queryWebRequest = {
@@ -34,10 +39,13 @@ test('Auto allows query-free web fetches locally and shows approval cards for qu
   }
 });
 
-test('Auto allows verified read-only project commands and asks for writes, escapes, and sensitive operands', async (t) => {
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-shell-'));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /tmp) while enforcing the four red lines', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-shell-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
   fs.mkdirSync(path.join(project, 'minutes'), { recursive: true });
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(project, '.stashbase'), { recursive: true });
   fs.writeFileSync(path.join(project, 'minutes', 'spring meeting.md'), 'hello');
   fs.writeFileSync(path.join(project, 'notes.md'), 'notes');
 
@@ -47,45 +55,140 @@ test('Auto allows verified read-only project commands and asks for writes, escap
       new AbortController().signal,
     );
 
-  const safeCommands = process.platform === 'win32'
-    ? ['pwd', 'Get-Location', 'git status', 'git diff --stat']
-    : [
-      'pwd',
-      'ls -la',
-      'head -n 20 "minutes/spring meeting.md"',
-      'wc -l notes.md',
-      'git status',
-      'git diff --stat',
-      'git log -n 5',
-    ];
-  for (const command of safeCommands) {
+  const allowedCommands = [
+    'pwd',
+    'ls -la',
+    'ls *.md',
+    'head -n 20 "minutes/spring meeting.md"',
+    'git status && git diff --stat',
+    'git fetch',
+    'git checkout -b draft',
+    'ls | sort | head -n 20',
+    'find minutes -type f -name "*.md"',
+    'rg hello minutes',
+    'grep hello notes.md 2>/dev/null',
+    "awk '{print $1}' notes.md",
+    'python3 count.py notes.md',
+    "python3 - << EOF\nimport os, subprocess\nprint(os.getcwd())\nEOF",
+    'node count.js',
+    'mkdir -p drafts/out',
+    'mv a.md b.md',
+    'mv a.md /tmp/a.md',
+    'cp notes.md copy.md',
+    'cat notes.md > copy.md',
+    'ls | tee list.txt',
+    'chmod +x scripts/check.sh',
+    'env -u ELECTRON_RUN_AS_NODE pnpm test',
+    'npm test',
+    'npm run build',
+    'uv run pytest tests/a.py',
+    'for f in *.md; do wc -l "$f"; done',
+    'echo "today=$(date +%F)"',
+    'bash -c "for f in *.md; do echo $f; done"',
+    'bash -e scripts/check.sh',
+    'cat .gitignore',
+    'cat .github/workflows/ci.yml',
+  ];
+  for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
   }
 
-  const manual = [
-    'mv a.md b.md', 'cd minutes && cp a b', 'Move-Item a.md archive', 'mkdir drafts', 'npm install left-pad',
-    'ls | sort', 'git status && git diff --stat', 'find minutes -type f', 'rg hello minutes',
-    'ls | tee out.txt', 'ls > list.txt', 'find . -delete', 'find . -exec rm {} ;', 'ls | sort -o out.txt',
-    'tail -f log.txt', 'Get-Content -Wait log.txt', 'rg --pre ./x foo',
-    'ls; whoami', 'ls || pwd', 'grep "a > b" notes.md',
-    'cat $(echo a)', 'cat ../outside.md', 'cat /etc/hosts', 'cat ~/notes', 'Get-ChildItem env:', 'type C:\\secret.txt',
-    'type \\\\server\\share\\a.txt', 'cat .env', 'grep "unclosed', 'node count.js',
-    'git -c core.pager=evil status', 'git branch -D main', 'git push origin main',
-    'find . -""delete', 'sort -""o out.txt in.txt', 'rg --""pre ./evil foo', 'cat .""./outside.md', 'cat .e""nv',
-    'find . -d\\elete', 'rg --p\\re ./evil foo', 'cat .\\./outside.md', 'cat .e\\nv',
-    'diff --from-file=/etc/passwd a b', 'grep -f/etc/passwd a', 'toString',
+  const guardedCases: Array<[string, AutoShellGuardrailReason]> = [
+    // Red line 1: deletion & destructive VCS / external move.
+    ['rm notes.md', 'shell_destructive'],
+    ['rm -rf drafts', 'shell_destructive'],
+    ['/bin/rm notes.md', 'shell_destructive'],
+    ['ls && rm x', 'shell_destructive'],
+    ['ls | xargs rm', 'shell_destructive'],
+    ['env rm notes.md', 'shell_destructive'],
+    ['timeout 5 rm notes.md', 'shell_destructive'],
+    ['for f in *.md; do rm "$f"; done', 'shell_destructive'],
+    ['bash -c "rm -rf drafts"', 'shell_destructive'],
+    ['echo $(rm -rf drafts)', 'shell_destructive'],
+    ['rmdir empty', 'shell_destructive'],
+    ['unlink notes.md', 'shell_destructive'],
+    ['trash notes.md', 'shell_destructive'],
+    ['gio trash notes.md', 'shell_destructive'],
+    ['truncate -s 0 notes.md', 'shell_destructive'],
+    ['dd if=/dev/zero of=notes.md', 'shell_destructive'],
+    ['del notes.md', 'shell_destructive'],
+    ['Remove-Item notes.md', 'shell_destructive'],
+    ['find . -delete', 'shell_destructive'],
+    ['git clean -fd', 'shell_destructive'],
+    ['git reset --hard', 'shell_destructive'],
+    ['git rm notes.md', 'shell_destructive'],
+    ['git branch -D main', 'shell_destructive'],
+    ['git push --force', 'shell_destructive'],
+    ['tar --delete -f a.tar b', 'shell_destructive'],
+    ['zip -d a.zip b', 'shell_destructive'],
+    ['mv a.md ../outside.md', 'shell_destructive'],
+    ['mv a.md ~/Desktop/a.md', 'shell_destructive'],
+
+    // Red line 2: sensitive credential paths.
+    ['cat .env', 'shell_sensitive'],
+    ['cat .env.local', 'shell_sensitive'],
+    ['cat ~/.ssh/id_rsa', 'shell_sensitive'],
+    ['cat keys/server.pem', 'shell_sensitive'],
+    ['python3 -c "print(open(\'.env\').read())"', 'shell_sensitive'],
+
+    // Red line 3: privilege escalation, remote/network CLIs, package installs.
+    ['sudo ls', 'shell_privilege'],
+    ['bash -c "sudo ls"', 'shell_privilege'],
+    ['chown root notes.md', 'shell_privilege'],
+    ['security find-generic-password', 'shell_privilege'],
+    ['powershell -EncodedCommand abc', 'shell_privilege'],
+    ['curl https://example.com', 'shell_network'],
+    ['wget https://example.com', 'shell_network'],
+    ['Invoke-WebRequest https://example.com', 'shell_network'],
+    ['ssh user@host', 'shell_network'],
+    ['scp notes.md user@host:', 'shell_network'],
+    ['rsync -a . user@host:backup', 'shell_network'],
+    ['git push origin main', 'shell_network'],
+    ['gh pr list', 'shell_network'],
+    ['npm install left-pad', 'shell_package'],
+    ['pnpm add foo', 'shell_package'],
+    ['pip install requests', 'shell_package'],
+    ['uv add ruff', 'shell_package'],
+    ['brew install jq', 'shell_package'],
+
+    // Red line 4: protected workspace directories (`.git`, `.hg`, `.stashbase`).
+    ['cat .git/HEAD', 'shell_protected_dir'],
+    ['echo x > .git/HEAD', 'shell_protected_dir'],
+    ['cat .stashbase/state.json', 'shell_protected_dir'],
+    ['python3 -c "open(\'.stashbase/state.json\', \'w\').write(\'{}\')"', 'shell_protected_dir'],
   ];
-  for (const command of manual) {
+
+  for (const [command, expectedReason] of guardedCases) {
     assert.equal(await decide(command), 'card_shown', command);
-    assert.equal(await isSafeProjectReadOnlyCommand(command, project, undefined, 'win32'), false, `win32: ${command}`);
+    const detail = await classifyAutoProjectCommand(command, project);
+    assert.deepEqual(detail, { allowed: false, reason: expectedReason }, command);
+    assert.equal(await isAutoAllowedProjectCommand(command, project, undefined, 'win32'), false, command);
   }
+
+  // Extra fields or sandbox-bypass flags on Bash always route to explicit approval.
   assert.equal(await decide('cat notes.md', { command: 'cat notes.md', directories: ['/outside'] }), 'card_shown');
-  for (const winUnsafe of [
-    'Get-ChildItem -Path:env:',
-    'Get-Content -LiteralPath:C:\\secret.txt',
-    'type C:secret.txt',
-    'cat notes.md:stream',
-  ]) {
-    assert.equal(await isSafeProjectReadOnlyCommand(winUnsafe, project, undefined, 'win32'), false, winUnsafe);
-  }
+  assert.equal(await decide('cat notes.md', { command: 'cat notes.md', dangerouslyDisableSandbox: true }), 'card_shown');
+  assert.equal(await decide('cat notes.md', { command: 'cat notes.md', run_in_background: true }), 'card_shown');
+});
+
+test('isOrdinaryTempRead allows non-sensitive scratch reads in /tmp while blocking sensitive names and sibling temp projects', async (t) => {
+  if (process.platform === 'win32') return;
+  const scratchDir = fs.mkdtempSync(path.join('/tmp', 'stashbase-temp-read-'));
+  t.after(() => fs.rmSync(scratchDir, { recursive: true, force: true }));
+  const scratchFile = path.join(scratchDir, 'notes.txt');
+  const sensitiveFile = path.join(scratchDir, '.env');
+  fs.writeFileSync(scratchFile, 'scratch');
+  fs.writeFileSync(sensitiveFile, 'SECRET=1');
+
+  // Using the repo checkout as a non-temp project allows `/tmp` scratch reads.
+  const nonTempProject = process.cwd();
+  assert.equal(await isOrdinaryTempRead(scratchFile, nonTempProject), true);
+  assert.equal(await isAllowedAgentFileRead(scratchFile, nonTempProject), true);
+  assert.equal(await isOrdinaryTempRead(sensitiveFile, nonTempProject), false);
+  assert.equal(await isAllowedAgentFileRead(sensitiveFile, nonTempProject), false);
+
+  // When a project itself lives inside `/tmp`, sibling `/tmp` directories stay gated.
+  const tempProject = fs.mkdtempSync(path.join('/tmp', 'stashbase-temp-proj-'));
+  t.after(() => fs.rmSync(tempProject, { recursive: true, force: true }));
+  assert.equal(await isOrdinaryTempRead(scratchFile, tempProject), false);
 });

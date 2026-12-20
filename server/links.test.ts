@@ -85,6 +85,76 @@ test('balanced parentheses in a destination are part of the path', async () => {
   );
 });
 
+test('rename edits only destinations inside wrapped links, linked images and active definitions', async () => {
+  const note = (bare: string, angle: string) => [
+    '\uFEFF> [![photo](' + bare + ')](',
+    '>   <' + angle + '?a=1&amp;b=2#part>',
+    '>   "old.md")',
+    '',
+    '[A  B]:',
+    '  <' + angle + '> "old.md"',
+    '[a b]: old.md',
+    '[photo]: ' + bare,
+    '[short]: ' + bare,
+    '[unused]: old.md',
+    '',
+    '[one][a b] [two][A B] ![photo][] [short] `[unused]`',
+    '',
+  ].join('\r\n');
+  assert.equal(
+    await rewrittenIndex(note('old.md', 'old.md'), ['old.md'], { kind: 'file', old: 'old.md', new: 'new file.md' }),
+    note('new%20file.md', 'new file.md'),
+  );
+});
+
+test('moving a note leaves unused and shadowed definitions alone, even behind a non-local first definition', async () => {
+  const note = [
+    '[local][] [remote] [empty] [section] `[TODO]`',
+    '',
+    '[local]: file.md',
+    '[LOCAL]: other.md',
+    '[remote]: https://example.org',
+    '[remote]: file.md',
+    '[empty]: <>',
+    '[empty]: file.md',
+    '[section]: #intro',
+    '[TODO]: fix',
+    '',
+    '~~~md',
+    '[example][TODO]',
+    '~~~',
+  ].join('\n');
+  assert.equal(
+    await rewrittenIndex(note, ['file.md'], { kind: 'file', old: 'index.md', new: 'archive/index.md' }),
+    note.replace('[local]: file.md', '[local]: ../file.md'),
+  );
+});
+
+test('GFM footnotes and task lists are not rewritten as link definitions, while links inside footnotes still update', async () => {
+  const note = (target: string) => [
+    'Revenue rose 12%[^1][^2][^3][^4].',
+    '',
+    '- [x] Reviewed draft',
+    '',
+    '[^1]: Unaudited',
+    '[^2]: Draft "preliminary"',
+    `[^3]: [quote](${target})`,
+    '[^4]: [ref][q]',
+    '',
+    `[q]: ${target}`,
+    '[x]: todo',
+    '',
+  ].join('\n');
+  assert.equal(
+    await rewrittenIndex(note('quote.md'), ['quote.md'], { kind: 'file', old: 'index.md', new: 'archive/index.md' }),
+    note('../quote.md'),
+  );
+  assert.equal(
+    await rewrittenIndex(note('quote.md'), ['quote.md'], { kind: 'file', old: 'quote.md', new: 'approved.md' }),
+    note('approved.md'),
+  );
+});
+
 test('an HTML href may contain the other quote character', async () => {
   const root = fs.mkdtempSync(path.join(scratch, 'project-'));
   fs.writeFileSync(path.join(root, 'page.html'), `<a href="It's.md">a</a><a href='say "hi".md'>b</a>`);

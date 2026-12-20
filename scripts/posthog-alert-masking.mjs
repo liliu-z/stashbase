@@ -34,11 +34,12 @@ export const DEFAULT_TTL_SECONDS = 21_600;
 
 export function buildMaskingHash({ includeOs = false, includeVersion = true } = {}) {
   const parts = [
-    '{event.properties.source}',
-    '{event.properties.operation}',
+    '{event.event}',
+    "{coalesce(event.properties.source, '')}",
+    "{coalesce(event.properties.operation, '')}",
   ];
-  if (includeVersion) parts.push('{event.properties.app_version}');
-  if (includeOs) parts.push('{event.properties.os}');
+  if (includeVersion) parts.push("{coalesce(event.properties.app_version, '')}");
+  if (includeOs) parts.push("{coalesce(event.properties.os, '')}");
   parts.push(
     "{coalesce(event.properties.diagnostic.code, '')}",
     "{substring(coalesce(event.properties.diagnostic.message, ''), 1, 80)}",

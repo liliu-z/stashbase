@@ -87,7 +87,7 @@ function historyAttachment(rest: string): RestoredAttachment | null {
   // Parentheses and whitespace belong to filenames too. Strip only the
   // generated representation hint, leaving the source spelling untouched.
   const candidate = rest.replace(
-    / \((?:for text context, use mcp__stashbase__read_file with path .*; it returns the derived text representation for this (?:pdf|docx|audio)|derived text is not available yet; .*|StashBase text extraction is not ready; .*)\)$/u,
+    / \((?:for text context, use mcp__stashbase__read_file with path .*; it returns the derived text representation for this (?:pdf|docx|pptx|xlsx|ods|audio)|derived text is not available yet; .*|StashBase text extraction is not ready; .*)\)$/u,
     '',
   );
   // Prepared-document hints name a folder-relative source. Keep that

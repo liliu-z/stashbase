@@ -25,13 +25,14 @@ class StreamStallTimeoutError extends Error {
 
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
 
-async function readChunkWithIdleTimeout(
+async function readChunkWithTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal,
-  idleTimeoutMs?: number,
+  timeoutMs?: number,
+  stallDeadlineMs?: number,
 ): Promise<StreamReadResult> {
   signal.throwIfAborted();
-  if (!idleTimeoutMs || idleTimeoutMs <= 0) return reader.read();
+  if (!timeoutMs || timeoutMs <= 0) return reader.read();
   return new Promise<StreamReadResult>((resolve, reject) => {
     let settled = false;
     const finish = (complete: () => void) => {
@@ -44,10 +45,13 @@ async function readChunkWithIdleTimeout(
     const onAbort = () => finish(() => reject(signal.reason ?? new Error('The request was aborted.')));
     const timer = setTimeout(() => {
       finish(() => {
-        void reader.cancel('stream idle timeout').catch(() => {});
-        reject(new StreamIdleTimeoutError(idleTimeoutMs));
+        const error = stallDeadlineMs === undefined
+          ? new StreamIdleTimeoutError(timeoutMs)
+          : new StreamStallTimeoutError(stallDeadlineMs);
+        void reader.cancel(error.message).catch(() => {});
+        reject(error);
       });
-    }, idleTimeoutMs);
+    }, timeoutMs);
     timer.unref?.();
     signal.addEventListener('abort', onAbort, { once: true });
     reader.read().then(
@@ -72,7 +76,9 @@ export const STALLED_MODEL_RESPONSE = {
   type: 'stashbase_hosted_error',
 };
 
-type Frame = { text: string; empty: boolean; interrupted?: boolean; outputText?: string };
+type StreamFailure = 'interrupted' | 'terminal-interrupted' | 'stalled';
+export type ModelStreamResult = Readable | 'empty' | StreamFailure;
+type Frame = { text: string; empty: boolean; failure?: StreamFailure; outputText?: string };
 
 function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequestDiagnostic): Frame {
   const data = extractSseData(text);
@@ -89,13 +95,14 @@ function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequ
     const emptyDelta = (delta: Record<string, unknown>) => delta && typeof delta === 'object'
       && Object.entries(delta).every(([key, value]) => key === 'role'
         || (key === 'content' && (value == null || (typeof value === 'string' && !value.trim()))));
-    const isInterruptingError = (err: unknown): boolean => {
-      if (!err || typeof err !== 'object') return false;
-      const code = typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : '';
-      return code === 'agent_provider_unavailable' || code.startsWith('agent_provider_');
-    };
-    if (isInterruptingError(payload?.error)
-        || choices.some((choice: { error?: unknown }) => isInterruptingError(choice?.error))) {
+    const codes = [payload?.error, ...choices.map((choice: { error?: unknown }) => choice?.error)]
+      .map(error => typeof error?.code === 'string' ? error.code as string : '');
+    // Newer gateways explicitly end uncertain work. Keep the bounded recovery
+    // for older provider-error frames, but never replay a terminal envelope.
+    const failure = codes.includes(STALLED_MODEL_RESPONSE.code) ? 'stalled'
+      : codes.includes(INTERRUPTED_MODEL_RESPONSE.code) ? 'terminal-interrupted'
+        : codes.some(code => code.startsWith('agent_provider_')) ? 'interrupted' : undefined;
+    if (failure) {
       const empty = choices.every((choice: { delta?: Record<string, unknown> }) => !choice?.delta || emptyDelta(choice.delta));
       // An error can share a frame with output. Preserve that delta, but never
       // allow its error finish to masquerade as successful completion.
@@ -103,7 +110,7 @@ function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequ
         ...payload, error: undefined,
         choices: choices.map((choice: Record<string, unknown>) => ({ ...choice, error: undefined, finish_reason: null })),
       })}\n\n`;
-      return { text, interrupted: true, empty, outputText };
+      return { text, failure, empty, outputText };
     }
     const empty = payload && !payload.error && Array.isArray(payload.choices)
       && choices.every((choice: { delta: Record<string, unknown>; finish_reason?: string | null }) => choice
@@ -127,44 +134,44 @@ async function* frames(
   const decoder = new TextDecoder();
   let pending = '';
   let opaque = false;
-  let lastProgressAt = Date.now();
+  let lastProgressAt = performance.now();
   const effectiveTimeout = () => {
     const hasIdle = typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0;
     const hasStall = typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0;
-    if (!hasStall) return hasIdle ? idleTimeoutMs : undefined;
-    const remainingStall = stallTimeoutMs - (Date.now() - lastProgressAt);
+    if (!hasStall) return { waitMs: hasIdle ? idleTimeoutMs : undefined };
+    const remainingStall = stallTimeoutMs - (performance.now() - lastProgressAt);
     if (remainingStall <= 0) {
       void reader.cancel('stream stall timeout').catch(() => {});
       throw new StreamStallTimeoutError(stallTimeoutMs);
     }
-    return hasIdle ? Math.min(idleTimeoutMs, remainingStall) : remainingStall;
+    // Keep the selected deadline's identity. A timer can fire just before the
+    // wall clock reaches its deadline, so rechecking elapsed time in the catch
+    // would intermittently misclassify a stall as an idle timeout.
+    return !hasIdle || remainingStall <= idleTimeoutMs
+      ? { waitMs: remainingStall, stallDeadlineMs: stallTimeoutMs }
+      : { waitMs: idleTimeoutMs };
   };
   const checkStallAfterFrame = (frame: Frame) => {
     if (!frame.empty) {
-      lastProgressAt = Date.now();
+      lastProgressAt = performance.now();
       return;
     }
-    if (typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0 && Date.now() - lastProgressAt >= stallTimeoutMs) {
+    if (typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0 && performance.now() - lastProgressAt >= stallTimeoutMs) {
       void reader.cancel('stream stall timeout').catch(() => {});
-      throw new StreamStallTimeoutError(stallTimeoutMs);
+      const error = new StreamStallTimeoutError(stallTimeoutMs);
+      diagnostic?.fail(error);
+      throw error;
     }
   };
   while (true) {
     signal.throwIfAborted();
     let next: Awaited<ReturnType<typeof reader.read>>;
     try {
-      const waitMs = effectiveTimeout();
-      next = await readChunkWithIdleTimeout(reader, signal, waitMs);
+      const { waitMs, stallDeadlineMs } = effectiveTimeout();
+      next = await readChunkWithTimeout(reader, signal, waitMs, stallDeadlineMs);
     } catch (error) {
-      const wrapped =
-        error instanceof StreamIdleTimeoutError
-        && typeof stallTimeoutMs === 'number'
-        && stallTimeoutMs > 0
-        && Date.now() - lastProgressAt >= stallTimeoutMs
-          ? new StreamStallTimeoutError(stallTimeoutMs)
-          : error;
-      if (!signal.aborted) diagnostic?.fail(wrapped);
-      throw wrapped;
+      if (!signal.aborted) diagnostic?.fail(error);
+      throw error;
     }
     signal.throwIfAborted();
     if (next.value) diagnostic?.observeBytes(next.value.byteLength);
@@ -205,8 +212,8 @@ export async function modelStream(
   upstream: Response,
   signal: AbortSignal,
   diagnostic?: HostedAgentRequestDiagnostic,
-  options?: { idleTimeoutMs?: number; stallTimeoutMs?: number },
-): Promise<Readable | 'empty' | 'interrupted' | 'stalled'> {
+  options?: { idleTimeoutMs?: number; stallTimeoutMs?: number; onTerminal?: (error: typeof INTERRUPTED_MODEL_RESPONSE) => void },
+): Promise<ModelStreamResult> {
   const idleTimeoutMs = options?.idleTimeoutMs;
   const stallTimeoutMs = options?.stallTimeoutMs;
   if (!upstream.body) {
@@ -226,7 +233,7 @@ export async function modelStream(
     const stream = Readable.from((async function* () {
       try {
         while (true) {
-          const next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
+          const next = await readChunkWithTimeout(reader, signal, idleTimeoutMs);
           if (next.done) return;
           yield next.value;
         }
@@ -255,12 +262,12 @@ export async function modelStream(
       try {
         next = await iterator.next();
       } catch (error) {
-        if (error instanceof StreamStallTimeoutError && !signal.aborted) return 'stalled';
+        if (!signal.aborted && (error instanceof StreamStallTimeoutError || error instanceof StreamIdleTimeoutError)) return 'stalled';
         throw error;
       }
       if (next.done) return 'empty';
       const frame = next.value;
-      if (frame.interrupted && frame.empty) return 'interrupted';
+      if (frame.failure && frame.empty) return frame.failure;
       if (!frame.empty) {
         const output = (async function* () {
           try {
@@ -268,9 +275,11 @@ export async function modelStream(
             let current = frame;
             while (true) {
               signal.throwIfAborted();
-              if (current.interrupted) {
+              if (current.failure) {
                 if (current.outputText) yield current.outputText;
-                yield `data: ${JSON.stringify({ error: INTERRUPTED_MODEL_RESPONSE })}\n\n`;
+                const terminalError = current.failure === 'stalled' ? STALLED_MODEL_RESPONSE : INTERRUPTED_MODEL_RESPONSE;
+                options?.onTerminal?.(terminalError);
+                yield `data: ${JSON.stringify({ error: terminalError })}\n\n`;
                 return;
               }
               yield current.text;
@@ -283,6 +292,7 @@ export async function modelStream(
                 // envelope rather than dropping the socket and triggering an
                 // automatic retry that could duplicate work.
                 if (signal.aborted) throw error;
+                options?.onTerminal?.(INTERRUPTED_MODEL_RESPONSE);
                 yield `data: ${JSON.stringify({ error: INTERRUPTED_MODEL_RESPONSE })}\n\n`;
                 return;
               }

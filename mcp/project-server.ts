@@ -263,6 +263,12 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
         read_hint: `Use read_file on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
       };
     }
+    if (viewerFormat === 'pptx') {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this PPTX path (with optional offset/limit) to read extracted slide Markdown and speaker notes.',
+      };
+    }
     if (isSpreadsheetPath(fileName)) {
       return {
         ...obj,
@@ -305,10 +311,12 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). XLSX and ODS workbooks preview visible worksheets as ' +
+        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). PPTX presentations return extracted slide Markdown and speaker notes on demand. XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
-        'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. Images are visible in ' +
+        'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. In built-in Chat sessions, live files ' +
+        'attached to the message for the bound project can also be read read-only by their attached path (extracting ' +
+        'DOCX, PPTX, XLSX, and ODS to Markdown on demand). Images are visible in ' +
         '`list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +
@@ -320,7 +328,7 @@ const BUILTIN_TOOLS = [
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Absolute file path under one of your folders.' },
+          path: { type: 'string', description: 'Absolute file path under one of your folders, or a live file attached in the current Chat project.' },
           file_path: { type: 'string', description: 'Alias for path; accepted for Claude Read-style calls.' },
           sheet: { type: 'string', description: 'Exact visible worksheet name. Use with range only.' },
           range: { type: 'string', description: 'A1 cell or rectangle, up to 1000 rows by 64 columns per request. Do not combine with offset or limit.' },
@@ -465,7 +473,7 @@ const BUILTIN_TOOLS = [
             type: 'array',
             description:
               'Optional source file categories. Omit for all types; combine categories to ' +
-              'search notes, data tables, PDFs, or DOCX files.',
+              'search notes, data tables, PDFs, DOCX, or PPTX files.',
             items: { type: 'string', enum: [...SEARCH_TYPE_CATEGORIES] },
             uniqueItems: true,
           },

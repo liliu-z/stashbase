@@ -27,6 +27,7 @@ interface WalkFormatCounts {
   spreadsheet: number;
   pdf: number;
   docx: number;
+  pptx: number;
   image: number;
   audio_video: number;
   other_text: number;
@@ -51,6 +52,7 @@ export function createSourceWalkStats(): SourceWalkStats {
       spreadsheet: 0,
       pdf: 0,
       docx: 0,
+      pptx: 0,
       image: 0,
       audio_video: 0,
       other_text: 0,
@@ -81,6 +83,8 @@ function classifyVisibleFileFormat(name: string): keyof WalkFormatCounts {
         return 'pdf';
       case 'docx':
         return 'docx';
+      case 'pptx':
+        return 'pptx';
       case 'image':
         return 'image';
       case 'audio-video':

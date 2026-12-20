@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { isPublicHttpsUrl, MODULE_ID_RE, moduleDirIssue } from '../../module-manifest';
+import {
+  isPublicHttpsUrl,
+  isSafeModuleDashboardPath,
+  MODULE_ID_RE,
+  moduleDirIssue,
+  tolerantModulePlacementSchema,
+} from '../../module-manifest';
 
 /**
  * The Templates index: pluggable modules a reader can browse and combine when
@@ -10,9 +16,9 @@ import { isPublicHttpsUrl, MODULE_ID_RE, moduleDirIssue } from '../../module-man
  *
  * Validate the fields the product uses and strip unknown fields. There is no
  * version gate: adding metadata does not retire an otherwise usable catalog.
- * One unusable entry refuses the whole publication, so callers fall back to
- * the bundled snapshot instead of quietly dropping modules.
- */
+ * `templateIndexSchema` validates the whole array, while remote catalog fetches
+ * (`parseRemoteTemplatesIndex`) tolerate individual bad entries and fall back
+ * to the bundled snapshot only when no usable modules remain. */
 const line = (max: number) => z.string().trim().min(1).max(max);
 
 export const templateModuleSchema = z
@@ -38,6 +44,14 @@ export const templateModuleSchema = z
     authorUrl: line(2_048)
       .refine(isPublicHttpsUrl, { message: 'Author URL must be a public HTTPS URL.' })
       .optional(),
+    /** Optional placement override (`welcome-card` puts the template in Start a project instead of the Templates shelf). */
+    placement: tolerantModulePlacementSchema.optional(),
+    /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
+    dashboard: line(240)
+      .refine(isSafeModuleDashboardPath, {
+        message: 'Dashboard must be a safe relative HTML path inside the module.',
+      })
+      .optional(),
     /** Optional public HTTPS URL to the module's source folder for co-creation. */
     sourceUrl: line(2_048)
       .refine(isPublicHttpsUrl, { message: 'Source URL must be a public HTTPS URL.' })
@@ -58,8 +72,7 @@ export const templateIndexSchema = z
      *  unreachable, project creation falls back to the built-in starter. */
     base: templateBaseSchema.optional(),
     /** Bounded because this document arrives from outside the machine and is
-     *  browsed as a single shelf. Refusing an invalid publication whole falls
-     *  back to the bundled snapshot instead of silently dropping entries. */
+     *  browsed as a single shelf. */
     modules: z.array(templateModuleSchema).max(500),
   })
   .strip();

@@ -82,10 +82,11 @@ function toSearchHit(
     path: file.path,
     chunkIndex: index,
     content: match.text,
-    heading: match.sheet ?? '',
+    heading: match.sheet ?? (match.slide ? `Slide ${match.slide}` : ''),
     ...(match.sheet && !readLine ? {} : { startLine: readLine ?? match.line }),
     ...(match.sheet && match.column ? { range: spreadsheetColumnLabel(match.column - 1) + match.line } : {}),
     ...(match.pdfPage == null ? {} : { pdfPage: match.pdfPage }),
+    ...(match.slide == null ? {} : { slide: match.slide }),
     ...(match.sheet == null ? {} : { sheet: match.sheet, sheetRow: match.line }),
     score: 0,
   };

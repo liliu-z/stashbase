@@ -6,6 +6,7 @@ import {
   webHostScope,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
+import { isPathWithinWorkspace } from './agent-file-permissions.ts';
 import type { AgentAccessMode } from './agent-contract.ts';
 import type { ClassifiedTool } from './antigravity-protocol.ts';
 
@@ -32,6 +33,10 @@ export function antigravitySessionApprovalKey(
         : { kind: 'tool', name: displayName };
     case 'file-write':
       return fileWriteSessionKey(tool.path, cwd);
+    case 'file-destructive':
+      return tool.paths.length > 0 && tool.paths.every((target) => isPathWithinWorkspace(target, cwd))
+        ? { kind: 'project-destructive' }
+        : null;
     case 'stashbase-other': {
       const name = tool.stashbase?.tool ?? '';
       const key = stashbaseToolSessionKey(name, tool.stashbase?.arguments ?? {}, cwd);

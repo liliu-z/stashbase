@@ -101,7 +101,7 @@ describe('Templates shop and composable Create project', () => {
     });
   });
 
-  it('pre-selects a Templates module in Create a project and allows combining another module', async () => {
+  it('copies a single Templates module directly without showing the multi-template picker', async () => {
     const { create } = harness({ folderOpen: true });
     const user = userEvent.setup();
 
@@ -116,8 +116,37 @@ describe('Templates shop and composable Create project', () => {
     await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
     expect(
+      within(dialog).getByText('Copy this template into a local folder on your computer.'),
+    ).not.toBeNull();
+    expect(
       within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Project name' }).value,
     ).toBe('LinkedIn Posts');
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
+      ).toBe('/home/person/Documents/StashBase'),
+    );
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+
+    expect(create).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        'LinkedIn Posts',
+        '/home/person/Documents/StashBase',
+        expect.anything(),
+        ['linkedin-posts'],
+      ),
+    );
+  });
+
+  it('allows combining multiple templates from Create project', async () => {
+    const { create } = harness({ folderOpen: false });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Create a project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Project name' }), 'Combined');
     await waitFor(() =>
       expect(
         within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
@@ -130,18 +159,13 @@ describe('Templates shop and composable Create project', () => {
     const researchBox = within(dialog).getByRole<HTMLInputElement>('checkbox', {
       name: /Paper Wiki/u,
     });
-    expect(linkedinBox.checked).toBe(true);
-    expect(researchBox.checked).toBe(false);
-
-    // Combine a second module right inside Create a project.
+    await user.click(linkedinBox);
     await user.click(researchBox);
-    expect(researchBox.checked).toBe(true);
 
-    expect(create).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
-        'LinkedIn Posts',
+        'Combined',
         '/home/person/Documents/StashBase',
         expect.anything(),
         ['linkedin-posts', 'paper-wiki'],
@@ -188,5 +212,57 @@ describe('Templates shop and composable Create project', () => {
     expect(within(shelf).getByText(/Contributed by/u)).not.toBeNull();
     await user.click(within(shelf).getByRole('link', { name: 'Alex Chen' }));
     expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
+  });
+
+  it('places a welcome-card template in Start a project, omits it from the Templates shelf, and creates a single-template project', async () => {
+    const christmasCard: TemplateEntry = {
+      about: 'A ready-to-open Christmas greeting card.',
+      author: null,
+      authorUrl: null,
+      category: 'seasonal',
+      dashboard: 'index.html',
+      description: 'Open an interactive Christmas greeting card.',
+      dir: 'christmas-card',
+      id: 'christmas-card',
+      name: 'Christmas Card',
+      placement: 'welcome-card',
+      screenshot: null,
+      sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/christmas-card',
+    };
+    const { create } = harness({
+      folderOpen: false,
+      modules: [LINKEDIN, RESEARCH, christmasCard],
+    });
+    const user = userEvent.setup();
+
+    // Shelf shows only shelf templates; Start a project holds the welcome-card template.
+    expect(await screen.findByRole('button', { name: /LinkedIn Posts/u })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /^Christmas Card$/u })).toBeNull();
+
+    await user.click(await screen.findByRole('button', { name: 'Create Christmas Card project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    expect(
+      within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Project name' }).value,
+    ).toBe('Christmas Card');
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
+      ).toBe('/home/person/Documents/StashBase'),
+    );
+
+    expect(
+      within(dialog).getByText('Copy this template into a local folder on your computer.'),
+    ).not.toBeNull();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        'Christmas Card',
+        '/home/person/Documents/StashBase',
+        expect.anything(),
+        ['christmas-card'],
+      ),
+    );
   });
 });

@@ -21,7 +21,13 @@ import {
   DocumentWorkspace,
   type DocumentWorkspaceProps,
 } from '@/features/documents/ui/workspace/workspace';
-import { assetApi, docxPreviewApi, genericPreviewApi, tableApi } from '@/test/fakes/documents';
+import {
+  assetApi,
+  docxPreviewApi,
+  genericPreviewApi,
+  pptxPreviewApi,
+  tableApi,
+} from '@/test/fakes/documents';
 import { createTestQueryClient, withQueryClient } from '@/test/query';
 
 /** A port call that never settles, for the viewers a test leaves pending. */
@@ -33,9 +39,12 @@ const runtimes: ReturnType<typeof createDocumentTabsRuntime>[] = [];
 
 const VIEWER_LOADERS = {
   generic: () => import('./viewers/generic'),
+  html: () => import('./viewers/html'),
   image: () => import('./viewers/image'),
+  json: () => import('./viewers/json'),
   markdown: () => import('./viewers/markdown'),
   'plain-text': () => import('./viewers/plain-text'),
+  pptx: () => import('./viewers/pptx'),
 } as const;
 
 type PreloadableViewer = keyof typeof VIEWER_LOADERS;
@@ -66,7 +75,9 @@ type SourceOptions = Partial<
   Pick<
     DocumentWorkspaceProps,
     | 'assetApi'
+    | 'exportApi'
     | 'genericPreviewApi'
+    | 'pptxPreviewApi'
     | 'onAskAgent'
     | 'onInputActivity'
     | 'recordUsage'
@@ -103,7 +114,9 @@ export function renderSource(
     <DocumentWorkspace
       assetApi={options.assetApi ?? assetApi({ load: vi.fn(pending()) })}
       docxPreviewApi={docxPreviewApi({ load: vi.fn(pending()) })}
+      exportApi={options.exportApi}
       genericPreviewApi={options.genericPreviewApi ?? genericPreviewApi({ load: vi.fn(pending()) })}
+      pptxPreviewApi={options.pptxPreviewApi ?? pptxPreviewApi({ load: vi.fn(pending()) })}
       tableApi={options.tableApi ?? tableApi()}
       onAskAgent={options.onAskAgent}
       onInputActivity={options.onInputActivity}

@@ -13,9 +13,11 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type {
   DelimitedTablePort,
   DocumentAssetPort,
+  DocumentExportPort,
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentViewerFormat } from '@/features/documents/domain/document-format';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
@@ -35,6 +37,13 @@ export interface DocumentNavigationTarget {
   source: SourceReference;
 }
 
+export interface HtmlVideoExport {
+  data: ArrayBuffer;
+  filename: string;
+  mimeType: string;
+  subdir?: string | undefined;
+}
+
 /** Every service a viewer may be handed. No viewer is handed all of them:
  *  each registry entry names the ones its viewer takes, and that list is what
  *  the viewer's props are checked against. Ports stay injected so no viewer
@@ -42,7 +51,9 @@ export interface DocumentNavigationTarget {
 export interface DocumentViewerServices {
   assetApi: DocumentAssetPort;
   docxPreviewApi: DocxPreviewPort;
+  exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
+  pptxPreviewApi: PptxPreviewPort;
   navigation: DocumentNavigationRuntime;
   /** Absent where no Agent sits beside the document; the surfaces that
    *  select text or cells then offer no Ask agent control. */
@@ -50,6 +61,11 @@ export interface DocumentViewerServices {
   referencedPassages?: readonly DocumentSelection[] | undefined;
   onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
+  /** Saves a user-activated media export from a sandboxed HTML page into the
+   *  open project beside the page, returning the saved project-relative path. */
+  onSaveHtmlExport?:
+    | ((source: SourceReference, file: HtmlVideoExport) => Promise<string | null>)
+    | undefined;
   onOpenPrepared?: ((source: SourceReference, format: PreparedOnOpenFormat) => void) | undefined;
   onReveal(source: SourceReference, signal: AbortSignal): Promise<void>;
   renderPreparation?:

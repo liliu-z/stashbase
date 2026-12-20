@@ -83,3 +83,34 @@ test('reads a catalog without a version gate in publisher order with one cover p
   assert.deepEqual(parsed.data.modules.map((entry) => entry.id), ['linkedin-posts', 'paper-notes']);
   assert.equal(parsed.data.modules[0]?.screenshot, cover);
 });
+
+test('accepts optional welcome-card placement and safe dashboard path', () => {
+  const parsed = templateModuleSchema.safeParse({
+    ...MODULE,
+    placement: 'welcome-card',
+    dashboard: 'index.html',
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.placement, 'welcome-card');
+    assert.equal(parsed.data.dashboard, 'index.html');
+  }
+  assert.equal(
+    templateModuleSchema.safeParse({ ...MODULE, dashboard: '../escape.html' }).success,
+    false,
+  );
+  assert.equal(
+    templateModuleSchema.safeParse({ ...MODULE, dashboard: 'index.html](https://evil.example)' }).success,
+    false,
+  );
+  assert.equal(
+    templateModuleSchema.safeParse({ ...MODULE, dashboard: 'notes.md' }).success,
+    false,
+  );
+  // Unknown future placement values degrade cleanly to undefined (shelf) for forward compatibility.
+  const futurePlacement = templateModuleSchema.safeParse({ ...MODULE, placement: 'future-banner' });
+  assert.equal(futurePlacement.success, true);
+  if (futurePlacement.success) {
+    assert.equal(futurePlacement.data.placement, undefined);
+  }
+});

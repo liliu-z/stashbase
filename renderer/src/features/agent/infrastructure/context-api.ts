@@ -1,5 +1,7 @@
+/** HTTP adapter for resolving project context files and uploading transient chat attachments. */
 import {
   AgentContextError,
+  type AgentAttachmentSource,
   type AgentContextPort,
   type AgentUploadOutcome,
   type ResolvedContextFile,
@@ -7,12 +9,19 @@ import {
 import { classifyResponse, request, type TransportFailure } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
+  postMultipartForm,
+  summarizeUploadFiles,
+  type MultipartFetch,
+} from '@/platform/http/multipart-diagnostics';
+import {
   agentAttachResponseSchema,
   agentContextFileFailureSchema,
   agentContextFileResponseSchema,
+  MAX_ATTACH_BATCH_BYTES,
+  MAX_ATTACH_FILE_BYTES,
+  MAX_ATTACH_FILES,
 } from '@/protocols/http/agent-context';
-
-type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+import { errorDiagnostic } from '@/protocols/http/telemetry';
 
 /** Resolution meets two refusals the shared ladder cannot see: the file left
  *  the folder, and the Agent cannot read that format at all. */
@@ -32,7 +41,7 @@ function resolveFailure({ response, serverMessage }: TransportFailure): AgentCon
 export function createAgentContextAdapter(
   client: HttpClient,
   serverOrigin: string,
-  fetchRequest: Fetch = fetch,
+  fetchRequest: MultipartFetch = fetch,
 ): AgentContextPort {
   const attachTarget = new URL('/api/agent/attach', serverOrigin);
   return {
@@ -48,20 +57,79 @@ export function createAgentContextAdapter(
         signal,
       });
     },
-    async upload(files, signal, folderPath): Promise<AgentUploadOutcome[]> {
+    async upload(
+      files,
+      signal,
+      folderPath,
+      source?: AgentAttachmentSource,
+    ): Promise<AgentUploadOutcome[]> {
+      const summary = summarizeUploadFiles(files);
+      const action = source ?? 'attach';
+      const baseContext = {
+        action,
+        method: 'POST',
+        route: '/api/agent/attach',
+        ...summary,
+      };
+      if (files.length > MAX_ATTACH_FILES) {
+        const message = 'Too many files in one attachment batch.';
+        client.reportError?.(new Error(message), 'attachment', {
+          ...baseContext,
+          reason: 'too_many_files',
+          severity: 'warning',
+        });
+        throw new AgentContextError('too-many', message);
+      }
+      if (summary.max_file_bytes > MAX_ATTACH_FILE_BYTES) {
+        const message = 'File is too large to attach.';
+        client.reportError?.(new Error(message), 'attachment', {
+          ...baseContext,
+          reason: 'file_too_large',
+          severity: 'warning',
+        });
+        throw new AgentContextError('too-large', message);
+      }
+      if (summary.total_bytes > MAX_ATTACH_BATCH_BYTES) {
+        const message = 'Attachment batch is too large.';
+        client.reportError?.(new Error(message), 'attachment', {
+          ...baseContext,
+          reason: 'batch_too_large',
+          severity: 'warning',
+        });
+        throw new AgentContextError('too-large', message);
+      }
+
       const form = new FormData();
       form.append('folder', folderPath);
       for (const file of files) form.append('files', file, file.name);
-      let response: Response;
-      try {
-        response = await fetchRequest(attachTarget, { body: form, method: 'POST', signal });
-      } catch (error) {
-        if (signal.aborted) throw error;
-        client.reportError?.(error, 'attachment');
+      const posted = await postMultipartForm(fetchRequest, attachTarget, form, files, signal);
+      if (!posted.ok) {
+        const unreadable = posted.probe.unreadable_files > 0;
+        client.reportError?.(
+          { ...errorDiagnostic(posted.error), request_id: posted.requestId },
+          'attachment',
+          {
+            ...baseContext,
+            ...posted.probe,
+            elapsed_ms: posted.elapsedMs,
+            reason: unreadable ? 'file_unreadable' : 'fetch_failed',
+            ...(unreadable ? { severity: 'warning' as const } : {}),
+          },
+        );
+        if (unreadable) {
+          throw new AgentContextError(
+            'unreadable',
+            'One or more attached files could not be read.',
+            {
+              cause: posted.error,
+            },
+          );
+        }
         throw new AgentContextError('unavailable', 'The attachment could not be uploaded.', {
-          cause: error,
+          cause: posted.error,
         });
       }
+      const { requestId, response, startedAt } = posted;
       let body: unknown = null;
       try {
         body = await response.json();
@@ -72,14 +140,32 @@ export function createAgentContextAdapter(
         // Multipart cannot go through the JSON client, so the shared ladder is
         // applied here to the status the attach route answered with.
         const failure = agentContextFileFailureSchema.safeParse(body);
-        throw new AgentContextError(
-          classifyResponse({ body, status: response.status }),
-          failure.success ? failure.data.error : 'The attachment could not be uploaded.',
-        );
+        const message = failure.success
+          ? failure.data.error
+          : 'The attachment could not be uploaded.';
+        if (response.status === 413) {
+          throw new AgentContextError('too-large', message);
+        }
+        if (failure.success && failure.data.code === 'LIMIT_FILE_COUNT') {
+          throw new AgentContextError('too-many', message);
+        }
+        throw new AgentContextError(classifyResponse({ body, status: response.status }), message);
       }
       const parsed = agentAttachResponseSchema.safeParse(body);
       if (!parsed.success) {
-        client.reportError?.(new Error('Invalid attachment upload response'), 'attachment');
+        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+        client.reportError?.(
+          {
+            ...errorDiagnostic(new Error('Invalid attachment upload response')),
+            request_id: response.headers.get('x-request-id') ?? requestId,
+          },
+          'attachment',
+          {
+            ...baseContext,
+            elapsed_ms: elapsedMs,
+            reason: 'invalid_response',
+          },
+        );
         throw new AgentContextError('invalid-response', 'The upload returned an invalid response.');
       }
       return parsed.data.files;

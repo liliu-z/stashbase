@@ -39,6 +39,7 @@ export function attachmentImageContentType(path: string): string | null {
   }
 }
 export const DOCX_EXTENSIONS = ['docx'] as const;
+export const PPTX_EXTENSIONS = ['pptx'] as const;
 export const AUDIO_ONLY_SOURCE_EXTENSIONS = [
   'mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
 ] as const;
@@ -68,6 +69,7 @@ export const VIEWABLE_FILE_EXTENSIONS = [
   ...SUBTITLE_EXTENSIONS,
   ...DELIMITED_TEXT_EXTENSIONS,
   ...CONVERTIBLE_SOURCE_EXTENSIONS,
+  ...PPTX_EXTENSIONS,
   ...AUDIO_SOURCE_EXTENSIONS,
   ...SPREADSHEET_EXTENSIONS,
 ] as const;
@@ -122,6 +124,7 @@ export const VIEWER_FORMATS = [
   'pdf',
   'image',
   'docx',
+  'pptx',
   'audio',
   'generic',
 ] as const;
@@ -132,8 +135,8 @@ export type ViewerFormat = (typeof VIEWER_FORMATS)[number];
  *  `generic`. The server's listing reaches the same answer for every name it
  *  shows, so a tab and a tree row agree. */
 export type FormatPreparationMode = 'none' | 'auto';
-export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'convertible';
-export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'docx';
+export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'presentation' | 'convertible';
+export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'docx' | 'pptx';
 
 export interface FileFormatCapability {
   readonly id:
@@ -147,6 +150,7 @@ export interface FileFormatCapability {
     | 'pdf'
     | 'image'
     | 'docx'
+    | 'pptx'
     | 'audio-video';
   readonly extensions: readonly string[];
   readonly viewerFormat: ViewerFormat;
@@ -308,6 +312,19 @@ export const FILE_FORMAT_REGISTRY = [
     externalPreview: false,
   },
   {
+    id: 'pptx',
+    extensions: PPTX_EXTENSIONS,
+    viewerFormat: 'pptx',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'presentation',
+    searchCategory: 'pptx',
+    preparation: 'none',
+    excludeOfficeLocks: true,
+    externalPreview: true,
+  },
+  {
     id: 'audio-video',
     extensions: AUDIO_SOURCE_EXTENSIONS,
     viewerFormat: 'audio',
@@ -364,6 +381,12 @@ export function isRetrievableViewerFormat(
  *  temporary lock files (`~$...`, `.~...`). */
 export function isSpreadsheetPath(filePath: string): boolean {
   return fileCapabilitiesForPath(filePath)?.id === 'spreadsheet';
+}
+
+/** True for supported PowerPoint presentations (`.pptx`), excluding Office
+ *  temporary lock files (`~$...`, `.~...`). */
+export function isPptxPath(filePath: string): boolean {
+  return fileCapabilitiesForPath(filePath)?.id === 'pptx';
 }
 
 /** True when keyword search can inspect a visible project file — derived from

@@ -27,12 +27,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.ok(checked.base, '_base starter template should be validated');
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
-    [
-      'linkedin-posts',
-      'client-coordinator',
-      'report-drafter',
-      'research-analyst',
-    ],
+    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
   );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));
@@ -88,4 +83,82 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.equal(entries.includes('module.json'), false, 'module.json must be stripped after validation');
   assert.equal(entries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
   assert.equal(entries.includes('AGENTS.md'), true);
+
+  const christmasCard = packed.modules.find((mod) => mod.id === 'christmas-card');
+  assert.ok(christmasCard?.archive);
+  assert.ok(christmasCard?.screenshot);
+  assert.equal(christmasCard.placement, 'welcome-card');
+  assert.equal(christmasCard.dashboard, 'index.html');
+
+  const stagedChristmasCard = await stageModuleFromArchiveUrl(
+    christmasCard.archive,
+    christmasCard.id,
+    path.join(stageDir, 'christmas-card'),
+    new AbortController().signal,
+  );
+  assert.equal(stagedChristmasCard.manifest.dir, 'christmas-card');
+  assert.equal(stagedChristmasCard.manifest.placement, 'welcome-card');
+  assert.equal(stagedChristmasCard.manifest.dashboard, 'index.html');
+  const cardEntries = (await fs.readdir(stagedChristmasCard.stagedDir)).sort();
+  assert.equal(cardEntries.includes('module.json'), false, 'module.json must be stripped after validation');
+  assert.equal(cardEntries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
+  assert.equal(cardEntries.includes('AGENTS.md'), true);
+  assert.equal(cardEntries.includes('index.html'), true);
+  assert.deepEqual(
+    (await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets'))).sort(),
+    ['bgm.mp3', 'card.json'],
+  );
+});
+
+test('a published module archive with additive manifest metadata still stages successfully', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-module-compatibility-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const modulesRoot = path.join(root, 'modules');
+  const moduleDir = path.join(modulesRoot, 'christmas-card');
+  await fs.cp(path.resolve('modules/christmas-card'), moduleDir, { recursive: true });
+  const manifestPath = path.join(moduleDir, 'module.json');
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, futureMetadata: { featured: true } }));
+
+  const outDir = path.join(root, 'cdn');
+  const packed = await packModules({ modulesRoot, outDir });
+  assert.equal(packed.modules.length, 1);
+  const archive = packed.modules[0].archive;
+  const archiveBytes = await fs.readFile(path.join(outDir, 'modules', path.basename(new URL(archive).pathname)));
+  const staged = await stageModuleFromArchiveUrl(
+    archive,
+    'christmas-card',
+    path.join(root, 'stage'),
+    new AbortController().signal,
+    async () => new Response(new Uint8Array(archiveBytes), { status: 200 }),
+  );
+  assert.equal(staged.manifest.placement, 'welcome-card');
+  assert.equal('futureMetadata' in staged.manifest, false);
+  assert.ok((await fs.stat(path.join(staged.stagedDir, 'index.html'))).isFile());
+});
+
+test('checkModulesDirectory rejects oversized audio assets inside a module', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-audio-check-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const modDir = path.join(root, 'music-demo');
+  await fs.mkdir(path.join(modDir, 'assets'), { recursive: true });
+  await fs.writeFile(
+    path.join(modDir, 'module.json'),
+    JSON.stringify({
+      id: 'music-demo',
+      name: 'Music Demo',
+      category: 'seasonal',
+      description: 'Audio validation test.',
+      about: 'Validates audio file size limits.',
+      dir: 'music-demo',
+    }),
+  );
+  await fs.writeFile(path.join(modDir, 'AGENTS.md'), '# Music Demo\n');
+  await fs.writeFile(path.join(modDir, 'assets', 'too-big.mp3'), Buffer.alloc(512 * 1024 + 1));
+
+  const checked = checkModulesDirectory(root);
+  assert.equal(
+    checked.errors.some((err) => err.includes('music-demo/assets/too-big.mp3') && err.includes('audio exceeds')),
+    true,
+  );
 });

@@ -271,6 +271,162 @@ test('desktop credit refresh uses the same native transport as sign-in without a
   assert.ok(usage.every((call: { authorization: string; version: string }) => call.authorization === `Bearer ${apiToken('access-1')}` && call.version));
 });
 
+test('Google and email sign-in use authentication service time on a skewed desktop clock', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const { createAuthNetworkBridge } = await import('./electron/account/auth-network.ts');
+    const realNow = Date.now.bind(Date);
+    const realMonotonicNow = performance.now.bind(performance);
+    let elapsed = 0;
+    Object.defineProperty(performance, 'now', { value: () => realMonotonicNow() + elapsed });
+    let skew = 3 * 60 * 60 * 1000;
+    Date.now = () => realNow() + elapsed + skew;
+    let tokenRequests = 0;
+    let includeDate = true;
+    const tokens = [];
+    const bridge = await createAuthNetworkBridge({ fetch: async (url) => {
+      const now = Math.floor((realNow() + elapsed) / 1000);
+      const headers = includeDate ? { date: new Date(now * 1000).toUTCString() } : {};
+      if (String(url).endsWith('/electron/token') || String(url).endsWith('/desktop/email/verify')) {
+        return Response.json({ token: 'session-token' }, { headers });
+      }
+      if (String(url).endsWith('/get-session')) return Response.json({
+        session: { id: 'session-id', expiresAt: new Date((now + 30 * 86400) * 1000).toISOString() },
+        user: { id: 'user-1', email: 'person@example.com', emailVerified: true },
+      }, { headers });
+      if (String(url).endsWith('/token')) {
+        const token = 'fixture.' + Buffer.from(JSON.stringify({ sub: 'user-1', session_id: 'session-id', iat: now, exp: now + 300 })).toString('base64url') + '.' + ++tokenRequests;
+        tokens.push(token);
+        return Response.json({ token }, { headers });
+      }
+      if (String(url).endsWith('/email/send') || String(url).endsWith('/sign-out')) return Response.json({ success: true }, { headers });
+      throw new Error('Unexpected auth request: ' + url);
+    } });
+    process.env.STASHBASE_AUTH_NETWORK_PORT = String(bridge.port);
+    process.env.STASHBASE_AUTH_NETWORK_TOKEN = bridge.token;
+    globalThis.fetch = async () => { throw new Error('Direct network access is unavailable'); };
+    try {
+      const account = await import('./server/hosted-account.ts');
+      const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+      await account.exchangeHostedOAuthCode(flow.flowId, 'code');
+      assert.equal(await account.hostedAccessToken(), tokens[0]);
+      assert.equal(tokenRequests, 1, 'a fresh token must be reused even with a fast clock');
+      elapsed += 4 * 60 * 1000 + 1_000;
+      includeDate = false;
+      assert.equal(await account.hostedAccessToken(), tokens[1], 'refresh uses elapsed service time');
+      includeDate = true;
+      await account.signOutHostedAccount();
+      skew = -3 * 60 * 60 * 1000;
+      const email = await account.sendHostedEmail('person@example.com');
+      await account.verifyHostedEmail(email.flowId, '123456');
+      assert.equal(await account.hostedAccessToken(), tokens[2]);
+      assert.equal(tokenRequests, 3);
+      elapsed += 4 * 60 * 1000 + 1_000;
+      assert.equal(await account.hostedAccessToken(), tokens[3], 'a slow clock must not keep an expiring token');
+      skew = 0;
+      assert.equal(await account.hostedAccessToken(), tokens[4], 'correcting the system clock refreshes the time estimate');
+      assert.equal(await account.hostedAccessToken(), tokens[4]);
+      assert.equal(tokenRequests, 5);
+      await account.signOutHostedAccount();
+      skew = -3 * 60 * 60 * 1000;
+      const pendingOAuth = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+      skew = 0;
+      await account.exchangeHostedOAuthCode(pendingOAuth.flowId, 'code');
+      assert.equal(await account.hostedAccessToken(), tokens[5]);
+      await account.signOutHostedAccount();
+      skew = -3 * 60 * 60 * 1000;
+      const pendingEmail = await account.sendHostedEmail('person@example.com');
+      skew = 0;
+      await account.verifyHostedEmail(pendingEmail.flowId, '123456');
+      assert.equal(await account.hostedAccessToken(), tokens[6]);
+    } finally { bridge.close(); }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('a slow desktop clock cannot make an expired or mismatched authentication token valid', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const now = Math.floor(Date.now() / 1000);
+    Date.now = () => (now - 3 * 60 * 60) * 1000;
+    const headers = { date: new Date(now * 1000).toUTCString() };
+    const validClaims = { sub: 'user-1', session_id: 'session-id', iat: now, exp: now + 300 };
+    const account = await import('./server/hosted-account.ts');
+    const config = await import('./server/app-config.ts');
+    const { telemetry } = await import('./server/telemetry.ts');
+    const errors = [];
+    telemetry.capture = event => {
+      if (event.event === 'agent_setup_result' && event.outcome === 'failed') errors.push(event.diagnostic);
+    };
+    for (const [claims, code] of [
+      [{ ...validClaims, exp: now - 1 }, 'AUTH_TOKEN_EXPIRED'],
+      [{ ...validClaims, sub: 'other-user' }, 'AUTH_TOKEN_SUBJECT_MISMATCH'],
+      [{ ...validClaims, session_id: 'other-session' }, 'AUTH_TOKEN_SESSION_MISMATCH'],
+      [{ ...validClaims, exp: undefined }, 'AUTH_TOKEN_EXPIRY_INVALID'],
+      [null, 'AUTH_TOKEN_MALFORMED'],
+      [undefined, 'AUTH_TOKEN_MISSING'],
+    ]) {
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/electron/token')) return Response.json({ token: 'session-token' }, { headers });
+        if (String(url).endsWith('/get-session')) return Response.json({
+          session: { id: 'session-id', expiresAt: new Date((now + 600) * 1000).toISOString() },
+          user: { id: 'user-1', email: 'person@example.com', emailVerified: true },
+        }, { headers });
+        if (String(url).endsWith('/token')) return Response.json({ token: claims
+          ? 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.signature'
+          : claims === null ? 'malformed-token' : undefined }, { headers });
+        throw new Error('Unexpected auth request: ' + url);
+      };
+      const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+      await assert.rejects(account.exchangeHostedOAuthCode(flow.flowId, 'code'), { message: /invalid API token/, code });
+      assert.equal(config.getHostedAccountSession(), undefined);
+      assert.equal(errors.at(-1).code, code);
+      assert.doesNotMatch(JSON.stringify(errors.at(-1)), /fixture\.|session-token|other-user|other-session/);
+    }
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/electron/token')) return Response.json({ token: 'session-token' }, { headers });
+      if (String(url).endsWith('/get-session')) return Response.json({
+        session: { id: 'session-id', expiresAt: new Date((now - 1) * 1000).toISOString() },
+        user: { id: 'user-1', email: 'person@example.com', emailVerified: true },
+      }, { headers });
+      throw new Error('An expired session must not request a token');
+    };
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await assert.rejects(account.exchangeHostedOAuthCode(flow.flowId, 'code'), { message: /incomplete session/, code: 'AUTH_SESSION_EXPIRED' });
+    assert.equal(errors.at(-1).code, 'AUTH_SESSION_EXPIRED');
+    assert.equal(config.getHostedAccountSession(), undefined);
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('a restored session refreshes against service time before reusing an expired token', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const now = Math.floor(Date.now() / 1000);
+    Date.now = () => (now - 3 * 60 * 60) * 1000;
+    const config = await import('./server/app-config.ts');
+    config.setHostedAccountSession({ userId: 'user-1', email: 'person@example.com', sessionToken: 'refresh', accessToken: 'old-token', expiresAt: now - 1 });
+    const headers = { date: new Date(now * 1000).toUTCString() };
+    const requests = [];
+    const newToken = 'fixture.' + Buffer.from(JSON.stringify({ sub: 'user-1', session_id: 'session-id', exp: now + 300 })).toString('base64url') + '.fresh';
+    globalThis.fetch = async (url) => {
+      requests.push(new URL(url).pathname);
+      if (String(url).endsWith('/get-session')) return Response.json({
+        session: { id: 'session-id', expiresAt: new Date((now + 600) * 1000).toISOString() },
+        user: { id: 'user-1', email: 'person@example.com', emailVerified: true },
+      }, { headers });
+      if (String(url).endsWith('/token')) return Response.json({ token: newToken }, { headers });
+      throw new Error('Unexpected auth request: ' + url);
+    };
+    const account = await import('./server/hosted-account.ts');
+    assert.equal(await account.hostedAccessToken(), newToken);
+    assert.equal(await account.hostedAccessToken(), newToken);
+    assert.equal(config.getHostedAccountSession().expiresAt, now + 300);
+    assert.deepEqual(requests, ['/api/auth/get-session', '/api/auth/token']);
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('OAuth PKCE session persists locally and authenticates Agent allowance requests', () => {
   const result = runIsolated(`
     const calls = [];
@@ -370,13 +526,17 @@ test('allowance HTTP failures preserve upstream metadata and network causes only
     config.setHostedAccountSession({ userId: 'account-test', email: 'account@example.test', accessToken: 'private-access', sessionToken: 'private-refresh', expiresAt: 4102444800000 });
     const localFetch = globalThis.fetch;
     let networkFailure = false;
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/api/auth/')) return authReply(url, { user: { id: 'account-test', email: 'account@example.test' } });
       if (networkFailure) throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket closed token=private-token'), { code: 'ECONNRESET' }) });
       return new Response('<html>private-response-body</html>', { status: 404, headers: { 'x-request-id': 'upstream-request-42', 'content-type': 'text/html' } });
     };
     const captured = [];
     const app = express();
-    app.use(httpErrorReporting({ captureError: (error, context) => captured.push({ diagnostic: errorDiagnostic(error), ...context }) }));
+    app.use(httpErrorReporting({
+      captureError: (error, context) => captured.push({ level: 'error', diagnostic: errorDiagnostic(error), ...context }),
+      captureWarning: (error, context) => captured.push({ level: 'warning', diagnostic: errorDiagnostic(error), ...context }),
+    }));
     mount(app, { appReturnToken: 'test' });
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -397,6 +557,8 @@ test('allowance HTTP failures preserve upstream metadata and network causes only
     { status: 502, body: { error: 'fetch failed' } },
   ]);
   assert.equal(output.captured.length, 2);
+  assert.equal(output.captured[0].level, 'error');
+  assert.equal(output.captured[1].level, 'warning');
   const upstream = output.captured[0].diagnostic;
   assert.equal(upstream.http_status, 502);
   assert.equal(upstream.causes[0].http_status, 404);
@@ -841,14 +1003,16 @@ test('allowance body stalls end at the owned deadline and preserve the signed-in
     const http = await import('node:http');
     const config = await import('./server/app-config.ts');
     const account = await import('./server/hosted-account.ts');
-    const session = { userId: 'account-test', email: 'account@example.test', accessToken: 'private-access', sessionToken: 'private-refresh', expiresAt: 4102444800000 };
-    config.setHostedAccountSession(session);
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => authReply(url, { user: { id: 'account-test', email: 'account@example.test' } });
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await account.exchangeHostedOAuthCode(flow.flowId, 'code');
+    const session = config.getHostedAccountSession();
     const upstream = http.createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.write('{');
     });
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    const nativeFetch = globalThis.fetch;
     globalThis.fetch = (_url, init) => nativeFetch('http://127.0.0.1:' + upstream.address().port, init);
     const timeout = AbortSignal.timeout.bind(AbortSignal);
     AbortSignal.timeout = ms => timeout(Math.min(ms, 100));
@@ -871,7 +1035,10 @@ test('allowance auth refresh cannot restart the request deadline or send after i
     const http = await import('node:http');
     const config = await import('./server/app-config.ts');
     const account = await import('./server/hosted-account.ts');
-    config.setHostedAccountSession({ userId: 'user-1', email: 'person@example.com', accessToken: apiToken('old'), sessionToken: 'refresh', expiresAt: 4102444800 });
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => authReply(url, { accessToken: 'old', sessionToken: 'refresh' });
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await account.exchangeHostedOAuthCode(flow.flowId, 'code');
     let usageCalls = 0;
     let profileFinished = false;
     const upstream = http.createServer((_request, response) => {
@@ -880,7 +1047,6 @@ test('allowance auth refresh cannot restart the request deadline or send after i
       else response.end('{}');
     });
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    const nativeFetch = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith('/get-session')) { await new Promise(resolve => setTimeout(resolve, 200)); profileFinished = true; }
       if (String(url).includes('/api/auth/')) return authReply(url);
@@ -957,6 +1123,7 @@ test('referral routes fence the account, hold Checkout during claim, and recover
     const historyWait = new Promise(resolve => unblockHistory = resolve);
     globalThis.fetch = async (target, init) => {
       const url = new URL(target);
+      if (url.pathname.startsWith('/api/auth/')) return authReply(url, { user: { id: subject, email: session.email } });
       if (url.pathname === '/v1/referrals/me') return Response.json(me);
       if (url.pathname === '/v1/referrals/resolve') {
         previews.push(new Headers(init.headers).get('authorization'));
@@ -1141,9 +1308,9 @@ test('incomplete hosted login flows emit cancelled telemetry for user cancel, su
     account.cancelHostedEmail(emailFirst.flowId);
 
     // 4. Expired Google OAuth emits cancelled/timeout when pruned on status check (once)
-    const realNow = Date.now;
+    const realNow = performance.now.bind(performance);
     let fakeNow = realNow();
-    Date.now = () => fakeNow;
+    Object.defineProperty(performance, 'now', { value: () => fakeNow, configurable: true });
     try {
       const oauthExpired = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', undefined, 'account', 'agent');
       fakeNow += 10 * 60 * 1000 + 1;
@@ -1155,6 +1322,9 @@ test('incomplete hosted login flows emit cancelled telemetry for user cancel, su
       let expiredEmailError = null;
       try { await account.verifyHostedEmail(emailExpired.flowId, '123456'); }
       catch (error) { expiredEmailError = error.message; }
+      // Calling verify again after pruning must not emit a duplicate failed event.
+      try { await account.verifyHostedEmail(emailExpired.flowId, '123456'); }
+      catch { /* expected expired */ }
 
       process.stdout.write(JSON.stringify({
         loginEvents: captured.filter((e) => e.event === 'account_login_result'),
@@ -1165,7 +1335,7 @@ test('incomplete hosted login flows emit cancelled telemetry for user cancel, su
         oauthSecondId: oauthSecond.flowId,
       }));
     } finally {
-      Date.now = realNow;
+      delete performance.now;
     }
   `);
   assert.equal(result.status, 0, result.stderr);

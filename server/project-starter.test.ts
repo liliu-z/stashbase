@@ -593,3 +593,35 @@ test('stageModuleFromArchiveUrl drains pending writes cleanly when archive strea
     }
   });
 });
+
+test('createStarterProject keeps standalone welcome-card projects focused without Set me up', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const repoModules = path.resolve('modules');
+    const recorded = makeDeps(home, {
+      acquireModules: async (ids, stagingRoot, signal) =>
+        Promise.all(
+          ids.map((id, i) =>
+            stageModuleFromLocalDir(path.join(repoModules, id), id, path.join(stagingRoot, `${i}-${id}`), signal),
+          ),
+        ),
+    });
+
+    const result = await createStarterProject(
+      { name: 'Christmas Card', modules: ['christmas-card'] },
+      recorded.deps,
+    );
+
+    const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
+    assert.deepEqual(shortcuts.shortcuts, [
+      { id: 'make-card', label: 'Make a card for…', prompt: 'Make a Christmas card for ' },
+      { id: 'export-card', label: 'Export card', prompt: 'Export card to video' },
+    ]);
+
+    const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
+    assert.match(readmeMd, /christmas-card\/index\.html/);
+    assert.match(readmeMd, /Make a Christmas card for/);
+    assert.match(readmeMd, /Export card to video/);
+    assert.doesNotMatch(readmeMd, /Set me up/);
+  });
+});

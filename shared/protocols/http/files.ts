@@ -297,6 +297,77 @@ export const genericFilePreviewResponseSchema = z.union([
     .strict(),
 ]);
 
+const pptxBlockSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('paragraph'),
+      text: z.string().max(32_768),
+      level: z.number().int().min(0).max(8).optional(),
+      bullet: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('table'),
+      rows: z.array(z.array(z.string().max(16_384)).max(64)).max(200),
+    })
+    .strict(),
+]);
+
+const pptxSlideImageSchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    name: z.string().min(1).max(256),
+    alt: z.string().max(2_000).optional(),
+    supported: z.boolean(),
+  })
+  .strict();
+
+export const pptxSlideSchema = z
+  .object({
+    number: z.number().int().positive(),
+    title: z.string().max(2_000).optional(),
+    blocks: z.array(pptxBlockSchema).max(500),
+    notes: z.string().max(100_000).optional(),
+    images: z.array(pptxSlideImageSchema).max(64),
+  })
+  .strict();
+
+export const pptxPresentationSchema = z
+  .object({
+    slideCount: z.number().int().nonnegative(),
+    slides: z.array(pptxSlideSchema).max(500),
+    truncated: z.boolean().optional(),
+  })
+  .strict();
+
+export const pptxPreviewResponseSchema = z.union([
+  z
+    .object({
+      kind: z.literal('pptx'),
+      name: relativePathSchema,
+      size: z.number().finite().nonnegative(),
+      version: sourceVersionSchema,
+      presentation: pptxPresentationSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.enum([
+        'invalid-pptx',
+        'too-large',
+        'unreadable',
+        'symlink',
+        'special',
+        'cloud-placeholder',
+      ]),
+      name: relativePathSchema,
+      size: z.number().finite().nonnegative().optional(),
+      message: z.string().trim().min(1).max(500).optional(),
+    })
+    .strict(),
+]);
+
 const TABLE_DELIMITERS = [',', '\t', ';', '|'] as const;
 const TABLE_ENCODINGS = ['utf-16le', 'utf-16be', 'gb18030'] as const;
 export type TableDelimiter = (typeof TABLE_DELIMITERS)[number];

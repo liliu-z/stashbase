@@ -83,7 +83,10 @@ export function createSpeechModel(options: ModelOptions) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(new Error('Download stalled')), 30_000);
+      timer = setTimeout(
+        () => controller.abort(new Error('The voice model download stalled. Check your connection and retry.')),
+        30_000,
+      );
       timer.unref();
     };
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -96,13 +99,17 @@ export function createSpeechModel(options: ModelOptions) {
         headers: { 'Accept-Encoding': 'identity', ...(localOffset ? { Range: `bytes=${localOffset}-` } : {}) },
       }).catch((cause: unknown) => { throw new Error('The voice model could not be downloaded. Check your connection and retry in Settings.', { cause }); });
       if (response.status === 416) {
+        await response.body?.cancel().catch(() => {});
         await (start ? fs.truncate(partial, start) : fs.rm(partial, { force: true })).catch(() => {});
         status = { ...status, downloadedBytes: start };
         throw new Error('The voice model partial download was out of range and has been reset. Retry preparation.');
       }
-      if (!response.ok || !response.body) throw new Error('The voice model download failed. Check your connection and retry.');
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('The voice model download failed. Check your connection and retry.');
+      }
       reader = response.body.getReader();
-      const encoding = response.headers.get('content-encoding');
+      const encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
       if (encoding && encoding !== 'identity') throw new Error('The voice model download returned encoded data.');
       let skip = 0;
       if (response.status === 206) {
@@ -142,6 +149,7 @@ export function createSpeechModel(options: ModelOptions) {
         let written = 0;
         while (written < chunk.byteLength) {
           const result = await file.write(chunk, written, chunk.byteLength - written);
+          if (result.bytesWritten <= 0) throw new Error('The voice model download could not be written to disk. Retry preparation.');
           written += result.bytesWritten;
         }
         offset += chunk.byteLength;

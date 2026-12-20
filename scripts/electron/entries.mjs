@@ -4,6 +4,8 @@ export const electronBoundaryEntries = {
   'account/auth-network': 'electron/account/auth-network.ts',
   'diagnostics/native': 'server/native-diagnostics.ts',
   'diagnostics/server-start': 'server/server-start-telemetry.ts',
+  'document-export/ipc': 'electron/document-export/ipc.ts',
+  'document-export/preload': 'electron/document-export/preload.ts',
   'external-files/handler': 'electron/external-files/handler.ts',
   'external-files/preload': 'electron/external-files/preload.ts',
   'external-navigation/handler': 'electron/external-navigation/handler.ts',

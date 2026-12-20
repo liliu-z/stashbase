@@ -6,6 +6,7 @@
  * so the split row itself only owns the seam between them.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import type {
@@ -13,6 +14,7 @@ import type {
   SidebarMode,
 } from '@/app/composition/commands/use-workspace-commands';
 import { useDependencies } from '@/app/composition/dependency-context';
+import { refreshFolder } from '@/app/composition/folder/refresh-folder';
 import type { DocumentSources } from '@/app/composition/folder/use-document-sources';
 import { useExternalFiles } from '@/app/composition/folder/use-external-files';
 import {
@@ -26,6 +28,7 @@ import {
   NewTabPage,
   type DocumentSelection,
   type DocumentTabsRuntime,
+  type HtmlVideoExport,
   type NewTab,
 } from '@/features/documents/public';
 import { type FolderIndexStatus } from '@/features/preparation/public';
@@ -91,6 +94,7 @@ export function WorkspacePanes({
   workspace,
 }: WorkspacePanesProps) {
   const referencedPassages = useReferencedPassages(agent.runtime);
+  const queryClient = useQueryClient();
   const dependencies = useDependencies();
   // Files dropped on Documents open in place; Files copies into the project;
   // Chat (including its composer) attaches dropped files as context.
@@ -139,6 +143,38 @@ export function WorkspacePanes({
     },
     [onReviewTurnChange, onShowDocuments],
   );
+  const uploadPort = dependencies.workspace.adapters.upload;
+  const saveHtmlExport = useCallback(
+    async (source: SourceReference, file: HtmlVideoExport): Promise<string | null> => {
+      if (
+        !workspace ||
+        isExternalSource(source) ||
+        source.folderPath !== workspace.scope.folder.path
+      ) {
+        return null;
+      }
+      const captured = workspace.capture();
+      const slash = source.path.lastIndexOf('/');
+      const docDir = slash > 0 ? source.path.slice(0, slash) : '';
+      const targetDir = file.subdir ? (docDir ? `${docDir}/${file.subdir}` : file.subdir) : docDir;
+      const result = await uploadPort.upload(
+        source.folderPath,
+        [{ blob: new Blob([file.data], { type: file.mimeType }), name: file.filename }],
+        workspace.signal,
+        targetDir,
+      );
+      const savedPath = result.paths[0] ?? null;
+      if (!savedPath) {
+        throw new Error('Could not save the video.');
+      }
+      workspace.accept(captured, () => {
+        refreshFolder(queryClient, source.folderPath, { listing: true, status: false });
+        workspace.revealPath(savedPath);
+      });
+      return savedPath;
+    },
+    [queryClient, uploadPort, workspace],
+  );
   return (
     <AgentDocumentWorkspace
       chatPaneOpen={chatPaneOpen}
@@ -163,6 +199,7 @@ export function WorkspacePanes({
           onOpenAgentSettings={() => settings.openSettings('agents')}
           onOpenAppSettings={() => settings.openSettings('general')}
           onOpenExternal={openExternal}
+          signInBrowser={dependencies.signInBrowser}
           loadSourceImage={loadSourceImage}
           onOpenSource={openAgentSource}
           onReprocess={onReprocess}
@@ -192,13 +229,16 @@ export function WorkspacePanes({
                   active={mode === 'documents' && !newTab.open}
                   assetApi={dependencies.documents.adapters.asset}
                   docxPreviewApi={dependencies.documents.adapters.docxPreview}
+                  exportApi={dependencies.documents.adapters.export}
                   genericPreviewApi={dependencies.documents.adapters.genericPreview}
+                  pptxPreviewApi={dependencies.documents.adapters.pptxPreview}
                   recordUsage={dependencies.recordUsage}
                   onInputActivity={dependencies.onInputActivity}
                   onAskAgent={onAskAgent}
                   referencedPassages={referencedPassages}
                   onNavigate={sources.navigate}
                   onOpenExternal={dependencies.documents.openExternal}
+                  onSaveHtmlExport={saveHtmlExport}
                   onOpenPrepared={(source) => {
                     if (!isExternalSource(source)) onPrepare(source);
                   }}

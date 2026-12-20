@@ -9,7 +9,6 @@
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
-import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
@@ -27,6 +26,7 @@ import {
   STALLED_MODEL_RESPONSE,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   DEFAULT_STREAM_STALL_TIMEOUT_MS,
+  type ModelStreamResult,
 } from './hosted-agent-stream.ts';
 
 const log = logger('hosted-agent-broker');
@@ -75,6 +75,12 @@ interface GatewayError {
   code?: string;
   message?: string;
   error?: { code?: string; message?: string };
+}
+
+interface TerminalModelError {
+  message: string;
+  type: string;
+  code: string;
 }
 
 export interface HostedAgentBrokerDependencies {
@@ -233,6 +239,7 @@ export class HostedAgentBroker {
     turnAbort: AbortController;
     model: HostedAgentTurnModel;
     diagnostic?: HostedAgentRequestDiagnostic;
+    terminalError?: TerminalModelError;
   }>();
   private readonly channelBySession = new Map<string, string>();
 
@@ -330,6 +337,7 @@ export class HostedAgentBroker {
     channel.turnAbort = new AbortController();
     channel.turnId = turnId;
     delete channel.diagnostic;
+    delete channel.terminalError;
     channel.model = { ...model };
   }
 
@@ -406,6 +414,12 @@ export class HostedAgentBroker {
       writeJson(response, 422, { error: { message: 'The agent model call is not bound to an active turn.', code: 'agent_turn_required' } });
       return;
     }
+    if (channel.terminalError) {
+      // A native runtime may still try to replay a terminal model call. Keep
+      // the failed turn fenced until the user explicitly starts another one.
+      writeJson(response, 422, { error: channel.terminalError });
+      return;
+    }
     const turnId = channel.turnId;
     const model = channel.model;
     const capture = telemetry.scoped();
@@ -413,8 +427,17 @@ export class HostedAgentBroker {
     let diagnostic: HostedAgentRequestDiagnostic | undefined;
     let attempt = 0;
     let retriedOutage: string | undefined;
+    let dispatched = false;
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal, channel.turnAbort.signal]);
+    const rememberTerminal = (error: TerminalModelError): boolean => {
+      if (signal.aborted || channel.turnId !== turnId) return false;
+      channel.terminalError = error;
+      return true;
+    };
+    const terminal = (error: TerminalModelError) => {
+      if (rememberTerminal(error)) writeJson(response, 422, { error });
+    };
     const retire = () => response.destroy();
     signal.addEventListener('abort', retire, { once: true });
     request.once('aborted', () => abort.abort());
@@ -433,6 +456,7 @@ export class HostedAgentBroker {
 
       const call = async (forceRefresh: boolean) => {
         signal.throwIfAborted();
+        dispatched = false;
         diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId });
         channel.diagnostic = diagnostic;
         const token = await this.dependencies.accessToken({ forceRefresh });
@@ -446,6 +470,7 @@ export class HostedAgentBroker {
         timer?.unref?.();
         let upstream: Response;
         try {
+          dispatched = true;
           upstream = await this.dependencies.fetch(this.dependencies.upstreamUrl, {
             method: 'POST',
             headers: this.gatewayHeaders(token, {
@@ -492,17 +517,18 @@ export class HostedAgentBroker {
           outagePayload = undefined;
         }
       }
-      let stream: Readable | 'empty' | 'interrupted' | 'stalled' = 'empty';
+      let stream: ModelStreamResult = 'empty';
       let interrupted = false;
       let stalled = false;
       if (upstream.ok) {
         stream = await modelStream(upstream, signal, diagnostic, {
           idleTimeoutMs: streamIdleTimeoutMs,
           stallTimeoutMs: streamStallTimeoutMs,
+          onTerminal: rememberTerminal,
         });
-        interrupted = stream === 'interrupted';
+        interrupted = stream === 'interrupted' || stream === 'terminal-interrupted';
         stalled = stream === 'stalled';
-        if (typeof stream === 'string' && stream !== 'stalled' && !retriedOutage) {
+        if ((stream === 'empty' || stream === 'interrupted') && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
           // this turn and the exact context (including completed tool results).
           log.warn(`${stream} model response; retrying the current model call once`);
@@ -512,9 +538,10 @@ export class HostedAgentBroker {
             stream = await modelStream(upstream, signal, diagnostic, {
               idleTimeoutMs: streamIdleTimeoutMs,
               stallTimeoutMs: streamStallTimeoutMs,
+              onTerminal: rememberTerminal,
             });
           }
-          interrupted ||= stream === 'interrupted';
+          interrupted ||= stream === 'interrupted' || stream === 'terminal-interrupted';
           stalled ||= stream === 'stalled';
         }
       }
@@ -538,27 +565,37 @@ export class HostedAgentBroker {
         });
         const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(prepared) : undefined;
         if (mediaRefusal) {
-          writeJson(response, 422, { error: {
+          terminal({
             message: `${mediaRefusal} This turn has stopped; its saved history is unchanged.`,
             type: 'stashbase_hosted_error', code: 'agent_attachment_recovery_required',
-          } });
+          });
           return;
         }
         if (modelRefusal) {
-          writeJson(response, 422, { error: { message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode } });
+          terminal({ message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode! });
           return;
         }
         const nativeRetryable = upstream.status >= 500 || [408, 409, 429].includes(upstream.status);
         const outageCode = upstream.status === 503 && upstreamCode && Object.hasOwn(PROVIDER_OUTAGES, upstreamCode)
           ? upstreamCode : nativeRetryable ? retriedOutage : undefined;
         if (outageCode) {
-          writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[outageCode], type: 'stashbase_hosted_error', code: outageCode } });
+          terminal({ message: PROVIDER_OUTAGES[outageCode], type: 'stashbase_hosted_error', code: outageCode });
           return;
         }
         if (upstream.status === 503) {
-          writeJson(response, 422, { error: {
+          terminal({
             message: GATEWAY_UNAVAILABLE, type: 'stashbase_hosted_error', code: 'agent_gateway_unavailable',
-          } });
+          });
+          return;
+        }
+        if (upstream.status === 422 && (upstreamCode === INTERRUPTED_MODEL_RESPONSE.code || upstreamCode === STALLED_MODEL_RESPONSE.code)) {
+          terminal({ message: upstreamMessage, type: 'stashbase_hosted_error', code: upstreamCode });
+          return;
+        }
+        if (upstream.status >= 500 || upstream.status === 408 || upstream.status === 409) {
+          // Ambiguous dispatch or accounting failures must not be replayed
+          // with another idempotency key by the native runtime.
+          terminal(upstream.status === 504 || upstream.status === 408 ? STALLED_MODEL_RESPONSE : INTERRUPTED_MODEL_RESPONSE);
           return;
         }
         const allowanceMessage = upstreamCode === 'agent_allowance_reserved'
@@ -585,12 +622,12 @@ export class HostedAgentBroker {
       if (typeof stream === 'string') {
         // 422 prevents the native runtime from adding another retry loop
         // after our bounded recovery. Do not resend the whole user turn.
-        writeJson(response, 422, { error: stalled ? STALLED_MODEL_RESPONSE : interrupted ? INTERRUPTED_MODEL_RESPONSE : {
+        terminal(stalled ? STALLED_MODEL_RESPONSE : interrupted ? INTERRUPTED_MODEL_RESPONSE : {
           message: retriedOutage
             ? 'The agent model returned an empty response. The task may be incomplete; completed file changes have been kept.'
             : 'The agent model returned an empty response twice. The task may be incomplete; completed file changes have been kept.',
           type: 'stashbase_hosted_error', code: 'agent_empty_response',
-        } });
+        });
         return;
       }
       response.writeHead(upstream.status, {
@@ -615,7 +652,12 @@ export class HostedAgentBroker {
           diagnostic?.fail(error);
         }
         if (retriedOutage && !response.headersSent && (error as { status?: unknown })?.status !== 401) {
-          writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage } });
+          terminal({ message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage });
+          return;
+        }
+        const status = (error as { status?: number })?.status;
+        if (dispatched && !response.headersSent && (status === undefined || status >= 500 || status === 408 || status === 409)) {
+          terminal(status === 504 || status === 408 ? STALLED_MODEL_RESPONSE : INTERRUPTED_MODEL_RESPONSE);
           return;
         }
       }

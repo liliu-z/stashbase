@@ -396,6 +396,53 @@ describe('prompt rendering', () => {
       'Selected passages:\n- /Library/Research/a.md\n  > Quote.',
     );
   });
+
+  it('adds read_file extraction hints for transient Office attachments only when enabled', () => {
+    const pptx: AgentContextItem = {
+      kind: 'transient',
+      name: 'Presentation1.pptx',
+      path: '/tmp/stashbase-attachments/batch/Presentation1.pptx',
+    };
+    const xlsx: AgentContextItem = {
+      kind: 'transient',
+      name: 'Budget.xlsx',
+      path: '/tmp/stashbase-attachments/batch/Budget.xlsx',
+    };
+    const docx: AgentContextItem = {
+      kind: 'transient',
+      name: 'Brief.docx',
+      path: '/tmp/stashbase-attachments/batch/Brief.docx',
+    };
+    const pdf: AgentContextItem = {
+      kind: 'transient',
+      name: 'Slides.pdf',
+      path: '/tmp/stashbase-attachments/batch/Slides.pdf',
+    };
+    const items = [
+      { item: pptx, resolved: null },
+      { item: xlsx, resolved: null },
+      { item: docx, resolved: null },
+      { item: pdf, resolved: null },
+      { item: transient, resolved: null },
+    ];
+
+    expect(renderPromptContext('Read these', items, { hintTransientExtraction: true })).toBe(
+      [
+        'Read these',
+        '',
+        'Attached files:',
+        '- /tmp/stashbase-attachments/batch/Presentation1.pptx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Presentation1.pptx; it returns the derived text representation for this pptx)',
+        '- /tmp/stashbase-attachments/batch/Budget.xlsx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Budget.xlsx; it returns the derived text representation for this xlsx)',
+        '- /tmp/stashbase-attachments/batch/Brief.docx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Brief.docx; it returns the derived text representation for this docx)',
+        '- /tmp/stashbase-attachments/batch/Slides.pdf',
+        '- /tmp/stashbase-attachments/batch/screen shot.png',
+      ].join('\n'),
+    );
+
+    expect(renderPromptContext('Read these', [{ item: pptx, resolved: null }])).toBe(
+      'Read these\n\nAttached files:\n- /tmp/stashbase-attachments/batch/Presentation1.pptx',
+    );
+  });
 });
 
 describe('file mention segmentation', () => {

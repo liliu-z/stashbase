@@ -24,8 +24,11 @@ import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.t
 import { filesystemPath } from './filesystem-path.ts';
 import {
   classifyProjectNativeWrite,
+  isAllowedTransientAttachmentRead,
   isOrdinaryProjectRead,
+  isOrdinaryTempRead,
   isProtectedProjectWriteTarget,
+  isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
   isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
@@ -44,6 +47,7 @@ import {
   discardWarmOpenCodeForWindow,
   discardWarmOpenCodeForFolder,
   openCodeClient,
+  openCodeDirectoryMatchesScope,
   type OpenCodeSessionRuntime,
 } from './opencode-runtime.ts';
 import {
@@ -51,7 +55,7 @@ import {
   defaultHostedAgentProfile,
   hostedAgentCatalogModels,
 } from './hosted-agent-models.ts';
-import { reviewDefaultAgentPermission } from './default-agent-permissions.ts';
+import { reviewDefaultAgentPermissionDetail } from './default-agent-permissions.ts';
 import {
   OpenCodeEventTranslator,
   providerErrorDiagnostic,
@@ -74,6 +78,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
   private readonly abort = new AbortController();
   private readonly translator = new OpenCodeEventTranslator();
   protected override readonly cwd: string;
+  private nativeCwd: string;
   private readonly runtime: OpenCodeSessionRuntime;
   private sessionId: string | null = null;
   private client: Awaited<ReturnType<typeof openCodeClient>> | null = null;
@@ -84,6 +89,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     id: string;
     sessionKey: SessionApprovalKey | null;
     operation: ReturnType<typeof agentToolOperation>;
+    reason?: Parameters<typeof observeAgentPermission>[1]['reason'];
   }>();
   private grantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
@@ -121,6 +127,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     });
     super('stashbase', ws, windowId, resolvedRuntime.attributionId ?? randomUUID());
     this.cwd = binding.cwd;
+    this.nativeCwd = binding.cwd;
     this.access = options.access === 'turbo' ? 'turbo' : 'auto';
     this.runtime = resolvedRuntime;
     this.stopRuntimeExitListener = this.runtime.onExit((error) => {
@@ -181,9 +188,14 @@ export class OpenCodePanelSession extends AgentSessionBase {
         : await this.client.session.create({ ...DATA_REQUEST, body: { title: 'New Chat' } });
       const native = nativeResponse.data;
       if (this.closed) return;
-      if (!filesystemPath.equal(native.directory, this.cwd)) {
+      const matchesScope = await openCodeDirectoryMatchesScope(native.directory, this.cwd);
+      if (this.closed) return;
+      if (!matchesScope) {
         throw new Error('The OpenCode session does not belong to this Chat scope.');
       }
+      // Keep the registered project spelling for ownership and MCP; native
+      // tool paths use the validated directory spelling returned by OpenCode.
+      this.nativeCwd = native.directory;
       this.sessionId = native.id;
       this.translator.bindSession(native.id);
       this.send({ t: 'session-id', id: native.id });
@@ -397,6 +409,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
             observeAgentPermission(this.ws, {
               decision: 'card_cancelled',
               permission_mode: this.access,
+              ...(pending.reason ? { reason: pending.reason } : {}),
               tool_operation: pending.operation,
             });
           }
@@ -418,7 +431,9 @@ export class OpenCodePanelSession extends AgentSessionBase {
           if (!pending) return;
           observeAgentPermission(this.ws, {
             decision: !event.allow ? 'card_deny' : event.scope === 'session' ? 'card_allow_session' : 'card_allow',
-            permission_mode: this.access, tool_operation: pending.operation,
+            permission_mode: this.access,
+            ...(pending.reason ? { reason: pending.reason } : {}),
+            tool_operation: pending.operation,
           });
           const owner = this.permissionReview;
           const generation = this.grantGeneration;
@@ -488,7 +503,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     let nativeWriteDecision: 'allow' | 'ask' | 'deny' | null = null;
     if (writeTarget !== undefined) {
       const owner = this.permissionReview;
-      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.cwd);
+      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.nativeCwd);
       if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
       if (nativeWriteDecision === 'deny') {
         observe('policy_deny', 'protected_dir');
@@ -510,7 +525,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       const actual = metadata.filepath;
       const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
       if ((item.name === 'Read' || isNativeWrite) && native.tool?.callID && typeof requestedRaw === 'string' && requestedRaw && typeof actual === 'string') {
-        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.cwd, requestedRaw);
+        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.nativeCwd, requestedRaw);
         const owner = this.permissionReview;
         let samePath = process.platform === 'win32'
           ? requested.replaceAll('\\', '/') === actual.replaceAll('\\', '/')
@@ -539,7 +554,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     if (externalWriteTarget) {
       this.externalWriteTargets.delete(item.toolUseId);
       const owner = this.permissionReview;
-      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.cwd)) {
+      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.nativeCwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('policy_deny', 'protected_dir');
           await this.replyPermission(item.id, false);
@@ -563,8 +578,11 @@ export class OpenCodePanelSession extends AgentSessionBase {
     } else if (!isExternalPreflight && ['Read', 'List', 'Glob', 'Grep'].includes(item.name)) {
       const owner = this.permissionReview;
       const explicitTarget = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
-      const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.cwd);
-      if (await isOrdinaryProjectRead(target, this.cwd)) {
+      const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.nativeCwd);
+      const allowedRead = await isOrdinaryProjectRead(target, this.nativeCwd)
+        || await isOrdinaryTempRead(target, this.nativeCwd)
+        || (item.name === 'Read' && isAllowedTransientAttachmentRead(target, this.cwd));
+      if (allowedRead) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');
           await this.replyPermission(item.id, true);
@@ -587,30 +605,37 @@ export class OpenCodePanelSession extends AgentSessionBase {
       await this.replyPermission(item.id, true);
       return;
     }
+    let reviewReason: Parameters<typeof observeAgentPermission>[1]['reason'];
     if (this.access === 'auto') {
       const review = this.permissionReview;
-      const decision = await reviewDefaultAgentPermission({
+      const result = await reviewDefaultAgentPermissionDetail({
         name: item.name, input: item.input, project: this.cwd,
       }, review.signal);
-      if (decision === 'cancelled' || review.signal.aborted || this.permissionReview !== review || this.closed || !this.turnInFlight()) return;
-      if (decision === 'local_allow') {
-        observe(decision);
+      if (result.decision === 'cancelled' || review.signal.aborted || this.permissionReview !== review || this.closed || !this.turnInFlight()) return;
+      if (result.decision === 'local_allow') {
+        observe(result.decision);
         await this.replyPermission(item.id, true);
         return;
       }
+      reviewReason = result.reason;
     }
     if (this.isTurbo()) {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
     }
-    this.approvals.add(item.id, { id: item.id, sessionKey, operation });
-    const cardReason = item.name === 'Bash' ? 'command' as const
+    const readTarget = typeof item.input.filePath === 'string' ? item.input.filePath
+      : typeof item.input.filepath === 'string' ? item.input.filepath
+        : typeof item.input.file_path === 'string' ? item.input.file_path
+          : typeof item.input.path === 'string' ? item.input.path : '';
+    const cardReason = item.name === 'Bash' ? (reviewReason ?? 'command')
       : item.name === 'WebFetch' ? 'network' as const
         : isNativeWrite ? 'write' as const
           : item.name.startsWith('stashbase_') ? 'mcp_tool' as const
-            : isExternalPreflight || externalReadTarget ? 'outside_project' as const
-              : ['Read', 'List', 'Glob', 'Grep'].includes(item.name) ? 'sensitive_read' as const : 'other' as const;
+            : readTarget && isSensitiveAgentReadPath(readTarget) ? 'sensitive_read' as const
+              : isExternalPreflight || externalReadTarget || ['Read', 'List', 'Glob', 'Grep'].includes(item.name) ? 'outside_project' as const
+                : 'other' as const;
+    this.approvals.add(item.id, { id: item.id, sessionKey, operation, reason: cardReason });
     observe('card_shown', cardReason);
     this.send(sessionKey ? { ...item, approvalScopes: ['session'] } : item);
   }

@@ -407,6 +407,34 @@ test('restores folder-relative document attachments, dropping available and unav
   }
 });
 
+test('restores transient Office attachments with read_file extraction hints cleanly', () => {
+  for (const [name, format] of [
+    ['Presentation (1).pptx', 'pptx'],
+    ['Notes (draft).docx', 'docx'],
+    ['Budget (Q4).xlsx', 'xlsx'],
+    ['Forecast.ods', 'ods'],
+  ] as const) {
+    const attachedPath = path.join(os.tmpdir(), 'stashbase-attachments', 'batch-office', name);
+    const blocks = codexThreadToBlocks({
+      turns: [{
+        items: [{
+          type: 'userMessage',
+          content: [{
+            type: 'text',
+            text: `read this\n\nAttached files:\n- ${attachedPath} (for text context, use mcp__stashbase__read_file with path ${attachedPath}; it returns the derived text representation for this ${format})`,
+          }],
+        }],
+      }],
+    });
+    assert.deepEqual(blocks, [{
+      kind: 'user',
+      id: 'c0',
+      text: 'read this',
+      attachments: [{ path: attachedPath, name }],
+    }]);
+  }
+});
+
 test('restores a non-image document card for a Claude SDK transcript', () => {
   const blocks = transcriptToBlocks([{
     type: 'user',

@@ -6,7 +6,7 @@ import { sourceApi, textSource } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('json');
 
 describe('document JSON source', () => {
   it('opens strict JSON as a read-only outline and switches to its source in place', async () => {

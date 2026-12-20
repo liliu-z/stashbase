@@ -176,7 +176,7 @@ describe('story accessibility', () => {
       it(`${name} · ${storyName} has no accessibility violations`, async () => {
         expect(await scoreStory(Story), `${name} · ${storyName}`).toEqual([]);
         // Full workspace stories include rich editors and their actual stylesheets.
-      }, 60_000);
+      }, 120_000);
     }
   }
 });

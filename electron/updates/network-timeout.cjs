@@ -45,6 +45,7 @@ function installUpdateRequestTimeout(executor, { idleTimeoutMs = 60_000 } = {}) 
     for (const event of ['abort', 'error']) request.once(event, cleanup);
     progress();
   };
+  return true;
 }
 
 module.exports = { installUpdateRequestTimeout };

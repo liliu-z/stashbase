@@ -29,6 +29,7 @@ const agentPermissionDecisionSchema = z.enum([
 ]);
 const agentPermissionReasonSchema = z.enum([
   'protected_dir', 'sensitive_read', 'outside_project', 'command', 'network', 'write', 'mcp_tool', 'unsupported_elicitation', 'other',
+  'shell_destructive', 'shell_sensitive', 'shell_privilege', 'shell_network', 'shell_package', 'shell_protected_dir',
 ]);
 const agentTurnFrictionKindSchema = z.enum([
   'turn_retry', 'model_fallback', 'native_read_redirect', 'unsupported_protocol_call', 'user_input_unsupported', 'steer_deferred',
@@ -94,6 +95,43 @@ const formatCounts = z.object({ succeeded: nonNegInt, failed: nonNegInt }).stric
 
 const accountLoginMethodSchema = z.enum(['google', 'email']);
 const accountLoginResultReasonSchema = z.enum(['user_cancelled', 'superseded', 'timeout']);
+const agentSignInBrowserModeSchema = z.enum([
+  'client_handoff',
+  'launcher_script',
+  'user_browser_env',
+  'cli_default',
+]);
+const agentSignInUrlCaptureSchema = z.enum([
+  'none',
+  'complete',
+  'truncated',
+  'opaque',
+  'invalid',
+]);
+const agentSignInSummarySchema = z.object({
+  browser_mode: agentSignInBrowserModeSchema,
+  url_capture: agentSignInUrlCaptureSchema,
+  url_source: z.enum(['launcher', 'stdout', 'log']).optional(),
+  url_capture_ms: z.number().nonnegative().optional(),
+  launcher_error: z.boolean().optional(),
+}).strict();
+export type AgentSignInSummary = z.infer<typeof agentSignInSummarySchema>;
+
+const agentSignInBrowserActionSchema = z.enum([
+  'auto_open',
+  'manual_open',
+  'copy_link',
+  'copy_command',
+]);
+const agentSignInBrowserOutcomeSchema = z.enum([
+  'ok',
+  'failed',
+  'timeout',
+  'unauthorized',
+  'invalid_request',
+  'unavailable',
+]);
+
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
 const requestSize = {
   request_bytes: z.number().int().positive(),
@@ -106,6 +144,19 @@ import { diagnosticText, diagnosticSchema as diagnostic } from '../diagnostics';
 /** Occurrences since this installation last reported the same diagnostic,
  * including this one. Absent from envelopes queued by older builds. */
 const occurrences = z.number().int().min(1).max(1_000_000).optional();
+export const NATIVE_PROCESS_EXIT_WINDOW_MS = 2_000;
+const nativeProcessExitSchema = z.object({
+  process: z.string().max(100),
+  reason: z.string().max(500).optional(),
+  message: z.string().max(200),
+  exit_code: z.number().int().optional(),
+  signal: z.string().max(80).optional(),
+  offset_ms: z.number().int().min(0).max(NATIVE_PROCESS_EXIT_WINDOW_MS),
+  window_id: z.string().uuid().optional(),
+  host_instance_id: z.string().uuid().optional(),
+  pid: z.number().int().positive().optional(),
+  web_contents_id: z.number().int().positive().optional(),
+}).strict();
 export const diagnosticContextSchema = z.object({
   operation_id: z.string().uuid().optional(),
   window_id: z.string().uuid().optional(), host_instance_id: z.string().uuid().optional(),
@@ -134,18 +185,45 @@ export const diagnosticContextSchema = z.object({
   attempt_id: z.string().uuid().optional(), retry_of: z.string().uuid().optional(),
   target_version: z.string().max(100).optional(), process: z.string().max(100).optional(),
   reason: z.string().max(500).optional(), elapsed_ms: z.number().nonnegative().optional(),
+  file_count: z.number().int().nonnegative().optional(),
+  total_bytes: z.number().int().nonnegative().optional(),
+  max_file_bytes: z.number().int().nonnegative().optional(),
+  zero_byte_files: z.number().int().nonnegative().optional(),
+  file_extensions: z.array(z.string().max(32)).max(10).optional(),
+  file_mime_types: z.array(z.string().max(100)).max(10).optional(),
+  unreadable_files: z.number().int().nonnegative().optional(),
+  unreadable_error: z.string().max(200).optional(),
   occurred_at: z.string().datetime().optional(), app_version: z.string().max(100).optional(),
+  clock_skew_seconds: z.number().int().optional(),
+  process_exits: z.array(nativeProcessExitSchema).min(2).max(50).optional(),
 }).strict();
 export type DiagnosticContext = z.infer<typeof diagnosticContextSchema>;
 /** Bound known diagnostic strings before validation; unknown fields still fail. */
 export function boundedDiagnosticContext(input: unknown): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const limits: Record<string, number> = { method: 16, route: 500, action: 200, stage: 100,
-    socket_error_code: 160, model: 200, runtime_version: 100, tool_call_id: 512, native_session_id: 512, target_version: 100, process: 100, reason: 500, app_version: 100 };
-  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key,
-    typeof value === 'string' && limits[key] ? diagnosticText(value, limits[key])
-      : key === 'pending_rpc_methods' && Array.isArray(value)
-        ? value.slice(0, 20).map(method => typeof method === 'string' ? diagnosticText(method, 100) : method) : value]));
+    socket_error_code: 160, model: 200, runtime_version: 100, tool_call_id: 512, native_session_id: 512, target_version: 100, process: 100, reason: 500, unreadable_error: 200, app_version: 100 };
+  const listLimits: Record<string, { maxItems: number; maxLength: number }> = {
+    pending_rpc_methods: { maxItems: 20, maxLength: 100 },
+    file_extensions: { maxItems: 10, maxLength: 32 },
+    file_mime_types: { maxItems: 10, maxLength: 100 },
+  };
+  const exitTextLimits: Record<string, number> = { process: 100, reason: 500, message: 200, signal: 80 };
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => {
+    if (typeof value === 'string' && limits[key]) return [key, diagnosticText(value, limits[key])];
+    if (key === 'process_exits' && Array.isArray(value)) {
+      return [key, value.slice(0, 50).map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        return Object.fromEntries(Object.entries(item).map(([field, text]) =>
+          [field, typeof text === 'string' && exitTextLimits[field] ? diagnosticText(text, exitTextLimits[field]) : text]));
+      })];
+    }
+    const listLimit = listLimits[key];
+    if (listLimit && Array.isArray(value)) {
+      return [key, value.slice(0, listLimit.maxItems).map(item => typeof item === 'string' ? diagnosticText(item, listLimit.maxLength) : item)];
+    }
+    return [key, value];
+  }));
 }
 
 const correlation = { request_id: z.string().uuid().optional(), context: diagnosticContextSchema.optional() };
@@ -184,7 +262,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('app_opened') }).strict(),
   z.object({ event: z.literal('app_active'), mode: z.enum(['welcome', 'documents', 'chat']) }).strict(),
   z.object({ event: z.literal('document_engaged'), activity: z.enum(['read', 'edit']),
-    format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'image', 'audio', 'generic']) }).strict(),
+    format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'pptx', 'image', 'audio', 'generic']) }).strict(),
   z.object({
     event: z.literal('account_sign_in_prompt'),
     entry: accountLoginEntrySchema,
@@ -304,6 +382,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
       spreadsheet: nonNegInt,
       pdf: nonNegInt,
       docx: nonNegInt,
+      pptx: nonNegInt.optional(),
       image: nonNegInt,
       audio_video: nonNegInt,
       other_text: nonNegInt,
@@ -425,7 +504,18 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     stage: z.enum(['prepare', 'login', 'update', 'connect']), outcome,
     ...correlation,
     failure_stage: z.enum(['discovery', 'installation', 'authentication', 'mcp']).optional(),
+    sign_in: agentSignInSummarySchema.optional(),
     diagnostic: diagnostic.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_sign_in_browser'),
+    runtime,
+    attempt_id: z.string().uuid().optional(),
+    action: agentSignInBrowserActionSchema,
+    outcome: agentSignInBrowserOutcomeSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    window_blurred: z.boolean().optional(),
+    ...correlation,
   }).strict(),
   z.object({ event: z.literal('agent_connection_closed'), runtime, turn_id: z.string().uuid().optional(), ...correlation }).strict(),
   z.object({ event: z.literal('agent_runtime_start_result'), runtime, turn_id: z.string().uuid().optional(),
@@ -463,7 +553,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));

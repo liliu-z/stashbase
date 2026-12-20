@@ -1,6 +1,7 @@
 import { restoreHistoryAttachments } from '../agent-history-attachments.ts';
 import { attachmentPdf } from '../__tests__/attachment-fixtures.ts';
 import { odsSpreadsheetFixture, spreadsheetFixture } from '../__tests__/spreadsheet-fixtures.ts';
+import { samplePptxFixture } from '../__tests__/pptx-fixtures.ts';
 import '../__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -14,7 +15,7 @@ import { prepareAgentAttachments } from '../agent-attachments.ts';
 import { attachRoot, cleanupStaleAttachments, mount, transientAttachmentPreviewPath } from './attach.ts';
 import { fileSymlink } from '../__tests__/filesystem-links.ts';
 
-test('transient attachment upload preserves ordered UTF-8 filenames across file types', async (t) => {
+test('transient attachment upload preserves ordered UTF-8 filenames across file types and hard-link fallback', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-project-'));
   await registerProjectFolderAsync(project);
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -35,6 +36,13 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   const address = server.address();
   assert.ok(address && typeof address === 'object');
 
+  const link = fs.promises.link;
+  t.mock.method(fs.promises, 'link', async (source: fs.PathLike, destination: fs.PathLike) => {
+    if (path.basename(String(destination)) === '中文资料.md') {
+      throw Object.assign(new Error('virtual drive rejects hard links'), { code: 'EISDIR', syscall: 'link' });
+    }
+    await link(source, destination);
+  });
   const body = new FormData();
   body.append('folder', project);
   body.append('files', new Blob(['pdf bytes'], { type: 'application/pdf' }), '研究报告.pdf');
@@ -51,6 +59,7 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   uploadedBatch = path.dirname(uploadedPaths[0]);
   assert.deepEqual(payload.files.slice(0, 3).map((file) => file.name), ['研究报告.pdf', '中文资料.md', 'café.pdf']);
   assert.deepEqual(uploadedPaths.map((filePath) => path.basename(filePath)), payload.files.map(({ name }) => name));
+  assert.equal(fs.readFileSync(uploadedPaths[1], 'utf8'), '# notes');
   assert.equal(fs.readFileSync(uploadedPaths[2], 'utf8'), 'accented pdf bytes');
   assert.equal(fs.readFileSync(uploadedPaths[3], 'utf8'), 'case duplicate');
   const staleTime = new Date(Date.now() - 25 * 60 * 60_000);
@@ -168,6 +177,14 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
   await assert.rejects(prepareAgentAttachments([legacyXls], project, signal), /Old Excel \(\.xls\).*\.xlsx, \.ods/i);
   const legacyDoc = await upload('old.doc', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
   await assert.rejects(prepareAgentAttachments([legacyDoc], project, signal), /Old Word \(\.doc\).*\.docx/i);
+  const pptx = await upload('roadmap.pptx', samplePptxFixture());
+  const pptxParts = await prepareAgentAttachments([pptx], project, signal);
+  assert.equal(pptxParts[0].mime, 'text/plain');
+  const pptxText = Buffer.from(pptxParts[0].url.split(',')[1], 'base64').toString();
+  assert.match(pptxText, /## Slide 1: Q4 Launch Roadmap/);
+  assert.match(pptxText, /Aurora milestone dates/);
+  const legacyPpt = await upload('old.ppt', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+  await assert.rejects(prepareAgentAttachments([legacyPpt], project, signal), /Old PowerPoint \(\.ppt\).*\.pptx/i);
   const parts = await prepareAgentAttachments([text, image, pdf], project, signal);
   assert.deepEqual(parts.map(part => part.mime), ['text/plain', 'image/png', 'application/pdf']);
   assert.equal(Buffer.from(parts[0].url.split(',')[1], 'base64').toString(), 'name,value\nStashBase,42');
@@ -182,7 +199,7 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
     await assert.rejects(prepareAgentAttachments([image], project, signal), /unavailable/);
   }
   const binary = await upload('archive.zip', new Uint8Array([0, 255, 128]));
-  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8.*DOCX, XLSX, and ODS/);
+  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8.*DOCX, PPTX, XLSX, and ODS/);
   const longText = await upload('long.txt', 'x'.repeat(200_001));
   await assert.rejects(prepareAgentAttachments([longText], project, signal), /200,000.*project folder/i);
   const big = await upload('big.txt', 'x'.repeat(8 * 1024 * 1024 + 1));

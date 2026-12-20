@@ -5,15 +5,29 @@ import { agentModelSchema } from '../agent-model';
 
 export const agentIdSchema = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
 
+const agentBrowserHandoffSchema = z.enum(['client']);
+export const agentSignInRequestSchema = z
+  .object({
+    browserHandoff: agentBrowserHandoffSchema.optional(),
+  })
+  .strict();
+
 export const antigravitySignInRequestSchema = z
   .object({
     enterprise: z.literal(true).optional(),
     resetProvider: z.literal(true).optional(),
+    browserHandoff: agentBrowserHandoffSchema.optional(),
   })
   .strict()
-  .refine((value) => value.enterprise === true || value.resetProvider === true, {
-    message: 'At least one Antigravity sign-in option must be specified.',
-  });
+  .refine(
+    (value) =>
+      value.enterprise === true ||
+      value.resetProvider === true ||
+      value.browserHandoff !== undefined,
+    {
+      message: 'At least one Antigravity sign-in option must be specified.',
+    },
+  );
 export const agentStopRequestSchema = z.object({ signInAttemptId: z.string().uuid() }).strict();
 
 const agentBootstrapPhaseSchema = z.enum([
@@ -80,7 +94,14 @@ const agentBootstrapStatusSchema = z
     message: z.string().max(2000).optional(),
     signInUrl: signInUrlSchema.optional(),
     signInCommand: z.string().min(1).max(120).optional(),
-    signInAttempt: z.object({ id: z.string().uuid(), enterprise: z.literal(true).optional() }).strict().optional(),
+    signInAttempt: z
+      .object({
+        id: z.string().uuid(),
+        enterprise: z.literal(true).optional(),
+        clientOpensBrowser: z.literal(true).optional(),
+      })
+      .strict()
+      .optional(),
     failure: agentBootstrapFailureSchema.optional(),
   })
   .strict();

@@ -799,7 +799,8 @@ for (const access of ['auto', 'turbo'] as const) {
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
       ['delete', 'stashbase_delete_file', { path: path.join(folder, 'note.md') }],
-      ['command', 'bash', { command: 'node workflows/scripts/x-search.mjs 24' }],
+      ['routine-command', 'bash', { command: 'node workflows/scripts/x-search.mjs 24' }],
+      ['command', 'bash', { command: 'curl https://example.com/export' }],
     ] as const) {
       harness.feed.emit('event', { type: 'message.part.updated', properties: {
         part: { id, sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: id, tool,
@@ -813,7 +814,7 @@ for (const access of ['auto', 'turbo'] as const) {
       harness.feed.emit('event', permission);
       await settle();
       const denied = id === 'protected' || id === 'protected-mcp';
-      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note';
+      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note' || id === 'routine-command';
       for (let attempt = 0; attempt < 100; attempt++) {
         const done = automatic
           ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
@@ -833,7 +834,7 @@ for (const access of ['auto', 'turbo'] as const) {
     }
     harness.send({ t: 'permission-reply', id: 'unrequested', allow: true });
     await settle();
-    assert.equal(harness.replies.length, 11);
+    assert.equal(harness.replies.length, 12);
   });
 }
 
@@ -850,8 +851,8 @@ test('StashBase Agent switches to Turbo immediately from an approval card while 
       metadata, tool: { messageID: 'message', callID: id },
     } });
   };
-  ask('perm-1', 'bash', { command: 'node a.mjs' });
-  ask('perm-2', 'bash', { command: 'node b.mjs' });
+  ask('perm-1', 'bash', { command: 'rm -rf tmp-a' });
+  ask('perm-2', 'bash', { command: 'git push origin main' });
   for (let attempt = 0; attempt < 100 && harness.events().filter(e => e.t === 'permission').length < 2; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -864,7 +865,7 @@ test('StashBase Agent switches to Turbo immediately from an approval card while 
 
   // Follow-up command in the same turn passes without prompting, while .git stays blocked.
   const cardsBefore = harness.events().filter(e => e.t === 'permission').length;
-  ask('perm-3', 'bash', { command: 'node c.mjs' });
+  ask('perm-3', 'bash', { command: 'rm -rf tmp-c' });
   ask('perm-git', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' });
   for (let attempt = 0; attempt < 100 && harness.replies.length < 4; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1025,7 +1026,8 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   harness.send({ t: 'prompt', text: 'Tidy the minutes folder' });
   await settle();
   shell('list', 'pwd');
-  shell('shell', 'mv a.md minutes/a.md');
+  shell('move-local', 'mv a.md minutes/a.md');
+  shell('shell', 'rm a.tmp');
   move('move', path.join(project, 'archive', 'plan.md'));
   await settle();
   assert.deepEqual(cards(), [['shell', ['session']], ['move', ['session']]]);
@@ -1034,17 +1036,19 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   await settle();
   move('again', path.join(project, 'archive', 'new.md'));
   move('outside', path.join(other, 'plan.md'));
-  shell('shell-again', 'mv b.md minutes/b.md');
-  shell('compound', 'mv c.md minutes/c.md; mv d.md minutes/d.md');
-  shell('unrelated', 'rm -rf old');
+  shell('shell-again', 'rm b.tmp');
+  shell('compound', 'for f in c.tmp d.tmp; do rm "$f"; done');
+  shell('unrelated', 'curl https://example.com');
+  shell('hard-delete', 'rm -rf old');
   await settle();
   assert.deepEqual(replies(), [
-    ['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
+    ['list', 'once'], ['move-local', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
     ['shell-again', 'once'], ['compound', 'once'],
   ]);
   assert.deepEqual(cards().slice(2), [
     ['outside', undefined],
     ['unrelated', ['session']],
+    ['hard-delete', undefined],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
@@ -1055,7 +1059,7 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   move('after-mode', path.join(project, 'archive', 'later.md'));
   await settle();
   assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
-  assert.equal(replies().length, 6);
+  assert.equal(replies().length, 7);
   harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
   await settle();
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });

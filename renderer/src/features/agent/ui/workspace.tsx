@@ -42,6 +42,7 @@ import { useRenameConversation } from '@/features/agent/hooks/use-conversation-h
 import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
+import { extractDroppedRegularFiles } from '@/shared/utils/dropped-files';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
 import { AgentAccessDialog } from './access-dialog';
@@ -85,6 +86,7 @@ function ChatWorkspace({
   onOpenAppSettings,
   onSignIn,
   onOpenExternal,
+  signInBrowser,
   onOpenSource,
   onReprocess,
   onReviewTurnChange,
@@ -312,10 +314,10 @@ function ChatWorkspace({
       return;
     }
     if (!selectedAgent.abilities.attachments) return;
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    if (files.length === 0) return;
+    const { files, skippedDirectories } = extractDroppedRegularFiles(event.dataTransfer);
+    if (files.length === 0 && skippedDirectories === 0) return;
     event.preventDefault();
-    void active.attachFiles(files);
+    if (files.length > 0) void active.attachFiles(files, 'drop_chat');
   };
 
   return (
@@ -518,7 +520,31 @@ function ChatWorkspace({
         failure={access.failure}
         onConfirm={() => void access.confirm()}
         onCancel={access.cancel}
-        onOpenSignIn={onOpenExternal}
+        onCopySignInCommand={() =>
+          signInBrowser?.recordCopyAction(
+            access.agent,
+            'copy_command',
+            access.preparation?.signInAttempt?.id,
+          )
+        }
+        onCopySignInLink={() =>
+          signInBrowser?.recordCopyAction(
+            access.agent,
+            'copy_link',
+            access.preparation?.signInAttempt?.id,
+          )
+        }
+        onOpenSignIn={(url) => {
+          if (signInBrowser) {
+            void signInBrowser.openManualSignIn(
+              access.agent,
+              url,
+              access.preparation?.signInAttempt?.id,
+            );
+            return;
+          }
+          onOpenExternal(url);
+        }}
         onStopWaiting={access.stopWaiting}
       />
       <AgentReadinessNotice

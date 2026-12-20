@@ -50,7 +50,15 @@ describe('VoiceTypingControls', () => {
     expect(retryButton).not.toBe(cancelButton);
     expect(retryButton).not.toBe(stopButton);
     expect(screen.getByRole('button', { name: 'Keep completed text' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Discard recording' })).toBeTruthy();
+    const discardButton = screen.getByRole('button', { name: 'Discard recording' });
+    expect(discardButton).toBeTruthy();
+    await expectNoA11yViolations(view.container);
+
+    act(() => {
+      voice.store.setState({ completedText: '' });
+    });
+    expect(screen.queryByRole('button', { name: 'Keep completed text' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Discard recording' })).toBe(discardButton);
     await expectNoA11yViolations(view.container);
   });
 });

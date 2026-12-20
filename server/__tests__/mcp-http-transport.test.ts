@@ -121,7 +121,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     const searchTool = listed.body.result.tools.find((tool: any) => tool.name === 'search_project');
     assert.deepEqual(
       searchTool.inputSchema.properties.types.items.enum,
-      ['notes', 'data', 'pdf', 'docx'],
+      ['notes', 'data', 'pdf', 'docx', 'pptx'],
     );
     assert.deepEqual(searchTool.inputSchema.properties.mode.enum, ['keyword']);
     assert.doesNotMatch(searchTool.description, /semantic|embedding/i);

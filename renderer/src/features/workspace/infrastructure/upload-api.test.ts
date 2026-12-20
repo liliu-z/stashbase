@@ -49,18 +49,45 @@ describe('upload API', () => {
     ).resolves.toEqual({ paths: ['kept-2.md'], refused: [1] });
   });
 
-  it('does not turn a lost response into a safe-to-retry failure', async () => {
-    const fetchRequest = vi.fn(async () => {
-      throw new Error('response lost');
+  it('does not turn a lost response into a safe-to-retry failure and reports structured diagnostics', async () => {
+    const reportError = vi.fn();
+    const fetchRequest = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      throw new TypeError('Failed to fetch');
     });
     await expect(
-      createUploadAdapter('http://127.0.0.1:43123', fetchRequest).upload(
+      createUploadAdapter('http://127.0.0.1:43123', fetchRequest, reportError).upload(
         '/project',
-        [],
+        [{ blob: new Blob(['abc'], { type: 'application/pdf' }), name: 'Secret/doc.pdf' }],
         signal,
         '',
       ),
     ).rejects.toMatchObject({ kind: 'outcome-unknown' });
+
+    const [, init] = fetchRequest.mock.calls[0] ?? [];
+    const headers = new Headers(init?.headers);
+    expect(headers.get('accept')).toBe('application/json');
+    expect(headers.get('x-stashbase-request-id')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(reportError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Failed to fetch',
+        name: 'TypeError',
+        request_id: headers.get('x-stashbase-request-id'),
+      }),
+      'upload',
+      expect.objectContaining({
+        action: 'multipart-upload',
+        file_count: 1,
+        file_extensions: ['.pdf'],
+        file_mime_types: ['application/pdf'],
+        method: 'POST',
+        reason: 'fetch_failed',
+        route: '/api/upload',
+        total_bytes: 3,
+        unreadable_files: 0,
+      }),
+    );
   });
 
   it('classifies a missing folder as a lost scope', async () => {

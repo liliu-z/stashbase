@@ -31,6 +31,7 @@ import { spring } from '@/lib/springs';
 import { useMeasuredSize } from '@/lib/use-measured-size';
 import { useMotionTier } from '@/lib/use-motion-tier';
 import { cn } from '@/lib/utils';
+import { extractDroppedRegularFiles } from '@/shared/utils/dropped-files';
 import { fileFingerprint } from '@/shared/utils/file-identity';
 
 /** The composer's default accept list when a consumer names none. */
@@ -247,27 +248,8 @@ export function useComposerFiles({
       event.preventDefault();
       setDragOver(false);
       if (!supported || disabled) return;
-      const droppedItems = Array.from(event.dataTransfer.items ?? []);
-      if (droppedItems.length > 0) {
-        const regularFiles: File[] = [];
-        let inspectedEntries = false;
-        for (const item of droppedItems) {
-          const entry = (
-            item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
-          ).webkitGetAsEntry?.();
-          if (entry) {
-            inspectedEntries = true;
-            if (entry.isDirectory) continue;
-          }
-          const file = item.getAsFile?.();
-          if (file) regularFiles.push(file);
-        }
-        if (inspectedEntries) {
-          add(regularFiles);
-          return;
-        }
-      }
-      add(Array.from(event.dataTransfer.files));
+      const { files: droppedFiles } = extractDroppedRegularFiles(event.dataTransfer);
+      add(droppedFiles);
     },
     [supported, disabled, add],
   );

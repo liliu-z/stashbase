@@ -4,7 +4,9 @@ import { analyzeHtml } from '../html.ts';
 import { injectHtmlDataClient } from '../html-data.ts';
 import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from '../active-file-operations.ts';
 import { exactRegisteredFolderRootAsync, runWithFolderRoot } from '../folder.ts';
+import { isPptxFile } from '../format.ts';
 import { sendError } from '../http.ts';
+import { readPptxMediaAsync } from '../pptx-preview.ts';
 import { decodeReadableTextBytes } from '../text-decoding.ts';
 
 
@@ -43,6 +45,41 @@ export const ASSET_MIME_TYPES: Record<string, string> = {
 };
 
 export function mountFileAssetRoutes(app: express.Express): void {
+  // Embedded raster images inside `.pptx` decks are extracted one entry at a
+  // time on demand, validated by magic bytes, and served under `/asset/` so
+  // production image CSP admits them without widening policy.
+  app.get('/asset/__pptx-media/*', async (req, res) => {
+    const entry = typeof req.query.entry === 'string' ? req.query.entry : '';
+    if (!entry) return res.status(400).end();
+    const scope = await parseAssetScope((req.params as any)[0] as string);
+    if (!scope) return res.status(404).end();
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
+    try {
+      await withAssetScope(scope, async () => {
+        if (!isPptxFile(scope.rel)) return res.status(404).end();
+        const abs = await resolveAssetAsync(scope.rel);
+        if (!abs) return res.status(404).end();
+        const version = await fileStatVersionAsync(scope.rel);
+        if (!version) return res.status(404).end();
+        const media = await readPptxMediaAsync(abs, entry, controller.signal);
+        if (!media) return res.status(404).end();
+        res.setHeader('Content-Type', media.mime);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('ETag', JSON.stringify(`${version}:${entry}`));
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(media.bytes);
+      });
+    } catch (err: unknown) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (res.headersSent) { res.destroy(); return; }
+      sendError(res, err);
+    } finally {
+      res.off('close', cancel);
+    }
+  });
+
   // HTML responses carry heading ids and the scroll bootstrap. Other assets
   // use sendFile for Range support and owned stream/error cleanup.
   app.get('/asset/*', async (req, res) => {

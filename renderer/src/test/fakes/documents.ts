@@ -17,6 +17,7 @@ import type {
   DocxPreviewPort,
   ExternalFilePort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentTabsRuntimeOptions } from '@/features/documents/application/tabs-runtime';
 import type { DocumentTextSource } from '@/features/documents/domain/document';
@@ -77,6 +78,33 @@ export function genericPreviewApi(
 ): GenericFilePreviewPort {
   return {
     load: vi.fn(async () => ({ kind: 'binary' as const, name: 'file.bin', size: 0 })),
+    ...overrides,
+  };
+}
+
+export function pptxPreviewApi(overrides: Partial<PptxPreviewPort> = {}): PptxPreviewPort {
+  return {
+    load: vi.fn(async (source) => ({
+      kind: 'pptx' as const,
+      name: source.path,
+      size: 128,
+      version: 'v1',
+      presentation: {
+        slideCount: 1,
+        slides: [
+          {
+            number: 1,
+            title: 'Deck Title',
+            blocks: [{ kind: 'paragraph' as const, text: 'Slide body' }],
+            images: [],
+          },
+        ],
+      },
+    })),
+    mediaUrl: vi.fn(
+      (source, entry, version) =>
+        `/asset/__pptx-media/${source.path}?entry=${encodeURIComponent(entry)}&v=${encodeURIComponent(version)}`,
+    ),
     ...overrides,
   };
 }
@@ -158,6 +186,7 @@ export function documentAdapters(overrides: Partial<DocumentAdapters> = {}): Doc
     docxPreview: docxPreviewApi(),
     externalFiles: externalFilesApi(),
     genericPreview: genericPreviewApi(),
+    pptxPreview: pptxPreviewApi(),
     source: sourceApi(),
     table: tableApi(),
     turnChanges: turnChangesApi(),

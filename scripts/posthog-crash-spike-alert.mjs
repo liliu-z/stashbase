@@ -98,7 +98,7 @@ export function buildSpikeQuery({
       sum(coalesce(toInt(properties.occurrences), 1)) AS total,
       arrayStringConcat(arraySlice(arrayFilter(x -> x != '', groupUniqArray(coalesce(properties.os, ''))), 1, 3), ',') AS oses,
       argMax(toString(uuid), timestamp) AS latest_uuid,
-      toString(max(timestamp)) AS latest_ts
+      toString(toTimeZone(max(timestamp), 'UTC')) AS latest_ts
     FROM events
     WHERE properties.app_distribution = 'packaged'
       AND timestamp >= now() - INTERVAL ${safeWindow} MINUTE
@@ -112,7 +112,7 @@ export function buildSpikeQuery({
     GROUP BY event, source, operation, app_version, code, msg
     HAVING installs >= 1
     ORDER BY installs DESC, total DESC
-    LIMIT 30
+    LIMIT 100
   `.trim();
 }
 

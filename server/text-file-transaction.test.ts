@@ -171,6 +171,33 @@ test('an absent-version save creates a sibling but never replaces a concurrently
   });
 });
 
+test('new text files survive a virtual drive returning EISDIR for hard links without replacing concurrent entries', async (t) => {
+  const root = folder();
+  t.mock.method(fs.promises, 'link', async (source: fs.PathLike, destination: fs.PathLike) => {
+    assert.equal((await fs.promises.stat(source)).isFile(), true);
+    if (path.basename(String(destination)) === 'raced.json') {
+      await fs.promises.writeFile(destination, '{"external":true}', { flag: 'wx' });
+    } else if (path.basename(String(destination)) === 'directory.json') {
+      await fs.promises.mkdir(destination);
+      await fs.promises.writeFile(path.join(String(destination), 'keep.txt'), 'keep');
+    }
+    throw Object.assign(new Error('virtual drive rejects hard links'), { code: 'EISDIR', syscall: 'link' });
+  });
+
+  await runWithFolderRoot(root, async () => {
+    const saved = await saveTextFileContent('checks.mjs', 'export const value = 1;\n', { baseVersion: 'absent' });
+    assert.equal(saved.version, textVersion('export const value = 1;\n'));
+    assert.equal(fs.readFileSync(path.join(root, 'checks.mjs'), 'utf8'), 'export const value = 1;\n');
+    await saveFileContent('new.json', '{"ok":true}', { baseVersion: 'absent' });
+    assert.equal(fs.readFileSync(path.join(root, 'new.json'), 'utf8'), '{"ok":true}');
+    await assert.rejects(saveTextFileContent('raced.json', '{}', { baseVersion: 'absent' }), { code: 'FILE_CHANGED' });
+    assert.equal(fs.readFileSync(path.join(root, 'raced.json'), 'utf8'), '{"external":true}');
+    await assert.rejects(saveTextFileContent('directory.json', '{}', { baseVersion: 'absent' }));
+    assert.equal(fs.readFileSync(path.join(root, 'directory.json', 'keep.txt'), 'utf8'), 'keep');
+    assert.deepEqual(fs.readdirSync(root).sort(), ['checks.mjs', 'directory.json', 'new.json', 'raced.json']);
+  });
+});
+
 test('a blocked save preserves the original and succeeds once access returns', {
   skip: process.getuid?.() === 0 && 'root bypasses directory permissions',
 }, async () => {

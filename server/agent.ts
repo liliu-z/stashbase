@@ -37,9 +37,15 @@ import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 import {
   classifyProjectNativeWrite,
   isProtectedProjectWriteTarget,
+  isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
   isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
+import {
+  autoShellCommandInput,
+  classifyAutoProjectCommand,
+  type AutoShellGuardrailReason,
+} from './agent-shell-policy.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
 import {
@@ -87,6 +93,7 @@ import {
   claudeSkillCatalogEvent,
   claudeSkillPrompt,
   isClaudeQuestionTool,
+  isClaudeShellTool,
   missingClaudeMessage,
   nativeDerivedReadRedirect,
   needsPrompt,
@@ -718,13 +725,28 @@ export class AgentSession extends AgentSessionBase {
         observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
+      let shellReason: AutoShellGuardrailReason | undefined;
+      if (isClaudeShellTool(name) && !protectedCwd) {
+        const shell = autoShellCommandInput(input);
+        const platform = name === 'PowerShell' ? 'win32' : process.platform;
+        if (shell) {
+          const shellDecision = await classifyAutoProjectCommand(shell.command, cwd ?? null, shell.cwd, platform);
+          if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+          if (shellDecision.allowed) {
+            observe('local_allow');
+            return { behavior: 'allow', updatedInput: input };
+          }
+          shellReason = shellDecision.reason;
+        }
+        if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+      }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
       if (this.approvals.isAllowed(sessionKey)) {
         observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
       const approvalScopes = (opts.suggestions?.length || sessionKey) ? (['session'] as const) : undefined;
-      return this.requestApproval(name, input, protectedCwd, opts, sessionKey, approvalScopes);
+      return this.requestApproval(name, input, protectedCwd, opts, sessionKey, approvalScopes, shellReason);
     }
     return this.requestApproval(name, input, protectedCwd, opts, null);
   }
@@ -736,17 +758,20 @@ export class AgentSession extends AgentSessionBase {
     opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; toolUseID: string; title?: string },
     sessionKey: SessionApprovalKey | null,
     approvalScopes?: readonly ('session')[],
+    shellReason?: AutoShellGuardrailReason,
   ): Promise<PermissionResult> {
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
       const operation = agentToolOperation(name, input);
       const isQuestion = isClaudeQuestionTool(name, input);
+      const readTarget = typeof input.file_path === 'string' ? input.file_path : typeof input.path === 'string' ? input.path : '';
       const reason = isQuestion ? undefined
-        : name === 'Bash' ? 'command' as const
+        : isClaudeShellTool(name) ? (shellReason ?? 'command')
           : name === 'WebFetch' ? 'network' as const
             : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) ? 'write' as const
               : name.startsWith('mcp__') ? 'mcp_tool' as const
-                : protectedCwd ? 'sensitive_read' as const : 'other' as const;
+                : protectedCwd ? (readTarget && isSensitiveAgentReadPath(readTarget) ? 'sensitive_read' as const : 'outside_project' as const)
+                  : 'other' as const;
       let resolved = false;
       const finish = (result: PermissionResult, decision?: Parameters<typeof observeAgentPermission>[1]['decision']) => {
         if (resolved) return;

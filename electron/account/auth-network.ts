@@ -10,10 +10,27 @@ import destination from '../../shared/telemetry-destination.json' with { type: '
 /** A bounded, process-private relay to Chromium's system-proxy-aware session.
  * It carries hosted Auth, credit reads and usage batches to fixed destinations.
  * No renderer IPC, arbitrary destination, redirects, cookies or session storage. */
-export async function createAuthNetworkBridge(options: { fetch: typeof fetch; usageUrl?: string | undefined }) {
+export async function createAuthNetworkBridge(options: {
+  fetch: typeof fetch;
+  usageUrl?: string | undefined;
+  onClockSkew?: (warning: { seconds: number; serverTime: string }) => void;
+}) {
   const token = crypto.randomBytes(32).toString('hex');
   const usageUrl = 'usageUrl' in options ? options.usageUrl : usageBatchUrl(destination);
   const pending = new Set<AbortController>();
+  let reportedClockSkew = false;
+  function observeClock(date: string | null): void {
+    const serverTime = Date.parse(date ?? '');
+    if (!Number.isFinite(serverTime)) return;
+    const seconds = Math.round((Date.now() - serverTime) / 1000);
+    // A healthy sample rearms the warning. Hysteresis avoids repeated notices
+    // around the threshold, and missing dates do not imply recovery.
+    if (Math.abs(seconds) < 60) reportedClockSkew = false;
+    if (reportedClockSkew || Math.abs(seconds) < 120) return;
+    reportedClockSkew = true;
+    try { options.onClockSkew?.({ seconds, serverTime: new Date(serverTime).toISOString() }); }
+    catch { /* A warning must not interfere with authentication. */ }
+  }
   const server = http.createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     const supplied = request.headers['x-stashbase-auth-network-token'];
@@ -109,7 +126,9 @@ export async function createAuthNetworkBridge(options: { fetch: typeof fetch; us
         status: upstream.status, body: Buffer.concat(parts).toString('utf8'),
         contentType: upstream.headers.get('content-type')?.slice(0, 256),
         requestId: upstream.headers.get('x-request-id')?.slice(0, 256),
+        date: upstream.headers.get('date')?.slice(0, 256),
       }));
+      if (request.url === '/') observeClock(upstream.headers.get('date'));
     } catch (error) {
       if (!response.destroyed) {
         const failure = authNetworkError(controller.signal.aborted ? controller.signal.reason : error);

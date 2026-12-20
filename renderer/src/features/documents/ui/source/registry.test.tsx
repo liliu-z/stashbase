@@ -91,6 +91,7 @@ describe('document viewer registry', () => {
       'json',
       'md',
       'pdf',
+      'pptx',
       'txt',
     ] as const) {
       expect(documentViewerEntry(format).component).toBeDefined();
@@ -100,7 +101,7 @@ describe('document viewer registry', () => {
   it('offers Find only for the formats whose viewers claim a controller', () => {
     expect(documentViewerEntry('image').find).toBe(false);
     expect(documentViewerEntry('audio').find).toBe(false);
-    for (const format of ['docx', 'html', 'json', 'md', 'pdf', 'txt'] as const) {
+    for (const format of ['docx', 'html', 'json', 'md', 'pdf', 'pptx', 'txt'] as const) {
       expect(documentViewerEntry(format).find, format).toBe(true);
     }
   });
@@ -108,6 +109,7 @@ describe('document viewer registry', () => {
   it('declares an outline only for the formats that publish headings', () => {
     expect(documentViewerEntry('md').outline).toBe(true);
     expect(documentViewerEntry('docx').outline).toBe(true);
+    expect(documentViewerEntry('pptx').outline).toBe(true);
     for (const format of ['audio', 'generic', 'html', 'image', 'json', 'pdf', 'txt'] as const) {
       expect(documentViewerEntry(format).outline, format).toBe(false);
     }

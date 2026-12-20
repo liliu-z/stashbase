@@ -405,6 +405,53 @@ test('setup diagnostics are redacted at collection even when the caller supplies
   f.service.close();
 });
 
+test('native sign-in browser handoff diagnostics flow through host agent_setup_result and renderer agent_sign_in_browser', async () => {
+  const f = fixture();
+  const attemptId = crypto.randomUUID();
+  f.service.capture({
+    event: 'agent_setup_result',
+    runtime: 'claude',
+    stage: 'login',
+    outcome: 'cancelled',
+    context: { attempt_id: attemptId, elapsed_ms: 12_400 },
+    sign_in: {
+      browser_mode: 'client_handoff',
+      url_capture: 'complete',
+      url_source: 'launcher',
+      url_capture_ms: 210,
+    },
+  });
+  const receipt = f.service.captureRenderer({
+    id: crypto.randomUUID(),
+    timestamp: new Date(f.options.now()).toISOString(),
+    event: {
+      event: 'agent_sign_in_browser',
+      runtime: 'claude',
+      attempt_id: attemptId,
+      action: 'auto_open',
+      outcome: 'ok',
+      elapsed_ms: 42,
+      window_blurred: true,
+    },
+  });
+  assert.equal(receipt, 'accepted');
+  await tick();
+  const sentEvents = f.sent.map((item) => item.body);
+  const setup = sentEvents.find((item) => item.event === 'agent_setup_result');
+  const browser = sentEvents.find((item) => item.event === 'agent_sign_in_browser');
+  assert.deepEqual(setup?.properties.sign_in, {
+    browser_mode: 'client_handoff',
+    url_capture: 'complete',
+    url_source: 'launcher',
+    url_capture_ms: 210,
+  });
+  assert.equal(browser?.properties.attempt_id, attemptId);
+  assert.equal(browser?.properties.action, 'auto_open');
+  assert.equal(browser?.properties.outcome, 'ok');
+  assert.equal(browser?.properties.window_blurred, true);
+  f.service.close();
+});
+
 test('HTTP failures retain route, method, request ID and original cause without request bodies or duplicate events', async () => {
   const { httpErrorReporting } = await import('./error-reporting.ts');
   const { sendError } = await import('./http.ts');
@@ -1244,9 +1291,13 @@ test('tool results count distinct per-turn workload without changing recovered a
   reportAgentRuntimeError('claude', { t: 'tool-result', id: 'tool-1', content: 'PRIVATE OUTPUT', isError: true }, connection);
   reportAgentRuntimeError('claude', { t: 'tool', id: 'tool-1', name: 'mcp__stashbase__search_project', input: {} }, connection);
   reportAgentRuntimeError('claude', { t: 'tool-result', id: 'tool-1', content: 'PRIVATE DUPLICATE', isError: true }, connection);
-  for (const [index, name] of ['stashbase:read_file', 'File change', 'MultiEdit', 'Web search', 'Bash', 'Task', 'mcp__stashbase__move_file'].entries()) {
+  for (const [index, name] of ['stashbase:read_file', 'File change', 'MultiEdit', 'Web search', 'Bash', 'PowerShell', 'Task', 'mcp__stashbase__move_file'].entries()) {
     const id = `successful-${index}`;
-    const input = name === 'Bash' ? { command: 'ls > PRIVATE_TARGET' } : { private: 'PRIVATE INPUT' };
+    const input = name === 'Bash'
+      ? { command: 'ls > PRIVATE_TARGET' }
+      : name === 'PowerShell'
+        ? { command: 'Set-Content PRIVATE_TARGET hi' }
+        : { private: 'PRIVATE INPUT' };
     reportAgentRuntimeError('claude', { t: 'tool', id, name, input }, connection);
     reportAgentRuntimeError('claude', { t: 'tool-result', id, content: 'PRIVATE OUTPUT', isError: false }, connection);
     reportAgentRuntimeError('claude', { t: 'tool-result', id, content: 'PRIVATE DUPLICATE', isError: false }, connection);
@@ -1261,11 +1312,11 @@ test('tool results count distinct per-turn workload without changing recovered a
   const outcomes = f.sent.filter(({ body }) => body.event === 'agent_turn_finished');
   assert.deepEqual(outcomes.map(({ body }) => [body.properties.turn_id, body.properties.outcome]), [[first, 'success'], [second, 'cancelled']]);
   assert.deepEqual(outcomes[0].body.properties.tool_summary, {
-    success: 7, failed: 1, limited: false, by_category: {
+    success: 8, failed: 1, limited: false, by_category: {
       search: { success: 1, failed: 1 }, read: { success: 1, failed: 0 }, write: { success: 2, failed: 0 },
-      shell: { success: 1, failed: 0 }, agent: { success: 1, failed: 0 }, other: { success: 1, failed: 0 },
+      shell: { success: 2, failed: 0 }, agent: { success: 1, failed: 0 }, other: { success: 1, failed: 0 },
     },
-    by_operation: { project_read: { success: 1, failed: 0 }, shell_file_change: { success: 1, failed: 0 }, move: { success: 1, failed: 0 } },
+    by_operation: { project_read: { success: 1, failed: 0 }, shell_file_change: { success: 2, failed: 0 }, move: { success: 1, failed: 0 } },
   });
   assert.deepEqual(outcomes[1].body.properties.tool_summary, {
     success: 1, failed: 0, limited: false, by_category: { read: { success: 1, failed: 0 } },
@@ -1651,6 +1702,31 @@ test('agent permission results record policy denies and card outcomes across eve
       permissionEvents.slice(0, 3).map(({ body }) => [body.properties.decision, body.properties.tool_operation]),
       [['policy_deny', 'native_read'], ['card_shown', 'shell_other'], ['card_deny', 'shell_other']],
     );
+  } finally {
+    f.service.close();
+  }
+});
+
+test('agent_turn_friction redacts credentials and secrets in reason', async (t) => {
+  const { telemetry } = await import('./telemetry.ts');
+  const { beginAgentDiagnosticTurn, observeAgentFriction } = await import('./error-reporting.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  try {
+    const connection = {};
+    beginAgentDiagnosticTurn(connection, crypto.randomUUID(), {});
+    observeAgentFriction(connection, {
+      runtime: 'claude',
+      kind: 'turn_retry',
+      attempt: 1,
+      reason: 'Bearer sk-secret-1234567890 api_key=topsecret https://alice:pass123@proxy.example.com',
+    });
+    await f.service.flush();
+    const friction = f.sent.find(({ body }) => body.event === 'agent_turn_friction');
+    assert.ok(friction);
+    const reason = String(friction.body.properties.reason ?? '');
+    assert.doesNotMatch(reason, /sk-secret|topsecret|pass123/);
+    assert.match(reason, /\[credential\]/);
   } finally {
     f.service.close();
   }

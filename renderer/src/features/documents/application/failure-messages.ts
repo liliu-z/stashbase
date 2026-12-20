@@ -21,11 +21,52 @@ import type { TurnChangeReviewFailure } from './open-revision';
 import type {
   DelimitedTableFailureKind,
   DocumentAssetFailureKind,
+  DocumentExportFailureKind,
+  DocumentExportWarning,
   DocumentSaveFailureKind,
   DocumentSourceFailureKind,
   DocxPreviewFailureKind,
   GenericFilePreviewFailureKind,
+  PptxPreviewFailureKind,
 } from './ports';
+
+export const DOCUMENT_EXPORT_MESSAGES: Readonly<Record<DocumentExportFailureKind, string>> = {
+  busy: 'Another export is already running in this window.',
+  'conversion-failed': 'The document could not be converted. Its Markdown source was not changed.',
+  'destination-invalid': 'Choose a regular file with the selected export extension.',
+  'destination-protected': 'Choose a destination outside .git, .hg, and .stashbase metadata.',
+  'destination-unwritable':
+    'The destination could not be written. Close the file if it is open, and check permissions and free space.',
+  'invalid-request': 'The document could not be prepared for export.',
+  'too-complex': 'The Markdown is too deeply nested or complex to export safely.',
+  'too-large': 'This document exceeds the 8 MB export limit. Split or shorten it, then try again.',
+  unauthorized: 'This window can no longer export documents.',
+  unavailable: 'Document export is unavailable. Try again after restarting StashBase.',
+};
+
+const WARNING_LABELS: Readonly<Record<DocumentExportWarning['kind'], string>> = {
+  'image-remote-skipped': 'remote image',
+  'image-missing-skipped': 'missing image',
+  'image-unsupported-skipped': 'unsupported image',
+  'image-invalid-skipped': 'unreadable image',
+  'image-too-large-skipped': 'oversized image',
+};
+
+export function formatDocumentExportWarnings(
+  warnings: readonly DocumentExportWarning[],
+): string | null {
+  const first = warnings[0];
+  if (!first) return null;
+  if (warnings.length === 1) {
+    return `Skipped 1 ${WARNING_LABELS[first.kind]} (${first.target}).`;
+  }
+  const preview = warnings
+    .slice(0, 2)
+    .map((item) => item.target)
+    .join(', ');
+  const rest = warnings.length > 2 ? `, and ${warnings.length - 2} more` : '';
+  return `Skipped ${warnings.length} images (${preview}${rest}).`;
+}
 
 /** A family's whole ladder, mapped to the one sentence each kind reads as. */
 export type FailureMessages<Extra extends string = never> = Readonly<
@@ -102,6 +143,14 @@ export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, stri
   timeout: 'Document preview took too long to render.',
   unauthorized: 'This window can no longer open that document.',
   unavailable: 'Unable to render this Word document directly.',
+};
+
+export const PPTX_PREVIEW_MESSAGES: Readonly<Record<PptxPreviewFailureKind, string>> = {
+  missing: 'The source file is missing. Open work is still available; restore the file and retry.',
+  'invalid-response': 'This presentation could not be read. Your source file has not been changed.',
+  'scope-lost': 'That project is no longer available in this window.',
+  unauthorized: 'This window can no longer open that presentation.',
+  unavailable: 'This presentation could not be read. Your source file has not been changed.',
 };
 
 export const GENERIC_PREVIEW_MESSAGES: Readonly<Record<GenericFilePreviewFailureKind, string>> = {

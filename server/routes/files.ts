@@ -3,6 +3,7 @@ import { errorCode } from '../log.ts';
 /** Active-folder file surface. This module owns note list/create/read/write
  * and reveal, then composes mutation, ordering, and asset subroutes. */
 import express from 'express';
+import { readPptxFilePreview } from '../pptx-preview.ts';
 import { spreadsheetView } from '../spreadsheet-preview.ts';
 import {
   createTextExclusiveAsync,
@@ -311,6 +312,24 @@ export function mount(
     void runWithExplicitReadFolder(req, res, async () => {
       try {
         res.json(await readGenericFilePreview(name, controller.signal, spreadsheetView(req.query.view)));
+      } catch (err: unknown) {
+        if (!controller.signal.aborted) sendError(res, err);
+      } finally {
+        res.off('close', cancel);
+      }
+    });
+  });
+
+  // PPTX slide previews extract structured text/tables/notes on demand in a
+  // bounded worker without loading embedded media into memory.
+  app.get('/api/file-pptx/*', (req, res) => {
+    const name = (req.params as any)[0] as string;
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
+    void runWithExplicitReadFolder(req, res, async () => {
+      try {
+        res.json(await readPptxFilePreview(name, controller.signal));
       } catch (err: unknown) {
         if (!controller.signal.aborted) sendError(res, err);
       } finally {

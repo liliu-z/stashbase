@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
+import { modelStream } from '../hosted-agent-stream.ts';
+import { HostedAgentRequestDiagnostic } from '../hosted-agent-diagnostics.ts';
 import { OpenCodeEventTranslator } from '../opencode-agent.ts';
 import { classifyAgentTurnFailure } from '../agent-turn-failure.ts';
 import { telemetry } from '../telemetry.ts';
@@ -353,6 +355,19 @@ test('repeated empty model responses fail visibly after one retry', async (t) =>
 });
 
 const interruptedResponse = 'data: {"error":{"code":"agent_provider_unavailable","message":"The Agent model provider interrupted the response."}}\n\n';
+
+for (const code of ['agent_response_interrupted', 'agent_response_stalled'] as const) {
+  test(`an explicit gateway terminal frame (${code}) does not replay uncertain work`, async (t) => {
+    const wire = `data: ${JSON.stringify({ error: { code, message: 'The gateway ended this attempt.' } })}\n\ndata: [DONE]\n\n`;
+    const harness = await streamHarness(t, () => sse(wire));
+    const response = await harness.request();
+    assert.equal(response.status, 422);
+    assert.equal((await response.json() as { error: { code: string } }).error.code, code);
+    assert.equal((await harness.request()).status, 422);
+    assert.equal(harness.calls.length, 1);
+    assert.match(JSON.stringify(harness.broker.diagnostic('empty-response')), new RegExp(code));
+  });
+}
 
 test('a hosted stream interruption before output retries the continuation once and preserves completed tool results', async (t) => {
   const answer = 'data: {"choices":[{"delta":{"content":"Recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
@@ -719,7 +734,7 @@ test('broker retains the original socket cause and closes cleanly with a termina
   assert.match(diagnostic.message, /"stream_ended":false/);
 });
 
-test('broker times out stalled initial responses as a retryable 504 without duplicate retries', async (t) => {
+test('broker ends a stalled header request without native retries or duplicate dispatch', async (t) => {
   let calls = 0;
   let aborted = false;
   const broker = new HostedAgentBroker({
@@ -746,16 +761,22 @@ test('broker times out stalled initial responses as a retryable 504 without dupl
     headers: { authorization: `Bearer ${runtime.apiKey}` },
     body: '{}',
   });
-  assert.equal(response.status, 504);
+  assert.equal(response.status, 422);
   const payload = await response.json() as { error: { code: string; message: string } };
-  assert.equal(payload.error.code, 'gateway_timeout');
-  assert.match(payload.error.message, /timed out/i);
+  assert.equal(payload.error.code, 'agent_response_stalled');
+  assert.match(payload.error.message, /stopped responding/i);
   assert.equal(calls, 1);
   assert.equal(aborted, true);
   assert.match(JSON.stringify(broker.diagnostic('header-timeout')?.causes), /ETIMEDOUT/);
+  const duplicate = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` }, body: '{}',
+  });
+  assert.equal(duplicate.status, 422);
+  assert.deepEqual(await duplicate.json(), payload);
+  assert.equal(calls, 1, 'a native retry of a terminal turn must not dispatch another paid model call');
 });
 
-test('broker times out stalled pre-output streams as 504 while heartbeats keep slow streams alive', async (t) => {
+test('broker ends a silent role-only stream while heartbeats keep long-context responses alive', async (t) => {
   let calls = 0;
   let cancelled = false;
   const broker = new HostedAgentBroker({
@@ -763,10 +784,10 @@ test('broker times out stalled pre-output streams as 504 while heartbeats keep s
     fetch: async () => {
       calls++;
       if (calls === 1) {
-        // Stalls silently after one heartbeat before producing output.
+        // Matches the incident: HTTP 200, one assistant role frame, then silence.
         return new Response(new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode(': heartbeat\n\n'));
+            controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'));
           },
           cancel() { cancelled = true; },
         }), { headers: { 'content-type': 'text/event-stream' } });
@@ -774,8 +795,9 @@ test('broker times out stalled pre-output streams as 504 while heartbeats keep s
       // Sends heartbeats faster than the idle timeout, then replies.
       return new Response(new ReadableStream<Uint8Array>({
         async start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'));
           for (let i = 0; i < 4; i++) {
-            controller.enqueue(new TextEncoder().encode(': heartbeat\n\n'));
+            controller.enqueue(new TextEncoder().encode(': heartbeat\n'));
             await new Promise(resolve => setTimeout(resolve, 25));
           }
           controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"still alive"}}]}\n\ndata: [DONE]\n\n'));
@@ -796,28 +818,61 @@ test('broker times out stalled pre-output streams as 504 while heartbeats keep s
     headers: { authorization: `Bearer ${runtime.apiKey}` },
     body: '{}',
   });
-  assert.equal(stalled.status, 504);
+  assert.equal(stalled.status, 422);
+  assert.equal((await stalled.json() as { error: { code: string } }).error.code, 'agent_response_stalled');
   assert.equal(cancelled, true);
+  assert.match(JSON.stringify(broker.diagnostic('pre-output-idle')?.causes), /ETIMEDOUT/);
+  const duplicate = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` }, body: '{}',
+  });
+  assert.equal(duplicate.status, 422);
+  assert.equal(calls, 1);
 
+  broker.beginTurn('pre-output-idle', '00000000-0000-4000-8000-000000000023');
   const alive = await fetch(`${runtime.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${runtime.apiKey}` },
-    body: '{}',
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'long context '.repeat(25_000) }], stream: true }),
   });
   assert.equal(alive.status, 200);
   assert.match(await alive.text(), /still alive/);
+  assert.equal(calls, 2, 'a fresh user turn remains usable after terminal recovery');
 });
+
+for (const scenario of ['transport', 'pre-output disconnect', 502, 504] as const) {
+  test(`a failed model dispatch (${scenario}) is terminal for this turn`, async (t) => {
+    const harness = await streamHarness(t, () => {
+      if (scenario === 'transport') throw Object.assign(new Error('connection lost'), { code: 'ECONNRESET' });
+      if (scenario === 'pre-output disconnect') return new Response(new ReadableStream({
+        start(controller) { controller.error(Object.assign(new Error('connection lost'), { code: 'ECONNRESET' })); },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+      return Response.json({ error: { message: 'upstream failure' } }, { status: scenario });
+    });
+    const response = await harness.request();
+    assert.equal(response.status, 422);
+    const payload = await response.json() as { error: { code: string } };
+    assert.equal(payload.error.code, scenario === 504 ? 'agent_response_stalled' : 'agent_response_interrupted');
+    const duplicate = await harness.request();
+    assert.equal(duplicate.status, 422);
+    assert.deepEqual(await duplicate.json(), payload);
+    assert.equal(harness.calls.length, 1);
+  });
+}
 
 test('broker ends a stalled post-output stream with a terminal interruption instead of hanging or dropping raw', async (t) => {
   let cancelled = false;
+  let calls = 0;
   const broker = new HostedAgentBroker({
     accessToken: async () => 'fixture-token',
-    fetch: async () => new Response(new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"First half"}}]}\n\n'));
-      },
-      cancel() { cancelled = true; },
-    }), { headers: { 'content-type': 'text/event-stream' } }),
+    fetch: async () => {
+      calls++;
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"First half"}}]}\n\n'));
+        },
+        cancel() { cancelled = true; },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    },
     upstreamUrl: 'https://gateway.invalid',
     clientVersion: () => 'fixture',
     streamIdleTimeoutMs: 50,
@@ -837,6 +892,12 @@ test('broker ends a stalled post-output stream with a terminal interruption inst
   assert.match(text, /agent_response_interrupted/);
   assert.equal(cancelled, true);
   assert.match(JSON.stringify(broker.diagnostic('post-output-idle')?.causes), /ETIMEDOUT/);
+  const duplicate = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` }, body: '{}',
+  });
+  assert.equal(duplicate.status, 422);
+  assert.equal((await duplicate.json() as { error: { code: string } }).error.code, 'agent_response_interrupted');
+  assert.equal(calls, 1);
 });
 
 const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } };
@@ -957,4 +1018,28 @@ test('heartbeat-only SSE streams hit the stall timeout without retrying indefini
   assert.equal(payload.error.code, 'agent_response_stalled');
   assert.match(payload.error.message, /stopped responding/);
   assert.equal(calls, 1);
+});
+
+// Reproduce a timer callback running before the wall clock registers its
+// deadline, without relying on the scheduler jitter seen on CI runners.
+test('stream timeouts preserve the selected deadline when the wall clock lags', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const response = () => new Response(new ReadableStream<Uint8Array>(), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+  const signal = new AbortController().signal;
+
+  const stallDiagnostic = new HostedAgentRequestDiagnostic('fixture-stall', 1);
+  const stall = modelStream(response(), signal, stallDiagnostic, { idleTimeoutMs: 200, stallTimeoutMs: 70 });
+  t.mock.timers.tick(70);
+  assert.equal(await stall, 'stalled');
+  assert.match(JSON.stringify(stallDiagnostic.snapshot().causes), /stalled.*without output/);
+
+  const idleDiagnostic = new HostedAgentRequestDiagnostic('fixture-idle', 1);
+  const idle = modelStream(response(), signal, idleDiagnostic, { idleTimeoutMs: 50, stallTimeoutMs: 70 });
+  t.mock.timers.tick(50);
+  assert.equal(await idle, 'stalled');
+  assert.match(JSON.stringify(idleDiagnostic.snapshot().causes), /timed out.*without data/);
 });

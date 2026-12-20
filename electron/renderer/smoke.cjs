@@ -273,6 +273,8 @@ app
         // A File built in script has no location on disk, so it can never
         // name a file or folder for main to grant or open.
         droppedFolderScripted: await window.stashbase.project.resolveDroppedFolder(new File([], 'scripted')),
+        documentExportFrozen: Object.isFrozen(window.stashbase.documentExport),
+        documentExportKeys: Object.keys(window.stashbase.documentExport).sort(),
         externalFilesScripted: await window.stashbase.externalFiles.open(new File(['# x'], 'scripted.md')),
         externalFilesFrozen: Object.isFrozen(window.stashbase.externalFiles),
         externalNavigation: await window.stashbase.externalNavigation.open('https://example.com/docs'),
@@ -317,6 +319,8 @@ app
   `);
 
     assert.deepEqual(result, {
+      documentExportFrozen: true,
+      documentExportKeys: ['export', 'reveal'],
       droppedFolderScripted: {
         failure: { kind: 'invalid-request', message: 'That item has no folder path on disk.' },
         ok: false,
@@ -332,6 +336,7 @@ app
       notificationsRead: { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true }, supported: false, settingsTarget: 'manual', delivery: 'unknown' },
       folderResult: { ok: true, folderPath: null },
       globalKeys: [
+        'documentExport',
         'externalFiles',
         'externalNavigation',
         'notifications',
@@ -494,11 +499,14 @@ app
     peer.destroy();
     console.log('real two-window session persistence smoke passed');
 
+    phase = 'shutdown';
+    window.destroy();
+    await new Promise((resolve) => {
+      projectServer.close(resolve);
+      projectServer.closeAllConnections();
+    });
     console.log('replacement Electron boundary smoke passed');
     clearTimeout(timeout);
-    window.destroy();
-    projectServer.closeAllConnections();
-    await new Promise((resolve) => projectServer.close(resolve));
     app.quit();
   })
   .catch((error) => {

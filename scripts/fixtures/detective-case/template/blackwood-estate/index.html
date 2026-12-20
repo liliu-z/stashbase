@@ -1,0 +1,1744 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>布莱克伍德庄园失窃案 · 侦探线索板</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg-light: #f6f2e8;
+      --bg-dark: #111318;
+      --surface-light: #fffdf7;
+      --surface-dark: #191d26;
+      --surface-alt-light: #efe9da;
+      --surface-alt-dark: #222836;
+      --border-light: #dcd2bc;
+      --border-dark: #30384b;
+      --text-light: #1e232d;
+      --text-dark: #e8ebf2;
+      --muted-light: #5c6370;
+      --muted-dark: #9aa4b8;
+      --accent-light: #ea580c;
+      --accent-dark: #f97316;
+      --accent-hover-light: #c2410c;
+      --accent-hover-dark: #fb923c;
+      --accent-soft-light: rgba(234, 88, 12, 0.12);
+      --accent-soft-dark: rgba(249, 115, 22, 0.16);
+      --ok-light: #15803d;
+      --ok-dark: #4ade80;
+      --ok-soft-light: rgba(21, 128, 61, 0.11);
+      --ok-soft-dark: rgba(74, 222, 128, 0.14);
+      --danger-light: #b91c1c;
+      --danger-dark: #f87171;
+      --danger-soft-light: rgba(185, 28, 28, 0.10);
+      --danger-soft-dark: rgba(248, 113, 113, 0.14);
+      --brass-light: #9a6b2f;
+      --brass-dark: #d8a657;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --accent-hover: var(--accent-hover-light);
+      --accent-soft: var(--accent-soft-light);
+      --ok: var(--ok-light);
+      --ok-soft: var(--ok-soft-light);
+      --danger: var(--danger-light);
+      --danger-soft: var(--danger-soft-light);
+      --brass: var(--brass-light);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --accent-hover: var(--accent-hover-dark);
+        --accent-soft: var(--accent-soft-dark);
+        --ok: var(--ok-dark);
+        --ok-soft: var(--ok-soft-dark);
+        --danger: var(--danger-dark);
+        --danger-soft: var(--danger-soft-dark);
+        --brass: var(--brass-dark);
+      }
+    }
+
+    :root[data-theme="dark"] { color-scheme: dark; }
+    :root[data-theme="light"] { color-scheme: light; }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-soft: light-dark(var(--ok-soft-light), var(--ok-soft-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
+        --brass: light-dark(var(--brass-light), var(--brass-dark));
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { accent-color: var(--accent); }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    /* Top Dossier Header */
+    .dossier-header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--accent);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    }
+
+    .dossier-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .case-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: var(--brass);
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+
+    .case-title {
+      margin: 4px 0 0;
+      font-size: 22px;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+
+    .save-pill {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+    .save-pill[data-error="true"] {
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .hud-stat {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hud-label { font-size: 12px; color: var(--muted); }
+    .hud-val { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .hud-val.accent { color: var(--accent); }
+    .hud-val.ok { color: var(--ok); }
+
+    /* Stepper Bar */
+    .stepper-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .stepper {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex: 1;
+    }
+
+    .step-btn {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.12s ease, border-color 0.15s ease;
+    }
+    .step-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+    .step-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .step-btn[aria-current="step"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .step-btn.solved:not([aria-current="step"]) {
+      background: var(--ok-soft);
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    .mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    /* Main Card */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 16px;
+    }
+
+    .act-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    .act-tag {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 6px;
+      padding: 3px 8px;
+      display: inline-block;
+      margin-bottom: 4px;
+    }
+    .act-title { margin: 0; font-size: 20px; }
+
+    .stamp {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1.5px solid var(--ok);
+      color: var(--ok);
+      background: var(--ok-soft);
+      letter-spacing: 0.06em;
+    }
+
+    .narrative {
+      background: var(--surface-alt);
+      border-left: 3px solid var(--brass);
+      border-radius: 0 10px 10px 0;
+      padding: 13px 16px;
+      margin: 0 0 18px;
+      font-size: 14.5px;
+    }
+    .narrative p { margin: 0 0 8px; }
+    .narrative p:last-child { margin-bottom: 0; }
+
+    .mission-box {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+    .mission-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--brass);
+      margin: 0 0 10px;
+      letter-spacing: 0.04em;
+    }
+    .task-list {
+      margin: 0;
+      padding-left: 20px;
+      font-size: 14px;
+    }
+    .task-list li { margin-bottom: 8px; }
+    .task-list li:last-child { margin-bottom: 0; }
+
+    .file-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+      background: var(--accent-soft);
+      padding: 1px 7px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+    .file-link:hover { border-color: var(--accent); }
+
+    .cue-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--surface-alt);
+      border: 1px dashed var(--brass);
+      border-radius: 6px;
+      padding: 2px 8px;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .cue-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Suspect cards in intro */
+    .suspect-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 16px 0 20px;
+    }
+    .suspect-card {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .suspect-name { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+    .suspect-role { font-size: 12px; color: var(--brass); margin-bottom: 6px; }
+    .suspect-alibi { font-size: 13px; color: var(--muted); margin: 0; }
+
+    /* Form Controls */
+    .deduction-form {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .field input[type="text"],
+    .field select,
+    .field textarea {
+      width: 100%;
+      font: inherit;
+      font-size: 14px;
+      color: var(--text);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+    }
+    .field input[type="text"]:focus,
+    .field select:focus,
+    .field textarea:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: var(--accent);
+    }
+
+    .radio-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .radio-pill {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-alt);
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+    .radio-pill:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13.5px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+    }
+    .check-row input { margin-top: 3px; }
+
+    /* Buttons */
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .btn {
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-danger-ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--danger);
+      font-size: 13px;
+      padding: 7px 12px;
+    }
+    .btn-danger-ghost:hover {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+    }
+
+    .feedback {
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-size: 14px;
+      margin-top: 12px;
+      display: none;
+    }
+    .feedback.show { display: block; }
+    .feedback.ok {
+      background: var(--ok-soft);
+      border: 1px solid var(--ok);
+      color: var(--ok);
+    }
+    .feedback.err {
+      background: var(--danger-soft);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+    }
+
+    /* Native Disclosure Accordion (Modern Web Guidance) */
+    details.hint {
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-alt);
+    }
+    details.hint summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    details.hint summary::-webkit-details-marker { display: none; }
+    details.hint summary::before {
+      content: "▸";
+      display: inline-block;
+      transition: rotate 0.2s ease;
+    }
+    details.hint[open] > summary::before { rotate: 90deg; }
+    details.hint .hint-body {
+      padding: 0 14px 12px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      details.hint::details-content {
+        interpolate-size: allow-keywords;
+        overflow: clip;
+        contain: layout;
+        transition: block-size 0.22s ease, content-visibility 0.22s ease allow-discrete;
+      }
+      details.hint:not([open])::details-content { block-size: 0; }
+    }
+
+    /* Badges Footer */
+    .badge-wall {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .badge {
+      font-size: 12px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: var(--surface-alt);
+    }
+    .badge.earned {
+      border-color: var(--ok);
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-weight: 600;
+    }
+
+    /* Prompt Copy Box */
+    .prompt-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      white-space: pre-wrap;
+      margin: 8px 0;
+    }
+
+    /* Native Modal Dialogs (Modern Web Guidance) */
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      max-width: 500px;
+      width: calc(100% - 32px);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.58);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    dialog h1 {
+      margin: 0 0 10px;
+      font-size: 18px;
+    }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .report-pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      white-space: pre-wrap;
+      max-height: 300px;
+      overflow: auto;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: var(--text);
+      color: var(--bg);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="dossier-header">
+      <div class="dossier-top">
+        <div>
+          <div class="case-kicker">🕵️ CASE FILE #BW-2610 · 约克郡档案室探案</div>
+          <h1 class="case-title">布莱克伍德庄园失窃案</h1>
+        </div>
+        <div class="btn-group">
+          <span id="save-status" class="save-pill" role="status">读取存档中…</span>
+          <button type="button" class="btn" id="btn-reset" style="padding:4px 10px;font-size:12px;">重开</button>
+        </div>
+      </div>
+
+      <div class="hud-grid">
+        <div class="hud-stat">
+          <span class="hud-label">破案进度</span>
+          <span class="hud-val accent" id="hud-progress">0 / 5 幕</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">侦探声誉</span>
+          <span class="hud-val" id="hud-rep">100</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">捉虫赏金</span>
+          <span class="hud-val ok" id="hud-bounty">£0</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">本局封卷码</span>
+          <span class="hud-val" id="hud-seal">—</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="stepper-wrap" aria-label="案件章节">
+      <div class="stepper" id="stepper"></div>
+      <label class="mode-toggle" title="开启后可不按顺序自由跳转任意一幕做定向测试">
+        <input type="checkbox" id="toggle-free"> 自由查卷模式
+      </label>
+    </nav>
+
+    <main id="stage"></main>
+
+    <section class="card" aria-label="已拼合的证据链">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <strong style="font-size:14px;">🧩 已拼合的证据链</strong>
+        <button type="button" class="btn-danger-ghost btn" id="btn-open-bug">🐛 档案室异常上报（+£25）</button>
+      </div>
+      <div class="badge-wall" id="badge-wall"></div>
+    </section>
+  </div>
+
+  <!-- Native Modal: Bug Report -->
+  <dialog id="bug-dialog" aria-labelledby="bug-dialog-title">
+    <h1 id="bug-dialog-title">🐛 上报 StashBase 现场异常</h1>
+    <p style="font-size:13.5px;color:var(--muted);margin:0 0 12px;">
+      如果在查案时真的遇到预览失败、搜不到关键词、或隐藏作废单意外泄露，请记在这里。不仅拿 <strong>+£25 捉虫赏金</strong>，还可选择直接跳过受阻关卡继续破案！
+    </p>
+    <div class="deduction-form" id="bug-form">
+      <div class="field">
+        <label for="bug-act">发生在哪一幕 / 哪种格式</label>
+        <select id="bug-act">
+          <option value="第 1 幕 · XLSX 表格 / 隐藏表">第 1 幕 · XLSX 表格 / 隐藏表</option>
+          <option value="第 2 幕 · DOCX 批注 / 修订">第 2 幕 · DOCX 批注 / 修订</option>
+          <option value="第 3 幕 · PDF 跳页 / PNG OCR">第 3 幕 · PDF 跳页 / PNG OCR</option>
+          <option value="第 4 幕 · 拖入新增 / 删除刷新">第 4 幕 · 拖入新增 / 删除刷新</option>
+          <option value="第 5 幕 · Markdown 编辑与复搜">第 5 幕 · Markdown 编辑与复搜</option>
+          <option value="其他 · 交互笔记存档或界面问题">其他 · 交互笔记存档或界面问题</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="bug-note">异常现象（必填）</label>
+        <textarea id="bug-note" rows="3" placeholder="例如：全局搜索 PDF 编号没有命中，或隐藏作废单意外出现在搜索结果里…" autofocus></textarea>
+      </div>
+      <label class="check-row">
+        <input type="checkbox" id="bug-unblock">
+        <span>该异常导致当前幕卡住，提交后顺便放行当前幕（标记为「异常放行」）</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" id="bug-cancel" class="btn">取消</button>
+        <button type="button" id="bug-submit" class="btn btn-primary">记录异常并领赏金</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Reset Confirm -->
+  <dialog id="reset-dialog" aria-labelledby="reset-dialog-title">
+    <h1 id="reset-dialog-title">重新开始本案调查？</h1>
+    <p style="font-size:14px;color:var(--muted);margin:0;">
+      这会清空当前线索板的破案进度、声誉与异常记录（项目里的证物文件不会受影响；如需恢复被删除或修改的证物文件，请重新运行 reset.sh）。
+    </p>
+    <div class="dialog-actions">
+      <button type="button" id="reset-cancel" class="btn" autofocus>保留进度</button>
+      <button type="button" id="reset-confirm" class="btn btn-primary">确认重开</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      // Sync iframe theme with StashBase host theme messages
+      window.addEventListener('message', function (e) {
+        if (!e.data || e.data.type !== 'stashbase-theme') return;
+        if (e.data.theme === 'dark' || e.data.theme === 'light') {
+          document.documentElement.setAttribute('data-theme', e.data.theme);
+        }
+      });
+
+      // Zero-search-pollution helpers: clues decoded at runtime, answers verified by FNV-1a hash
+      function decodeCue(b64) {
+        try {
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new TextDecoder('utf-8').decode(bytes);
+        } catch (_) {
+          return '';
+        }
+      }
+
+      const CUES = {
+        hiddenCanary: decodeCue('Vk9JRC1DUk9XLTk5'),
+        forgedCode: decodeCue('Rk9SR0VELTg4NA=='),
+        ocrHint: decodeCue('Q0xPQ0s='),
+      };
+
+      function norm(s) {
+        return String(s || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[\s,，\-_—–£$€￥]+/g, '');
+      }
+
+      function fnv(str) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return h.toString(16).padStart(8, '0');
+      }
+
+      function matchesAny(input, hashes) {
+        const h = fnv(norm(input));
+        return hashes.includes(h);
+      }
+
+      const ALL_BADGES = [
+        { id: 'md-read', label: '初始卷宗' },
+        { id: 'xlsx-search', label: '21:48 门禁铁证' },
+        { id: 'hidden-sheet', label: '废单绝迹核验' },
+        { id: 'docx-comments', label: '笔录批注暗语' },
+        { id: 'pdf-search', label: '灰鸦拍卖密约' },
+        { id: 'png-ocr', label: '书房便签暗号' },
+        { id: 'file-import', label: '匿名亲笔信' },
+        { id: 'file-delete', label: '销毁栽赃伪证' },
+        { id: 'md-edit', label: '侦探封卷落款' },
+        { id: 'note-persist', label: '档案室进度留存' },
+      ];
+
+      const STEP_LABELS = ['序幕', '第 1 幕', '第 2 幕', '第 3 幕', '第 4 幕', '第 5 幕', '结案'];
+
+      function freshState() {
+        const code = 'BW-' + String(Math.floor(1000 + Math.random() * 9000));
+        return {
+          version: 1,
+          started: false,
+          activeAct: 0,
+          freeMode: false,
+          reputation: 100,
+          bounty: 0,
+          sealCode: code,
+          acts: {
+            '1': { status: 'pending', attempts: 0 },
+            '2': { status: 'pending', attempts: 0 },
+            '3': { status: 'pending', attempts: 0 },
+            '4': { status: 'pending', attempts: 0 },
+            '5': { status: 'pending', attempts: 0 },
+          },
+          badges: [],
+          bugs: [],
+        };
+      }
+
+      let state = freshState();
+      const STORAGE_KEY = 'blackwood-estate-detective-v1';
+      const statusEl = document.getElementById('save-status');
+      const stageEl = document.getElementById('stage');
+      const stepperEl = document.getElementById('stepper');
+      const badgeWallEl = document.getElementById('badge-wall');
+      const freeToggle = document.getElementById('toggle-free');
+      const toastEl = document.getElementById('toast');
+      let toastTimer;
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+      }
+
+      function setSaveStatus(msg, isError) {
+        statusEl.textContent = msg;
+        statusEl.setAttribute('data-error', isError ? 'true' : 'false');
+      }
+
+      function hasStashBaseData() {
+        return typeof window.stashbase !== 'undefined' && window.stashbase && window.stashbase.data;
+      }
+
+      async function loadState() {
+        try {
+          let loaded = null;
+          if (hasStashBaseData()) {
+            loaded = await window.stashbase.data.load('./assets/state.json');
+          } else {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) loaded = JSON.parse(raw);
+          }
+          if (loaded && typeof loaded === 'object' && loaded.acts) {
+            state = Object.assign(freshState(), loaded);
+            if (!state.sealCode) state.sealCode = 'BW-' + String(Math.floor(1000 + Math.random() * 9000));
+            if (state.started && !state.badges.includes('note-persist')) {
+              state.badges.push('note-persist');
+            }
+          }
+          setSaveStatus(hasStashBaseData() ? '已同步至 state.json' : '本地预览模式');
+        } catch (err) {
+          setSaveStatus('读取存档失败：' + (err && err.message ? err.message : '未知错误'), true);
+        }
+        render();
+      }
+
+      // Must be called inside direct user click/submit event so navigator.userActivation.isActive is true
+      async function persistState() {
+        if (!state.badges.includes('note-persist')) state.badges.push('note-persist');
+        try {
+          if (hasStashBaseData()) {
+            setSaveStatus('存档中…');
+            await window.stashbase.data.update(state);
+            await window.stashbase.data.save();
+            setSaveStatus('已存档至 state.json');
+          } else {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            setSaveStatus('已暂存（浏览器模式）');
+          }
+        } catch (err) {
+          setSaveStatus('存档失败：' + (err && err.message ? err.message : '未知错误'), true);
+        }
+      }
+
+      function earnBadges(list) {
+        for (const id of list) {
+          if (!state.badges.includes(id)) state.badges.push(id);
+        }
+      }
+
+      function solvedCount() {
+        let n = 0;
+        for (let i = 1; i <= 5; i++) {
+          const st = state.acts[String(i)].status;
+          if (st === 'solved' || st === 'unblocked') n++;
+        }
+        return n;
+      }
+
+      function isActUnlocked(index) {
+        if (state.freeMode) return true;
+        if (index === 0) return true;
+        if (index === 1) return state.started;
+        if (index >= 2 && index <= 5) {
+          const prev = state.acts[String(index - 1)].status;
+          return prev === 'solved' || prev === 'unblocked';
+        }
+        if (index === 6) return solvedCount() === 5;
+        return false;
+      }
+
+      function copyText(text, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => showToast('已复制：' + (label || text)),
+            () => fallbackCopy(text, label)
+          );
+        } else {
+          fallbackCopy(text, label);
+        }
+      }
+
+      function fallbackCopy(text, label) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('已复制：' + (label || text));
+        } catch (_) {
+          showToast('复制失败，请手动选中复制');
+        }
+        ta.remove();
+      }
+
+      function renderHud() {
+        document.getElementById('hud-progress').textContent = solvedCount() + ' / 5 幕';
+        document.getElementById('hud-rep').textContent = String(state.reputation);
+        document.getElementById('hud-bounty').textContent = '£' + state.bounty;
+        document.getElementById('hud-seal').textContent = state.sealCode || '—';
+        freeToggle.checked = !!state.freeMode;
+
+        stepperEl.innerHTML = '';
+        STEP_LABELS.forEach((label, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'step-btn';
+          const actState = idx >= 1 && idx <= 5 ? state.acts[String(idx)].status : null;
+          if (actState === 'solved' || actState === 'unblocked') btn.classList.add('solved');
+          if (state.activeAct === idx) btn.setAttribute('aria-current', 'step');
+          btn.disabled = !isActUnlocked(idx);
+          const prefix = actState === 'solved' ? '✓ ' : actState === 'unblocked' ? '🐛 ' : '';
+          btn.textContent = prefix + label;
+          btn.addEventListener('click', () => {
+            state.activeAct = idx;
+            persistState();
+            render();
+          });
+          stepperEl.appendChild(btn);
+        });
+
+        badgeWallEl.innerHTML = '';
+        for (const b of ALL_BADGES) {
+          const span = document.createElement('span');
+          const earned = state.badges.includes(b.id);
+          span.className = 'badge' + (earned ? ' earned' : '');
+          span.textContent = (earned ? '✓ ' : '○ ') + b.label;
+          badgeWallEl.appendChild(span);
+        }
+      }
+
+      function renderIntro() {
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">序幕 · 雨夜委托</span>
+                <h2 class="act-title">约克郡大雾中的消失珍宝</h2>
+              </div>
+            </div>
+            <div class="narrative">
+              <p><strong>2026 年 10 月 16 日 · 23:30</strong>，英格兰约克郡大雾弥漫。</p>
+              <p>老收藏家 <strong>亚瑟·布莱克伍德（Arthur Blackwood）</strong> 病危前夕，庄园书房里的传世珍品——17 世纪 <strong>《北海秘银海图》</strong> 在昨晚 22:00 暴风雨停电前离奇失踪。门窗完好，无外人闯入，书房电子门禁只有三名内部人员持有门禁卡。</p>
+              <p>家族律师艾芙琳连夜把书房封存的全部电子卷宗交给了你。线索就散落在这些档案里——翻找、检索、交叉比对，找出真正动了手脚的人。</p>
+            </div>
+
+            <div class="suspect-grid">
+              <div class="suspect-card">
+                <div class="suspect-name">朱利安·万斯（Julian Vance）</div>
+                <div class="suspect-role">外甥 · 继承候选人</div>
+                <p class="suspect-alibi">“21:30 起我一直在地下酒窖清点藏酒，直到停电才上楼。”</p>
+              </div>
+              <div class="suspect-card">
+                <div class="suspect-name">克拉拉·斯特林（Clara Sterling）</div>
+                <div class="suspect-role">私人档案员 · 修复师</div>
+                <p class="suspect-alibi">“21:00 锁好展柜后我就回三楼阁楼休息了，再也没进过书房。”</p>
+              </div>
+              <div class="suspect-card">
+                <div class="suspect-name">赫克托·格雷夫斯（Hector Graves）</div>
+                <div class="suspect-role">庄园老管家</div>
+                <p class="suspect-alibi">“21:15 在大厅核对排班，22:00 停电前夕巡楼时展柜还好好的。”</p>
+              </div>
+            </div>
+
+            <div class="mission-box">
+              <div class="mission-title">🕵️ 调查守则（纯手工取证）</div>
+              <ul class="task-list">
+                <li><strong>本案禁用 AI 助理</strong>——请勿向聊天框求助，全凭文件预览、全局搜索框与档案整理亲手破案！</li>
+                <li>先翻一翻律师留下的 <a class="file-link" href="./案情通报.md">📄 案情通报</a>，熟悉三位嫌疑人的说法与证物目录，准备好就可以推开档案室大门了。</li>
+              </ul>
+            </div>
+
+            <div class="actions">
+              <span style="font-size:13px;color:var(--muted);">全程约 5 分钟，你的查案进度会自动留存。</span>
+              <button type="button" class="btn btn-primary" id="btn-start">🔦 开始调查</button>
+            </div>
+          </section>
+        `;
+        document.getElementById('btn-start').addEventListener('click', () => {
+          state.started = true;
+          state.activeAct = 1;
+          earnBadges(['md-read']);
+          persistState();
+          render();
+        });
+      }
+
+      function renderAct1() {
+        const info = state.acts['1'];
+        const done = info.status === 'solved' || info.status === 'unblocked';
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">第一幕 · 21:48 的门禁记录</span>
+                <h2 class="act-title">戳穿不在场证明</h2>
+              </div>
+              ${done ? '<span class="stamp">✓ 线索已锁定</span>' : ''}
+            </div>
+            <div class="narrative">
+              <p>三个人口径都很完美，但书房装了独立电子门禁——机器不会说谎。</p>
+              <p>另外有佣人私下提醒，庄园旧账里曾有一张<strong>已经销毁的作废单</strong>（代号 <button type="button" class="cue-chip" data-copy="${CUES.hiddenCanary}">📋 ${CUES.hiddenCanary}</button>）。如果它还在档案库里能被搜出来，说明庄园的保密封存出了大漏洞。</p>
+            </div>
+            <div class="mission-box">
+              <div class="mission-title">🔎 本幕调查目标</div>
+              <ul class="task-list">
+                <li>查一查书房的<strong>门禁刷卡记录</strong>，揪出 <strong>21:48</strong> 悄悄潜入书房的人以及对方使用的<strong>卡号</strong>。</li>
+                <li>试着搜一下那张传闻已销毁的旧废单号，确认它是否真的在庄园档案里查无此物（万一搜出来了，立刻点底部「🐛 异常上报」领赏金）。</li>
+              </ul>
+            </div>
+
+            <div class="deduction-form" id="form-act1">
+              <div class="field">
+                <label>1. 谁在 21:48 刷卡进了书房，直接戳穿了 TA 的不在场证明？</label>
+                <div class="radio-group">
+                  <label class="radio-pill"><input type="radio" name="suspect1" value="julian"> 朱利安·万斯（外甥）</label>
+                  <label class="radio-pill"><input type="radio" name="suspect1" value="clara"> 克拉拉·斯特林（档案员）</label>
+                  <label class="radio-pill"><input type="radio" name="suspect1" value="hector"> 赫克托·格雷夫斯（老管家）</label>
+                </div>
+              </div>
+              <div class="field">
+                <label for="card-id">2. 对方在 21:48 刷卡进书房时用的卡号是？</label>
+                <input type="text" id="card-id" placeholder="例如 CARD-00" autocomplete="off">
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="check-hidden">
+                <span>已搜过传闻中的旧废单号，确认它在档案库里查无此物。</span>
+              </label>
+              <div class="actions">
+                <div class="btn-group">
+                  <button type="button" id="submit-act1" class="btn btn-primary">提交第一幕推理</button>
+                  ${done ? '<button type="button" class="btn" id="btn-next-1">前往第 2 幕 →</button>' : ''}
+                </div>
+              </div>
+              <div class="feedback" id="fb-1"></div>
+            </div>
+
+            <details class="hint">
+              <summary>卡住了？看看线索方向</summary>
+              <div class="hint-body">
+                门禁记录在 <a class="file-link" href="./证物/门禁与账目.xlsx">📊 证物/门禁与账目.xlsx</a> 的「门禁刷卡」表里（顺便也可以翻翻旁边的「藏品清单」表）。直接按时间找到 <code>21:48</code> 那一行就行。
+              </div>
+            </details>
+          </section>
+        `;
+        wireCueCopies();
+        const nextBtn = document.getElementById('btn-next-1');
+        if (nextBtn) nextBtn.addEventListener('click', () => { state.activeAct = 2; persistState(); render(); });
+
+        function submitAct1() {
+          const fb = document.getElementById('fb-1');
+          const picked = (document.querySelector('input[name="suspect1"]:checked') || {}).value || '';
+          const card = document.getElementById('card-id').value;
+          const checkedHidden = document.getElementById('check-hidden').checked;
+          if (!picked || !card.trim()) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请先选出撒谎的嫌疑人，并填写 21:48 的刷卡卡号。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先填写完整再提交');
+            return;
+          }
+          if (!checkedHidden) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 别忘了顺手测试隐藏废单排雷，并勾选确认框！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先勾选隐藏废单确认框');
+            return;
+          }
+          const okSuspect = matchesAny(picked, ['a1403ad8']);
+          const okCard = matchesAny(card, ['97a04c1d']);
+          if (okSuspect && okCard) {
+            if (info.status !== 'solved') {
+              info.status = 'solved';
+              state.reputation += 15;
+            }
+            earnBadges(['xlsx-search', 'hidden-sheet']);
+            fb.className = 'feedback show ok';
+            fb.innerHTML = '<strong>✅ 答对了！推理命中！</strong> 克拉拉 21:48 刷卡进了书房并停留 6 分钟——但她真的是窃贼吗？去翻律师的问询笔录看看！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('✅ 第一幕过关！');
+            persistState();
+            renderHud();
+            if (!document.getElementById('btn-next-1')) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-primary';
+              btn.id = 'btn-next-1';
+              btn.textContent = '开启第 2 幕 →';
+              btn.addEventListener('click', () => { state.activeAct = 2; persistState(); render(); });
+              document.querySelector('#form-act1 .btn-group').appendChild(btn);
+            }
+          } else {
+            info.attempts++;
+            state.reputation = Math.max(0, state.reputation - 5);
+            fb.className = 'feedback show err';
+            fb.textContent = !okSuspect
+              ? '❌ 答错了：不在场证明对不上的不是这位——再看看 21:48 那一行刷卡记录！'
+              : '❌ 答错了：嫌疑人抓对了，但卡号不对，请核对 21:48 那一行的「刷卡卡号」列。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('❌ 答错了，请再核对一下！');
+            persistState();
+            renderHud();
+          }
+        }
+        document.getElementById('submit-act1').addEventListener('click', submitAct1);
+        document.getElementById('card-id').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAct1(); });
+      }
+
+      function renderAct2() {
+        const info = state.acts['2'];
+        const done = info.status === 'solved' || info.status === 'unblocked';
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">第二幕 · 笔录里的弦外之音</span>
+                <h2 class="act-title">边缘批注与被改过的数字</h2>
+              </div>
+              ${done ? '<span class="stamp">✓ 暗语已破译</span>' : ''}
+            </div>
+            <div class="narrative">
+              <p>克拉拉虽然在 21:48 进了书房，但她真是窃贼吗？艾芙琳律师昨晚连夜问询了三人并整理了笔录。</p>
+              <p>她暗示你：有些不便写进正式口供的话，她悄悄藏在了<strong>文档批注</strong>里；另外朱利安起初少报了一笔债款，她核对银行回执后已经当场做了更正。</p>
+            </div>
+            <div class="mission-box">
+              <div class="mission-title">🔎 本幕调查目标</div>
+              <ul class="task-list">
+                <li>翻阅律师的<strong>问询笔录</strong>，从批注里挖出展柜衬布下残留的那串<strong>正式移交单号</strong>。</li>
+                <li>核实朱利安经过律师更正后，<strong>真正欠下的担保金额</strong>是多少。</li>
+              </ul>
+            </div>
+
+            <div class="deduction-form" id="form-act2">
+              <div class="field">
+                <label for="transfer-code">1. 律师在批注里留下的「正式移交单号」是？</label>
+                <input type="text" id="transfer-code" placeholder="格式如 XX-0000" autocomplete="off">
+              </div>
+              <div class="field">
+                <label>2. 经律师更正后，朱利安最终生效的担保金额是多少英镑？</label>
+                <div class="radio-group">
+                  <label class="radio-pill"><input type="radio" name="amount2" value="120000"> £120,000</label>
+                  <label class="radio-pill"><input type="radio" name="amount2" value="185000"> £185,000</label>
+                  <label class="radio-pill"><input type="radio" name="amount2" value="251000"> £251,000</label>
+                </div>
+              </div>
+              <div class="actions">
+                <div class="btn-group">
+                  <button type="button" id="submit-act2" class="btn btn-primary">提交第二幕推理</button>
+                  ${done ? '<button type="button" class="btn" id="btn-next-2">前往第 3 幕 →</button>' : ''}
+                </div>
+              </div>
+              <div class="feedback" id="fb-2"></div>
+            </div>
+
+            <details class="hint">
+              <summary>卡住了？看看线索方向</summary>
+              <div class="hint-body">
+                笔录位于 <a class="file-link" href="./证物/律师问询笔录.docx">📝 证物/律师问询笔录.docx</a>。打开后留意正文里「临时移交件」和「担保金额」两处带批注标记的文字，点进去就能跳转到律师批注。
+              </div>
+            </details>
+          </section>
+        `;
+        const nextBtn = document.getElementById('btn-next-2');
+        if (nextBtn) nextBtn.addEventListener('click', () => { state.activeAct = 3; persistState(); render(); });
+
+        function submitAct2() {
+          const fb = document.getElementById('fb-2');
+          const code = document.getElementById('transfer-code').value;
+          const amt = (document.querySelector('input[name="amount2"]:checked') || {}).value || '';
+          if (!code.trim() || !amt) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请填写移交单号并选择修订后最终生效的金额。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先填写完整再提交');
+            return;
+          }
+          const okCode = matchesAny(code, ['2120dbd2']);
+          const okAmt = matchesAny(amt, ['f325f859']);
+          if (okCode && okAmt) {
+            if (info.status !== 'solved') {
+              info.status = 'solved';
+              state.reputation += 15;
+            }
+            earnBadges(['docx-comments']);
+            fb.className = 'feedback show ok';
+            fb.innerHTML = '<strong>✅ 答对了！暗语破译成功！</strong> 这个移交单号就是撕开真相的钥匙——现在拿着它去全局搜索吧！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('✅ 第二幕过关！');
+            persistState();
+            renderHud();
+            if (!document.getElementById('btn-next-2')) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-primary';
+              btn.id = 'btn-next-2';
+              btn.textContent = '开启第 3 幕 →';
+              btn.addEventListener('click', () => { state.activeAct = 3; persistState(); render(); });
+              document.querySelector('#form-act2 .btn-group').appendChild(btn);
+            }
+          } else {
+            info.attempts++;
+            state.reputation = Math.max(0, state.reputation - 5);
+            fb.className = 'feedback show err';
+            fb.textContent = !okCode
+              ? '❌ 答错了：移交单号不太对，请仔细看 Word 第一条批注里的编码。'
+              : '❌ 答错了：注意看修订后的最终数字，别被旧数字误导了（如果预览里居然显示了旧数字，可能是 Word 修订过滤 Bug，可以上报！）。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('❌ 答错了，请再核对一下！');
+            persistState();
+            renderHud();
+          }
+        }
+        document.getElementById('submit-act2').addEventListener('click', submitAct2);
+        document.getElementById('transfer-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAct2(); });
+      }
+
+      function renderAct3() {
+        const info = state.acts['3'];
+        const done = info.status === 'solved' || info.status === 'unblocked';
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">第三幕 · 密约与桌角便签</span>
+                <h2 class="act-title">追查海图真正去向</h2>
+              </div>
+              ${done ? '<span class="stamp">✓ 铁证已入账</span>' : ''}
+            </div>
+            <div class="narrative">
+              <p>你手里已经握着那串移交单号了。顺着它搜遍庄园档案，看看究竟是谁想把《北海秘银海图》私下抵押出去！</p>
+              <p>此外，书房书桌角落还留着一张现场照片，上面似乎压着一张手写便签，藏着海图此刻的真实下落。</p>
+            </div>
+            <div class="mission-box">
+              <div class="mission-title">🔎 本幕调查目标</div>
+              <ul class="task-list">
+                <li>直接<strong>搜索你在上一幕挖出的移交单号</strong>，找出私下签署抵押协议、企图把海图运出庄园的幕后黑手。</li>
+                <li>查一查书房现场照片（也可以直接试着搜索 <button type="button" class="cue-chip" data-copy="${CUES.ocrHint}">📋 ${CUES.ocrHint}</button> 定位照片里的字迹），读出便签上的<strong>藏匿暗号</strong>。</li>
+              </ul>
+            </div>
+
+            <div class="deduction-form" id="form-act3">
+              <div class="field">
+                <label>1. 顺着移交单号查到，谁私下把海图抵押给了伦敦灰鸦拍卖行？</label>
+                <div class="radio-group">
+                  <label class="radio-pill"><input type="radio" name="culprit3" value="julian"> 朱利安·万斯（外甥）</label>
+                  <label class="radio-pill"><input type="radio" name="culprit3" value="clara"> 克拉拉·斯特林（档案员）</label>
+                  <label class="radio-pill"><input type="radio" name="culprit3" value="hector"> 赫克托·格雷夫斯（老管家）</label>
+                </div>
+              </div>
+              <div class="field">
+                <label for="hide-code">2. 书房便签上写明的藏匿暗号（或藏匿位置）是？</label>
+                <input type="text" id="hide-code" placeholder="输入英文编号或中文位置均可" autocomplete="off">
+              </div>
+              <div class="actions">
+                <div class="btn-group">
+                  <button type="button" id="submit-act3" class="btn btn-primary">提交第三幕推理</button>
+                  ${done ? '<button type="button" class="btn" id="btn-next-3">前往第 4 幕 →</button>' : ''}
+                </div>
+              </div>
+              <div class="feedback" id="fb-3"></div>
+            </div>
+
+            <details class="hint">
+              <summary>卡住了？看看线索方向</summary>
+              <div class="hint-body">
+                移交单在 <code>证物/拍卖抵押移交单.pdf</code>（答案在第 2 页）；现场照片是 <a class="file-link" href="./证物/书房桌面照片.png">🖼️ 证物/书房桌面照片.png</a>（如果刚打开项目时图片还没搜到文字，等几秒识别完成或直接点开看图都可以）。
+              </div>
+            </details>
+          </section>
+        `;
+        wireCueCopies();
+        const nextBtn = document.getElementById('btn-next-3');
+        if (nextBtn) nextBtn.addEventListener('click', () => { state.activeAct = 4; persistState(); render(); });
+
+        function submitAct3() {
+          const fb = document.getElementById('fb-3');
+          const culprit = (document.querySelector('input[name="culprit3"]:checked') || {}).value || '';
+          const hide = document.getElementById('hide-code').value;
+          if (!culprit || !hide.trim()) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请选出私下抵押海图的幕后黑手，并填写照片便签上的暗号。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先填写完整再提交');
+            return;
+          }
+          const okCulprit = matchesAny(culprit, ['a808022c']);
+          const okHide = matchesAny(hide, ['657e53e0', '72ae8003', 'b0273bc7']);
+          if (okCulprit && okHide) {
+            if (info.status !== 'solved') {
+              info.status = 'solved';
+              state.reputation += 15;
+            }
+            earnBadges(['pdf-search', 'png-ocr']);
+            fb.className = 'feedback show ok';
+            fb.innerHTML = '<strong>✅ 答对了！案情峰回路转！</strong> 企图盗卖的是外甥朱利安，可 21:48 进书房并留下便签的却是克拉拉……就在此时，门缝底下被人塞进了一只神秘信封！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('✅ 第三幕过关！');
+            persistState();
+            renderHud();
+            if (!document.getElementById('btn-next-3')) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-primary';
+              btn.id = 'btn-next-3';
+              btn.textContent = '拆开神秘信封（第 4 幕）→';
+              btn.addEventListener('click', () => { state.activeAct = 4; persistState(); render(); });
+              document.querySelector('#form-act3 .btn-group').appendChild(btn);
+            }
+          } else {
+            info.attempts++;
+            state.reputation = Math.max(0, state.reputation - 5);
+            fb.className = 'feedback show err';
+            fb.textContent = !okCulprit
+              ? '❌ 答错了：再看看 PDF 第 2 页的「委托人亲笔签名」是谁！'
+              : '❌ 答错了：便签上的暗号不太对，请点开《书房桌面照片.png》仔细辨认那行大字编码或中文暗格位置。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('❌ 答错了，请再核对一下！');
+            persistState();
+            renderHud();
+          }
+        }
+        document.getElementById('submit-act3').addEventListener('click', submitAct3);
+        document.getElementById('hide-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAct3(); });
+      }
+
+      function renderAct4() {
+        const info = state.acts['4'];
+        const done = info.status === 'solved' || info.status === 'unblocked';
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">第四幕 · 门缝下的匿名信封</span>
+                <h2 class="act-title">收下亲笔信，清除栽赃伪证</h2>
+              </div>
+              ${done ? '<span class="stamp">✓ 伪证已清除</span>' : ''}
+            </div>
+            <div class="narrative">
+              <p>门外闪过一道黑影，门缝下塞进了一只外部文件夹 <strong><code>神秘信封/</code></strong>（就躺在本案卷目录的外面）。</p>
+              <p>里面夹着知情人的匿名亲笔信，似乎还混进了一张企图栽赃老管家的伪造收据——真假证物混在一起，必须收进来辨明真伪，再把假证物彻底清理出案卷！</p>
+            </div>
+            <div class="mission-box">
+              <div class="mission-title">🔎 本幕调查目标</div>
+              <ul class="task-list">
+                <li>把门外 <code>神秘信封/</code> 里的文件<strong>收入你的档案库</strong>，读完匿名亲笔信，拿到老主人留给开启暗格的<strong>安全词</strong>。</li>
+                <li>识破并<strong>销毁</strong>混在里面的那张伪造收据，再搜一次假收据号 <button type="button" class="cue-chip" data-copy="${CUES.forgedCode}">📋 ${CUES.forgedCode}</button>，确认它已从档案库里彻底消失。</li>
+              </ul>
+            </div>
+
+            <div class="deduction-form" id="form-act4">
+              <div class="field">
+                <label for="safe-word">1. 匿名亲笔信里，打开暗格所需的「安全词」是？</label>
+                <input type="text" id="safe-word" placeholder="输入英文安全词" autocomplete="off">
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="check-deleted">
+                <span>已将伪造收据彻底销毁，且再也搜不到假收据号的踪迹。</span>
+              </label>
+              <div class="actions">
+                <div class="btn-group">
+                  <button type="button" id="submit-act4" class="btn btn-primary">提交第四幕推理</button>
+                  ${done ? '<button type="button" class="btn" id="btn-next-4">前往终局第 5 幕 →</button>' : ''}
+                </div>
+              </div>
+              <div class="feedback" id="fb-4"></div>
+            </div>
+
+            <details class="hint">
+              <summary>卡住了？看看线索方向</summary>
+              <div class="hint-body">
+                <code>神秘信封/</code> 在 <code>test/detective-case-run/神秘信封/</code>（与 <code>blackwood-estate</code> 并列）。直接从访达把里面的两份 <code>.md</code> 拖进 StashBase 文件树即可收卷，看清伪证后在文件树里删除 <code>伪造收据.md</code>。
+              </div>
+            </details>
+          </section>
+        `;
+        wireCueCopies();
+        const nextBtn = document.getElementById('btn-next-4');
+        if (nextBtn) nextBtn.addEventListener('click', () => { state.activeAct = 5; persistState(); render(); });
+
+        function submitAct4() {
+          const fb = document.getElementById('fb-4');
+          const word = document.getElementById('safe-word').value;
+          const delOk = document.getElementById('check-deleted').checked;
+          if (!word.trim()) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请先拖入并阅读《匿名亲笔信.md》，填入里面的安全词。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先填写安全词');
+            return;
+          }
+          if (!delOk) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 别忘了删除伪造收据并用全局搜索确认它已经彻底消失！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先勾选删除确认框');
+            return;
+          }
+          if (matchesAny(word, ['a7d9f82c'])) {
+            if (info.status !== 'solved') {
+              info.status = 'solved';
+              state.reputation += 15;
+            }
+            earnBadges(['file-import', 'file-delete']);
+            fb.className = 'feedback show ok';
+            fb.innerHTML = '<strong>✅ 答对了！真相大白！</strong> 原来克拉拉是护宝人，真正的幕后黑手是企图盗卖海图并栽赃老管家的外甥朱利安！进入最后一幕封卷结案吧！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('✅ 第四幕过关！');
+            persistState();
+            renderHud();
+            if (!document.getElementById('btn-next-4')) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-primary';
+              btn.id = 'btn-next-4';
+              btn.textContent = '进入终局封卷（第 5 幕）→';
+              btn.addEventListener('click', () => { state.activeAct = 5; persistState(); render(); });
+              document.querySelector('#form-act4 .btn-group').appendChild(btn);
+            }
+          } else {
+            info.attempts++;
+            state.reputation = Math.max(0, state.reputation - 5);
+            fb.className = 'feedback show err';
+            fb.textContent = '❌ 答错了：安全词不对，请检查刚拖进来的《匿名亲笔信.md》里的加粗引用行。';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('❌ 答错了，请再核对一下！');
+            persistState();
+            renderHud();
+          }
+        }
+        document.getElementById('submit-act4').addEventListener('click', submitAct4);
+        document.getElementById('safe-word').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAct4(); });
+      }
+
+      function renderAct5() {
+        const info = state.acts['5'];
+        const done = info.status === 'solved' || info.status === 'unblocked';
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">第五幕 · 封卷对质</span>
+                <h2 class="act-title">签下封卷暗记，指认真凶</h2>
+              </div>
+              ${done ? '<span class="stamp">✓ 案件已结案</span>' : ''}
+            </div>
+            <div class="narrative">
+              <p>庄园外的警笛声由远及近，所有谜团都已水落石出。在移交全部档案前，请在主卷宗上签下你本局专属的<strong>侦探封卷码</strong>留作凭证，然后宣读终局裁决！</p>
+            </div>
+
+            <div class="mission-box">
+              <div class="mission-title">🔎 本幕收尾目标</div>
+              <ul class="task-list">
+                <li>在 <a class="file-link" href="./案情通报.md">📄 案情通报</a> 末尾签下你的本局封卷码 <button type="button" class="cue-chip" data-copy="${state.sealCode}">📋 ${state.sealCode}</button> 并保存，再搜一下它确认已经登记在案。</li>
+                <li>回到这里提交你的终局指认，正式结案！</li>
+              </ul>
+            </div>
+
+            <div class="deduction-form" id="form-act5">
+              <div class="field">
+                <label>终局指认 1 · 谁企图私下盗卖海图并伪造收据栽赃他人？</label>
+                <div class="radio-group">
+                  <label class="radio-pill"><input type="radio" name="final-villain" value="julian"> 朱利安·万斯</label>
+                  <label class="radio-pill"><input type="radio" name="final-villain" value="clara"> 克拉拉·斯特林</label>
+                  <label class="radio-pill"><input type="radio" name="final-villain" value="hector"> 赫克托·格雷夫斯</label>
+                </div>
+              </div>
+              <div class="field">
+                <label>终局指认 2 · 谁在 21:48 提前藏起海图保护老主人的遗物？</label>
+                <div class="radio-group">
+                  <label class="radio-pill"><input type="radio" name="final-protector" value="julian"> 朱利安·万斯</label>
+                  <label class="radio-pill"><input type="radio" name="final-protector" value="clara"> 克拉拉·斯特林</label>
+                  <label class="radio-pill"><input type="radio" name="final-protector" value="hector"> 赫克托·格雷夫斯</label>
+                </div>
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="check-edited">
+                <span>已在《案情通报》末尾签下本局封卷码 <strong>${state.sealCode}</strong>，并确认能检索到。</span>
+              </label>
+              <div class="actions">
+                <button type="button" id="submit-act5" class="btn btn-primary">⚖️ 宣读结案裁决</button>
+              </div>
+              <div class="feedback" id="fb-5"></div>
+            </div>
+          </section>
+        `;
+        wireCueCopies();
+
+        document.getElementById('submit-act5').addEventListener('click', () => {
+          const fb = document.getElementById('fb-5');
+          const villain = (document.querySelector('input[name="final-villain"]:checked') || {}).value || '';
+          const protector = (document.querySelector('input[name="final-protector"]:checked') || {}).value || '';
+          const edited = document.getElementById('check-edited').checked;
+          if (!villain || !protector) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请完成两项终局指认！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先完成两项指认');
+            return;
+          }
+          if (!edited) {
+            fb.className = 'feedback show err';
+            fb.textContent = '⚠️ 请先在《案情通报.md》写下你的封卷码并搜索验证！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('请先勾选封卷码确认框');
+            return;
+          }
+          if (matchesAny(villain, ['a808022c']) && matchesAny(protector, ['a1403ad8'])) {
+            if (info.status !== 'solved') {
+              info.status = 'solved';
+              state.reputation += 20;
+            }
+            earnBadges(['md-edit']);
+            state.activeAct = 6;
+            showToast('🎉 答对了！正式结案！');
+            persistState();
+            render();
+          } else {
+            info.attempts++;
+            state.reputation = Math.max(0, state.reputation - 5);
+            fb.className = 'feedback show err';
+            fb.textContent = '❌ 答错了：终局指认有误，再回想一下拍卖移交单和匿名亲笔信！';
+            fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            showToast('❌ 答错了，请再核对一下！');
+            persistState();
+            renderHud();
+          }
+        });
+      }
+
+      function buildReportMarkdown() {
+        const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        const lines = [
+          `# 布莱克伍德庄园侦探测试报告`,
+          ``,
+          `- 时间：${now}`,
+          `- 封卷码：\`${state.sealCode}\``,
+          `- 破案进度：${solvedCount()} / 5 幕`,
+          `- 侦探声誉：${state.reputation} ｜ 捉虫赏金：£${state.bounty}`,
+          ``,
+          `## 关卡结果`,
+        ];
+        const actNames = {
+          '1': '第 1 幕 · XLSX 表格 & 隐藏表隔离',
+          '2': '第 2 幕 · DOCX 排版、批注跳转 & 修订过滤',
+          '3': '第 3 幕 · PDF 跨页搜索 & PNG 预览/OCR',
+          '4': '第 4 幕 · 拖入新增 & 删除后搜索刷新',
+          '5': '第 5 幕 · Markdown 编辑与复搜（纯文件局）',
+        };
+        for (let i = 1; i <= 5; i++) {
+          const st = state.acts[String(i)].status;
+          const label = st === 'solved' ? 'PASS' : st === 'unblocked' ? 'BLOCKED (异常放行)' : 'SKIPPED';
+          lines.push(`- [${st === 'solved' ? 'x' : ' '}] ${actNames[String(i)]}：**${label}**`);
+        }
+        lines.push('', '## 已验证能力徽章');
+        lines.push(ALL_BADGES.map((b) => `- [${state.badges.includes(b.id) ? 'x' : ' '}] ${b.label}`).join('\n'));
+        lines.push('', '## 记录的 StashBase 异常');
+        if (state.bugs.length === 0) {
+          lines.push('- 本次查案未发现异常。');
+        } else {
+          for (const bug of state.bugs) {
+            lines.push(`- **[${bug.act}]** ${bug.note}（${bug.time}）`);
+          }
+        }
+        return lines.join('\n');
+      }
+
+      function renderEnding() {
+        const rank =
+          state.bugs.length > 0
+            ? '🐛 首席赏金猎虫神探'
+            : state.reputation >= 165
+              ? '🏆 S 级约克郡首席神探'
+              : '🔎 A 级庄园调查员';
+        const reportMd = buildReportMarkdown();
+        stageEl.innerHTML = `
+          <section class="card">
+            <div class="act-header">
+              <div>
+                <span class="act-tag">CASE CLOSED · 结案陈词</span>
+                <h2 class="act-title">${rank}</h2>
+              </div>
+              <span class="stamp">已破案</span>
+            </div>
+            <div class="narrative">
+              <p>清晨的雾气散去，警方带着艾芙琳律师登上钟楼，凭安全词打开七号暗格，完好无损的<strong>《北海秘银海图》</strong>重见天日。</p>
+              <p>面对带签名的灰鸦拍卖行抵押单与已被识破的伪造收据，<strong>朱利安·万斯</strong>当场认罪；老管家赫克托洗清嫌疑，克拉拉的果断护宝赢得庄园上下一致敬佩。</p>
+              <p>而你，在 5 分钟的破案过程中，已经把 StashBase 最核心的 <strong>MD / XLSX / DOCX / PDF / PNG / 隐藏表 / 增删改查搜 / 交互笔记持久化</strong> 全部真刀真枪地验过了一遍！</p>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 8px;">
+              <strong style="font-size:14px;">📋 自动生成的测试报告（Markdown）</strong>
+              <button type="button" class="btn btn-primary" id="btn-copy-report">一键复制测试报告</button>
+            </div>
+            <pre class="report-pre" id="report-pre"></pre>
+          </section>
+        `;
+        document.getElementById('report-pre').textContent = reportMd;
+        document.getElementById('btn-copy-report').addEventListener('click', () => copyText(reportMd, 'Markdown 测试报告'));
+      }
+
+      function wireCueCopies() {
+        document.querySelectorAll('.cue-chip[data-copy]').forEach((btn) => {
+          btn.addEventListener('click', () => copyText(btn.getAttribute('data-copy')));
+        });
+      }
+
+      function render() {
+        renderHud();
+        switch (state.activeAct) {
+          case 0: renderIntro(); break;
+          case 1: renderAct1(); break;
+          case 2: renderAct2(); break;
+          case 3: renderAct3(); break;
+          case 4: renderAct4(); break;
+          case 5: renderAct5(); break;
+          case 6: renderEnding(); break;
+          default: renderIntro();
+        }
+      }
+
+      // Free mode toggle
+      freeToggle.addEventListener('change', () => {
+        state.freeMode = freeToggle.checked;
+        persistState();
+        renderHud();
+        showToast(state.freeMode ? '已开启自由查卷模式，可点击任意章节跳转' : '已切换回顺序推理模式');
+      });
+
+      // Native <dialog> Bug Report
+      const bugDialog = document.getElementById('bug-dialog');
+      const bugActSelect = document.getElementById('bug-act');
+      const bugNoteInput = document.getElementById('bug-note');
+      const bugUnblockInput = document.getElementById('bug-unblock');
+
+      document.getElementById('btn-open-bug').addEventListener('click', () => {
+        if (state.activeAct >= 1 && state.activeAct <= 5) {
+          bugActSelect.selectedIndex = state.activeAct - 1;
+        }
+        bugNoteInput.value = '';
+        bugUnblockInput.checked = false;
+        bugDialog.showModal();
+      });
+
+      document.getElementById('bug-cancel').addEventListener('click', () => bugDialog.close('cancel'));
+      document.getElementById('bug-submit').addEventListener('click', () => bugDialog.close('submit'));
+
+      bugDialog.addEventListener('close', () => {
+        const result = bugDialog.returnValue;
+        bugDialog.returnValue = '';
+        if (result !== 'submit') return;
+        const note = bugNoteInput.value.trim();
+        if (!note) {
+          showToast('未填写异常说明，未记录');
+          return;
+        }
+        state.bugs.push({
+          act: bugActSelect.value,
+          note: note,
+          time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+        });
+        state.bounty += 25;
+        if (bugUnblockInput.checked && state.activeAct >= 1 && state.activeAct <= 5) {
+          const key = String(state.activeAct);
+          if (state.acts[key].status !== 'solved') state.acts[key].status = 'unblocked';
+        }
+        persistState();
+        render();
+        showToast('已记入异常报告！捉虫赏金 +£25');
+      });
+
+      // Native <dialog> Reset Confirm
+      const resetDialog = document.getElementById('reset-dialog');
+      document.getElementById('btn-reset').addEventListener('click', () => resetDialog.showModal());
+      document.getElementById('reset-cancel').addEventListener('click', () => resetDialog.close('cancel'));
+      document.getElementById('reset-confirm').addEventListener('click', () => resetDialog.close('confirm'));
+      resetDialog.addEventListener('close', () => {
+        const result = resetDialog.returnValue;
+        resetDialog.returnValue = '';
+        if (result !== 'confirm') return;
+        state = freshState();
+        persistState();
+        render();
+        showToast('已开启全新一局调查！');
+      });
+
+      loadState();
+    })();
+  </script>
+</body>
+</html>

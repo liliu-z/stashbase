@@ -5,7 +5,11 @@
  *  the meantime. A stale completion is dropped, never applied to the folder
  *  the user is now looking at. */
 import { agentFailure, failureKind } from '@/features/agent/application/failure-messages';
-import { AgentContextError, type AgentContextPort } from '@/features/agent/application/ports';
+import {
+  AgentContextError,
+  type AgentAttachmentSource,
+  type AgentContextPort,
+} from '@/features/agent/application/ports';
 import type {
   AgentPromptLedger,
   PendingPrompt,
@@ -100,7 +104,7 @@ export interface AgentPromptDispatcher {
   /** Sends the follow-ups held for a turn that has now started, or returns
    *  them to the queue when the prompt that was to start it did not. */
   settleHeld(): void;
-  attach(files: File[]): Promise<void>;
+  attach(files: File[], source?: AgentAttachmentSource): Promise<void>;
   cancel(): void;
 }
 
@@ -154,6 +158,26 @@ export function createPromptDispatcher({
       if (item) lines.push({ item, resolved: null });
     }
     return lines;
+  };
+
+  const deliverSteer = (
+    steerId: string,
+    prompt: string,
+    current: AgentSessionState,
+    lines: Awaited<ReturnType<typeof resolveLines>>,
+  ): boolean => {
+    if (lines === 'stale') {
+      transition({ id: steerId, kind: 'steer-returned' });
+      return false;
+    }
+    const wire = renderPromptContext(prompt, lines, {
+      hintTransientExtraction: current.agent !== 'stashbase',
+    });
+    if (startsTurn(current)) held.set(steerId, wire);
+    else if (!takesFollowUp(current) || !sendSteer(steerId, wire)) {
+      transition({ id: steerId, kind: 'steer-returned' });
+    }
+    return true;
   };
 
   return {
@@ -252,7 +276,9 @@ export function createPromptDispatcher({
           context,
           display: prompt,
           skill,
-          wire: renderPromptContext(prompt, lines),
+          wire: renderPromptContext(prompt, lines, {
+            hintTransientExtraction: current.agent !== 'stashbase',
+          }),
           ...(queued ? { queuedId: queued.id } : {}),
         };
         if (current.connection.kind === 'draft') {
@@ -315,14 +341,7 @@ export function createPromptDispatcher({
       const current = state();
       // A turn that ended meanwhile already sent this follow-up back to the queue.
       if (!current.steers.some((item) => item.id === steer.id)) return;
-      if (lines === 'stale') {
-        transition({ id: steer.id, kind: 'steer-returned' });
-        return;
-      }
-      const wire = renderPromptContext(prompt, lines);
-      if (startsTurn(current)) held.set(steer.id, wire);
-      else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
-        transition({ id: steer.id, kind: 'steer-returned' });
+      deliverSteer(steer.id, prompt, current, lines);
     },
 
     async steerQueued(queuedId) {
@@ -352,15 +371,7 @@ export function createPromptDispatcher({
       if (disposed()) return true;
       const current = state();
       if (!current.steers.some((item) => item.id === steer.id)) return true;
-      if (lines === 'stale') {
-        transition({ id: steer.id, kind: 'steer-returned' });
-        return false;
-      }
-      const wire = renderPromptContext(prompt, lines);
-      if (startsTurn(current)) held.set(steer.id, wire);
-      else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
-        transition({ id: steer.id, kind: 'steer-returned' });
-      return true;
+      return deliverSteer(steer.id, prompt, current, lines);
     },
 
     settleHeld() {
@@ -373,11 +384,11 @@ export function createPromptDispatcher({
       }
     },
 
-    async attach(files) {
+    async attach(files, source) {
       if (disposed() || files.length === 0) return;
       let outcomes;
       try {
-        outcomes = await contextPort.upload(files, signal, state().scope.path);
+        outcomes = await contextPort.upload(files, signal, state().scope.path, source);
       } catch (error) {
         if (disposed()) return;
         refuse(agentFailure(error).message);

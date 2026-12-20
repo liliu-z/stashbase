@@ -6,6 +6,7 @@ import type { FilePartInput } from '@opencode-ai/sdk';
 import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { detectViewerFormat } from './format.ts';
+import { pptxAgentText, pptxFilePreviewFromBuffer } from './pptx-preview.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
@@ -42,6 +43,13 @@ export async function prepareAgentAttachments(
       if (viewerFormat === 'docx') {
         const result = await extractDocxInWorker(bytes, signal);
         text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${result.markdown}`;
+      } else if (viewerFormat === 'pptx') {
+        const preview = await pptxFilePreviewFromBuffer(bytes, filename, signal);
+        signal.throwIfAborted();
+        if (preview.kind !== 'pptx') {
+          throw new Error(`${filename}: ${preview.kind === 'invalid-pptx' && preview.message ? preview.message : 'This presentation could not be read.'}`);
+        }
+        text = `Extracted slides from ${filename} (embedded images and visual layout are not included):\n\n${pptxAgentText(filename, preview.presentation)}`;
       } else if (isSpreadsheetFile(filename)) {
         const preview = await spreadsheetFilePreview(bytes, filename, signal);
         signal.throwIfAborted();
@@ -56,11 +64,14 @@ export async function prepareAgentAttachments(
         if (/\.doc$/i.test(filename)) {
           throw new Error(`${filename}: Old Word (.doc) files aren't supported. Save it as .docx and attach it again.`);
         }
+        if (/\.ppt$/i.test(filename)) {
+          throw new Error(`${filename}: Old PowerPoint (.ppt) files aren't supported. Save it as .pptx and attach it again.`);
+        }
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
           if (/[\x00-\x08\x0e-\x1f]/u.test(text) || viewerFormat === 'image' || viewerFormat === 'pdf' || /\.gif$/i.test(filename)) throw new Error('binary');
         } catch {
-          throw new Error(`${filename}: The StashBase Agent supports UTF-8 text, PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, and ODS attachments.`);
+          throw new Error(`${filename}: The StashBase Agent supports UTF-8 text, PNG, JPEG, GIF, WebP, PDF, DOCX, PPTX, XLSX, and ODS attachments.`);
         }
       }
       signal.throwIfAborted();

@@ -3,18 +3,23 @@
  * before Claude's permission modes and covers subagent tool calls, while ordinary
  * in-project and external native writes flow through normal session permissions. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
-import { isOrdinaryProjectRead, isProtectedProjectWriteTarget } from './agent-file-permissions.ts';
+import {
+  isAllowedAgentFileRead,
+  isOrdinaryProjectRead,
+  isOrdinaryTempRead,
+  isProtectedProjectWriteTarget,
+} from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'Read', 'Glob', 'Grep', 'LS', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch',
   'ToolSearch', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
   'TodoRead', 'TaskList', 'TaskGet', 'AskUserQuestion',
 ]);
 const WRITE_TOOL_NAME_PATTERN = /(?:write|edit|patch|create|save|replace|modify|delete|remove|rename|move|append|insert|update)/i;
 const WRITE_PAYLOAD_KEYS = [
   'content', 'new_string', 'newString', 'new_text', 'newText',
-  'edits', 'patch', 'diff', 'new_source', 'newSource', 'replacement',
+  'edits', 'patch', 'new_source', 'newSource', 'replacement',
 ] as const;
 const WRITE_TARGET_KEYS = [
   'file_path', 'notebook_path', 'path', 'filePath', 'Path',
@@ -22,12 +27,16 @@ const WRITE_TARGET_KEYS = [
   'destination', 'new_path', 'old_path', 'file',
 ] as const;
 
+function looksLikePatchContent(value: unknown): boolean {
+  return typeof value === 'string' && (value.includes('\n') || /^(?:---|@@|\*\*\*)/m.test(value));
+}
+
 function isConfirmedWriteTool(toolName: string, toolInput: unknown): boolean {
   if ((NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return true;
   if (WRITE_TOOL_NAME_PATTERN.test(toolName)) return true;
   if (!toolInput || typeof toolInput !== 'object') return false;
   const input = toolInput as Record<string, unknown>;
-  return WRITE_PAYLOAD_KEYS.some((key) => input[key] !== undefined);
+  return WRITE_PAYLOAD_KEYS.some((key) => input[key] !== undefined) || looksLikePatchContent(input.diff);
 }
 
 const PROTECTED_WRITE_REASON =
@@ -98,9 +107,11 @@ export function projectNativeWriteGuard(
 }
 
 export async function isOrdinaryClaudeRead(name: string, input: Record<string, unknown>, project: string, cwd = project): Promise<boolean> {
-  void name;
   const target = input.file_path ?? input.path ?? cwd;
-  return typeof target === 'string' && isOrdinaryProjectRead(target, project, cwd);
+  if (typeof target !== 'string') return false;
+  return name === 'Read'
+    ? isAllowedAgentFileRead(target, project, cwd)
+    : (await isOrdinaryProjectRead(target, project, cwd)) || (await isOrdinaryTempRead(target, project, cwd));
 }
 
 /** Protect sensitive and external reads in Auto mode even when Claude's native

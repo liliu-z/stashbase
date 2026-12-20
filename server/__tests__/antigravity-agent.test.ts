@@ -475,12 +475,19 @@ test('ACP semantic permissions enforce Auto and Turbo policies regardless of nat
     locations: [{ path: path.join(h.folder, 'git-alias', 'config') }],
   }), { outcome: 'selected', optionId: 'deny' });
 
-  // 4. Safe read-only shell command -> auto-allowed
+  // 4. Routine in-project shell commands (reads, pipelines, local inspection scripts) -> auto-allowed
   assert.deepEqual(await askAndWait('p6', {
     toolCallId: 'c6',
     name: 'future_shell_v9',
     kind: 'execute',
     rawInput: { CommandLine: 'ls' },
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  assert.deepEqual(await askAndWait('p6b', {
+    toolCallId: 'c6b',
+    name: 'future_shell_v9',
+    kind: 'execute',
+    rawInput: { CommandLine: 'python3 parse.py report.rtf | head -n 20' },
   }), { outcome: 'selected', optionId: 'allow' });
 
   // 5. Query-free public web fetch -> auto-allowed
@@ -527,12 +534,12 @@ test('ACP semantic permissions enforce Auto and Turbo policies regardless of nat
   await until(() => proc.responses.has('p11'), 'env reply');
   assert.deepEqual((proc.responses.get('p11')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'deny' });
 
-  // 8. Mutating command -> asks once, then session memory auto-allows repeat
+  // 8. Red-line command (deletion / network) -> asks once, then session memory auto-allows repeat
   proc.requestPermission('p12', 'conv-1', {
     toolCallId: 'c12',
     name: 'future_shell_v9',
     kind: 'execute',
-    rawInput: { CommandLine: 'npm test' },
+    rawInput: { CommandLine: 'curl https://example.com/data' },
   });
   await until(() => h.ws.events('permission').length === 2, 'command permission card');
   const cmdCard = h.ws.events('permission')[1]!;
@@ -546,8 +553,27 @@ test('ACP semantic permissions enforce Auto and Turbo policies regardless of nat
     toolCallId: 'c13',
     name: 'future_shell_v9',
     kind: 'execute',
-    rawInput: { CommandLine: 'npm test -- --watch' },
+    rawInput: { CommandLine: 'curl https://example.com/other' },
   }), { outcome: 'selected', optionId: 'allow' });
+
+  // 8b. Native ACP `delete` asks in Auto (and denies protected dirs).
+  assert.deepEqual(await askAndWait('p13b', {
+    toolCallId: 'c13b',
+    name: 'future_deleter_v9',
+    kind: 'delete',
+    locations: [{ path: path.join(h.folder, '.git', 'HEAD') }],
+  }), { outcome: 'selected', optionId: 'deny' });
+
+  proc.requestPermission('p13c', 'conv-1', {
+    toolCallId: 'c13c',
+    name: 'future_deleter_v9',
+    kind: 'delete',
+    locations: [{ path: path.join(h.folder, 'draft.md') }],
+  });
+  await until(() => h.ws.events('permission').length === 3, 'native delete permission card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: false });
+  await until(() => proc.responses.has('p13c'), 'native delete reply');
+  assert.deepEqual((proc.responses.get('p13c')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'deny' });
 
   // 9. Switch Auto -> Turbo while a card is pending: pending card is allowed,
   //    but protected .git/.stashbase writes are STILL denied in Turbo.
@@ -557,8 +583,8 @@ test('ACP semantic permissions enforce Auto and Turbo policies regardless of nat
     kind: 'execute',
     rawInput: { ServerName: 'stashbase', ToolName: 'delete_file', Arguments: { path: 'draft.md' } },
   });
-  await until(() => h.ws.events('permission').length === 3, 'delete permission card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true, switchToTurbo: true });
+  await until(() => h.ws.events('permission').length === 4, 'delete permission card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[3]!.id, allow: true, switchToTurbo: true });
   await until(() => proc.responses.has('p14'), 'turbo switch reply');
   assert.deepEqual((proc.responses.get('p14')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'allow' });
   assert.deepEqual(h.ws.events('access-mode'), [{ t: 'access-mode', mode: 'turbo' }]);

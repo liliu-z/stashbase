@@ -1,21 +1,16 @@
-/** StashBase Agent's Auto local permission rules. Verified read-only project
- * shell commands and routine query-free web reads are automatic; everything
- * else goes straight to the reader with per-chat memory available. */
-import { isReadOnlyShellSyntax, isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+/** StashBase Agent's Auto local permission rules. Routine in-project shell
+ * commands (guarded against deletion, external/sensitive paths, network/remote
+ * writes, and protected dirs) and query-free web reads are automatic;
+ * everything else goes straight to the reader with per-chat memory available. */
+import {
+  autoShellCommandInput,
+  classifyAutoProjectCommand,
+  isReadOnlyShellSyntax,
+  type AutoShellGuardrailReason,
+} from './agent-shell-policy.ts';
 
-/** The command of a native shell ask. An outside-path ask for the same call also
- * arrives as Bash with extra fields, so only `{ command }` (with optional `cwd`
- * or `workdir`) counts as a normal shell invocation. */
 function shellCommandOf(name: string, input: Record<string, unknown>): { command: string; cwd?: string } | undefined {
-  if (name !== 'Bash' || typeof input.command !== 'string') return undefined;
-  const keys = Object.keys(input);
-  if (!keys.every((key) => key === 'command' || key === 'cwd' || key === 'workdir' || key === 'description')) {
-    return undefined;
-  }
-  const cwd = typeof input.cwd === 'string' ? input.cwd
-    : typeof input.workdir === 'string' ? input.workdir
-    : undefined;
-  return { command: input.command, ...(cwd ? { cwd } : {}) };
+  return name === 'Bash' ? autoShellCommandInput(input) : undefined;
 }
 
 /** Public HTTP(S) URL without query parameters or embedded credentials. */
@@ -59,21 +54,35 @@ export function shellOperation(command: string | undefined): 'shell_location' | 
 
 type PermissionReview = 'local_allow' | 'card_shown' | 'cancelled';
 
+export interface PermissionReviewDetail {
+  decision: PermissionReview;
+  reason?: AutoShellGuardrailReason;
+}
+
+export async function reviewDefaultAgentPermissionDetail(
+  request: { name: string; input: Record<string, unknown>; project: string },
+  signal: AbortSignal,
+): Promise<PermissionReviewDetail> {
+  if (signal.aborted) return { decision: 'cancelled' };
+  if (Object.keys(request.input).length === 0) return { decision: 'card_shown' };
+  if (request.name === 'Bash') {
+    const shell = shellCommandOf(request.name, request.input);
+    if (!shell) return { decision: 'card_shown' };
+    const result = await classifyAutoProjectCommand(shell.command, request.project || null, shell.cwd);
+    if (signal.aborted) return { decision: 'cancelled' };
+    return result.allowed
+      ? { decision: 'local_allow' }
+      : { decision: 'card_shown', reason: result.reason };
+  }
+  if (request.name === 'WebFetch' && isRoutineWebUrl(request.input.url ?? request.input.URL)) {
+    return { decision: 'local_allow' };
+  }
+  return { decision: 'card_shown' };
+}
+
 export async function reviewDefaultAgentPermission(
   request: { name: string; input: Record<string, unknown>; project: string },
   signal: AbortSignal,
 ): Promise<PermissionReview> {
-  if (signal.aborted) return 'cancelled';
-  if (Object.keys(request.input).length === 0) return 'card_shown';
-  if (request.name === 'Bash') {
-    const shell = shellCommandOf(request.name, request.input);
-    if (shell && await isSafeProjectReadOnlyCommand(shell.command, request.project || null, shell.cwd)) {
-      return signal.aborted ? 'cancelled' : 'local_allow';
-    }
-    return 'card_shown';
-  }
-  if (request.name === 'WebFetch' && isRoutineWebUrl(request.input.url ?? request.input.URL)) {
-    return 'local_allow';
-  }
-  return 'card_shown';
+  return (await reviewDefaultAgentPermissionDetail(request, signal)).decision;
 }

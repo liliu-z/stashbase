@@ -65,7 +65,7 @@ export function beginAgentBootstrap(id: NativeAgentId): AgentBootstrapStatus {
 
 export function loginAgentBootstrap(
   id: NativeAgentId,
-  options?: true | { enterprise?: true; resetProvider?: true },
+  options?: true | { enterprise?: true; resetProvider?: true; browserHandoff?: 'client' },
 ): AgentBootstrapStatus {
   return agentBootstrapCoordinator.login(id, options);
 }

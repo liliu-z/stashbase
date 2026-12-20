@@ -22,6 +22,7 @@ import { useStore } from 'zustand';
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
 import { startMarkdownEditorCreation } from '@/features/documents/application/markdown-editor-lifecycle';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
+import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
 import type { MarkdownViewMode } from '@/features/documents/domain/document';
 import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
 import type { DocumentHeading } from '@/features/documents/domain/outline';
@@ -34,6 +35,8 @@ import { prefersReducedMotion } from '@/shared/runtime/appearance-surface';
 import { writeToClipboard } from '@/shared/ui/clipboard';
 
 import { watchMarkdownChanges } from './changes';
+import { DocumentExportMenu } from './export-menu';
+import { DocumentExportResultDialog } from './export-result-dialog';
 import { listItemSemantics } from './list-items';
 import { math } from './math';
 import { createMermaidPortalRegistry, MermaidBlockPortals, mermaidBlocks } from './mermaid-blocks';
@@ -76,6 +79,11 @@ export interface MarkdownDocumentProps {
   onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   referencedPassages?: readonly DocumentSelection[] | undefined;
   onChange(value: string): void;
+  onExport?:
+    | ((format: ExportFormat, signal: AbortSignal) => Promise<DocumentExportResult>)
+    | undefined;
+  onRevealExport?: ((receiptId: string) => void) | undefined;
+  revealLabel?: string | undefined;
   onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
   onModeChange(mode: MarkdownViewMode): void;
   onOpenExternal(href: string): Promise<boolean>;
@@ -101,6 +109,9 @@ export function MarkdownDocument({
   onAskAgent,
   referencedPassages,
   onChange,
+  onExport,
+  onRevealExport,
+  revealLabel,
   onNavigate,
   onModeChange,
   onOpenExternal,
@@ -133,6 +144,7 @@ export function MarkdownDocument({
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
   const [creationState, setCreationState] = useState<CreationState>('creating');
   const [headings, setHeadings] = useState<DocumentHeading[]>([]);
+  const [exportResult, setExportResult] = useState<DocumentExportResult | null>(null);
   const linkFailure = useDocumentLinks(hostRef, source, onNavigate, onOpenExternal);
   const [wordCounter] = useState(createWordCounter);
   const [mermaidRegistry] = useState(createMermaidPortalRegistry);
@@ -394,7 +406,6 @@ export function MarkdownDocument({
   const modeControl = canChangeMode && (
     <TabsSubtle
       aria-label="Markdown mode"
-      className={hostedHeader ? undefined : 'markdown-mode-control'}
       iconOnly
       onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
       selectedIndex={mode === 'writer' ? 0 : 1}
@@ -404,6 +415,9 @@ export function MarkdownDocument({
       <TabsSubtleItem icon={PenLine} label="Edit" title="Edit" />
       <TabsSubtleItem icon={BookOpen} label="Read" title="Read" />
     </TabsSubtle>
+  );
+  const exportControl = creationState === 'ready' && onExport && (
+    <DocumentExportMenu onExport={onExport} onResult={setExportResult} />
   );
 
   return (
@@ -418,12 +432,18 @@ export function MarkdownDocument({
       <DocumentHeaderActions
         fallback={
           <>
-            {modeControl}
+            {(exportControl || modeControl) && (
+              <div className="markdown-mode-control flex items-center gap-1.5">
+                {exportControl}
+                {modeControl}
+              </div>
+            )}
             {!reviewBar && <div className="markdown-reading-control">{readingControl}</div>}
           </>
         }
       >
         {creationState === 'ready' && readingControl}
+        {exportControl}
         {modeControl}
       </DocumentHeaderActions>
       {creationState === 'creating' && (
@@ -435,6 +455,12 @@ export function MarkdownDocument({
         <MarkdownOpenFailure onRetry={() => setAttempt((current) => current + 1)} />
       )}
       {reviewBar}
+      <DocumentExportResultDialog
+        onClose={() => setExportResult(null)}
+        onReveal={onRevealExport}
+        result={exportResult}
+        revealLabel={revealLabel}
+      />
       <LinkFailureNotice failed={linkFailure.failed} onDismiss={linkFailure.dismiss} />
       <div
         className={cn('markdown-crepe', readOnly && 'markdown-crepe-readonly')}

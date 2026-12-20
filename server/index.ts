@@ -49,6 +49,7 @@ import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
 import { mount as mountExternalFileRoutes } from './routes/external-files.ts';
+import { mountDocumentExportRoutes } from './routes/export.ts';
 import { externalFileRegistrationToken } from './external-files.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecycle.ts';
@@ -265,7 +266,9 @@ mountWindowContextRoutes(app, (window) => speechService.releaseWindow(window));
 mountProjectRoutes(app);
 // External files are read by grant token, never by a project path, so the
 // project gate below (whose `/asset` prefix they share) does not apply.
-mountExternalFileRoutes(app, { registrationToken: externalFileRegistrationToken() });
+const internalMainToken = externalFileRegistrationToken();
+mountExternalFileRoutes(app, { registrationToken: internalMainToken });
+mountDocumentExportRoutes(app, { internalToken: internalMainToken });
 // Templates browsing works before any folder is open too.
 mountTemplatesRoutes(app);
 // Onboarding preferences and workspace creation also run before any folder is open.

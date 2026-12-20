@@ -29,4 +29,5 @@ minimumReleaseAgeExclude:
   - opencode-windows-x64-baseline@1.18.19
   - opencode-windows-x64@1.18.19
 patchedDependencies:
+  '@milkdown/components@7.21.3': patches/@milkdown__components@7.21.3.patch
   '@milkdown/plugin-diff@7.21.3': patches/@milkdown__plugin-diff@7.21.3.patch

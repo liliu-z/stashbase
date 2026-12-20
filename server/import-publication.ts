@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { canFallbackFromHardLinkError } from './atomic-write.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { withProjectPathLock } from './project-path-lock.ts';
 
@@ -225,15 +226,6 @@ export async function commitStagedReplacements(input: {
   });
 }
 
-const LINK_UNSUPPORTED_CODES = new Set([
-  'EACCES',
-  'EPERM',
-  'EXDEV',
-  'ENOSYS',
-  'ENOTSUP',
-  'EOPNOTSUPP',
-]);
-
 async function publishNoClobber(
   tmp: string,
   target: string,
@@ -243,8 +235,7 @@ async function publishNoClobber(
   try {
     await fs.promises.link(tmp, target);
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (!code || !LINK_UNSUPPORTED_CODES.has(code)) throw err;
+    if (!canFallbackFromHardLinkError(err)) throw err;
     await publishWithoutHardLinks(tmp, target, stagedPath, signal);
   }
 }
@@ -322,6 +313,7 @@ async function appendRecoveryRecord(
     let written = 0;
     while (written < bytes.byteLength) {
       const chunk = await handle.write(bytes, written, bytes.byteLength - written);
+      if (chunk.bytesWritten <= 0) throw new Error('Short write made no progress while recording publication.');
       written += chunk.bytesWritten;
     }
     await handle.sync();

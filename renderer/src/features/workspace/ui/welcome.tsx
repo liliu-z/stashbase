@@ -11,7 +11,7 @@ import type {
   ProjectRegistryPort,
 } from '@/features/workspace/application/ports';
 import { projectQuery } from '@/features/workspace/application/queries';
-import { isTemporaryFolderPath } from '@/features/workspace/domain/project';
+import { folderName, isTemporaryFolderPath } from '@/features/workspace/domain/project';
 import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
@@ -24,6 +24,7 @@ import { FailureLine } from '@/shared/ui/failure-notice';
 
 import { FolderDropOverlay } from './folder-drop-overlay';
 import { FramedColumn } from './framed-column';
+import { HolidayCardEntry } from './holiday-card';
 import newProjectIllustration from './new-project-illustration.webp';
 import { RecentProjects } from './recent-projects';
 import { RemoveFolderDialog } from './remove-folder-dialog';
@@ -38,6 +39,10 @@ export interface ProjectWelcomeProps {
   lifecycle: ProjectLifecyclePort;
   /** Platform label for revealing a folder in the file manager. */
   revealLabel?: string;
+  /** Optional template marked `welcome-card`, featured in Start a project. */
+  featuredTemplate?: { readonly id: string; readonly name: string } | null | undefined;
+  /** Opens the Create project dialog pre-selected with the featured template. */
+  onOpenFeaturedTemplate?: (() => void) | undefined;
 }
 
 /** Hand-drawn stationery spot illustration matching the Template covers
@@ -61,6 +66,8 @@ export function ProjectWelcome({
   templates,
   isRestoringSession = false,
   lifecycle,
+  featuredTemplate = null,
+  onOpenFeaturedTemplate,
   revealLabel = 'Show in file manager',
 }: ProjectWelcomeProps) {
   const project = useQuery(projectQuery(api));
@@ -99,6 +106,11 @@ export function ProjectWelcome({
   // do from the sidebar's switcher. They remain projects.
   const recent = project.data.projects.filter((member) => !isTemporaryFolderPath(member.path));
   const opening = folders.pendingRequest?.kind === 'open';
+  const featuredUnopened = featuredTemplate
+    ? !recent.some(
+        (member) => folderName(member.path).toLowerCase() === featuredTemplate.name.toLowerCase(),
+      )
+    : false;
 
   return (
     <>
@@ -129,8 +141,8 @@ export function ProjectWelcome({
               <div className="grid grid-cols-1 gap-5 @min-[44rem]:grid-cols-2">
                 <FramedColumn title="Start a project">
                   <ul aria-label="Add a project" className="@container flex flex-1 flex-col">
-                    <li className="flex flex-1 items-center justify-between gap-6 px-5 py-3">
-                      <div className="min-w-0">
+                    <li className="flex flex-1 flex-col items-stretch justify-between gap-4 px-5 pt-2 pb-4 @min-[24rem]:flex-row @min-[24rem]:items-center @min-[24rem]:gap-6">
+                      <div className="min-w-0 flex-1">
                         <Button
                           aria-label="Create a project"
                           disabled={folders.isPending}
@@ -140,13 +152,20 @@ export function ProjectWelcome({
                         >
                           New project
                         </Button>
-                        <p className="mt-4 text-caption leading-relaxed text-muted-foreground">
+                        <p className="mt-3 text-caption leading-relaxed text-muted-foreground">
                           Create a structured folder in one click.
-                          <br />
-                          Tell your agent about your work in chat.
                         </p>
                       </div>
-                      <NewProjectIllustration />
+                      {featuredTemplate ? (
+                        <HolidayCardEntry
+                          disabled={folders.isPending}
+                          name={featuredTemplate.name}
+                          onOpen={onOpenFeaturedTemplate}
+                          unopened={featuredUnopened}
+                        />
+                      ) : (
+                        <NewProjectIllustration />
+                      )}
                     </li>
                     <li className="px-2 pb-2.5">
                       <div className="mx-3 mb-2 border-t border-border/60" />

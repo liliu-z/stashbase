@@ -2,25 +2,27 @@
  * Per-chat approval memory shared by Auto mode across runtimes.
  *
  * When a user approves a card with "Allow for this chat" (`scope: 'session'`),
- * StashBase remembers that action category or bounded scope for the current
- * open conversation so repeated similar actions do not pop another card.
+ * StashBase remembers that coarse action category for the current open
+ * conversation so repeated similar actions do not pop another card.
+ * High-impact hazards (credentials, privilege escalation, recursive/force
+ * deletion, protected dirs) never produce a session key and stay allow-once.
  * Switching permission modes or closing/reopening the chat clears this memory.
  */
 import path from 'node:path';
-import { commandApprovalKeys } from './agent-shell-policy.ts';
+import { classifyShellSessionBuckets, type ShellSessionBucket } from './agent-shell-policy.ts';
 import { isPathWithinWorkspace, isSensitiveAgentReadPath } from './agent-file-permissions.ts';
 import { filesystemPath } from './filesystem-path.ts';
 
 export type SessionApprovalKey =
   | { kind: 'project-destructive' }
-  | { kind: 'commands'; keys: readonly string[] }
-  | { kind: 'external-read'; dir: string }
+  | { kind: 'shell'; buckets: readonly ShellSessionBucket[] }
+  | { kind: 'external-read' }
   | { kind: 'external-write'; dir: string }
   | { kind: 'web-host'; host: string }
   | { kind: 'tool'; name: string };
 
 /** Normalize a file or directory target to its containing directory scope for
- * external-path session memory. */
+ *  external-write session memory. */
 export function externalDirectoryScope(target: string, cwd: string | null, isDirectory = false): string | null {
   if (!target.trim()) return null;
   try {
@@ -45,8 +47,8 @@ export function webHostScope(rawUrl: unknown): string | null {
 
 export function commandSessionKey(command: unknown): SessionApprovalKey | null {
   if (typeof command !== 'string') return null;
-  const keys = commandApprovalKeys(command);
-  return keys ? { kind: 'commands', keys } : null;
+  const buckets = classifyShellSessionBuckets(command);
+  return buckets ? { kind: 'shell', buckets } : null;
 }
 
 /** Shared per-chat approval key for StashBase MCP project mutation tools. */
@@ -71,15 +73,14 @@ export function stashbaseToolSessionKey(
 export function fileReadSessionKey(
   raw: unknown,
   cwd: string | null,
-  isDirectory: boolean,
+  _isDirectory: boolean,
 ): SessionApprovalKey | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   try {
     const abs = cwd ? filesystemPath.absolute(raw, cwd) : raw;
     // Sensitive paths (credentials, keys, .env) are always allow-once only.
     if (isSensitiveAgentReadPath(abs)) return null;
-    const dir = externalDirectoryScope(abs, cwd, isDirectory);
-    return dir ? { kind: 'external-read', dir } : null;
+    return { kind: 'external-read' };
   } catch {
     return null;
   }
@@ -93,8 +94,8 @@ export function fileWriteSessionKey(raw: unknown, cwd: string | null): SessionAp
 
 export class SessionApprovalMemory {
   private projectDestructive = false;
-  private readonly commandKeys = new Set<string>();
-  private readonly externalReadDirs: string[] = [];
+  private externalRead = false;
+  private readonly shellBuckets = new Set<ShellSessionBucket>();
   private readonly externalWriteDirs: string[] = [];
   private readonly webHosts = new Set<string>();
   private readonly toolNames = new Set<string>();
@@ -104,10 +105,10 @@ export class SessionApprovalMemory {
     switch (key.kind) {
       case 'project-destructive':
         return this.projectDestructive;
-      case 'commands':
-        return key.keys.length > 0 && key.keys.every((item) => this.commandKeys.has(item));
+      case 'shell':
+        return key.buckets.length > 0 && key.buckets.every((bucket) => this.shellBuckets.has(bucket));
       case 'external-read':
-        return this.externalReadDirs.some((dir) => filesystemPath.contains(dir, key.dir));
+        return this.externalRead;
       case 'external-write':
         return this.externalWriteDirs.some((dir) => filesystemPath.contains(dir, key.dir));
       case 'web-host':
@@ -123,13 +124,11 @@ export class SessionApprovalMemory {
       case 'project-destructive':
         this.projectDestructive = true;
         break;
-      case 'commands':
-        for (const item of key.keys) this.commandKeys.add(item);
+      case 'shell':
+        for (const bucket of key.buckets) this.shellBuckets.add(bucket);
         break;
       case 'external-read':
-        if (!this.externalReadDirs.some((dir) => filesystemPath.contains(dir, key.dir))) {
-          this.externalReadDirs.push(key.dir);
-        }
+        this.externalRead = true;
         break;
       case 'external-write':
         if (!this.externalWriteDirs.some((dir) => filesystemPath.contains(dir, key.dir))) {
@@ -147,8 +146,8 @@ export class SessionApprovalMemory {
 
   clear(): void {
     this.projectDestructive = false;
-    this.commandKeys.clear();
-    this.externalReadDirs.length = 0;
+    this.externalRead = false;
+    this.shellBuckets.clear();
     this.externalWriteDirs.length = 0;
     this.webHosts.clear();
     this.toolNames.clear();

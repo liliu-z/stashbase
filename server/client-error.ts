@@ -64,6 +64,7 @@ export function prepareClientErrorLog(
 function isSuspendTransportDisconnect(operation: string, context: DiagnosticContext | undefined): boolean {
   if (!powerLifecycle.isSuspendWindow()) return false;
   if (operation === 'http-transport') return true;
+  if ((operation === 'attachment' || operation === 'upload') && context?.reason === 'fetch_failed') return true;
   return operation === 'agent-connection' && context?.close_reason === 'socket_closed' && context.was_clean === false;
 }
 

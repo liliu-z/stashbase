@@ -109,6 +109,7 @@ const sleepBlocker = createPowerSleepBlocker({
   report: (error) => console.warn('[electron] Power save blocker unavailable', error),
 });
 let desktopUpdateWindows = null;
+let clockWarningOpen = false;
 const lifecycleGate = createAppLifecycleGate({
   isUpdateActive: () => desktopUpdateWindows?.isActive() === true,
 });
@@ -132,6 +133,15 @@ const serverHost = createServerHost({
   lifecycleGate,
   onPortChanged: () => {
     if (app.isReady()) syncRequestAuthorization();
+  },
+  onClockSkew: ({ seconds, serverTime }) => {
+    nativeDiagnostics.record({ message: 'System clock differs from the authentication service time.', code: 'AUTH_CLOCK_SKEW' },
+      'account-clock-skew', {
+        app_session_id: appSessionId, host_instance_id: serverHost.getHostInstanceId(),
+        stage: 'authentication', reason: seconds > 0 ? 'clock_ahead' : 'clock_behind',
+        clock_skew_seconds: seconds, occurred_at: serverTime,
+      }, 'warning');
+    void showAccountClockWarning(seconds);
   },
 });
 const serverUrl = () => serverHost.serverUrl();
@@ -272,7 +282,32 @@ function installReplacementBoundary() {
     'scheduler.cjs',
   ));
   const speechCapture = require(path.join(PROJECT_ROOT, 'dist', 'electron', 'speech', 'ipc.cjs'));
+  const documentExport = require(path.join(
+    PROJECT_ROOT,
+    'dist',
+    'electron',
+    'document-export',
+    'ipc.cjs',
+  ));
+
+  const documentExportClient = documentExport.createServerDocumentExportClient({
+    getPort: () => serverHost.getPort(),
+    internalToken: EXTERNAL_FILE_TOKEN,
+    readFallbackToken: !app.isPackaged ? readDevelopmentExternalFileToken : undefined,
+  });
+
+  documentExport.registerDocumentExport({
+    ...ipcBoundary,
+    dialog,
+    folderFor: (win) => windowRegistry.folderForWindow(win),
+    convertDocx: documentExportClient.convertDocx,
+    convertPdfHtml: documentExportClient.convertPdfHtml,
+    notifyPublished: documentExportClient.notifyPublished,
+    revealInFolder: (targetPath) => shell.showItemInFolder(targetPath),
+  });
   mainWindowCapabilities = [
+    documentExport.DOCUMENT_EXPORT_CAPABILITY,
+
     boundary.PROJECT_FOLDER_DIALOG_CAPABILITY,
     lifecycle.PROJECT_LIFECYCLE_CAPABILITY,
     workspaceSession.WORKSPACE_SESSION_CAPABILITY,
@@ -559,6 +594,25 @@ async function showMainProcessMessage(win, options) {
   }
 }
 
+async function showAccountClockWarning(seconds) {
+  if (clockWarningOpen || lifecycleGate.isQuitRequested()) return;
+  clockWarningOpen = true;
+  try {
+    const magnitude = Math.abs(seconds);
+    const unit = magnitude >= 3600 ? 'hour' : 'minute';
+    const amount = new Intl.NumberFormat('en', { style: 'unit', unit, unitDisplay: 'long', maximumFractionDigits: 1 })
+      .format(magnitude / (unit === 'hour' ? 3600 : 60));
+    const instructions = process.platform === 'win32'
+      ? 'Open Settings > Time & language > Date & time, turn on Set time automatically, and select Sync now.'
+      : 'Open your system Date & Time settings and enable automatic date and time.';
+    await showMainProcessMessage(preferredMainWindow(), {
+      type: 'warning', title: 'StashBase', message: 'Your system clock is out of sync',
+      detail: `Your computer's clock is about ${amount} ${seconds > 0 ? 'ahead of' : 'behind'} the StashBase authentication service. An incorrect clock can interfere with secure connections.\n\n${instructions}`,
+      buttons: ['OK'], noLink: true,
+    });
+  } finally { clockWarningOpen = false; }
+}
+
 async function showUpdateInstallBlocked() {
   await showMainProcessMessage(preferredMainWindow(), {
     type: 'info',
@@ -790,6 +844,7 @@ if (!hasSingleInstanceLock) {
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
       record: (...args) => nativeDiagnostics.record(...args) });
     powerMonitor.on('suspend', () => { void serverHost.notifyPowerLifecycle('suspend'); });
+    powerMonitor.on('resume', () => { void serverHost.notifyPowerLifecycle('resume'); });
     installReplacementBoundary();
     syncRequestAuthorization();
     installApplicationMenu();
@@ -799,7 +854,6 @@ if (!hasSingleInstanceLock) {
       void desktopUpdates.checkOnActivity();
     });
     powerMonitor.on('resume', () => {
-      void serverHost.notifyPowerLifecycle('resume');
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();
     });

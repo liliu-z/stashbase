@@ -14,6 +14,7 @@ import {
   FileText,
   FileType2,
   FileVideo,
+  Presentation,
   type LucideIcon,
 } from 'lucide-react';
 import { lazy } from 'react';
@@ -23,6 +24,7 @@ import {
   DOCUMENT_ASSET_MESSAGES,
   DOCUMENT_SOURCE_MESSAGES,
   GENERIC_PREVIEW_MESSAGES,
+  PPTX_PREVIEW_MESSAGES,
 } from '@/features/documents/application/failure-messages';
 import type { DocumentViewerFormat } from '@/features/documents/domain/document-format';
 import { mediaKind } from '@/features/documents/domain/media';
@@ -58,6 +60,8 @@ const tableStatus = documentStatusRenderer<'missing'>(
   DELIMITED_TABLE_MESSAGES,
 );
 
+const pptxStatus = documentStatusRenderer<'missing'>('PptxPreviewError', PPTX_PREVIEW_MESSAGES);
+
 const constantIcon = (icon: LucideIcon) => () => icon;
 
 const markdown = viewerEntry({
@@ -66,12 +70,14 @@ const markdown = viewerEntry({
   icon: constantIcon(FileText),
   outline: true,
   services: [
+    'exportApi',
     'navigation',
     'onAskAgent',
     'referencedPassages',
     'onNavigate',
     'onOpenExternal',
     'renderReadingControl',
+    'revealLabel',
     'sourceApi',
   ],
   status: sourceStatus,
@@ -109,7 +115,7 @@ const html = viewerEntry({
   find: true,
   icon: constantIcon(FileCode2),
   outline: false,
-  services: ['assetApi', 'navigation', 'onNavigate', 'onOpenExternal'],
+  services: ['assetApi', 'navigation', 'onNavigate', 'onOpenExternal', 'onSaveHtmlExport'],
   status: assetStatus,
 });
 
@@ -128,6 +134,15 @@ const docx = viewerEntry({
     'renderPreparation',
   ],
   status: assetStatus,
+});
+
+const pptx = viewerEntry({
+  component: lazy(() => import('./viewers/pptx')),
+  find: true,
+  icon: constantIcon(Presentation),
+  outline: true,
+  services: ['navigation', 'onAskAgent', 'onReveal', 'pptxPreviewApi', 'revealLabel'],
+  status: pptxStatus,
 });
 
 const image = viewerEntry({
@@ -176,6 +191,7 @@ export const documentViewers: DocumentViewerRegistry = {
   json,
   md: markdown,
   pdf,
+  pptx,
   txt: plainText,
 };
 

@@ -10,13 +10,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  ALLOWED_MODULE_AUDIO_EXTENSIONS,
   ALLOWED_MODULE_COVER_EXTENSIONS,
   ALLOWED_MODULE_TEXT_EXTENSIONS,
   baseTemplateManifestSchema,
   compareModuleOrder,
+  MAX_MODULE_AUDIO_BYTES,
   MAX_MODULE_COVER_BYTES,
   MAX_MODULE_FILES,
   MAX_MODULE_TOTAL_BYTES,
+  MODULE_PLACEMENTS,
   moduleManifestSchema,
   type BaseTemplateManifest,
   type ModuleManifest,
@@ -173,6 +176,19 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
       continue;
     }
 
+    if (
+      rawJson &&
+      typeof rawJson === 'object' &&
+      'placement' in rawJson &&
+      (rawJson as Record<string, unknown>).placement !== undefined &&
+      !(MODULE_PLACEMENTS as readonly unknown[]).includes((rawJson as Record<string, unknown>).placement)
+    ) {
+      errors.push(
+        `modules/${entry.name}/module.json [placement]: must be one of ${MODULE_PLACEMENTS.join(', ')}.`,
+      );
+      continue;
+    }
+
     const parsed = moduleManifestSchema.safeParse(rawJson);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
@@ -221,6 +237,12 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
           errors.push(`modules/${entry.name}/${file.rel}: cover exceeds ${MAX_MODULE_COVER_BYTES} bytes (${file.size} bytes).`);
         } else {
           covers.push(file.rel);
+        }
+        continue;
+      }
+      if (ALLOWED_MODULE_AUDIO_EXTENSIONS.has(ext)) {
+        if (file.size > MAX_MODULE_AUDIO_BYTES) {
+          errors.push(`modules/${entry.name}/${file.rel}: audio exceeds ${MAX_MODULE_AUDIO_BYTES} bytes (${file.size} bytes).`);
         }
         continue;
       }

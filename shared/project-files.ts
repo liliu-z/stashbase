@@ -2,6 +2,9 @@ import type { z } from 'zod';
 import type { agentContextFileResponseSchema } from './protocols/http/agent-context.ts';
 import type {
   genericFilePreviewResponseSchema,
+  pptxPresentationSchema,
+  pptxPreviewResponseSchema,
+  pptxSlideSchema,
   spreadsheetViewSchema,
   WORKSPACE_ENTRY_AVAILABILITIES,
   WORKSPACE_FILE_KINDS,
@@ -30,6 +33,9 @@ export type AgentContextFile = z.infer<typeof agentContextFileResponseSchema>;
 
 export type SpreadsheetView = z.infer<typeof spreadsheetViewSchema>;
 export type GenericFilePreview = z.infer<typeof genericFilePreviewResponseSchema>;
+export type PptxSlide = z.infer<typeof pptxSlideSchema>;
+export type PptxPresentation = z.infer<typeof pptxPresentationSchema>;
+export type PptxPreview = z.infer<typeof pptxPreviewResponseSchema>;
 
 /** Upload reports per file rather than failing the batch: one rejected
  *  file must not discard the rest of a multi-file drop. */

@@ -68,13 +68,13 @@ const ALL_AGENTS = ['claude', 'codex', 'antigravity'];
  *  this set are flagged so tool-name drift is spotted before users hit it. */
 const KNOWN_CLAUDE_NATIVE_TOOLS = new Set([
   'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
-  'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'Glob', 'Grep', 'LS', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch',
   'AskUserQuestion', 'ToolSearch', 'Skill', 'Agent', 'Task',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate',
   'TodoRead', 'TodoWrite', 'EnterPlanMode', 'ExitPlanMode',
   'EnterWorktree', 'ExitWorktree', 'Config', 'Brief', 'SendMessage',
   'CronCreate', 'CronDelete', 'CronList', 'Monitor',
-  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ListAgents',
+  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'McpTaskCheck', 'ListAgents',
   'LSP', 'ScheduleWakeup', 'Sleep', 'RemoteTrigger',
   'DesignSync', 'PushNotification', 'ReportFindings', 'Workflow',
 ]);
@@ -184,8 +184,9 @@ async function checkInstallers(id) {
       results.push(checkResult('installer-win32', 'fail', `${winUrl} does not look like a PowerShell installer script`));
     } else {
       const bootstrap = id === 'codex' ? CODEX_PS1_BOOTSTRAP : CLAUDE_PS1_BOOTSTRAP;
-      const wrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', bootstrap);
-      const ok = wrapper.includes("& 'C:\\Temp\\upstream-install.ps1'");
+      const wrapper = agentPowerShellBootstrapWrapper('upstream-install.ps1', bootstrap);
+      const ok = wrapper.startsWith('\uFEFF')
+        && wrapper.includes("& (Join-Path $PSScriptRoot 'upstream-install.ps1')");
       results.push(checkResult('installer-win32', ok ? 'pass' : 'fail', `${winUrl} (${psScript.length} B, PowerShell markers & wrapper ok)`));
     }
   } catch (error) {

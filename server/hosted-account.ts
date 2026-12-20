@@ -94,6 +94,7 @@ export function resetSignInPrompt(): void {
   launchSignInPromptWindowId = undefined;
 }
 let tokenRefresh: { sessionKey: string; promise: Promise<string> } | null = null;
+let authClock: { time: number; monotonic: number; wall: number; fromServer: boolean } | undefined;
 let profileHydration: { sessionKey: string; attemptedAt: number; promise: Promise<void> } | null = null;
 const PROFILE_HYDRATION_RETRY_MS = 5 * 60 * 1000;
 const PROFILE_TIMEOUT_MS = 3_000;
@@ -133,7 +134,24 @@ export function normalizedGoogleProfile(user: AuthUser | undefined): Pick<Hosted
   return { ...(displayName ? { displayName } : {}), ...(avatarUrl ? { avatarUrl } : {}) };
 }
 
+function anchorAuthClock(time: number, fromServer: boolean): void {
+  authClock = { time, monotonic: performance.now(), wall: Date.now(), fromServer };
+}
+
+function authNow(): number {
+  return authClock?.fromServer ? authClock.time + performance.now() - authClock.monotonic : Date.now();
+}
+
+function canReuseToken(session: HostedAccountSession): boolean {
+  if (!authClock) return false;
+  const elapsed = performance.now() - authClock.monotonic;
+  // Refresh after clock adjustments or sleep if the two clocks diverged.
+  if (Math.abs(Date.now() - authClock.wall - elapsed) >= 60_000) return false;
+  return session.expiresAt > authNow() / 1000 + 60;
+}
+
 async function authRequest<T>(path: string, sessionToken?: string, body?: Record<string, unknown>, signal = AbortSignal.timeout(10_000)): Promise<T | null> {
+  const startedAt = performance.now();
   const response = await hostedAuthRequest(path, { body, accessToken: sessionToken, signal });
   const diagnostic = {
     http_status: response.status,
@@ -159,15 +177,30 @@ async function authRequest<T>(path: string, sessionToken?: string, body?: Record
     messageOf(payload, `Account authentication failed (HTTP ${response.status}).`),
     response.status === 401,
   ), diagnostic);
+  // This is the HTTPS origin's Date, forwarded by the native relay. Account for
+  // its one-second precision and request latency conservatively.
+  const serverDate = Date.parse(response.headers.get('date') ?? '');
+  if (Number.isFinite(serverDate)) anchorAuthClock(serverDate + 1000 + performance.now() - startedAt, true);
   return payload;
 }
 
 async function readSession(sessionToken: string, signal: AbortSignal): Promise<AuthSessionResponse> {
   const value = await authRequest<AuthSessionResponse>('/get-session', sessionToken, undefined, signal);
   if (value === null) throw new HostedAuthError('Your session expired. Sign in again.', true);
-  if (!value.session?.id || !value.user?.id || !value.user.email || value.user.emailVerified !== true
-    || !(Date.parse(value.session.expiresAt) > Date.now())) throw new Error('The authentication service returned an incomplete session.');
+  if (!value.session?.id || !value.user?.id || !value.user.email || value.user.emailVerified !== true) {
+    throw Object.assign(new Error('The authentication service returned an incomplete session.'), { code: 'AUTH_SESSION_INCOMPLETE' });
+  }
+  const expiry = Date.parse(value.session.expiresAt);
+  if (!Number.isFinite(expiry) || expiry <= authNow()) {
+    throw Object.assign(new Error('The authentication service returned an incomplete session.'), {
+      code: Number.isFinite(expiry) ? 'AUTH_SESSION_EXPIRED' : 'AUTH_SESSION_EXPIRY_INVALID',
+    });
+  }
   return value;
+}
+
+function invalidApiToken(code: string): Error {
+  return Object.assign(new Error('The authentication service returned an invalid API token.'), { code });
 }
 
 async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession): Promise<HostedAccountSession> {
@@ -180,10 +213,22 @@ async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession
   const result = await authRequest<{ token: string }>('/token', sessionToken, undefined, signal);
   // The API verifies signatures. Here we check the token's lifetime and binding
   // before caching it; decoding alone is never used to authorize an operation.
+  if (!result?.token) throw invalidApiToken('AUTH_TOKEN_MISSING');
+  if (typeof result.token !== 'string') throw invalidApiToken('AUTH_TOKEN_MALFORMED');
   let claims;
-  try { claims = JSON.parse(Buffer.from(result?.token.split('.')[1] ?? '', 'base64url').toString()); } catch { /* rejected below */ }
-  if (!result?.token || claims?.sub !== value.user.id || claims?.session_id !== value.session.id
-    || !Number.isFinite(claims?.exp) || claims.exp <= Date.now() / 1000) throw new Error('The authentication service returned an invalid API token.');
+  const parts = result.token.split('.');
+  if (parts.length !== 3 || parts.some(part => !part)) throw invalidApiToken('AUTH_TOKEN_MALFORMED');
+  try { claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString()); }
+  catch { throw invalidApiToken('AUTH_TOKEN_MALFORMED'); }
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) throw invalidApiToken('AUTH_TOKEN_MALFORMED');
+  if (claims.sub !== value.user.id) throw invalidApiToken('AUTH_TOKEN_SUBJECT_MISMATCH');
+  if (claims.session_id !== value.session.id) throw invalidApiToken('AUTH_TOKEN_SESSION_MISMATCH');
+  if (!Number.isFinite(claims.exp)) throw invalidApiToken('AUTH_TOKEN_EXPIRY_INVALID');
+  const now = authNow();
+  if (claims.exp <= now / 1000) throw invalidApiToken('AUTH_TOKEN_EXPIRED');
+  // A response without Date retains the last observed service time (or local
+  // time for this freshly validated token). Never persist the clock estimate.
+  anchorAuthClock(now, authClock?.fromServer ?? false);
   return {
     accessToken: result.token, sessionToken, expiresAt: claims.exp,
     userId: value.user.id!, email: value.user.email!,
@@ -215,7 +260,29 @@ function emitHostedLoginCancelled(
   });
 }
 
-function pruneEmailFlow(now = Date.now()): void {
+function scheduleEmailFlowTimer(flow: PendingEmailFlow): void {
+  clearTimeout(flow.timer);
+  const remaining = Math.max(1, flow.expires - performance.now() + 1);
+  flow.timer = setTimeout(() => {
+    pruneEmailFlow();
+    if (emailFlow === flow) scheduleEmailFlowTimer(flow);
+  }, remaining);
+  flow.timer.unref();
+}
+
+function scheduleOAuthFlowTimer(flowId: string, flow: PendingOAuthFlow): void {
+  clearTimeout(flow.timer);
+  const remaining = Math.max(1, flow.createdAt + OAUTH_FLOW_TTL_MS - performance.now() + 1);
+  flow.timer = setTimeout(() => {
+    pruneOAuthFlows();
+    if (pendingOAuthFlows.get(flowId) === flow && flow.state === 'pending') {
+      scheduleOAuthFlowTimer(flowId, flow);
+    }
+  }, remaining);
+  flow.timer.unref();
+}
+
+function pruneEmailFlow(now = performance.now()): void {
   if (!emailFlow || emailFlow.expires > now) return;
   const expired = emailFlow;
   clearTimeout(expired.timer);
@@ -232,7 +299,7 @@ function retireEmailFlow(reason: 'superseded' | 'user_cancelled'): void {
   emitHostedLoginCancelled('email', reason, retired.entry);
 }
 
-function pruneOAuthFlows(now = Date.now()): void {
+function pruneOAuthFlows(now = performance.now()): void {
   for (const [flowId, flow] of pendingOAuthFlows) {
     if (now - flow.createdAt >= OAUTH_FLOW_TTL_MS) {
       clearTimeout(flow.timer);
@@ -285,18 +352,17 @@ export function beginHostedOAuth(
   const callback = new URL('/api/account/oauth/callback', origin);
   callback.hostname = '127.0.0.1';
 
-  const timer = setTimeout(() => pruneOAuthFlows(), OAUTH_FLOW_TTL_MS + 1);
-  timer.unref();
-  pendingOAuthFlows.set(flowId, {
+  const flow: PendingOAuthFlow = {
     provider,
     purpose,
     verifier,
     ...(windowId?.trim() ? { windowId: windowId.trim().slice(0, 128) } : {}),
     ...(entry ? { entry } : {}),
-    createdAt: Date.now(),
+    createdAt: performance.now(),
     state: 'pending',
-    timer,
-  });
+  };
+  pendingOAuthFlows.set(flowId, flow);
+  scheduleOAuthFlowTimer(flowId, flow);
 
   const authorize = new URL(`${AUTH_BASE_URL}/desktop/start`);
   authorize.searchParams.set('state', flowId);
@@ -345,7 +411,7 @@ export async function sendHostedEmail(email: string, entry?: AccountLoginEntry):
   const flow: PendingEmailFlow = {
     id: crypto.randomBytes(32).toString('hex'),
     email: email.trim().toLowerCase(),
-    expires: Date.now() + EMAIL_FLOW_TTL_MS,
+    expires: performance.now() + EMAIL_FLOW_TTL_MS,
     ...(entry ? { entry } : {}),
   };
   emailFlow = flow;
@@ -353,9 +419,7 @@ export async function sendHostedEmail(email: string, entry?: AccountLoginEntry):
   try {
     await authRequest('/email/send', undefined, { email: flow.email });
     if (emailFlow !== flow) throw new Error('This sign-in request was cancelled.');
-    const remaining = Math.max(0, flow.expires - Date.now());
-    flow.timer = setTimeout(() => pruneEmailFlow(), remaining + 1);
-    flow.timer.unref();
+    scheduleEmailFlowTimer(flow);
     return { flowId: flow.id };
   } catch (error) {
     const active = emailFlow === flow;
@@ -391,14 +455,13 @@ export function cancelHostedOAuth(
 }
 
 export async function verifyHostedEmail(flowId: string, otp: string): Promise<HostedAccountState> {
+  pruneEmailFlow();
   const flow = emailFlow;
   const entry = flow?.entry;
-  if (flow && flow.id === flowId && flow.expires <= Date.now()) {
-    pruneEmailFlow();
+  if (!flow || flow.id !== flowId || flow.expires <= performance.now()) {
     throw new Error('This code expired. Request a new code.');
   }
   try {
-    if (!flow || flow.id !== flowId || flow.expires <= Date.now()) throw new Error('This code expired. Request a new code.');
     const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
     if (!response?.token) throw new Error('The authentication service returned no session.');
     try {
@@ -462,7 +525,7 @@ export function createFailedHostedOAuthFlow(message: string): string {
     provider: 'google',
     purpose: 'account',
     verifier: base64Url(crypto.randomBytes(48)),
-    createdAt: Date.now(),
+    createdAt: performance.now(),
     state: 'error',
     error: message,
     telemetrySettled: true,
@@ -470,7 +533,7 @@ export function createFailedHostedOAuthFlow(message: string): string {
   return flowId;
 }
 
-export function noteHostedOAuthReturnIntent(flowId: string, now = Date.now()): boolean {
+export function noteHostedOAuthReturnIntent(flowId: string, now = performance.now()): boolean {
   pruneOAuthFlows(now);
   const flow = pendingOAuthFlows.get(flowId);
   if (!flow || (flow.state !== 'complete' && flow.state !== 'error')) return false;
@@ -481,7 +544,7 @@ export function noteHostedOAuthReturnIntent(flowId: string, now = Date.now()): b
 /** Electron calls this only after accepting the exact data-free deep link.
  * Callback pages poll their own flow state and close only after this proof,
  * never merely because the browser lost focus. */
-export function noteHostedOAuthAppReturn(now = Date.now()): {
+export function noteHostedOAuthAppReturn(now = performance.now()): {
   acknowledged: boolean;
   windowId?: string;
 } {
@@ -535,7 +598,7 @@ export function hostedOAuthStatus(flowId: string): HostedOAuthStatus {
 
 export async function hostedAccessToken(options: { forceRefresh?: boolean } = {}): Promise<string> {
   const session = requireHostedAccountSession();
-  if (!options.forceRefresh && session.expiresAt > Math.floor(Date.now() / 1000) + 60) return session.accessToken;
+  if (!options.forceRefresh && canReuseToken(session)) return session.accessToken;
   const sessionKey = `${session.userId}\0${session.sessionToken}\0${session.accessToken}`;
   if (tokenRefresh?.sessionKey === sessionKey) return tokenRefresh.promise;
 

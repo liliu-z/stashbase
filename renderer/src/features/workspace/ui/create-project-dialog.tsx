@@ -44,6 +44,8 @@ export function CreateProjectDialog({
   };
 
   const selectedCount = request.selectedModules.length;
+  const singleTemplate = Boolean(request.fromTemplate);
+  const showTemplates = !singleTemplate && modules.length > 0;
 
   return (
     <Dialog onOpenChange={(next) => !next && close()} open={open}>
@@ -51,7 +53,9 @@ export function CreateProjectDialog({
         <DialogHeader className="pr-8">
           <DialogTitle>Create a project</DialogTitle>
           <DialogDescription>
-            Create a new local folder with shared context, optionally adding templates.
+            {singleTemplate
+              ? 'Copy this template into a local folder on your computer.'
+              : 'Create a local folder on your computer, with optional templates.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -101,7 +105,7 @@ export function CreateProjectDialog({
               value={request.location ?? ''}
             />
           </InputGroup>
-          {modules.length > 0 && (
+          {showTemplates && (
             <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
               <div className="flex items-baseline justify-between gap-2 px-2.5">
                 <legend className="p-0 text-body text-muted-foreground">Templates</legend>

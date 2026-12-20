@@ -1,5 +1,6 @@
 import './__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,8 @@ import { registerAttributedAgentSession, unregisterAttributedAgentSession } from
 import { withAgentProjectScope } from './project-request-scope.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { fileSymlink } from './__tests__/filesystem-links.ts';
+import { samplePptxFixture, SAMPLE_PNG } from './__tests__/pptx-fixtures.ts';
+import { attachRoot, recordUploadedAttachments } from './transient-attachments.ts';
 
 test('explicit generic context keeps exact source paths without reading their bytes', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-generic-context-'));
@@ -275,4 +278,128 @@ test('read_file waits briefly for a small unprepared DOCX and returns extracted 
   const read = await readProjectFile(docxPath);
   assert.equal(read.format, 'docx-derived-md');
   assert.match(read.content, /Immediate bounded wait result/);
+});
+
+test('built-in agent read_file reads digest-verified live transient attachments read-only and enforces project scope', async (t) => {
+  const projectA = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-transient-read-a-'));
+  const projectB = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-transient-read-b-'));
+  const batchRoot = attachRoot();
+  fs.mkdirSync(batchRoot, { recursive: true, mode: 0o700 });
+  const batchDir = fs.mkdtempSync(path.join(batchRoot, 'read-test-'));
+  const sessionA = 'transient-read-session-a';
+  const sessionB = 'transient-read-session-b';
+  t.after(() => {
+    unregisterAttributedAgentSession(sessionA);
+    unregisterAttributedAgentSession(sessionB);
+    fs.rmSync(batchDir, { recursive: true, force: true });
+    fs.rmSync(projectA, { recursive: true, force: true });
+    fs.rmSync(projectB, { recursive: true, force: true });
+  });
+
+  await registerProjectFolderAsync(projectA);
+  await registerProjectFolderAsync(projectB);
+  registerAttributedAgentSession(sessionA, {
+    agentId: 'claude',
+    windowId: 'transient-a',
+    boundFolder: () => projectA,
+    turnInFlight: () => true,
+  });
+  registerAttributedAgentSession(sessionB, {
+    agentId: 'claude',
+    windowId: 'transient-b',
+    boundFolder: () => projectB,
+    turnInFlight: () => true,
+  });
+
+  const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const published = new Map<string, string>();
+  const stageFile = (name: string, bytes: Buffer): string => {
+    const filePath = path.join(batchDir, name);
+    fs.writeFileSync(filePath, bytes);
+    published.set(filePath, sha256(bytes));
+    return filePath;
+  };
+
+  const pptxPath = stageFile('Presentation1.pptx', samplePptxFixture());
+
+  const docxZip = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(docxZip, '/_rels/.rels', Buffer.from(
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '</Relationships>',
+  ));
+  XLSX.CFB.utils.cfb_add(docxZip, '/word/document.xml', Buffer.from(
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+      + '<w:p><w:r><w:t>Transient Word brief</w:t></w:r></w:p>'
+      + '</w:body></w:document>',
+  ));
+  const docxPath = stageFile('Brief.docx', XLSX.CFB.write(docxZip, { type: 'buffer', fileType: 'zip' }) as Buffer);
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Item', 'Cost'], ['Hosting', 42]]), 'Budget');
+  const xlsxPath = stageFile('Sheet.xlsx', XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer);
+
+  const txtPath = stageFile('notes.txt', Buffer.from('Line 1\nLine 2\n', 'utf8'));
+  const pdfPath = stageFile('handout.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
+  const pngPath = stageFile('shot.png', SAMPLE_PNG);
+  const unregisteredPath = path.join(batchDir, 'unregistered.pptx');
+  fs.writeFileSync(unregisteredPath, samplePptxFixture());
+
+  recordUploadedAttachments(projectA, published);
+
+  // Attributed session in projectA reads PPTX, DOCX, XLSX (including A1 range), and text read-only.
+  await withAgentProjectScope(sessionA, async () => {
+    const pptx = await readProjectFile(pptxPath);
+    assert.equal(pptx.format, 'pptx-derived-md');
+    assert.equal(pptx.sourceFormat, 'pptx');
+    assert.equal(pptx.derived, true);
+    assert.equal(pptx.readOnly, true);
+    assert.equal(pptx.version, undefined);
+    assert.match(pptx.content, /Q4 Launch Roadmap/);
+    assert.match(pptx.content, /Budget Summary/);
+
+    // Realpath spelling (e.g. /private/var on macOS) and line windowing both work.
+    const pptxWindow = await readProjectFile(fs.realpathSync(pptxPath), { offset: 1, limit: 2 });
+    assert.equal(pptxWindow.partial, true);
+    assert.equal(pptxWindow.readOnly, true);
+
+    const docx = await readProjectFile(docxPath);
+    assert.equal(docx.format, 'docx-derived-md');
+    assert.equal(docx.readOnly, true);
+    assert.match(docx.content, /Transient Word brief/);
+
+    const xlsx = await readProjectFile(xlsxPath);
+    assert.equal(xlsx.format, 'xlsx-derived-md');
+    assert.equal(xlsx.readOnly, true);
+    assert.match(xlsx.content, /Hosting/);
+    const xlsxRange = await readProjectFile(xlsxPath, { sheet: 'Budget', range: 'A2:B2' });
+    assert.equal(xlsxRange.partial, true);
+    assert.match(xlsxRange.content, /42/);
+
+    const txt = await readProjectFile(txtPath);
+    assert.equal(txt.format, 'txt');
+    assert.equal(txt.readOnly, true);
+    assert.equal(txt.content, 'Line 1\nLine 2\n');
+
+    // PDF and image attachments return graceful UNSUPPORTED_FORMAT pointing at the attached path.
+    await assert.rejects(readProjectFile(pdfPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /transient PDF/ });
+    await assert.rejects(readProjectFile(pngPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /read this image directly/ });
+
+    // Unregistered files under stashbase-attachments stay refused.
+    await assert.rejects(readProjectFile(unregisteredPath), { code: 'PROJECT_PATH_OUTSIDE' });
+  }, 'mcp');
+
+  // External / unattributed MCP callers cannot read transient chat attachments.
+  await assert.rejects(readProjectFile(pptxPath), { code: 'PROJECT_PATH_OUTSIDE' });
+
+  // A different project's agent session cannot read projectA's transient attachments.
+  await withAgentProjectScope(sessionB, async () => {
+    await assert.rejects(readProjectFile(pptxPath), { code: 'PROJECT_PATH_OUTSIDE' });
+  }, 'mcp');
+
+  // Tampering with an uploaded attachment fails the digest check.
+  fs.writeFileSync(txtPath, 'tampered bytes');
+  await withAgentProjectScope(sessionA, async () => {
+    await assert.rejects(readProjectFile(txtPath), { status: 409, code: 'ATTACHMENT_CHANGED' });
+  }, 'mcp');
 });

@@ -50,7 +50,17 @@ export function clampAgentServerEvent(event: AgentServerEvent): AgentServerEvent
     case 'models':
       return {
         ...event,
-        models: event.models.slice(0, WIRE_LIMITS.maxModels),
+        models: event.models.slice(0, WIRE_LIMITS.maxModels).map((model) => ({
+          id: clampText(model.id, WIRE_LIMITS.model),
+          label: clampText(model.label, 500),
+          ...(model.description !== undefined ? { description: clampText(model.description, 2_000) } : {}),
+          ...(model.release !== undefined ? { release: clampText(model.release, 200) } : {}),
+          ...(model.supportedEfforts !== undefined
+            ? { supportedEfforts: model.supportedEfforts.slice(0, 32).map((effort) => clampText(effort, WIRE_LIMITS.effort)) }
+            : {}),
+          ...(model.defaultEffort !== undefined ? { defaultEffort: clampText(model.defaultEffort, WIRE_LIMITS.effort) } : {}),
+          ...(model.isDefault !== undefined ? { isDefault: model.isDefault } : {}),
+        })),
         ...(event.activeModel !== undefined ? { activeModel: clampText(event.activeModel, WIRE_LIMITS.model) } : {}),
         ...(event.effort !== undefined ? { effort: clampText(event.effort, WIRE_LIMITS.effort) } : {}),
         ...(event.fallback !== undefined ? { fallback: clampText(event.fallback, WIRE_LIMITS.fallback) } : {}),
@@ -145,7 +155,7 @@ export function clampAgentServerEvent(event: AgentServerEvent): AgentServerEvent
 }
 
 const NON_QUESTION_TOOL_NAMES = new Set([
-  'Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
+  'Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
   'Read', 'Glob', 'Grep', 'LS', 'List',
   'WebFetch', 'WebSearch', 'ToolSearch',
   'FileDiff', 'File change', 'Permissions',

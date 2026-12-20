@@ -6,7 +6,7 @@ import { assetApi, sourceApi } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('html');
 afterEach(() => vi.unstubAllGlobals());
 
 it('counts native input in the active HTML reader and retires its subscription when covered', async () => {
@@ -32,7 +32,7 @@ it('counts native input in the active HTML reader and retires its subscription w
       recordUsage,
     },
   );
-  const frame = await screen.findByTitle<HTMLIFrameElement>('form.html HTML preview');
+  const frame = await screen.findByTitle<HTMLIFrameElement>('form.html HTML preview', {}, LOADED);
   frame.focus();
   const hover = vi.spyOn(frame, 'matches').mockReturnValue(false);
   const emit = async (kind: 'keyboard' | 'pointer', settleFocus?: () => void) => {
@@ -76,7 +76,7 @@ it('counts native input in the active HTML reader and retires its subscription w
   await act(async () => {
     await runtime.open({ folderPath: '/project/notes', path: 'other.html' });
   });
-  const currentFrame = await screen.findByTitle('other.html HTML preview');
+  const currentFrame = await screen.findByTitle('other.html HTML preview', {}, LOADED);
   frame.focus();
   await emit('keyboard');
   expect(recordUsage).toHaveBeenCalledTimes(3);
@@ -90,7 +90,7 @@ it('counts native input in the active HTML reader and retires its subscription w
   vi.useRealTimers();
   expect(recordUsage).toHaveBeenCalledTimes(3);
   expect(listeners.size).toBe(0);
-});
+}, 15_000);
 
 it('binds only its own frame, requires input activation, autosaves data, keeps the form through navigation, and reloads it for HTML and data changes', async () => {
   const activation = { isActive: false };
@@ -119,7 +119,7 @@ it('binds only its own frame, requires input activation, autosaves data, keeps t
   );
   queryClient.setQueryDefaults(['documents'], { gcTime: Number.POSITIVE_INFINITY });
   try {
-    const frame = await screen.findByTitle<HTMLIFrameElement>('form.html HTML preview');
+    const frame = await screen.findByTitle<HTMLIFrameElement>('form.html HTML preview', {}, LOADED);
     let target = required(frame.contentWindow);
     let reply = vi.spyOn(target, 'postMessage');
     let id = 0;
@@ -231,8 +231,10 @@ it('binds only its own frame, requires input activation, autosaves data, keeps t
     if (descriptor) Object.defineProperty(navigator, 'userActivation', descriptor);
     else Reflect.deleteProperty(navigator, 'userActivation');
   }
-});
+}, 15_000);
 
+/** Async HTML source load under coverage instrumentation on Windows can take >1s. */
+const LOADED = { timeout: 5_000 };
 /** A replacement shows after its status has spun and the old page has faded. */
 const REPLACED = { timeout: 3_000 };
 

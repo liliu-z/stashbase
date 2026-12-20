@@ -7,9 +7,11 @@ import { SEARCH_NOTICES } from '@/features/documents/application/navigation-runt
 import type {
   DelimitedTablePort,
   DocumentAssetPort,
+  DocumentExportPort,
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
   SubscribeDocumentInput,
 } from '@/features/documents/application/ports';
 import type { DocumentTabsRuntime } from '@/features/documents/application/tabs-runtime';
@@ -27,6 +29,7 @@ import { documentViewerEntry } from '@/features/documents/ui/source/registry';
 import type {
   DocumentNavigationTarget,
   DocumentViewerRegistry,
+  HtmlVideoExport,
   PreparationSlotFormat,
   PreparedOnOpenFormat,
 } from '@/features/documents/ui/source/viewer';
@@ -40,6 +43,14 @@ import { DocumentReadingSurface } from './reading-surface';
 
 const ignoreNavigation = () => undefined;
 const rejectExternalNavigation = async () => false;
+const fallbackPptxPreviewApi: PptxPreviewPort = {
+  load: async (source) => ({
+    kind: 'invalid-pptx',
+    name: source.path,
+    message: 'Presentation preview is unavailable.',
+  }),
+  mediaUrl: () => '',
+};
 
 export interface DocumentWorkspaceProps {
   /** False while Chat mode or the New tab page covers the retained documents. */
@@ -48,12 +59,17 @@ export interface DocumentWorkspaceProps {
   onInputActivity?: SubscribeDocumentInput | undefined;
   assetApi: DocumentAssetPort;
   docxPreviewApi: DocxPreviewPort;
+  exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
+  pptxPreviewApi?: PptxPreviewPort | undefined;
   /** Binds a selected Markdown passage to the Agent beside the document. */
   onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   referencedPassages?: readonly DocumentSelection[] | undefined;
   onNavigate?: ((target: DocumentNavigationTarget) => void) | undefined;
   onOpenExternal?: ((href: string) => Promise<boolean>) | undefined;
+  onSaveHtmlExport?:
+    | ((source: SourceReference, file: HtmlVideoExport) => Promise<string | null>)
+    | undefined;
   /** Fired once when a DOCX or media document mounts so preparation can be
    *  queued at interactive priority. Fire-and-forget. */
   onOpenPrepared?: ((source: SourceReference, format: PreparedOnOpenFormat) => void) | undefined;
@@ -80,11 +96,14 @@ export function DocumentWorkspace({
   active = true,
   assetApi,
   docxPreviewApi,
+  exportApi,
   genericPreviewApi,
+  pptxPreviewApi,
   onAskAgent,
   referencedPassages,
   onNavigate = ignoreNavigation,
   onOpenExternal = rejectExternalNavigation,
+  onSaveHtmlExport,
   onOpenPrepared,
   onReveal,
   folderReveal,
@@ -167,12 +186,15 @@ export function DocumentWorkspace({
               active={active && !hidden}
               assetApi={assetApi}
               docxPreviewApi={docxPreviewApi}
+              exportApi={exportApi}
               genericPreviewApi={genericPreviewApi}
+              pptxPreviewApi={pptxPreviewApi ?? fallbackPptxPreviewApi}
               navigation={runtime.navigation}
               onAskAgent={onAskAgent}
               referencedPassages={referencedPassages}
               onNavigate={onNavigate}
               onOpenExternal={onOpenExternal}
+              onSaveHtmlExport={onSaveHtmlExport}
               onOpenPrepared={onOpenPrepared}
               onReveal={onReveal}
               renderPreparation={renderPreparation}

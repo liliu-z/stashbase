@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { attachmentImageContentType } from '../shared/file-formats.ts';
 import type { ProjectReadWindow } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
 import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
+import { extractDocxInWorker } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
@@ -27,15 +30,27 @@ import {
 } from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
+import { pptxAgentText, pptxFilePreviewFromPath } from './pptx-preview.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview, spreadsheetPage } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
+  resolveProjectAbs,
   routeError,
   type AgentContextFile,
 } from './project-file-access.ts';
-import { confirmSensitiveProjectRead, projectFileOperationOrigin } from './project-request-scope.ts';
+import {
+  confirmSensitiveProjectRead,
+  currentAgentProjectFolder,
+  projectFileOperationOrigin,
+} from './project-request-scope.ts';
 import { classifyPreparedTextGap } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
+import { decodeReadableTextBytes } from './text-decoding.ts';
+import {
+  resolveUploadedAttachmentForFolder,
+  verifyAttachmentDigest,
+  type UploadedAttachmentMatch,
+} from './transient-attachments.ts';
 import type { TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 
 export interface ProjectFileRead {
@@ -84,9 +99,11 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         available: true,
         reason: sourceFormat === 'image'
           ? 'Images are read directly as the source image using native tools.'
-          : sourceFormat === 'generic' || sourceFormat === 'audio'
-            ? 'The runtime reads this source directly using its available native tools.'
-            : 'Structured text files are the readable source.',
+          : sourceFormat === 'pptx'
+            ? 'Use read_file with the source path for extracted slide Markdown and speaker notes; use the original only when raw visual detail is needed.'
+            : sourceFormat === 'generic' || sourceFormat === 'audio'
+              ? 'The runtime reads this source directly using its available native tools.'
+              : 'Structured text files are the readable source.',
       };
     }
 
@@ -179,6 +196,14 @@ export function applyLineRange(
 }
 
 async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof spreadsheetPage>, signal?: AbortSignal): Promise<ProjectFileRead> {
+  const requestedAbs = resolveProjectAbs(rawPath);
+  const agentFolder = currentAgentProjectFolder();
+  if (agentFolder) {
+    const attachment = resolveUploadedAttachmentForFolder(requestedAbs, agentFolder);
+    if (attachment) {
+      return readTransientAttachmentFile(requestedAbs, attachment, page, signal);
+    }
+  }
   const target = await normalizeProjectFilePath(rawPath);
   await confirmSensitiveProjectRead(target.abs);
   if (page && !isSpreadsheetFile(target.folderRel)) throw routeError('A1 ranges require an XLSX or ODS workbook.', 400);
@@ -192,10 +217,16 @@ async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof s
       if (viewerFormat === 'docx') {
         return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx', signal);
       }
+      if (viewerFormat === 'pptx') {
+        return readPptxFile(target.abs, target.folderRel, signal);
+      }
       if (viewerFormat === 'image') {
         throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
       if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel, page, signal);
+      if (/\.ppt$/iu.test(target.folderRel)) {
+        throw routeError(`read_file does not extract legacy PowerPoint (.ppt) files; read the original file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
+      }
       if (isKnownBinaryFile(target.folderRel)) {
         throw routeError(`read_file returns text only; read this binary file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
@@ -234,6 +265,182 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string, page?: 
     derived: true,
     content: spreadsheetAgentText(path.basename(sourceAbs), preview.workbook),
     version: preview.version,
+  };
+}
+
+/** Extract slide text, tables, and speaker notes from a `.pptx` deck as
+ *  deterministic Markdown using the same on-demand worker as Documents. */
+async function readPptxFile(sourceAbs: string, folderRel: string, signal?: AbortSignal): Promise<ProjectFileRead> {
+  if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  const version = (await fileStatVersionAsync(folderRel)) ?? undefined;
+  const preview = await pptxFilePreviewFromPath(sourceAbs, folderRel, signal, version);
+  if (preview.kind !== 'pptx') {
+    const detail = preview.kind === 'invalid-pptx' && preview.message
+      ? preview.message
+      : preview.kind === 'too-large'
+        ? 'This presentation is too large to extract.'
+        : 'This presentation could not be read.';
+    throw routeError(`${detail} Read the original file directly at ${sourceAbs} with native tools if supported.`, 422, 'UNSUPPORTED_FORMAT');
+  }
+  return {
+    path: sourceAbs,
+    format: 'pptx-derived-md',
+    sourceFormat: 'pptx',
+    derived: true,
+    content: pptxAgentText(path.basename(sourceAbs), preview.presentation),
+    version: preview.version,
+  };
+}
+
+/** Read a live transient chat attachment belonging to the active agent's bound
+ *  project (read-only). Extracts PPTX, DOCX, XLSX, and ODS on demand without
+ *  importing into the project or writing AppData preparation state. */
+async function readTransientAttachmentFile(
+  requestedAbs: string,
+  attachment: UploadedAttachmentMatch,
+  page?: ReturnType<typeof spreadsheetPage>,
+  signal?: AbortSignal,
+): Promise<ProjectFileRead> {
+  signal?.throwIfAborted();
+  const basename = path.basename(attachment.safePath);
+  if (page && !isSpreadsheetFile(basename)) {
+    throw routeError('A1 ranges require an XLSX or ODS workbook.', 400);
+  }
+
+  const readVerifiedBytes = async (maxBytes?: number): Promise<Buffer> => {
+    const bytes = await readFileBytesBoundedAsync(attachment.safePath, maxBytes);
+    signal?.throwIfAborted();
+    if (createHash('sha256').update(bytes).digest('hex') !== attachment.digest) {
+      throw routeError('Attachment changed. Reattach it before sending.', 409, 'ATTACHMENT_CHANGED');
+    }
+    return bytes;
+  };
+
+  const format = detectFormat(basename);
+  if (!format) {
+    const viewerFormat = detectViewerFormat(basename);
+    if (viewerFormat === 'pdf') {
+      throw routeError(
+        `read_file does not prepare transient PDF attachments; read this PDF directly at ${requestedAbs} with native tools if supported.`,
+        415,
+        'UNSUPPORTED_FORMAT',
+      );
+    }
+    if (viewerFormat === 'docx') {
+      const bytes = await readVerifiedBytes(READ_FILE_WAIT_MAX_BYTES.docx);
+      try {
+        const result = await extractDocxInWorker(bytes, signal);
+        signal?.throwIfAborted();
+        return {
+          path: requestedAbs,
+          format: 'docx-derived-md',
+          sourceFormat: 'docx',
+          derived: true,
+          readOnly: true,
+          content: result.markdown,
+        };
+      } catch (error: unknown) {
+        if (signal?.aborted) throw error;
+        const detail = error instanceof Error && error.message ? error.message : 'This document could not be read.';
+        throw routeError(
+          `${detail} Read the original file directly at ${requestedAbs} with native tools if supported.`,
+          422,
+          'UNSUPPORTED_FORMAT',
+        );
+      }
+    }
+    if (viewerFormat === 'pptx') {
+      const intact = await verifyAttachmentDigest(attachment.safePath, attachment.digest, signal);
+      if (!intact) throw routeError('Attachment changed. Reattach it before sending.', 409, 'ATTACHMENT_CHANGED');
+      const preview = await pptxFilePreviewFromPath(
+        attachment.safePath,
+        basename,
+        signal,
+        `sha256:${attachment.digest}`,
+      );
+      if (preview.kind !== 'pptx') {
+        const detail = preview.kind === 'invalid-pptx' && preview.message
+          ? preview.message
+          : preview.kind === 'too-large'
+            ? 'This presentation is too large to extract.'
+            : 'This presentation could not be read.';
+        throw routeError(
+          `${detail} Read the original file directly at ${requestedAbs} with native tools if supported.`,
+          422,
+          'UNSUPPORTED_FORMAT',
+        );
+      }
+      return {
+        path: requestedAbs,
+        format: 'pptx-derived-md',
+        sourceFormat: 'pptx',
+        derived: true,
+        readOnly: true,
+        content: pptxAgentText(basename, preview.presentation),
+      };
+    }
+    if (viewerFormat === 'image' || attachmentImageContentType(basename)) {
+      throw routeError(
+        `read_file returns text only; read this image directly at ${requestedAbs} with native tools if supported.`,
+        415,
+        'UNSUPPORTED_FORMAT',
+      );
+    }
+    if (isSpreadsheetFile(basename)) {
+      const bytes = await readVerifiedBytes();
+      const preview = await spreadsheetFilePreview(bytes, basename, signal, page);
+      if (preview.kind !== 'spreadsheet') {
+        const detail = preview.kind === 'invalid-spreadsheet' && preview.message
+          ? preview.message
+          : 'This workbook could not be read.';
+        if (page) throw routeError(detail, 422, 'UNSUPPORTED_FORMAT');
+        throw routeError(
+          `${detail} Read the original file directly at ${requestedAbs} with native tools if supported.`,
+          422,
+          'UNSUPPORTED_FORMAT',
+        );
+      }
+      const sourceFormat = /\.ods$/i.test(basename) ? 'ods' : 'xlsx';
+      return {
+        path: requestedAbs,
+        format: `${sourceFormat}-derived-md`,
+        sourceFormat,
+        derived: true,
+        readOnly: true,
+        content: spreadsheetAgentText(basename, preview.workbook),
+      };
+    }
+    if (/\.ppt$/iu.test(basename)) {
+      throw routeError(
+        `read_file does not extract legacy PowerPoint (.ppt) files; read the original file directly at ${requestedAbs} with native tools if supported.`,
+        415,
+        'UNSUPPORTED_FORMAT',
+      );
+    }
+    if (isKnownBinaryFile(basename)) {
+      throw routeError(
+        `read_file returns text only; read this binary file directly at ${requestedAbs} with native tools if supported.`,
+        415,
+        'UNSUPPORTED_FORMAT',
+      );
+    }
+    if (/\.doc$/iu.test(basename)) {
+      throw routeError(
+        `read_file does not extract legacy Word (.doc) files; read the original file directly at ${requestedAbs} with native tools if supported.`,
+        415,
+        'UNSUPPORTED_FORMAT',
+      );
+    }
+  }
+
+  const bytes = await readVerifiedBytes();
+  const decoded = decodeReadableTextBytes(basename, bytes);
+  return {
+    path: requestedAbs,
+    format: format ?? 'txt',
+    content: decoded.content,
+    ...(decoded.encoding ? { encoding: decoded.encoding } : {}),
+    readOnly: true,
   };
 }
 

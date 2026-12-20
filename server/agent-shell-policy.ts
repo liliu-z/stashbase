@@ -1,13 +1,39 @@
 /**
  * Shared shell command classification for Auto mode across runtimes.
  *
- * Auto mode automatically allows only single, unambiguous read-only commands
- * whose working directory and file operands stay inside the bound project.
- * Compound pipes, redirects, globs, and write/exec tools always prompt once
- * (with per-chat memory or one-click Turbo available on the approval card).
+ * Auto mode is fail-open on routine shell syntax (variables, subshells, pipes,
+ * loops, redirections, `/tmp` scratch work, in-project `mv`, `bash -c`, etc.)
+ * and prompts only on four lightweight red lines:
+ *   1. Deletion or destructive operations (`rm`, `rmdir`, `git reset --hard`, …).
+ *   2. Sensitive credential paths (`.env`, `.ssh`, `id_rsa`, `.aws`, …).
+ *   3. Privilege escalation, remote/network CLIs, or package installs.
+ *   4. Protected workspace directories (`.git`, `.hg`, `.stashbase`).
  */
-import { isOrdinaryProjectRead, isSensitiveAgentReadPath } from './agent-file-permissions.ts';
-import { filesystemPath } from './filesystem-path.ts';
+import os from 'node:os';
+import {
+  isOrdinaryProjectRead,
+  isOrdinaryTempRead,
+  isProtectedProjectWriteTarget,
+  isSensitiveAgentReadPath,
+} from './agent-file-permissions.ts';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+
+export type AutoShellGuardrailReason =
+  | 'shell_destructive'
+  | 'shell_sensitive'
+  | 'shell_privilege'
+  | 'shell_network'
+  | 'shell_package'
+  | 'shell_protected_dir'
+  | 'outside_project';
+
+export type AutoShellDecision =
+  | { allowed: true }
+  | { allowed: false; reason: AutoShellGuardrailReason };
+
+export type ShellSessionBucket = 'destructive' | 'network' | 'package' | 'other';
+
+// --- Pure read-only syntax check (retained for permission telemetry) -------
 
 const POSIX_READ_ONLY_PROGRAMS = new Set([
   'pwd', 'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'file', 'du', 'echo', 'date', 'which', 'uname', 'git',
@@ -17,23 +43,10 @@ const WINDOWS_READ_ONLY_PROGRAMS = new Set([
   'pwd', 'get-location', 'gl', 'dir', 'ls', 'get-childitem', 'gci', 'cat', 'type', 'get-content', 'gc', 'git',
 ]);
 
-const SAFE_GIT_SUBCOMMANDS = new Set(['status', 'diff', 'log', 'show', 'rev-parse']);
+const SAFE_GIT_READ_SUBCOMMANDS = new Set(['status', 'diff', 'log', 'show', 'rev-parse']);
 const UNSAFE_GIT_DIFF_FLAG = /^(?:--output(?:=|$)|--ext-diff$|--textconv$)/;
 const HEAD_TAIL_OPTION = /^(?:-[nclqv]+|-\d+|--(?:lines|bytes|quiet|silent|verbose)(?:=.*)?)$/;
 
-const PATH_BEARING_PROGRAMS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'file', 'du',
-  'dir', 'get-childitem', 'gci', 'type', 'get-content', 'gc',
-]);
-
-const DIRECTORY_DEFAULT_PROGRAMS = new Set(['ls', 'dir', 'du', 'get-childitem', 'gci']);
-
-/** Multi-subcommand CLIs whose per-chat approval key keeps the subcommand
- * so allowing `git add` never authorizes `git push`. */
-const SUBCOMMAND_PROGRAMS = new Set(['git', 'npm', 'pnpm', 'yarn', 'cargo', 'docker', 'gh']);
-
-/** Tokenize a single simple shell command. Rejects pipes, chains, redirects,
- * substitutions, globs, control chars, and POSIX backslash escapes. */
 function tokenizeSimpleCommand(line: string, windows: boolean): string[] | null {
   const trimmed = line.trim();
   if (!trimmed || trimmed.length > 2_000) return null;
@@ -74,14 +87,14 @@ function tokenizeSimpleCommand(line: string, windows: boolean): string[] | null 
   return tokens.length > 0 ? tokens : null;
 }
 
-function isSafeGitCommand(args: string[]): boolean {
+function isSafeReadOnlyGitCommand(args: string[]): boolean {
   let index = 0;
   while (index < args.length && args[index]!.startsWith('-')) {
     if (args[index] !== '--no-pager') return false;
     index += 1;
   }
   const sub = args[index];
-  if (!sub || !SAFE_GIT_SUBCOMMANDS.has(sub)) return false;
+  if (!sub || !SAFE_GIT_READ_SUBCOMMANDS.has(sub)) return false;
   const rest = args.slice(index + 1);
   if ((sub === 'diff' || sub === 'show' || sub === 'log') && rest.some((arg) => UNSAFE_GIT_DIFF_FLAG.test(arg))) {
     return false;
@@ -94,7 +107,7 @@ function isSafeReadOnlyTokens(tokens: string[], windows: boolean): boolean {
   const program = windows ? rawProgram.toLowerCase() : rawProgram;
   const allowed = windows ? WINDOWS_READ_ONLY_PROGRAMS : POSIX_READ_ONLY_PROGRAMS;
   if (!allowed.has(program)) return false;
-  if (program === 'git') return isSafeGitCommand(args);
+  if (program === 'git') return isSafeReadOnlyGitCommand(args);
   if (windows && args.some((arg) => arg.startsWith('-') && arg.includes(':'))) return false;
   if (program === 'date') return args.every((arg) => arg === '-u' || arg.startsWith('+'));
   if (windows && (program === 'cat' || program === 'type' || program === 'get-content' || program === 'gc')) {
@@ -112,123 +125,404 @@ function isSafeReadOnlyTokens(tokens: string[], windows: boolean): boolean {
   return true;
 }
 
-function pathOperandsOf(tokens: string[], windows: boolean): string[] | null {
-  const [rawProgram = '', ...args] = tokens;
-  const program = windows ? rawProgram.toLowerCase() : rawProgram;
-  if (!PATH_BEARING_PROGRAMS.has(program)) {
-    return args.some((arg) => isSensitiveAgentReadPath(arg)) ? null : [];
-  }
-  const paths: string[] = [];
-  let skipNext = false;
-  for (const arg of args) {
-    if (skipNext) { skipNext = false; continue; }
-    if ((program === 'head' || program === 'tail') && (arg === '-n' || arg === '-c')) {
-      skipNext = true;
-      continue;
-    }
-    if (arg.startsWith('-')) continue;
-    paths.push(arg);
-  }
-  return paths.length === 0 && DIRECTORY_DEFAULT_PROGRAMS.has(program) ? ['.'] : paths;
-}
-
-function isUnsafeWindowsOperand(operand: string): boolean {
-  if (operand.startsWith('\\\\') || operand.startsWith('//')) return true;
-  if (operand.includes(':') && (!/^[A-Za-z]:[\\/]/.test(operand) || operand.slice(2).includes(':'))) return true;
-  if (operand.includes('\\')) {
-    const unescaped = operand.replace(/\\(.)/g, '$1');
-    if (unescaped.split(/[\\/]/).includes('..') || isSensitiveAgentReadPath(unescaped)) return true;
-  }
-  return false;
-}
-
-/** Quick syntactic read-only check without filesystem resolution. */
+/** Quick syntactic read-only check without filesystem resolution (used by telemetry). */
 export function isReadOnlyShellSyntax(command: string, platform: NodeJS.Platform = process.platform): boolean {
   const windows = platform === 'win32';
   const tokens = tokenizeSimpleCommand(command, windows);
   return tokens !== null && isSafeReadOnlyTokens(tokens, windows);
 }
 
-/** Full Auto-mode check: simple read-only command AND every working directory
- * and file operand verified inside the bound project with no sensitive paths. */
-export async function isSafeProjectReadOnlyCommand(
+// --- Lightweight fail-open Auto guardrails ---------------------------------
+
+const DESTRUCTIVE_PROGRAMS = new Set([
+  'rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'trash-put', 'wipe',
+  'truncate', 'dd', 'mkfs', 'fdisk', 'diskutil', 'format',
+  'del', 'erase', 'rd', 'remove-item', 'ri', 'clear-content', 'clc',
+]);
+
+const HARD_DESTRUCTIVE_PROGRAMS = new Set([
+  'dd', 'mkfs', 'fdisk', 'diskutil', 'format', 'shred', 'wipe',
+]);
+
+const MOVE_PROGRAMS = new Set([
+  'mv', 'move', 'move-item', 'mi', 'rename-item', 'rni', 'ren', 'rename',
+]);
+
+const PRIVILEGE_PROGRAMS = new Set([
+  'sudo', 'su', 'doas', 'pkexec', 'runas', 'gsudo',
+  'chown', 'chgrp', 'takeown', 'icacls',
+  'shutdown', 'reboot', 'halt', 'poweroff',
+  'launchctl', 'systemctl', 'service', 'crontab', 'at', 'schtasks',
+  'mount', 'umount', 'hdiutil', 'reg', 'regedit', 'sc', 'netsh',
+  'security', 'codesign', 'csrutil', 'spctl',
+]);
+
+const NETWORK_PROGRAMS = new Set([
+  'curl', 'wget', 'http', 'https', 'httpie', 'xh', 'aria2c', 'fetch',
+  'invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm', 'start-bitstransfer', 'bitsadmin',
+  'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'sftp', 'tftp',
+  'scp', 'rsync', 'ssh', 'ssh-copy-id', 'rclone', 'ngrok', 'cloudflared',
+  'gh', 'glab', 'hub', 'aws', 'gcloud', 'gsutil', 'bq', 'az',
+  'kubectl', 'helm', 'terraform', 'tofu', 'pulumi', 'ansible', 'ansible-playbook',
+  'fly', 'flyctl', 'vercel', 'netlify', 'wrangler', 'heroku', 'railway',
+  'doctl', 'firebase', 'supabase', 'stripe', 'docker', 'podman', 'nerdctl',
+]);
+
+const SYSTEM_PACKAGE_MANAGERS = new Set([
+  'brew', 'port', 'apt', 'apt-get', 'aptitude', 'dpkg', 'yum', 'dnf', 'rpm',
+  'pacman', 'yay', 'paru', 'apk', 'zypper', 'nix-env',
+  'choco', 'winget', 'scoop', 'msiexec', 'snap', 'flatpak', 'mas',
+  'softwareupdate', 'installer',
+]);
+
+const NODE_PKG_MUTATE = new Set(['install', 'i', 'add', 'uninstall', 'remove', 'rm', 'publish', 'link', 'unlink']);
+const PYTHON_PKG_MUTATE = new Set(['install', 'uninstall', 'add', 'remove']);
+const SUBSHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'cmd', 'powershell', 'pwsh']);
+const WRAPPER_PROGRAMS = new Set(['env', 'nohup', 'time', 'nice', 'timeout', 'command', 'builtin', 'xargs']);
+const SHELL_PREFIX_KEYWORDS = new Set(['do', 'then', 'else', 'elif', '!']);
+const PROTECTED_DIR_SEGMENT_RE = /^(?:\.git|\.hg|\.stashbase(?:-.*)?)$/i;
+
+function normalizeProgram(raw: string): string {
+  const base = raw.split(/[\\/]/).at(-1) ?? '';
+  return base.toLowerCase().replace(/\.(?:exe|cmd|bat|com|ps1)$/, '');
+}
+
+/** Quote-aware split into top-level command segments (`;`, `&&`, `||`, `|`, `\n`).
+ *  Never fails on `$VAR`, `$(...)`, `{...}`, `(...)`, or heredocs. */
+function splitCommandSegments(command: string): string[][] {
+  const segments: string[][] = [];
+  let tokens: string[] = [];
+  let word = '';
+  let started = false;
+  let quote = '';
+
+  const flushWord = () => {
+    if (started) tokens.push(word);
+    word = '';
+    started = false;
+  };
+  const flushSegment = () => {
+    flushWord();
+    if (tokens.length > 0) segments.push(tokens);
+    tokens = [];
+  };
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < command.length) {
+        word += command[++i]!;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      else word += ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      word += command[++i]!;
+      started = true;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      started = true;
+      continue;
+    }
+    if (ch === '#' && !started) {
+      while (i < command.length && command[i] !== '\n') i += 1;
+      flushSegment();
+      continue;
+    }
+    if (ch === ';' || ch === '\n' || ch === '\r' || ch === '|' || ch === '&') {
+      if ((ch === '|' || ch === '&') && command[i + 1] === ch) i += 1;
+      flushSegment();
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      flushWord();
+      continue;
+    }
+    word += ch;
+    started = true;
+  }
+  flushSegment();
+  return segments;
+}
+
+/** Unwrap leading `VAR=val` assignments, shell control keywords (`do`, `then`, …),
+ *  and transparent wrappers (`env`, `timeout`, `xargs`, …). */
+function unwrapSegment(rawTokens: string[]): string[] {
+  let tokens = rawTokens;
+  for (let depth = 0; depth < 6 && tokens.length > 0; depth += 1) {
+    let idx = 0;
+    while (idx < tokens.length && (
+      /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]!)
+      || SHELL_PREFIX_KEYWORDS.has(tokens[idx]!.toLowerCase())
+    )) idx += 1;
+    tokens = tokens.slice(idx);
+    if (tokens.length === 0) break;
+    const program = normalizeProgram(tokens[0]!);
+    if (!WRAPPER_PROGRAMS.has(program)) break;
+    let next = 1;
+    if (program === 'env') {
+      while (next < tokens.length) {
+        const tok = tokens[next]!;
+        if (tok === '-u' || tok === '--unset' || tok === '-C' || tok === '--chdir') { next += 2; continue; }
+        if (tok.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) { next += 1; continue; }
+        break;
+      }
+    } else if (program === 'timeout') {
+      while (next < tokens.length && tokens[next]!.startsWith('-')) {
+        const flag = tokens[next]!;
+        next += (flag === '-k' || flag === '-s' || flag === '--kill-after' || flag === '--signal') ? 2 : 1;
+      }
+      next += 1; // duration
+    } else if (program === 'nice' || program === 'xargs') {
+      while (next < tokens.length && tokens[next]!.startsWith('-')) {
+        const flag = tokens[next]!;
+        next += (flag === '-n' || flag === '-L' || flag === '-P' || flag === '-d' || flag === '-I' || flag === '-J' || flag === '-s' || flag === '-E') ? 2 : 1;
+      }
+    } else {
+      while (next < tokens.length && tokens[next]!.startsWith('-')) next += 1;
+    }
+    if (next >= tokens.length) break;
+    tokens = tokens.slice(next);
+  }
+  return tokens;
+}
+
+/** Expand top-level segments plus inline subshell `-c` / `/c` / `-Command`
+ *  and simple `$(...)` substitutions (bounded depth). */
+function collectInvocations(command: string, depth = 0): Array<{ program: string; args: string[]; opaqueSubshell?: boolean }> {
+  const result: Array<{ program: string; args: string[]; opaqueSubshell?: boolean }> = [];
+  if (depth < 2) {
+    for (const match of command.matchAll(/\$\(([^()]{1,500})\)/g)) {
+      if (match[1]) result.push(...collectInvocations(match[1], depth + 1));
+    }
+  }
+  for (const raw of splitCommandSegments(command)) {
+    const tokens = unwrapSegment(raw);
+    if (tokens.length === 0) continue;
+    const program = normalizeProgram(tokens[0]!);
+    const args = tokens.slice(1);
+    if (depth < 2 && SUBSHELL_PROGRAMS.has(program)) {
+      if ((program === 'powershell' || program === 'pwsh') && args.some((arg) => /^-(?:e|ec|enc|encodedcommand)$/i.test(arg))) {
+        result.push({ program, args, opaqueSubshell: true });
+        continue;
+      }
+      const cIdx = args.findIndex((arg) => arg === '-c' || arg === '-lc' || arg === '/c' || /^-c(?:ommand)?$/i.test(arg));
+      if (cIdx >= 0 && args[cIdx + 1]) {
+        result.push(...collectInvocations(args[cIdx + 1]!, depth + 1));
+        continue;
+      }
+    }
+    result.push({ program, args });
+  }
+  return result;
+}
+
+function hasProtectedDirMention(command: string): boolean {
+  const candidates = command.split(/[\s"'`=;,|&<>()]+/);
+  return candidates.some((token) =>
+    token.length > 0 && token.replace(/\\/g, '/').split('/').some((seg) => PROTECTED_DIR_SEGMENT_RE.test(seg)),
+  );
+}
+
+function hasSensitivePathMention(command: string): boolean {
+  const candidates = command.split(/[\s"'`=;,|&<>()]+/);
+  return candidates.some((token) => token.length > 0 && isSensitiveAgentReadPath(token));
+}
+
+function isGitForcePush(args: string[]): boolean {
+  const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+  if (sub !== 'push') return false;
+  return args.some((arg) => arg === '-f' || arg === '--force' || arg.startsWith('--force-with-lease') || arg === '+');
+}
+
+function isRecursiveOrForceDelete(program: string, args: string[]): boolean {
+  if (HARD_DESTRUCTIVE_PROGRAMS.has(program)) return true;
+  if (program === 'rm') {
+    return args.some((arg) =>
+      arg === '--recursive' || arg === '--force'
+      || (/^-[A-Za-z]+$/.test(arg) && /[rRf]/.test(arg)),
+    );
+  }
+  if (program === 'del' || program === 'erase' || program === 'rd' || program === 'rmdir') {
+    return args.some((arg) => /^\/[sqf]/i.test(arg));
+  }
+  if (program === 'remove-item' || program === 'ri') {
+    return args.some((arg) => /^-(?:r|rec|recurse|f|force)$/i.test(arg));
+  }
+  if (program === 'git') {
+    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    if (sub === 'clean') return true;
+    if (sub === 'reset' && args.includes('--hard')) return true;
+    if (isGitForcePush(args)) return true;
+  }
+  return false;
+}
+
+function classifyInvocationSync(inv: { program: string; args: string[]; opaqueSubshell?: boolean }): AutoShellGuardrailReason | null {
+  const { program, args } = inv;
+  if (inv.opaqueSubshell || PRIVILEGE_PROGRAMS.has(program)) return 'shell_privilege';
+  if (DESTRUCTIVE_PROGRAMS.has(program)) return 'shell_destructive';
+  if (program === 'gio') {
+    const sub = args[0]?.toLowerCase();
+    if (sub === 'trash' || sub === 'remove') return 'shell_destructive';
+  }
+  if (program === 'find' && args.includes('-delete')) return 'shell_destructive';
+  if (program === 'tar' && args.some((arg) => arg === '--delete' || arg === '--remove-files')) return 'shell_destructive';
+  if (program === 'zip' && args.some((arg) => arg === '--delete' || /^-[A-Za-z]*d/.test(arg))) return 'shell_destructive';
+  if (program === 'git') {
+    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    if (sub === 'push') return isGitForcePush(args) ? 'shell_destructive' : 'shell_network';
+    if (sub === 'clean' || sub === 'rm') return 'shell_destructive';
+    if (sub === 'reset' && args.includes('--hard')) return 'shell_destructive';
+    if (sub === 'branch' && args.some((arg) => arg === '-D' || arg === '--force')) return 'shell_destructive';
+    return null;
+  }
+  if (NETWORK_PROGRAMS.has(program)) return 'shell_network';
+  if (SYSTEM_PACKAGE_MANAGERS.has(program)) return 'shell_package';
+  if (program === 'npm' || program === 'pnpm' || program === 'yarn' || program === 'bun') {
+    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    if (sub && NODE_PKG_MUTATE.has(sub)) return 'shell_package';
+    return null;
+  }
+  if (program === 'pip' || program === 'pip3' || program === 'uv') {
+    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    if (sub && PYTHON_PKG_MUTATE.has(sub)) return 'shell_package';
+    return null;
+  }
+  if (program === 'cargo' || program === 'go') {
+    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    if (sub === 'install' || sub === 'publish') return 'shell_package';
+    return null;
+  }
+  return null;
+}
+
+async function isMoveOperandOutsideProjectOrTemp(
+  operand: string,
+  projectFolder: string,
+  baseCwd: string,
+  windows: boolean,
+): Promise<boolean> {
+  if (!operand || operand.startsWith('-')) return false;
+  if (operand === '~' || operand.startsWith('~/') || operand.startsWith('~\\') || operand.split(/[\\/]/).includes('..')) {
+    return true;
+  }
+  const isAbs = windows
+    ? (/^[A-Za-z]:[\\/]/.test(operand) || operand.startsWith('\\\\') || operand.startsWith('//'))
+    : operand.startsWith('/');
+  if (!isAbs) return false;
+  const resolved = filesystemPath.absolute(operand, baseCwd);
+  if (await filesystemPath.containsAsync(projectFolder, resolved)) return false;
+  const projectReal = await realLandingPathAsync(projectFolder);
+  const landing = await realLandingPathAsync(resolved);
+  if (projectReal && landing && await filesystemPath.containsAsync(projectReal, landing)) return false;
+  const tempRoots = windows ? [os.tmpdir()] : ['/tmp', os.tmpdir()];
+  for (const tempRoot of tempRoots) {
+    const tempReal = await realLandingPathAsync(tempRoot);
+    if (await filesystemPath.containsAsync(tempRoot, resolved)) return false;
+    if (tempReal && landing && await filesystemPath.containsAsync(tempReal, landing)) return false;
+  }
+  return true;
+}
+
+/** Extract `{ command, cwd? }` from a normal Bash tool payload. Rejects extra
+ *  unknown fields (such as outside-path `directories`) and sandbox-bypass /
+ *  background flags so those always route to explicit approval. */
+export function autoShellCommandInput(
+  input: Record<string, unknown>,
+): { command: string; cwd?: string } | undefined {
+  if (typeof input.command !== 'string' || !input.command.trim()) return undefined;
+  if (input.dangerouslyDisableSandbox === true || input.run_in_background === true) return undefined;
+  const keys = Object.keys(input);
+  const allowedKeys = new Set([
+    'command', 'cwd', 'workdir', 'description', 'timeout',
+    'dangerouslyDisableSandbox', 'run_in_background',
+  ]);
+  if (!keys.every((key) => allowedKeys.has(key))) return undefined;
+  const cwd = typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd
+    : typeof input.workdir === 'string' && input.workdir.trim() ? input.workdir
+    : undefined;
+  return { command: input.command, ...(cwd ? { cwd } : {}) };
+}
+
+/** Lightweight Auto-mode guardrail classification. Returns `{ allowed: true }`
+ *  for routine shell commands or `{ allowed: false, reason }` naming the red line. */
+export async function classifyAutoProjectCommand(
+  command: string,
+  projectFolder: string | null,
+  commandCwd?: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<AutoShellDecision> {
+  const trimmed = command.trim();
+  if (!trimmed || !projectFolder) return { allowed: false, reason: 'outside_project' };
+
+  if (commandCwd) {
+    if (isSensitiveAgentReadPath(commandCwd)) return { allowed: false, reason: 'shell_sensitive' };
+    if (await isProtectedProjectWriteTarget(commandCwd, projectFolder, projectFolder)) {
+      return { allowed: false, reason: 'shell_protected_dir' };
+    }
+    const inProject = await isOrdinaryProjectRead(commandCwd, projectFolder);
+    const inTemp = !inProject && await isOrdinaryTempRead(commandCwd, projectFolder);
+    if (!inProject && !inTemp) return { allowed: false, reason: 'outside_project' };
+  }
+
+  if (hasProtectedDirMention(trimmed)) return { allowed: false, reason: 'shell_protected_dir' };
+  if (hasSensitivePathMention(trimmed)) return { allowed: false, reason: 'shell_sensitive' };
+
+  const invocations = collectInvocations(trimmed);
+  const windows = platform === 'win32';
+  const baseCwd = commandCwd ? filesystemPath.absolute(commandCwd, projectFolder) : projectFolder;
+
+  for (const inv of invocations) {
+    const reason = classifyInvocationSync(inv);
+    if (reason) return { allowed: false, reason };
+    if (MOVE_PROGRAMS.has(inv.program)) {
+      for (const arg of inv.args) {
+        if (await isMoveOperandOutsideProjectOrTemp(arg, projectFolder, baseCwd, windows)) {
+          return { allowed: false, reason: 'shell_destructive' };
+        }
+      }
+    }
+  }
+
+  return { allowed: true };
+}
+
+/** Boolean helper retained for callers/tests that only need allow vs ask. */
+export async function isAutoAllowedProjectCommand(
   command: string,
   projectFolder: string | null,
   commandCwd?: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
-  const windows = platform === 'win32';
-  const tokens = tokenizeSimpleCommand(command, windows);
-  if (!tokens || !isSafeReadOnlyTokens(tokens, windows)) return false;
-  if (tokens.length === 1 && /^(?:pwd|get-location|gl)$/i.test(tokens[0]!)) return true;
-  if (!projectFolder) return false;
-  if (commandCwd?.split(/[\\/]/).includes('..')) return false;
-  if (windows && commandCwd && isUnsafeWindowsOperand(commandCwd)) return false;
-  let cwd: string;
-  try {
-    cwd = filesystemPath.absolute(commandCwd || projectFolder, projectFolder);
-  } catch {
-    return false;
-  }
-  if (!await isOrdinaryProjectRead(cwd, projectFolder)) return false;
-  const operands = pathOperandsOf(tokens, windows);
-  if (operands === null) return false;
-  for (const operand of operands) {
-    if (windows && isUnsafeWindowsOperand(operand)) return false;
-    if (!await isOrdinaryProjectRead(operand, projectFolder, cwd)) return false;
-  }
-  return true;
+  return (await classifyAutoProjectCommand(command, projectFolder, commandCwd, platform)).allowed;
 }
 
-/** Extract normalized command keys for "Allow in chat". Rejects command
- * substitution; preserves subcommands for core multi-action CLIs. */
-export function commandApprovalKeys(command: string): string[] | null {
+/** Coarse per-chat approval buckets for shell commands that prompted in Auto mode.
+ *  Returns `null` (allow-once only) for high-impact hazards (`.git`/`.stashbase`,
+ *  credentials, privilege escalation, recursive/force deletion, hard git resets). */
+export function classifyShellSessionBuckets(command: string): ShellSessionBucket[] | null {
   const trimmed = command.trim();
-  if (!trimmed || trimmed.length > 4_000 || /`|\$\(|\$\{/.test(trimmed)) return null;
-  const segments: string[][] = [[]];
-  let word = '';
-  let started = false;
-  let quote = '';
-  const flush = () => {
-    if (started) segments[segments.length - 1]!.push(word);
-    word = '';
-    started = false;
-  };
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const ch = trimmed[i]!;
-    if (quote) {
-      if (ch === '\\' && quote === '"' && i + 1 < trimmed.length) { word += trimmed[++i]!; }
-      else if (ch === quote) quote = '';
-      else word += ch;
-      continue;
-    }
-    if (ch === '\\' && i + 1 < trimmed.length) { word += trimmed[++i]!; started = true; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; started = true; continue; }
-    if (ch === ';' || ch === '\n' || ch === '\r' || ch === '|' || ch === '&') {
-      flush();
-      if ((ch === '|' || ch === '&') && trimmed[i + 1] === ch) i += 1;
-      if (segments[segments.length - 1]!.length > 0) segments.push([]);
-      continue;
-    }
-    if (/\s/.test(ch)) { flush(); continue; }
-    word += ch;
-    started = true;
+  if (!trimmed) return null;
+  if (hasProtectedDirMention(trimmed) || hasSensitivePathMention(trimmed)) return null;
+
+  const invocations = collectInvocations(trimmed);
+  if (invocations.length === 0) return null;
+
+  const buckets = new Set<ShellSessionBucket>();
+  for (const inv of invocations) {
+    if (inv.opaqueSubshell || PRIVILEGE_PROGRAMS.has(inv.program)) return null;
+    if (isRecursiveOrForceDelete(inv.program, inv.args)) return null;
+    const reason = classifyInvocationSync(inv);
+    if (reason === 'shell_destructive') buckets.add('destructive');
+    else if (reason === 'shell_network') buckets.add('network');
+    else if (reason === 'shell_package') buckets.add('package');
+    else if (MOVE_PROGRAMS.has(inv.program)) buckets.add('destructive');
   }
-  if (quote) return null;
-  flush();
-  const keys = new Set<string>();
-  for (const segment of segments) {
-    if (segment.length === 0) continue;
-    let index = 0;
-    while (index < segment.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segment[index]!)) index += 1;
-    const base = segment[index]?.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
-    if (!base || !/^[a-z0-9._+-]+$/.test(base)) return null;
-    if (SUBCOMMAND_PROGRAMS.has(base)) {
-      const sub = segment.slice(index + 1).find((token) => token && !token.startsWith('-'))?.toLowerCase();
-      keys.add(sub && /^[a-z0-9._:-]+$/.test(sub) ? `${base} ${sub}` : base);
-    } else {
-      keys.add(base);
-    }
-  }
-  return keys.size > 0 ? [...keys] : null;
+
+  return buckets.size > 0 ? [...buckets] : ['other'];
 }

@@ -14,9 +14,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { attachmentImageContentType } from '../../shared/file-formats.ts';
+import {
+  MAX_ATTACH_BATCH_BYTES,
+  MAX_ATTACH_FILE_BYTES,
+  MAX_ATTACH_FILES,
+} from '../../shared/protocols/http/agent-context.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
+import { canFallbackFromHardLinkError } from '../atomic-write.ts';
 import { errorMessage, logger } from '../log.ts';
 import {
   attachRoot,
@@ -32,10 +38,6 @@ export {
 };
 
 const log = logger('routes/attach');
-
-const MAX_ATTACH_FILE_BYTES = 64 * 1024 * 1024;
-const MAX_ATTACH_FILES = 50;
-const MAX_ATTACH_BATCH_BYTES = 256 * 1024 * 1024;
 
 function stagingDir(): string {
   const root = ensurePrivateTempDir(attachRoot());
@@ -228,8 +230,7 @@ async function publishStagedAttachment(source: string, target: string): Promise<
   try {
     await fs.promises.link(source, target);
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (!code || !['EACCES', 'EPERM', 'EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code)) throw err;
+    if (!canFallbackFromHardLinkError(err)) throw err;
     await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
   }
 }

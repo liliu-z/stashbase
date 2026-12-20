@@ -16,6 +16,7 @@ import type {
   GenericFilePreview,
   SpreadsheetView,
 } from '@/features/documents/domain/generic-preview';
+import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
 import type { DelimitedTablePage } from '@/features/documents/domain/table';
 import {
   featureErrorClass,
@@ -24,6 +25,54 @@ import {
 } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import type { WindowReleaseReason } from '@/shared/domain/window-release';
+export type ExportFormat = 'docx' | 'pdf';
+
+type DocumentExportWarningKind =
+  | 'image-remote-skipped'
+  | 'image-missing-skipped'
+  | 'image-unsupported-skipped'
+  | 'image-invalid-skipped'
+  | 'image-too-large-skipped';
+
+export interface DocumentExportWarning {
+  readonly kind: DocumentExportWarningKind;
+  readonly target: string;
+}
+
+export type DocumentExportFailureKind =
+  | 'busy'
+  | 'conversion-failed'
+  | 'destination-invalid'
+  | 'destination-protected'
+  | 'destination-unwritable'
+  | 'invalid-request'
+  | 'too-complex'
+  | 'too-large'
+  | 'unauthorized'
+  | 'unavailable';
+
+export type DocumentExportResult =
+  | {
+      status: 'success';
+      name: string;
+      receiptId: string;
+      warnings: readonly DocumentExportWarning[];
+    }
+  | { status: 'cancelled' }
+  | { status: 'failed'; kind: DocumentExportFailureKind };
+
+export interface DocumentExportPort {
+  export(
+    input: {
+      source: SourceReference;
+      name: string;
+      markdown: string;
+      format: ExportFormat;
+    },
+    signal: AbortSignal,
+  ): Promise<DocumentExportResult>;
+  reveal(receiptId: string): Promise<boolean>;
+}
 
 /** A CSV/TSV table, read a page of rows at a time. */
 export interface DelimitedTablePort {
@@ -113,6 +162,11 @@ export interface DocxPreviewPort {
   load(resource: DocxDocumentAsset, signal: AbortSignal): Promise<DocxPreview>;
 }
 
+export interface PptxPreviewPort {
+  load(source: SourceReference, signal: AbortSignal): Promise<PptxPreview>;
+  mediaUrl(source: SourceReference, entry: string, version: string): string;
+}
+
 export interface DocumentQueryScope {
   cancel(): Promise<void>;
   remove(): void;
@@ -186,6 +240,11 @@ export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
 
 export type DocxPreviewError = FeatureError<'timeout'>;
 export const DocxPreviewError = featureErrorClass<'timeout'>('DocxPreviewError');
+
+export type PptxPreviewFailureKind = FeatureFailureKind<'missing'>;
+
+export type PptxPreviewError = FeatureError<'missing'>;
+export const PptxPreviewError = featureErrorClass<'missing'>('PptxPreviewError');
 
 export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 

@@ -100,7 +100,7 @@ export interface ProjectDirectoryEntry {
 /** Resolve a raw native or POSIX-spelled path to an absolute POSIX path,
  *  rejecting relative paths, traversal, and control characters.
  *  Does NOT check membership; callers do via `registeredRootForAbs`. */
-function resolveProjectAbs(raw: unknown): string {
+export function resolveProjectAbs(raw: unknown): string {
   const value = typeof raw === 'string' ? raw : '';
   if (!value.trim()) throw routeError('path required', 400, 'PATH_REQUIRED');
   if (/[\x00-\x1f]/.test(value)) throw routeError('path contains invalid characters', 400, 'PATH_INVALID_CHARACTERS');

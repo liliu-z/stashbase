@@ -10,6 +10,7 @@ import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspa
 import type { AgentScope } from '@/features/agent/domain/session';
 import type { LoadSourceImage } from '@/features/agent/ui/composer/source-image-preview';
 import type { AgentTurnChangeReview } from '@/features/agent/ui/transcript/turn-changes-card';
+import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { lazySurface } from '@/shared/runtime/lazy-surface';
 import { SurfaceBoundary } from '@/shared/runtime/surface-boundary';
@@ -30,6 +31,7 @@ export interface AgentWorkspaceProps {
   /** Opens General settings, which own application updates. */
   onOpenAppSettings(): void;
   onOpenExternal(href: string): void;
+  signInBrowser?: AgentSignInBrowserActions | undefined;
   loadSourceImage?: LoadSourceImage | undefined;
   onOpenAgentSettings(): void;
   /** Explicit account choice; a caller signal waits for completion without

@@ -504,7 +504,8 @@ def _run_batch_child(
             if proc.is_alive():
                 proc.kill()
                 proc.join()
-            raise _BatchWorkerInterrupted(f"batch timed out after {batch_timeout_s:g}s")
+            if result_item is None:
+                raise _BatchWorkerInterrupted(f"batch timed out after {batch_timeout_s:g}s")
         if result_item is None:
             if proc.exitcode != 0:
                 raise _BatchWorkerInterrupted(f"batch worker exited {proc.exitcode}")

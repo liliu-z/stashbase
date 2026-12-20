@@ -1,3 +1,5 @@
+type TemplatePlacement = 'shelf' | 'welcome-card';
+
 /** One pluggable module in Templates: its cover, introduction, and folder target. */
 export interface TemplateEntry {
   readonly id: string;
@@ -11,6 +13,10 @@ export interface TemplateEntry {
   readonly author: string | null;
   readonly authorUrl: string | null;
   readonly sourceUrl: string | null;
+  /** Where the template appears (`welcome-card` puts it in Start a project instead of the shelf). */
+  readonly placement?: TemplatePlacement | undefined;
+  /** Optional relative HTML dashboard inside the module folder (e.g. `index.html`). */
+  readonly dashboard?: string | null | undefined;
 }
 
 /** Published values win; the bundled introduction and cover fill empty slots. */
@@ -25,6 +31,8 @@ export function enrichedFromSnapshot(
     about: entry.about ?? bundled.about,
     author: entry.author ?? bundled.author,
     authorUrl: entry.authorUrl ?? bundled.authorUrl,
+    dashboard: entry.dashboard ?? bundled.dashboard,
+    placement: entry.placement ?? bundled.placement,
     screenshot: entry.screenshot ?? bundled.screenshot,
     sourceUrl: entry.sourceUrl ?? bundled.sourceUrl,
   };

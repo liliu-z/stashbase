@@ -38,10 +38,12 @@ function toEntry(wire: TemplateModuleWire, serverOrigin: string): TemplateEntry 
     author: wire.author ?? null,
     authorUrl: wire.authorUrl ?? null,
     category: wire.category,
+    dashboard: wire.dashboard ?? null,
     description: wire.description,
     dir: wire.dir,
     id: wire.id,
     name: wire.name,
+    ...(wire.placement ? { placement: wire.placement } : {}),
     screenshot: wire.screenshot ? proxied(wire.screenshot, serverOrigin) : null,
     sourceUrl: wire.sourceUrl ?? null,
   };

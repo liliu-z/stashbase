@@ -29,7 +29,7 @@ export const externalNavigationResponseSchema = z.discriminatedUnion('ok', [
     .object({
       failure: z
         .object({
-          kind: z.enum(['invalid-request', 'unauthorized', 'unavailable']),
+          kind: z.enum(['invalid-request', 'unauthorized', 'unavailable', 'timeout']),
           message: z.string().trim().min(1).max(240),
         })
         .strict(),

@@ -387,11 +387,17 @@ async function runInstallerScript(
     scriptDir = fs.mkdtempSync(path.join(options.tempRoot, '.installer-script.'));
     // Keep the downloaded official installer untouched in its own `.ps1` file
     // so leading comments, `#Requires`, `[CmdletBinding(...)]`, or `param(...)`
-    // declarations never collide with bootstrap statements.
-    const upstreamFile = path.join(scriptDir, 'upstream-install.ps1');
-    fs.writeFileSync(upstreamFile, script, { mode: 0o600 });
+    // declarations never collide with bootstrap statements. Prepend a UTF-8 BOM
+    // on both files so Windows PowerShell 5.1 never falls back to a legacy
+    // system code page (e.g. GBK on Chinese Windows).
+    const upstreamFile = path.join(scriptDir, UPSTREAM_INSTALLER_SCRIPT_NAME);
+    fs.writeFileSync(upstreamFile, ensureUtf8Bom(script), { mode: 0o600 });
     scriptFile = path.join(scriptDir, 'install.ps1');
-    fs.writeFileSync(scriptFile, agentPowerShellBootstrapWrapper(upstreamFile, options.bootstrap), { mode: 0o600 });
+    fs.writeFileSync(
+      scriptFile,
+      agentPowerShellBootstrapWrapper(UPSTREAM_INSTALLER_SCRIPT_NAME, options.bootstrap),
+      { mode: 0o600 },
+    );
   }
   try {
     await new Promise<void>((resolve, reject) => {
@@ -445,13 +451,28 @@ async function runInstallerScript(
   }
 }
 
+const UPSTREAM_INSTALLER_SCRIPT_NAME = 'upstream-install.ps1';
+
+function ensureUtf8Bom(content: string): string {
+  return content.startsWith('\uFEFF') ? content : `\uFEFF${content}`;
+}
+
 /** Generate a tiny PowerShell wrapper that applies StashBase's environment
- * bootstrap and then invokes the unmodified downloaded installer script via
- * `& '<path>'`. Avoids rewriting or regex-parsing upstream `.ps1` headers. */
+ * bootstrap and then invokes the unmodified sibling installer script via
+ * `& (Join-Path $PSScriptRoot '<name>')`. Using `$PSScriptRoot` plus a UTF-8
+ * BOM avoids embedding non-ASCII profile paths or hitting Windows PowerShell
+ * 5.1's legacy ANSI code-page fallback. */
 export function agentPowerShellBootstrapWrapper(
-  upstreamScriptPath: string,
+  upstreamScriptName: string,
   bootstrapLines: readonly string[],
 ): string {
-  const escaped = upstreamScriptPath.replace(/'/g, "''");
-  return [...bootstrapLines, `& '${escaped}'`, ''].join('\r\n');
+  if (!upstreamScriptName || /[\\/]/.test(upstreamScriptName) || upstreamScriptName === '.' || upstreamScriptName === '..') {
+    throw new Error(`PowerShell bootstrap wrapper requires a sibling script filename, got: ${upstreamScriptName}`);
+  }
+  const escaped = upstreamScriptName.replace(/'/g, "''");
+  return ensureUtf8Bom([
+    ...bootstrapLines,
+    `& (Join-Path $PSScriptRoot '${escaped}')`,
+    '',
+  ].join('\r\n'));
 }

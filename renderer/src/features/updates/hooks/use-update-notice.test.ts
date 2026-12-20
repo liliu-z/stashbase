@@ -230,6 +230,7 @@ describe('useUpdateNotice', () => {
     });
     expect(result.current.offer).toEqual({
       actionLabel: 'Install downloaded version',
+      detailRequired: true,
       message: 'Could not check for a newer version. StashBase 1.5.0 is still ready to install.',
       recovers: false,
     });

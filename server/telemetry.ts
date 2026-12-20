@@ -42,7 +42,7 @@ const RATE_LIMIT = 120;
 const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'application_warning', 'agent_turn_stage',
   'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
   'agent_permission_result', 'agent_turn_friction', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
-  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle',
+  'agent_sign_in_browser', 'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle',
   'project_folder_inventory', 'preparation_wave_finished', 'project_search_observed', 'prepared_text_unavailable']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
@@ -143,7 +143,13 @@ export function createTelemetry(options: {
     storageFailures = 0;
     refusedDelivery = {};
   };
-  const sanitizeContext = (context: Record<string, unknown>) => Object.fromEntries(Object.entries(context).map(([key, value]) => [key, typeof value === 'string' ? diagnosticText(value, 500) : Array.isArray(value) ? value.map(item => typeof item === 'string' ? diagnosticText(item, 100) : item) : value]));
+  const sanitizeContext = (context: Record<string, unknown>) => {
+    const bounded = boundedDiagnosticContext(context) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(bounded).map(([key, value]) =>
+      [key, typeof value === 'string' ? diagnosticText(value, 500)
+        : Array.isArray(value) ? value.map(item => typeof item === 'string' ? diagnosticText(item, 100) : item)
+          : value]));
+  };
   const sanitizeTermination = (value: NonNullable<Extract<TelemetryEvent, { event: 'agent_runtime_stop_result' }>['termination']>) => ({
     ...value,
     ...(value.taskkill_error ? { taskkill_error: errorDiagnostic(value.taskkill_error) } : {}),
@@ -174,6 +180,9 @@ export function createTelemetry(options: {
     }
     if ('context' in payload.properties && payload.properties.context) payload.properties.context = sanitizeContext(payload.properties.context);
     if ('termination' in payload.properties && payload.properties.termination) payload.properties.termination = sanitizeTermination(payload.properties.termination);
+    if (payload.event === 'agent_turn_friction' && 'reason' in payload.properties && typeof payload.properties.reason === 'string') {
+      payload.properties.reason = diagnosticText(payload.properties.reason, 120);
+    }
     sanitizePathFields(payload.properties as Record<string, unknown>);
     if (
       (payload.event === 'application_error' || payload.event === 'application_warning' || payload.event === 'native_lifecycle')
@@ -402,6 +411,7 @@ export function createTelemetry(options: {
       if ('diagnostic' in event && event.diagnostic) event.diagnostic = errorDiagnostic(event.diagnostic);
       if ('context' in event && event.context) event.context = sanitizeContext(event.context);
       if (event.event === 'agent_runtime_stop_result' && event.termination) event.termination = sanitizeTermination(event.termination);
+      if (event.event === 'agent_turn_friction' && typeof event.reason === 'string') event.reason = diagnosticText(event.reason, 120);
       sanitizePathFields(event as Record<string, unknown>);
       if (event.event === 'application_error' || event.event === 'application_warning') {
         event.operation = diagnosticOperation(event.operation);

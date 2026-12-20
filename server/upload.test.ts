@@ -125,9 +125,10 @@ test('staged publication falls back when the project filesystem rejects hard lin
   fs.writeFileSync(staged, 'portable recording');
   const originalLink = fs.promises.link;
   const originalCopyFile = fs.promises.copyFile;
+  let linkErrorCode = 'EOPNOTSUPP';
   fs.promises.link = async () => {
     const error = new Error('hard links unsupported') as NodeJS.ErrnoException;
-    error.code = 'EOPNOTSUPP';
+    error.code = linkErrorCode;
     throw error;
   };
   fs.promises.copyFile = async () => {
@@ -135,26 +136,40 @@ test('staged publication falls back when the project filesystem rejects hard lin
   };
   try {
     const { publishStagedImport } = await import('./import-publication.ts');
-    const result = await publishStagedImport({
-      folderRoot: project,
-      relativePath: 'recording.wav',
-      stagedPath: staged,
-      signal: new AbortController().signal,
-    });
-    assert.equal(fs.readFileSync(result.path, 'utf8'), 'portable recording');
-
     const occupied = path.join(project, 'occupied.wav');
     fs.writeFileSync(occupied, 'existing user recording');
-    await assert.rejects(
-      publishStagedImport({
+    const directory = path.join(project, 'directory.wav');
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'keep.txt'), 'keep');
+    for (const code of ['EOPNOTSUPP', 'EISDIR']) {
+      linkErrorCode = code;
+      const result = await publishStagedImport({
         folderRoot: project,
-        relativePath: 'occupied.wav',
+        relativePath: `${code}.wav`,
         stagedPath: staged,
         signal: new AbortController().signal,
-      }),
-      /exist/i,
-    );
-    assert.equal(fs.readFileSync(occupied, 'utf8'), 'existing user recording');
+      });
+      assert.equal(fs.readFileSync(result.path, 'utf8'), 'portable recording');
+      await assert.rejects(
+        publishStagedImport({
+          folderRoot: project,
+          relativePath: 'occupied.wav',
+          stagedPath: staged,
+          signal: new AbortController().signal,
+        }),
+        /exist/i,
+      );
+      assert.equal(fs.readFileSync(occupied, 'utf8'), 'existing user recording');
+      await assert.rejects(publishStagedImport({
+        folderRoot: project,
+        relativePath: 'directory.wav',
+        stagedPath: staged,
+        signal: new AbortController().signal,
+      }));
+      assert.equal(fs.readFileSync(path.join(directory, 'keep.txt'), 'utf8'), 'keep');
+      assert.equal(fs.existsSync(`${staged}.publication.json`), false);
+    }
+    assert.deepEqual(fs.readdirSync(project).sort(), ['EISDIR.wav', 'EOPNOTSUPP.wav', 'directory.wav', 'occupied.wav']);
   } finally {
     fs.promises.link = originalLink;
     fs.promises.copyFile = originalCopyFile;

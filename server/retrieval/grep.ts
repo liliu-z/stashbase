@@ -19,11 +19,13 @@ import {
   isConvertibleSource,
   isDelimitedTextFile,
   isDerivedNoteName,
+  isPptxFile,
   isSearchableCandidateName,
   isSpreadsheetFile,
 } from '../format.ts';
 import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
+import { pptxSearchLines } from '../pptx-preview.ts';
 import {
   cachedCompleteSpreadsheetByStat,
   searchCachedSpreadsheetWorkbook,
@@ -98,7 +100,7 @@ const SNIPPET_MAX_CHARS = 240;
 interface Candidate {
   relative: string;
   absolute: string;
-  kind: 'direct' | 'convertible' | 'delimited' | 'spreadsheet';
+  kind: 'direct' | 'convertible' | 'delimited' | 'spreadsheet' | 'presentation';
 }
 
 /** Python `str.isalnum()` or `_`, the word rule MFS applies around a match. */
@@ -520,9 +522,11 @@ async function candidates(
       ? 'convertible'
       : isSpreadsheetFile(rawAbsolute)
         ? 'spreadsheet'
-        : isDelimitedTextFile(rawAbsolute)
-          ? 'delimited'
-          : 'direct';
+        : isPptxFile(rawAbsolute)
+          ? 'presentation'
+          : isDelimitedTextFile(rawAbsolute)
+            ? 'delimited'
+            : 'direct';
     list.push({ relative, absolute: rawAbsolute, kind });
   }
   options.signal?.throwIfAborted();
@@ -808,6 +812,76 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         fileMatches.push(matchEntry);
       }
       if (fileCount > 0) files.push({ path: candidate.relative, matches: fileMatches, totalMatches: fileCount });
+      if (matchesSeen >= GREP_BUDGET.maxMatches) {
+        truncated = true;
+        truncatedBy ??= 'max_matches';
+        break;
+      }
+      continue;
+    }
+    if (candidate.kind === 'presentation') {
+      if (documentsSeen >= GREP_BUDGET.maxDocuments) {
+        truncated = true;
+        truncatedBy ??= 'max_documents';
+        break;
+      }
+      let projected: Awaited<ReturnType<typeof pptxSearchLines>>;
+      try {
+        projected = await pptxSearchLines(candidate.absolute, candidate.relative, options.signal);
+        options.signal?.throwIfAborted();
+      } catch (error) {
+        if (options.signal?.aborted) options.signal.throwIfAborted();
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          truncated = true;
+          truncatedBy ??= 'unreadable_dir';
+        }
+        continue;
+      }
+      if (!projected) {
+        skippedOther.decode_error += 1;
+        continue;
+      }
+      if (projected.lines.length === 0) {
+        skippedOther.empty_file += 1;
+        continue;
+      }
+      const remainingBytes = GREP_BUDGET.maxBytes - bytesRead;
+      if (projected.textBytes > remainingBytes) {
+        truncated = true;
+        truncatedBy ??= 'max_bytes';
+        skippedOther.too_large += 1;
+        continue;
+      }
+      documentsSeen += 1;
+      bytesRead += projected.textBytes;
+      if (projected.truncated) {
+        truncated = true;
+        truncatedBy ??= 'max_file_bytes';
+      }
+      const sourceLines = projected.lines.map((entry) => entry.line);
+      const slideByLine = new Map(projected.lines.map((entry) => [entry.line, entry.slide] as const));
+      const text = projected.lines.map((entry) => entry.text).join('\n');
+      const allowed = Math.min(GREP_BUDGET.maxMatchesPerFile, GREP_BUDGET.maxMatches - matchesSeen);
+      const { ranges: kept, more } = documentQueryMatches(
+        text,
+        parsedQuery,
+        { ...options, softLineBreaks: false },
+        allowed,
+      );
+      if (more) {
+        truncated = true;
+        truncatedBy ??= 'max_matches';
+      }
+      matchesSeen += kept.length;
+      if (kept.length > 0) {
+        const { matches, count } = matchesByLine(text, mergeRanges(kept), false, sourceLines);
+        const slideMatches = matches.map((entry) => {
+          const slide = slideByLine.get(entry.line);
+          return slide ? { ...entry, slide } : entry;
+        });
+        if (count > 0) files.push({ path: candidate.relative, matches: slideMatches, totalMatches: count });
+      }
       if (matchesSeen >= GREP_BUDGET.maxMatches) {
         truncated = true;
         truncatedBy ??= 'max_matches';

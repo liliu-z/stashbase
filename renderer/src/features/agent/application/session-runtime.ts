@@ -290,7 +290,8 @@ export function createAgentSessionRuntime({
     },
     requestComposerFocus: controls.requestComposerFocus,
     fileForTransient: (path) => transientFiles.get(path),
-    attachFiles: (files) => (state().draftLocked ? Promise.resolve() : dispatcher.attach(files)),
+    attachFiles: (files, source) =>
+      state().draftLocked ? Promise.resolve() : dispatcher.attach(files, source),
     steer(text) {
       if (state().draftLocked) return;
       void dispatcher.steer(text);

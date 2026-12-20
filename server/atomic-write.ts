@@ -65,14 +65,23 @@ export function writeFileAtomic(file: string, data: string | Uint8Array, options
   }
 }
 
-const LINK_UNSUPPORTED_CODES = new Set([
+const LINK_FALLBACK_CODES = new Set([
   'EACCES',
   'EPERM',
   'EXDEV',
   'ENOSYS',
   'ENOTSUP',
   'EOPNOTSUPP',
+  // Windows virtual drives (e.g. Google Drive) can reject regular-file
+  // hard links with EISDIR. The exclusive fallback also rejects real
+  // directory collisions without touching the existing entry.
+  'EISDIR',
 ]);
+
+export function canFallbackFromHardLinkError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return Boolean(code && LINK_FALLBACK_CODES.has(code));
+}
 
 /** Async `writeFileAtomic`. `beforeRename` runs after the bytes are written
  *  and may abort the publish by throwing. When `exclusive` is true, publish
@@ -104,8 +113,7 @@ export async function writeFileAtomicAsync(
       try {
         await fs.promises.link(tmp, file);
       } catch (err: unknown) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (!code || !LINK_UNSUPPORTED_CODES.has(code)) throw err;
+        if (!canFallbackFromHardLinkError(err)) throw err;
         await fs.promises.writeFile(file, data, {
           flag: 'wx',
           ...(options.mode === undefined ? {} : { mode: options.mode }),

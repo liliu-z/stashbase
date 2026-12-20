@@ -55,7 +55,7 @@ in provider history; absence is not evidence of source use.
 | `agent_turn_started` | Submission preparation, or first host acceptance when the submission report is missing | `runtime`, random `turn_id`, `source`: renderer / host |
 | `agent_turn_stage` | Host observes a significant execution boundary | `runtime`, `turn_id`, `stage`, per-turn `sequence`, bounded correlation context |
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |
-| `agent_permission_result` | An Agent applies a local rule, refuses a protected operation, completes an Auto review, or shows/settles an approval card (including host-side sensitive-read approvals) | `runtime`, `turn_id`, `permission_mode`, fixed `decision` (distinguishing `card_allow`, `card_allow_session`, `card_switch_turbo`, `card_deny`, `card_cancelled`, `card_timeout`, `policy_deny`, `local_allow`), optional `reason` and optional `tool_operation` |
+| `agent_permission_result` | An Agent applies a local rule, refuses a protected operation, completes an Auto review, or shows/settles an approval card (including host-side sensitive-read approvals) | `runtime`, `turn_id`, `permission_mode`, fixed `decision` (distinguishing `card_allow`, `card_allow_session`, `card_switch_turbo`, `card_deny`, `card_cancelled`, `card_timeout`, `policy_deny`, `local_allow`), optional fixed `reason` (including guardrail categories `shell_destructive`, `shell_sensitive`, `shell_privilege`, `shell_network`, `shell_package`, `shell_protected_dir`, `outside_project`, `sensitive_read`) and optional `tool_operation` |
 | `agent_turn_friction` | Non-fatal in-turn user friction or upstream CLI protocol degradation | `runtime`, optional `turn_id`, fixed `kind` (`turn_retry`, `model_fallback`, `native_read_redirect`, `unsupported_protocol_call`, `user_input_unsupported`, `steer_deferred`), optional `attempt` and bounded `reason` |
 | `scheduled_task_run_result` | A scheduled or manual unattended task run completes, fails, is stopped, or is refused before starting | optional `runtime`, `trigger` (`schedule` / `manual`), `outcome` (`completed` / `failed` / `stopped` / `missed`), optional fixed `reason` and `elapsed_ms` |
 | `agent_model_call` | One observed hosted response or permission-review attempt settles | `turn_id`, accounting `call_id`, `attempt`, `purpose`, elapsed time, available HTTP status and token counts |
@@ -80,8 +80,9 @@ in provider history; absence is not evidence of source use.
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |
 | `billing_portal_result` | Host obtains a verified management page or fails | `outcome` |
 | `subscription_observed` | Hosted API confirms subscription rights; unchanged polling is suppressed | bounded `plan`, `paid`, `cancel_at_period_end` |
-| `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional failure stage and diagnostic |
+| `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional `failure_stage`, optional `sign_in` (`browser_mode`, `url_capture`, `url_source`, `url_capture_ms`, `launcher_error`) and `diagnostic` |
 | `agent_setup_stage` | Discovery, installation, authentication or MCP stage starts or succeeds | `runtime`, `attempt_id`, `stage`, `outcome` |
+| `agent_sign_in_browser` | Renderer opens a captured native sign-in page or user triggers a manual recovery link/copy | `runtime`, optional `attempt_id`, `action` (`auto_open` / `manual_open` / `copy_link` / `copy_command`), optional `outcome`, `elapsed_ms`, `window_blurred` |
 | `application_error` | Unexpected host, renderer, agent or native failure (5xx, crashes, unrecoverable transport loss, tool timeouts/unknown errors) | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
 | `application_warning` | Expected refusal or degraded continuation, such as HTTP 4xx, quota/auth/version/size-limit turn refusals, expected tool rejections (`permission_denied`, `not_found`, `edit_mismatch`, etc.), recoverable disconnects, broken user media, or unreadable legacy encodings | Same as `application_error` |
 
@@ -121,7 +122,12 @@ model/runtime version, native session/connection ID, WebSocket close code/clean 
 update version, setup stage, exact elapsed milliseconds and request/turn IDs.
 Setup attempts have unique IDs and retries point to the preceding failed attempt.
 An installation success followed by authentication failure means the executable
-was installed and verified but is not signed in.
+was installed and verified but is not signed in. For native sign-ins,
+`agent_setup_result.sign_in` records only non-PII capture metadata (`browser_mode`,
+`url_capture`, `url_source`, `url_capture_ms`, and `launcher_error`, never URLs
+or query parameters), and joins by `attempt_id` with renderer `agent_sign_in_browser`
+observations (`auto_open`, `manual_open`, `copy_link`, `copy_command`, launch
+outcome, and whether the window lost focus after opening).
 
 Diagnostics preserve original messages, error names and codes, HTTP/exit status,
 provider request IDs, causes, stack traces, React component stacks and bounded
@@ -143,13 +149,24 @@ observation retains protocol metadata only, not replies, tool arguments or
 prompts. Missing provider explanations remain missing; request IDs support
 follow-up investigation rather than implying a known root cause.
 
-The renderer and native scheduled-task HTTP client generate a random UUID before
+The renderer (including multipart attachment and file-import requests) and native scheduled-task HTTP client generate a random UUID before
 each request in `x-stashbase-request-id`. The host accepts a valid UUID or replaces
 it, returns it as `x-request-id`, and uses it in its diagnostics. A timeout before
 response headers can therefore retain the same ID as a host observation. Native
 scheduled-task failures retain it in `diagnostic.request_id`; renderer failures
 also expose it as the event's `request_id`. This identity grants no access and is
 not a replay or deduplication key. Requests are not retried by these diagnostics.
+
+Multipart `attachment` and `upload` failures also attach bounded batch metadata
+in `context`: `file_count`, `total_bytes`, `max_file_bytes`, `zero_byte_files`,
+deduplicated lowercased `file_extensions` (at most 10, never filenames or paths),
+deduplicated `file_mime_types` (at most 10), `elapsed_ms`, and entry `action`.
+After a transport failure, the renderer probes a 1-byte slice of up to 25 files
+to record `unreadable_files` and a bounded `unreadable_error`, classifying
+unreadable local handles (`file_unreadable`) and client-side attachment limit
+refusals (`file_too_large`, `batch_too_large`, `too_many_files`) as
+`application_warning` while keeping readable transport drops (`fetch_failed`) as
+`application_error` (except during OS suspend windows).
 
 `http_request_lifecycle` is an observation, not an application failure or an
 activity event. `pending` means a correlated JSON request has remained open for
@@ -258,6 +275,15 @@ later reports carry the repeat count. Identity, source version and diagnostic
 remain separate aggregation keys. Certificate, integrity, installation, and unexpected check/download
 failures retain error severity. Transient local network/proxy timeouts on `http.account` likewise report
 as warnings rather than `application_error`, while desktop relay and unexpected upstream 5xx stay errors.
+The native `account-clock-skew` warning (`AUTH_CLOCK_SKEW`) reports one episode
+when the authentication service's response `Date` differs from the device clock
+by at least two minutes. Its context includes the signed `clock_skew_seconds`
+(positive when the device is ahead), the direction, and the service's
+`occurred_at`. Delivery uses that service time and survives a clock correction
+before the native spool or queue drains. The warning rearms below one minute.
+Account setup failures report specific diagnostic codes for missing or malformed
+API tokens, subject/session binding mismatches, invalid or expired token/session
+lifetimes, and incomplete sessions. Credentials and raw token claims are excluded.
 Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
 
@@ -344,11 +370,22 @@ not identify a task across retries in later turns, and a successful terminal doe
 not prove that an earlier difficulty was resolved. Missing terminal evidence is
 unknown, not inferred success.
 For 1006 investigations, join host connection records to native lifecycle records
-by `context.window_id` and `context.host_instance_id`. These are ephemeral UUIDs,
+by `context.window_id` and `context.host_instance_id` (or the corresponding
+fields in `context.process_exits` for a grouped incident). These are ephemeral UUIDs,
 not project paths. Main records renderer load/exit, actual window closure and host
 exit, with available PID, webContents ID and app-session UUID. Expected closure
 uses `native_lifecycle`; a renderer crash or unexpected host exit remains an
-`application_error`. Socket errors retain code/errno if emitted. Their absence
+`application_error`. Abnormal native process exits within two seconds of the
+first exit in the same application session are imported from the native spool
+as one `application_error` with code `NATIVE_PROCESS_EXIT_GROUP` and
+`occurrences = 1`. Different known hosts, analytics identities, accounts,
+source versions and distributions remain separate. The grouped event retains
+the first exit's UUID and occurrence time, the host diagnostic when present,
+and bounded `context.process_exits` entries with each observed process,
+reason, exit code/signal, relative time and available window/host/PID identities.
+The list records observations rather than claiming a common cause; isolated
+exits retain their original diagnostic. Normal lifecycle observations are
+reported independently. Socket errors retain code/errno if emitted. Their absence
 is not proof of a clean exit. OS process IDs alone are not stable join keys.
 Extractor launch failures preserve numeric errno, syscall and bounded launch
 attempt count, without adding command arguments or environment variables.
@@ -406,7 +443,9 @@ Renderer error delivery queues up to 100 errors and retries each up to three tim
 Native processes spool up to 50 bounded diagnostic records for 30 days, including startup,
 renderer/child-process crashes, MCP startup and actual updater failures. The host
 imports them every five seconds or on shutdown, retaining occurrence time and
-source version. Generic native diagnostics captured before any host can run are
+source version. Process-exit correlation waits for its two-second window to
+close; a shutdown during that window leaves the original files for a later
+healthy host. Generic native diagnostics captured before any host can run are
 recoverable only after a later healthy launch; a full spool can lose further errors. Normal lifecycle observations
 stop admission at 25 pending records to leave room for failures.
 

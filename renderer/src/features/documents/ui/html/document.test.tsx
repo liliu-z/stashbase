@@ -261,4 +261,155 @@ describe('HTML document', () => {
     expect(replacement.closest('[inert]')).toBeNull();
     await waitFor(() => expect(frames()).toEqual([replacement]));
   });
+
+  it('allows user-activated video exports from the sandboxed frame and ignores unactivated ones', () => {
+    const navigation = createDocumentNavigationRuntime('tab-export');
+    const userActivation = { isActive: false };
+    userActivationDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis.navigator,
+      'userActivation',
+    );
+    Object.defineProperty(globalThis.navigator, 'userActivation', {
+      configurable: true,
+      value: userActivation,
+    });
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-video');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(
+      <HtmlDocument
+        active
+        name="index.html"
+        navigation={navigation}
+        onNavigate={vi.fn()}
+        onOpenExternal={vi.fn(async () => true)}
+        resource={{ kind: 'source', url: 'data:text/html,card', version: 'v1' }}
+        source={{ folderPath: '/project', path: 'christmas-card/index.html' }}
+        tabId="tab-export"
+      />,
+    );
+
+    const frame = screen.getByTitle<HTMLIFrameElement>('index.html HTML preview');
+    const sourceWindow = frame.contentWindow;
+    expect(sourceWindow).not.toBeNull();
+    const bytes = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
+      .buffer;
+
+    // Unarmed export without user activation is ignored.
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {
+          data: bytes,
+          filename: '../escape.mp4',
+          mimeType: 'video/mp4',
+          type: 'stashbase-export-file',
+        },
+        source: sourceWindow,
+      }),
+    );
+    expect(createObjectURL).not.toHaveBeenCalled();
+
+    // User-activated arm permits a single subsequent video export.
+    userActivation.isActive = true;
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'stashbase-export-arm' },
+        source: sourceWindow,
+      }),
+    );
+    userActivation.isActive = false;
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {
+          data: bytes,
+          filename: 'Christmas Card.mp4',
+          mimeType: 'video/mp4',
+          type: 'stashbase-export-file',
+        },
+        source: sourceWindow,
+      }),
+    );
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    createObjectURL.mockRestore();
+    revokeObjectURL.mockRestore();
+    click.mockRestore();
+  });
+
+  it('saves user-activated video exports directly into the project folder when onSaveHtmlExport is provided', async () => {
+    const navigation = createDocumentNavigationRuntime('tab-export-save');
+    const userActivation = { isActive: true };
+    userActivationDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis.navigator,
+      'userActivation',
+    );
+    Object.defineProperty(globalThis.navigator, 'userActivation', {
+      configurable: true,
+      value: userActivation,
+    });
+    const onSaveHtmlExport = vi.fn(async () => 'christmas-card/cards/mom-christmas-card.mp4');
+
+    render(
+      <HtmlDocument
+        active
+        name="index.html"
+        navigation={navigation}
+        onNavigate={vi.fn()}
+        onOpenExternal={vi.fn(async () => true)}
+        onSaveHtmlExport={onSaveHtmlExport}
+        resource={{ kind: 'source', url: 'data:text/html,card', version: 'v1' }}
+        source={{ folderPath: '/project', path: 'christmas-card/index.html' }}
+        tabId="tab-export-save"
+      />,
+    );
+
+    const frame = screen.getByTitle<HTMLIFrameElement>('index.html HTML preview');
+    const sourceWindow = frame.contentWindow;
+    if (!sourceWindow) throw new Error('expected frame contentWindow');
+    const postSpy = vi.spyOn(sourceWindow, 'postMessage');
+    const bytes = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
+      .buffer;
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'stashbase-export-arm' },
+        source: sourceWindow,
+      }),
+    );
+    userActivation.isActive = false;
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {
+          data: bytes,
+          filename: 'Mom Christmas Card.mp4',
+          id: 7,
+          mimeType: 'video/mp4',
+          subdir: 'cards',
+          type: 'stashbase-export-file',
+        },
+        source: sourceWindow,
+      }),
+    );
+
+    await waitFor(() => expect(onSaveHtmlExport).toHaveBeenCalledTimes(1));
+    expect(onSaveHtmlExport).toHaveBeenCalledWith(
+      { folderPath: '/project', path: 'christmas-card/index.html' },
+      expect.objectContaining({
+        filename: 'Mom-Christmas-Card.mp4',
+        mimeType: 'video/mp4',
+        subdir: 'cards',
+      }),
+    );
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith(
+        {
+          id: 7,
+          path: 'christmas-card/cards/mom-christmas-card.mp4',
+          type: 'stashbase-export-result',
+        },
+        '*',
+      ),
+    );
+  });
 });

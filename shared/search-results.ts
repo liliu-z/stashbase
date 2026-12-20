@@ -31,6 +31,8 @@ export interface SearchHit {
    *  best-known 1-based PDF page. Present when the derived note carries
    *  page markers. */
   pdfPage?: number;
+  /** For hits inside a PPTX presentation: 1-based slide number. */
+  slide?: number;
   /** For hits inside an XLSX or ODS workbook: the visible worksheet name. */
   sheet?: string;
   /** For hits inside an XLSX or ODS workbook: 1-based worksheet row number. */

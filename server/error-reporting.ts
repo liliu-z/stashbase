@@ -6,6 +6,7 @@ import { errorDiagnostic } from './error-diagnostics.ts';
 import { powerLifecycle } from './power-lifecycle.ts';
 import { telemetry } from './telemetry.ts';
 import { setLogErrorReporter } from './log.ts';
+import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
 import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
@@ -28,11 +29,15 @@ const TRANSIENT_NETWORK_CODES = new Set([
 ]);
 
 function isAccountNetworkFailure(operation: string, error: unknown): boolean {
-  if (operation !== 'http.account' || !error || typeof error !== 'object') return false;
-  const current = error as { code?: unknown; cause?: unknown };
-  const cause = current.cause && typeof current.cause === 'object' ? current.cause as { code?: unknown } : undefined;
-  return (typeof current.code === 'string' && TRANSIENT_NETWORK_CODES.has(current.code))
-    || (typeof cause?.code === 'string' && TRANSIENT_NETWORK_CODES.has(cause.code));
+  if (operation !== 'http.account') return false;
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
+    const candidate = current as { code?: unknown; name?: unknown; cause?: unknown };
+    if (typeof candidate.code === 'string' && TRANSIENT_NETWORK_CODES.has(candidate.code)) return true;
+    if (candidate.name === 'TimeoutError') return true;
+    current = candidate.cause;
+  }
+  return false;
 }
 
 /** A refused request (4xx) is an expected outcome such as a save conflict or a
@@ -345,7 +350,7 @@ function toolCategory(raw: string): AgentToolResult['category'] {
   const name = raw.replace(/^mcp__.+?__|^stashbase_/i, '').replace(/^.*:/, '');
   return /^(read|read_file|view_file|view_file_outline)$/i.test(name) ? 'read'
     : /^(write|edit|patch|apply_patch|multiedit|multi_edit|write_file|edit_file|file change|write_to_file|replace_file_content|multi_replace_file_content)$/i.test(name) ? 'write'
-    : /^(bash|shell|run_command|command_status)$/i.test(name) ? 'shell'
+    : /^(bash|powershell|shell|run_command|command_status)$/i.test(name) ? 'shell'
     : /^(grep|glob|list|search|search_project|semantic_search|keyword_search|web[ _]?search|web[ _]?fetch|grep_search|find_by_name|list_dir|search_web|read_url_content)$/i.test(name) ? 'search'
     : /^(task|agent|spawn_agent)$/i.test(name) ? 'agent' : 'other';
 }
@@ -387,12 +392,13 @@ export function observeAgentFriction(connection: object | undefined, fields: Pic
   'kind' | 'attempt' | 'reason'> & { runtime?: AgentFrictionObservation['runtime'] }): void {
   const details = connection ? agentDiagnostics.get(connection) : undefined;
   const runtime = fields.runtime ?? (connection ? agentStates.get(connection)?.runtime : undefined) ?? 'stashbase';
+  const reason = fields.reason ? diagnosticText(fields.reason, 120) : undefined;
   const payload: AgentFrictionObservation = {
     event: 'agent_turn_friction', runtime,
     ...(details?.turn_id ? { turn_id: details.turn_id } : {}),
     kind: fields.kind,
     ...(fields.attempt ? { attempt: fields.attempt } : {}),
-    ...(fields.reason ? { reason: fields.reason.slice(0, 120) } : {}),
+    ...(reason ? { reason } : {}),
     ...(details?.context ? { context: details.context } : {}),
   };
   const scoped = connection ? agentCaptures.get(connection) : undefined;

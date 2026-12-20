@@ -305,6 +305,7 @@ async function download(
       let written = 0;
       while (written < value.byteLength) {
         const chunk = await file.write(value, written, value.byteLength - written);
+        if (chunk.bytesWritten <= 0) throw new Error('Short write made no progress while saving extractor.');
         written += chunk.bytesWritten;
       }
     }

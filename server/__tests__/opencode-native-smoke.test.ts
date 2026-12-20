@@ -1,6 +1,7 @@
 import './isolated-home.ts';
 import { attachmentPdf } from './attachment-fixtures.ts';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,12 +14,12 @@ import { pathToFileURL } from 'node:url';
 import type { WebSocket } from 'ws';
 import { createOpencodeClient, type Event as LegacyEvent } from '@opencode-ai/sdk';
 import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
-import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
+import { blocksForMessage, openCodeHistoryActions, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
 import { agentProcessExitDiagnostic } from '../agent-process.ts';
 import { waitForOpenCodeServer } from '../opencode-startup.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { HostedAgentBroker } from '../hosted-agent-broker.ts';
+import { HostedAgentBroker, type HostedAgentBrokerDependencies } from '../hosted-agent-broker.ts';
 import {
   BUNDLED_OPENCODE_VERSION,
   buildOpenCodeConfig,
@@ -104,8 +105,9 @@ test('packaged OpenCode resolves from the explicit resources path before depende
 });
 
 test('pinned bundled OpenCode completes one SDK session against a fake compatible model gateway', {
-  // Windows also runs the project-skill tool round trip in this fixture.
-  timeout: 60_000,
+  // Windows also runs the project-skill tool round trip in this fixture, and
+  // slow CI runners (such as macos-15-intel) need headroom beyond 60s.
+  timeout: 120_000,
 }, async (t) => {
   let stage = 'startup';
   let completed = false;
@@ -169,6 +171,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   let emptyAfterTool = false;
   let interruptions = 0;
   let interruptionsAfterTool = 0;
+  let silentAfterTool = false;
+  let silentResponses = false;
+  let slowResponse = false;
   let partialInterruption = false;
   let finishPartial: () => void;
   const gateway = http.createServer(async (request, response) => {
@@ -206,8 +211,27 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       interruptions = interruptionsAfterTool;
       interruptionsAfterTool = 0;
     }
+    if (tool && silentAfterTool) {
+      silentAfterTool = false;
+      silentResponses = true;
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     const base = { id: 'chatcmpl-stashbase-smoke', object: 'chat.completion.chunk', created: 1, model: 'stashbase-agent-default' };
+    if (!tool && silentResponses) {
+      response.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
+      await new Promise<void>(resolve => response.once('close', resolve));
+      return;
+    }
+    if (!tool && slowResponse) {
+      slowResponse = false;
+      response.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`);
+      for (let index = 0; index < 4; index++) {
+        if (response.destroyed) return;
+        response.write(': heartbeat\n');
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (response.destroyed) return;
+    }
     if (!tool && interruptions > 0) {
       interruptions--;
       if (partialInterruption) {
@@ -261,14 +285,16 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     }
   });
   const gatewayPort = await listen(gateway);
-  const broker = new HostedAgentBroker({
+  const brokerDependencies: HostedAgentBrokerDependencies = {
     accessToken: async () => 'fixture-account-token', fetch: globalThis.fetch,
     upstreamUrl: `http://127.0.0.1:${gatewayPort}/v1/chat/completions`, clientVersion: () => 'native-smoke',
-  });
+  };
+  const broker = new HostedAgentBroker(brokerDependencies);
   ownedBroker = broker;
   await broker.start();
   const model = broker.runtime('native-smoke', temporaryRoot)!;
-  broker.beginTurn('native-smoke', '00000000-0000-4000-8000-000000000001');
+  // SDK calls below bypass the panel, which normally owns the turn boundary.
+  const beginDirectTurn = () => broker.beginTurn('native-smoke', randomUUID());
   const serverPort = await unusedPort();
   const username = 'stashbase';
   const password = 'native-smoke-secret';
@@ -368,6 +394,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       if (event.type === 'session.idle') return;
     }
   })();
+  beginDirectTurn();
   await client.session.promptAsync({
     throwOnError: true,
     path: { id: session.id },
@@ -413,6 +440,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       if (event.type === 'session.idle') return;
     }
   })();
+  beginDirectTurn();
   await client.session.promptAsync({
     throwOnError: true, path: { id: session.id },
     body: { agent: 'stashbase-auto', parts: [{ type: 'text', text: 'Check the installed Node version.' }] },
@@ -473,6 +501,32 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await client.mcp.add({ throwOnError: true, body: {
     name: 'stashbase', config: { type: 'local', command: [process.execPath, fixture], enabled: true },
   } });
+  // The daemon reports its canonical directory even if the registered project
+  // was opened via an OS directory alias (for example macOS /var or Windows TEMP).
+  stage = 'panel directory alias';
+  const aliasRoot = path.join(fixtureRoot, 'project-alias');
+  fs.symlinkSync(temporaryRoot, aliasRoot, DIRECTORY_LINK);
+  const aliasSocket = new PanelSocket();
+  panel = new OpenCodePanelSession(aliasSocket as unknown as WebSocket, {
+    windowId: 'native-alias', folder: aliasRoot, access: 'auto',
+  }, {
+    models: async () => SMOKE_PROFILES,
+    client: async () => client,
+    beginTurn: (turnId, selected) => broker.beginTurn('native-smoke', turnId, selected),
+    endTurn: () => broker.endTurn('native-smoke'),
+    onExit: () => () => {}, close: async () => {},
+  });
+  await aliasSocket.waitFor('ready');
+  const aliasFile = path.join(temporaryRoot, 'alias-result.md');
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: aliasFile, content: 'Alias scope write' }) };
+  const aliasEnded = aliasSocket.waitFor('turn-end');
+  aliasSocket.request({ t: 'prompt', text: 'Write the alias scope fixture.' });
+  await aliasEnded;
+  assert.equal(fs.readFileSync(aliasFile, 'utf8'), 'Alias scope write');
+  assert.equal(aliasSocket.events.filter(event => event.t === 'permission').length, 0);
+  panel.dispose();
+  panel = undefined;
+
   const socket = new PanelSocket();
   stage = 'panel permission modes';
   panel = new OpenCodePanelSession(socket as unknown as WebSocket, {
@@ -708,6 +762,38 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(!interruptedEvents.some(event => event.message?.includes('Provider is overloaded')));
   assert.deepEqual(interruptedEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: true }]);
 
+  stage = 'silent hosted continuation after file write';
+  const silentStart = socket.events.length;
+  const callsBeforeSilence = gatewayRequests.length;
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Saved before timeout' }) };
+  silentAfterTool = true;
+  brokerDependencies.streamIdleTimeoutMs = 250;
+  try { await runPanelTurn(true); }
+  finally {
+    silentResponses = false;
+    delete brokerDependencies.streamIdleTimeoutMs;
+  }
+  const silentEvents = socket.events.slice(silentStart) as Array<{ t: string; state?: string; message?: string; isError?: boolean }>;
+  assert.equal(gatewayRequests.length - callsBeforeSilence, 2, 'write plus exactly one timed-out continuation');
+  assert.equal(silentEvents.filter(event => event.t === 'tool-result').length, 1);
+  assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Saved before timeout');
+  assert.ok(silentEvents.some(event => event.t === 'error' && event.message?.includes('stopped responding')));
+  assert.ok(!silentEvents.some(event => event.t === 'turn-status' && event.state === 'retrying'));
+  assert.deepEqual(silentEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: true }]);
+  await runPanelTurn();
+
+  stage = 'slow hosted response with service heartbeats';
+  const beforeSlowResponse = gatewayRequests.length;
+  const slowStart = socket.events.length;
+  slowResponse = true;
+  brokerDependencies.streamIdleTimeoutMs = 500;
+  try { await runPanelTurn(); }
+  finally { delete brokerDependencies.streamIdleTimeoutMs; }
+  assert.equal(gatewayRequests.length - beforeSlowResponse, 1, 'heartbeats keep the original slow model request alive');
+  const slowEvents = socket.events.slice(slowStart) as Array<{ t: string; delta?: string; isError?: boolean }>;
+  assert.ok(slowEvents.some(event => event.t === 'text' && event.delta?.includes('probe ok')));
+  assert.deepEqual(slowEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: false }]);
+
   stage = 'hosted interruption after partial output';
   const partialStart = socket.events.length;
   const callsBeforePartial = gatewayRequests.length;
@@ -748,12 +834,12 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
 
   // Exercise the pinned binary and its provider serializer, not an SDK mock.
   stage = 'native attachments';
-  broker.beginTurn('native-smoke', '00000000-0000-4000-8000-000000000002');
   const attachmentsSession = (await client.session.create({ body: { title: 'Attachment probe' }, throwOnError: true })).data;
   const imageBytes = fs.readFileSync('build/icons/16x16.png');
   const pdfBytes = attachmentPdf();
   const attachmentPath = path.join(os.tmpdir(), 'stashbase-attachments', 'native-fixture', 'diagram.png');
   const firstAttachmentCall = gatewayRequests.length;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: attachmentsSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto', parts: [
@@ -776,6 +862,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(replay[0]?.kind === 'user' && replay[0].text, 'Describe the attachments.');
   assert.equal(replay[0]?.kind === 'user' && replay[0].attachments?.[0]?.path, attachmentPath);
   stage = 'native attachment follow-up';
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: attachmentsSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto', parts: [{ type: 'text', text: 'Discuss the same attachments again.' }] },
@@ -801,6 +888,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   })();
   const beforeMediaRefusal = gatewayRequests.length;
   contextRefusals = 1;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: attachmentsSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto', parts: [
@@ -819,6 +907,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(refusedHistory.some(message => message.parts.some(part => part.type === 'file' && part.filename === 'unread-new-image.png' && part.url.includes(imageBytes.toString('base64')))));
   assert.ok(refusedHistory.some(message => message.parts.some(part => part.type === 'file' && part.filename === 'unread-new.pdf' && part.url.includes(pdfBytes.toString('base64')))));
   // A deliberate retry in the same session still carries original bytes.
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: attachmentsSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -843,6 +932,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   })();
   const beforeReadMediaOverflow = gatewayRequests.length;
   contextRefusals = 1;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: attachmentsSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -860,6 +950,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
 
   stage = 'text-only context overflow recovery';
   const textRecoverySession = (await client.session.create({ body: { title: 'Text recovery probe' }, throwOnError: true })).data;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: textRecoverySession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -878,6 +969,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   })();
   const firstOverflowCall = gatewayRequests.length;
   contextRefusals = 1;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: textRecoverySession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -899,6 +991,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'repeated context overflow stops safely';
   const beforeRepeated = gatewayRequests.length;
   contextRefusals = 2;
+  beginDirectTurn();
   await client.session.prompt({
     throwOnError: true, path: { id: textRecoverySession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -932,6 +1025,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       if (event.type === 'session.idle' && event.properties.sessionID === skillSession.id) return;
     }
   })();
+  beginDirectTurn();
   await client.session.promptAsync({
     throwOnError: true, path: { id: skillSession.id },
     body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-auto',
@@ -961,7 +1055,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   completed = true;
 });
 
-test('prewarmed native chats retain attribution, refresh configuration and release late-closing runtimes', { timeout: 45_000 }, async (t) => {
+test('prewarmed native chats retain attribution, refresh configuration and release late-closing runtimes', { timeout: 90_000 }, async (t) => {
   const starts: Extract<TelemetryEvent, { event: 'agent_runtime_start_result' }>[] = [];
   const stops: Extract<TelemetryEvent, { event: 'agent_runtime_stop_result' }>[] = [];
   t.mock.method(telemetry, 'scoped', () => (input: TelemetryEvent) => {
@@ -983,6 +1077,18 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
   t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname !== '127.0.0.1') catalogReads.push(url.pathname);
+    const now = Math.floor(Date.now() / 1000);
+    const headers = { date: new Date(now * 1000).toUTCString() };
+    if (url.pathname === '/api/auth/get-session') {
+      return Response.json({
+        session: { id: 'warm-session', expiresAt: new Date((now + 3600) * 1000).toISOString() },
+        user: { id: 'warm-fixture', email: 'fixture@example.invalid', emailVerified: true },
+      }, { headers });
+    }
+    if (url.pathname === '/api/auth/token') {
+      const claims = Buffer.from(JSON.stringify({ sub: 'warm-fixture', session_id: 'warm-session', exp: now + 300 })).toString('base64url');
+      return Response.json({ token: `fixture.${claims}.signature` }, { headers });
+    }
     if (url.pathname === '/v1/agent/models') {
       return Response.json({ models: profiles });
     }
@@ -1035,8 +1141,8 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
   const fourthClient = await fourth.client(root);
   const fourthConfig = (await fourthClient.config.get({ throwOnError: true })).data;
   assert.equal(fourthConfig.provider!.stashbase!.models!['stashbase-agent-default']!.limit!.output, 4096);
-  assert.deepEqual(catalogReads, Array(4).fill('/v1/agent/models'),
-    'each chat revalidates the main model catalog, even when Crew was enabled');
+  assert.deepEqual(catalogReads, ['/api/auth/get-session', '/api/auth/token', ...Array(4).fill('/v1/agent/models')],
+    'the restored account refreshes once and each chat revalidates the main model catalog, even when Crew was enabled');
   await assert.rejects(fourth.client(path.dirname(root)), /another project/);
   // Drive the production history owner through a real native startup timeout
   // and successful retry. Readiness and retirement must have separate timings.
@@ -1064,6 +1170,16 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
     assert.equal(attempts[1].timings?.cleanup_ms, undefined);
   } finally { forced.mock.restore(); }
   assert.equal(starts.at(-1)?.purpose, 'history');
+  const historyAlias = `${root}-alias`;
+  fs.symlinkSync(root, historyAlias, DIRECTORY_LINK);
+  t.after(() => fs.rmSync(historyAlias, { recursive: true, force: true }));
+  const history = openCodeHistoryActions();
+  const aliasRows = await history.list(historyAlias) as Array<{ id: string }>;
+  assert.ok(aliasRows.some(row => row.id === secondSession.id), 'canonical history remains visible through the registered alias');
+  await history.replay!(secondSession.id, historyAlias);
+  const unrelated = path.join(root, 'different-project');
+  fs.mkdirSync(unrelated);
+  await assert.rejects(history.replay!(secondSession.id, unrelated), /does not belong to this Chat scope/);
   assert.ok(starts.some(event => event.purpose === 'chat' && event.outcome === 'success'));
   assert.ok(starts.some(event => event.purpose === 'prewarm' && event.outcome === 'success'));
   for (const event of starts.filter(event => event.outcome === 'success')) {

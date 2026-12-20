@@ -17,6 +17,9 @@ import type { FailureView } from '@/shared/domain/feature-error';
 export interface UpdateNoticeOffer {
   readonly actionLabel: string | null;
   readonly message: string;
+  /** True when the offer includes a warning/failure sentence that must stay
+   *  visible in a full notice strip rather than collapsing to a titlebar button. */
+  readonly detailRequired?: boolean;
   /** True when the action repeats a check that failed: a recovery, drawn
    *  outlined, rather than the offer's one solid answer. */
   readonly recovers?: boolean;
@@ -71,6 +74,7 @@ export function useUpdateNotice(port: UpdatesPort | null): UpdateNoticeViewModel
     offer: visible
       ? {
           actionLabel: action?.label ?? null,
+          ...(offer.detailRequired ? { detailRequired: true } : {}),
           message: offer.sentence,
           recovers: action?.kind === 'check',
         }

@@ -183,6 +183,27 @@ function seedMeMarkdown(raw: string, seed?: OnboardingWorkspaceSeedWire): string
   return `${raw.slice(0, insertAt)}${eol}${block}${trailingBlank}${after}`;
 }
 
+function isStandaloneWelcomeCard(modules: readonly ModuleManifest[]): boolean {
+  return modules.length === 1 && modules[0]?.placement === 'welcome-card';
+}
+
+function renderFeaturedReadmeMd(projectName: string, mod: ModuleManifest): string {
+  const lines: string[] = [`# ${projectName}`, '', mod.description];
+  if (mod.dashboard) {
+    lines.push(
+      '',
+      `Open [${mod.dir}/${mod.dashboard}](${mod.dir}/${mod.dashboard}) to preview and customize directly.`,
+    );
+  }
+  if (mod.quickPrompts?.length) {
+    lines.push('', '## Try in chat', '');
+    for (const [index, prompt] of mod.quickPrompts.entries()) {
+      lines.push(`${index + 1}. **"${prompt}"**`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 function renderBaseTemplateText(
   relativePath: string,
   raw: string,
@@ -193,6 +214,9 @@ function renderBaseTemplateText(
   const normalized = relativePath.replace(/\\/g, '/');
   if (normalized === 'context/me.md') {
     return seedMeMarkdown(raw, seed);
+  }
+  if (normalized === 'README.md' && isStandaloneWelcomeCard(modules)) {
+    return renderFeaturedReadmeMd(projectName, modules[0]!);
   }
   const agentsModules = renderAgentsModulesSection(modules);
   const readmeModules = renderReadmeModulesSection(modules);
@@ -662,7 +686,9 @@ export async function createStarterProject(
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
-      const baseShortcuts = stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS;
+      const baseShortcuts = isStandaloneWelcomeCard(manifests)
+        ? []
+        : (stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS);
       const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
       if (shortcutsJson) {
         await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);

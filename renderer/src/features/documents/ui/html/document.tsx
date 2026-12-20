@@ -11,7 +11,10 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type { DocumentAsset } from '@/features/documents/application/ports';
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
-import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
+import type {
+  DocumentNavigationTarget,
+  HtmlVideoExport,
+} from '@/features/documents/ui/source/viewer';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
@@ -41,6 +44,70 @@ function frameLinkMessage(value: unknown): FrameLinkMessage | null {
   return { href: message.href, type: message.type };
 }
 
+const MAX_EXPORT_BYTES = 25 * 1024 * 1024;
+const EXPORT_ARM_WINDOW_MS = 60_000;
+const ALLOWED_EXPORT_MIME = new Set(['video/mp4', 'video/webm']);
+const SAFE_SUBDIR_RE = /^[a-zA-Z0-9_-]{1,40}$/u;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
+
+function hasExpectedVideoSignature(data: ArrayBuffer, mimeType: string): boolean {
+  const bytes = new Uint8Array(data, 0, Math.min(data.byteLength, 12));
+  if (mimeType === 'video/mp4') {
+    // ISO BMFF box header: bytes 4..7 are ASCII "ftyp".
+    return (
+      bytes.byteLength >= 8 &&
+      bytes[4] === 0x66 &&
+      bytes[5] === 0x74 &&
+      bytes[6] === 0x79 &&
+      bytes[7] === 0x70
+    );
+  }
+  if (mimeType === 'video/webm') {
+    // EBML header magic bytes: 1A 45 DF A3.
+    return (
+      bytes.byteLength >= 4 &&
+      bytes[0] === 0x1a &&
+      bytes[1] === 0x45 &&
+      bytes[2] === 0xdf &&
+      bytes[3] === 0xa3
+    );
+  }
+  return false;
+}
+
+function parseVideoExportMessage(
+  message: Record<string, unknown>,
+): (HtmlVideoExport & { id?: number | undefined }) | null {
+  if (message.type !== 'stashbase-export-file') return null;
+  const rawName = typeof message.filename === 'string' ? message.filename.trim() : '';
+  const rawMime =
+    typeof message.mimeType === 'string' ? (message.mimeType.split(';')[0]?.trim() ?? '') : '';
+  if (!rawName || !rawMime || !ALLOWED_EXPORT_MIME.has(rawMime)) return null;
+  if (!(message.data instanceof ArrayBuffer) || message.data.byteLength === 0) return null;
+  if (message.data.byteLength > MAX_EXPORT_BYTES) return null;
+  if (!hasExpectedVideoSignature(message.data, rawMime)) return null;
+  const expectedExt = rawMime === 'video/mp4' ? '.mp4' : '.webm';
+  const rawBase = rawName
+    .replace(/\.[^.]+$/u, '')
+    .replace(/[^a-zA-Z0-9_-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, 80);
+  const base = rawBase && !WINDOWS_RESERVED_NAME_RE.test(rawBase) ? rawBase : 'export';
+  const rawSubdir = typeof message.subdir === 'string' ? message.subdir.trim() : '';
+  const subdir =
+    SAFE_SUBDIR_RE.test(rawSubdir) && !WINDOWS_RESERVED_NAME_RE.test(rawSubdir)
+      ? rawSubdir
+      : undefined;
+  const id = Number.isSafeInteger(message.id) ? (message.id as number) : undefined;
+  return {
+    data: message.data,
+    filename: `${base}${expectedExt}`,
+    ...(id !== undefined ? { id } : {}),
+    mimeType: rawMime,
+    ...(subdir ? { subdir } : {}),
+  };
+}
+
 function hasUserActivation(): boolean {
   return globalThis.navigator.userActivation?.isActive === true;
 }
@@ -59,6 +126,9 @@ export interface SandboxedHtmlFrameProps {
   navigation: DocumentNavigationRuntime;
   onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
+  onSaveHtmlExport?:
+    | ((source: SourceReference, file: HtmlVideoExport) => Promise<string | null>)
+    | undefined;
   /** Called once a page loading behind another is ready to replace it. */
   onReady?: (() => void) | undefined;
   /** The reading position: the active page records it, a replacement restores it. */
@@ -81,6 +151,7 @@ export function SandboxedHtmlFrame({
   navigation,
   onNavigate,
   onOpenExternal,
+  onSaveHtmlExport,
   onReady,
   scrollRef,
   source,
@@ -95,6 +166,7 @@ export function SandboxedHtmlFrame({
   activeRef.current = active;
   const loadedRef = useRef(false);
   const ownerRef = useRef(Symbol(tabId));
+  const exportArmedUntilRef = useRef(0);
   const [prevUrl, setPrevUrl] = useState(url);
   const [linkFailed, setLinkFailed] = useState(false);
   if (prevUrl !== url) {
@@ -133,8 +205,25 @@ export function SandboxedHtmlFrame({
 
   useEffect(() => {
     if (!active) return;
+    let disposed = false;
+    const exportUrls = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
     const controller = createHtmlFrameFindController(() => frameRef.current?.contentWindow ?? null);
     const release = navigation.claimFind(tabId, ownerRef.current, controller);
+    const triggerBlobDownload = (file: HtmlVideoExport) => {
+      const objectUrl = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
+      const anchor = globalThis.document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = file.filename;
+      anchor.style.display = 'none';
+      globalThis.document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      const timer = globalThis.setTimeout(() => {
+        exportUrls.delete(objectUrl);
+        URL.revokeObjectURL(objectUrl);
+      }, 10_000);
+      exportUrls.set(objectUrl, timer);
+    };
     const receive = (event: MessageEvent) => {
       if (!activeRef.current || event.source !== frameRef.current?.contentWindow) return;
       if (controller.accept(event.data)) return;
@@ -153,6 +242,54 @@ export function SandboxedHtmlFrame({
       if (message.type === 'stashbase-scroll-position') {
         const position = scrollPosition(message);
         if (scrollRef && position) scrollRef.current = position;
+        return;
+      }
+      if (message.type === 'stashbase-export-arm') {
+        if (hasUserActivation()) {
+          exportArmedUntilRef.current = Date.now() + EXPORT_ARM_WINDOW_MS;
+        }
+        return;
+      }
+      if (message.type === 'stashbase-export-file') {
+        const videoExport = parseVideoExportMessage(message);
+        const targetWindow = frameRef.current?.contentWindow ?? null;
+        const rawId = Number.isSafeInteger(message.id) ? (message.id as number) : undefined;
+        const replyExport = (payload: { error?: string; path?: string }) => {
+          if (!disposed && targetWindow && targetWindow === frameRef.current?.contentWindow) {
+            targetWindow.postMessage(
+              { ...payload, id: videoExport?.id ?? rawId, type: 'stashbase-export-result' },
+              '*',
+            );
+          }
+        };
+        if (!videoExport) {
+          replyExport({ error: 'The exported video could not be validated.' });
+          return;
+        }
+        const armed = Date.now() <= exportArmedUntilRef.current || hasUserActivation();
+        exportArmedUntilRef.current = 0;
+        if (!armed) {
+          replyExport({ error: 'Click the export button to save the video.' });
+          return;
+        }
+        if (onSaveHtmlExport) {
+          void onSaveHtmlExport(source, videoExport)
+            .then((savedPath) => {
+              if (disposed) return;
+              if (savedPath) {
+                replyExport({ path: savedPath });
+              } else {
+                triggerBlobDownload(videoExport);
+                replyExport({});
+              }
+            })
+            .catch(() => {
+              replyExport({ error: 'Could not save the video.' });
+            });
+        } else {
+          triggerBlobDownload(videoExport);
+          replyExport({});
+        }
         return;
       }
 
@@ -189,11 +326,29 @@ export function SandboxedHtmlFrame({
     };
     globalThis.addEventListener('message', receive);
     return () => {
+      disposed = true;
+      exportArmedUntilRef.current = 0;
       globalThis.removeEventListener('message', receive);
+      for (const [objectUrl, timer] of exportUrls) {
+        globalThis.clearTimeout(timer);
+        URL.revokeObjectURL(objectUrl);
+      }
+      exportUrls.clear();
       release();
       controller.dispose();
     };
-  }, [active, navigation, onNavigate, onOpenExternal, scrollRef, source, tabId, trustedLinks, url]);
+  }, [
+    active,
+    navigation,
+    onNavigate,
+    onOpenExternal,
+    onSaveHtmlExport,
+    scrollRef,
+    source,
+    tabId,
+    trustedLinks,
+    url,
+  ]);
 
   useEffect(() => {
     if (!active || !loadedRef.current || !pendingAnchor) return;
@@ -249,6 +404,7 @@ export function HtmlDocument({
   navigation,
   onNavigate,
   onOpenExternal,
+  onSaveHtmlExport,
   resource,
   revision = 0,
   source,
@@ -281,6 +437,7 @@ export function HtmlDocument({
             navigation={navigation}
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}
+            onSaveHtmlExport={onSaveHtmlExport}
             onReady={() => preview.reveal(layer.id)}
             scrollRef={scrollRef}
             source={source}
