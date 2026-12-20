@@ -15,7 +15,7 @@ import { prepareAgentAttachments } from '../agent-attachments.ts';
 import { attachRoot, cleanupStaleAttachments, mount, transientAttachmentPreviewPath } from './attach.ts';
 import { fileSymlink } from '../__tests__/filesystem-links.ts';
 
-test('transient attachment upload preserves ordered UTF-8 filenames across file types', async (t) => {
+test('transient attachment upload preserves ordered UTF-8 filenames across file types and hard-link fallback', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-project-'));
   await registerProjectFolderAsync(project);
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -36,6 +36,13 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   const address = server.address();
   assert.ok(address && typeof address === 'object');
 
+  const link = fs.promises.link;
+  t.mock.method(fs.promises, 'link', async (source: fs.PathLike, destination: fs.PathLike) => {
+    if (path.basename(String(destination)) === '中文资料.md') {
+      throw Object.assign(new Error('virtual drive rejects hard links'), { code: 'EISDIR', syscall: 'link' });
+    }
+    await link(source, destination);
+  });
   const body = new FormData();
   body.append('folder', project);
   body.append('files', new Blob(['pdf bytes'], { type: 'application/pdf' }), '研究报告.pdf');
@@ -52,6 +59,7 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   uploadedBatch = path.dirname(uploadedPaths[0]);
   assert.deepEqual(payload.files.slice(0, 3).map((file) => file.name), ['研究报告.pdf', '中文资料.md', 'café.pdf']);
   assert.deepEqual(uploadedPaths.map((filePath) => path.basename(filePath)), payload.files.map(({ name }) => name));
+  assert.equal(fs.readFileSync(uploadedPaths[1], 'utf8'), '# notes');
   assert.equal(fs.readFileSync(uploadedPaths[2], 'utf8'), 'accented pdf bytes');
   assert.equal(fs.readFileSync(uploadedPaths[3], 'utf8'), 'case duplicate');
   const staleTime = new Date(Date.now() - 25 * 60 * 60_000);

@@ -22,6 +22,7 @@ import {
 import { filesystemPath } from '../filesystem-path.ts';
 import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
+import { canFallbackFromHardLinkError } from '../atomic-write.ts';
 import { errorMessage, logger } from '../log.ts';
 import {
   attachRoot,
@@ -229,8 +230,7 @@ async function publishStagedAttachment(source: string, target: string): Promise<
   try {
     await fs.promises.link(source, target);
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (!code || !['EACCES', 'EPERM', 'EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code)) throw err;
+    if (!canFallbackFromHardLinkError(err)) throw err;
     await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
   }
 }
