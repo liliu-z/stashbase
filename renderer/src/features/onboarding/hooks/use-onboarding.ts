@@ -179,10 +179,9 @@ export function useOnboardingFlow({
   }, []);
 
   const enterRecommendations = useCallback(() => {
-    if (!selectionInitialized && recommendations.length > 0) {
+    if (!selectionInitialized) {
       const nextSelected = recommendations.map((item) => item.template.id);
       setSelectedTemplateIds(nextSelected);
-      setSelectionInitialized(true);
       setFailure(null);
       setStage('recommendations');
       void persist({

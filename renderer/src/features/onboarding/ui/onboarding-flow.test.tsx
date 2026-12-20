@@ -95,7 +95,7 @@ describe('OnboardingFlow', () => {
     await user.click(screen.getByRole('button', { name: /Building in Public/u }));
     await user.click(screen.getByRole('button', { name: /Other/u }));
     const otherInput = screen.getByRole('textbox', { name: /Describe your workflow/u });
-    await user.type(otherInput, 'building developer tools');
+    await user.type(otherInput, 'weekly client deliverables');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     expect(screen.getByText('Step 2 of 4')).not.toBeNull();
@@ -107,9 +107,12 @@ describe('OnboardingFlow', () => {
       screen.getByRole('heading', { name: 'Here are some templates to get you started' }),
     ).not.toBeNull();
     expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
-    expect(screen.getByText('Software Architect')).not.toBeNull();
+    expect(screen.getByText('Client Coordinator')).not.toBeNull();
+    expect(screen.getByText('Report Drafter')).not.toBeNull();
+    expect(screen.getByText('Research Analyst')).not.toBeNull();
+    expect(screen.getAllByText('Recommended')).toHaveLength(3);
 
-    await user.click(screen.getByRole('button', { name: 'Continue (2 selected)' }));
+    await user.click(screen.getByRole('button', { name: 'Continue (3 selected)' }));
 
     expect(screen.getByText('Step 4 of 4')).not.toBeNull();
     expect(screen.getByRole('heading', { name: 'Your workspace is almost ready!' })).not.toBeNull();
@@ -131,7 +134,7 @@ describe('OnboardingFlow', () => {
         seed: {
           interests: ['building-in-public', 'other'],
           goals: ['write-linkedin-posts'],
-          otherInterest: 'building developer tools',
+          otherInterest: 'weekly client deliverables',
         },
       }),
       expect.any(AbortSignal),
@@ -139,8 +142,10 @@ describe('OnboardingFlow', () => {
     expect(screen.getByText('Launch HQ')).not.toBeNull();
     expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
     expect(screen.getByText('linkedin-posts/')).not.toBeNull();
-    expect(screen.getByText('Software Architect')).not.toBeNull();
-    expect(screen.getByText('software-architect/')).not.toBeNull();
+    expect(screen.getByText('Client Coordinator')).not.toBeNull();
+    expect(screen.getByText('client-ops/')).not.toBeNull();
+    expect(screen.getByText('Research Analyst')).not.toBeNull();
+    expect(screen.getByText('research/')).not.toBeNull();
     expect(screen.getByText('README.md')).not.toBeNull();
     expect(getSaved().completed).toBe(true);
     expect(getSaved().skipped).toBe(false);
@@ -152,7 +157,7 @@ describe('OnboardingFlow', () => {
     );
   });
 
-  it('supports deselecting all templates, browsing all templates, and going back to change interests', async () => {
+  it('shows all 4 modules with nothing preselected when empty, lets users toggle or Select all, and updates after going back', async () => {
     const user = userEvent.setup();
     const { port } = createMemoryPort();
 
@@ -166,13 +171,28 @@ describe('OnboardingFlow', () => {
       />,
     );
 
+    // Nothing selected on interests/goals -> preselects nothing, still renders all 4 modules.
     await user.click(screen.getByRole('button', { name: 'Get started' }));
-    await user.click(screen.getByRole('button', { name: /Building in Public/u }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Skip step' }));
 
-    await user.click(screen.getByRole('button', { name: /Browse all templates/u }));
-    expect(screen.getByText('Resume Builder')).not.toBeNull();
+    expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
+    expect(screen.getByText('Client Coordinator')).not.toBeNull();
+    expect(screen.getByText('Report Drafter')).not.toBeNull();
+    expect(screen.getByText('Research Analyst')).not.toBeNull();
+    expect(screen.queryByText('Recommended')).toBeNull();
+    expect(screen.getByText('0 of 4 selected')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue without templates' })).not.toBeNull();
+
+    // User can toggle individual modules and use Select all / Deselect all.
+    const [firstSelect] = screen.getAllByRole('button', { name: 'Select' });
+    if (!firstSelect) throw new Error('Expected at least one Select toggle');
+    await user.click(firstSelect);
+    expect(screen.getByRole('button', { name: 'Continue (1 selected)' })).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(screen.getByRole('button', { name: 'Continue (4 selected)' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Select all' }).hasAttribute('disabled')).toBe(true);
 
     await user.click(screen.getByRole('button', { name: 'Deselect all' }));
     expect(screen.getByRole('button', { name: 'Continue without templates' })).not.toBeNull();
@@ -187,23 +207,13 @@ describe('OnboardingFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(screen.getByRole('button', { name: /Personal Brand/u }));
+    await user.click(screen.getByRole('button', { name: /Freelancer \/ Agency/u }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(screen.getByText('Resume Builder')).not.toBeNull();
-
-    // Selecting any subset or using Select all includes all generated templates.
-    await user.click(screen.getByRole('button', { name: 'Select all' }));
-    expect(screen.getByRole('button', { name: 'Continue (3 selected)' })).not.toBeNull();
-
-    const [firstToggle] = screen.getAllByRole('button', { name: 'Selected' });
-    if (!firstToggle) throw new Error('Expected at least one Selected toggle');
-    await user.click(firstToggle);
-    expect(screen.getByRole('button', { name: 'Continue (2 selected)' })).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Select all' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getAllByText('Recommended')).toHaveLength(2);
 
     await user.click(screen.getByRole('button', { name: 'Select all' }));
-    expect(screen.getByRole('button', { name: 'Continue (3 selected)' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue (4 selected)' })).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Select all' }).hasAttribute('disabled')).toBe(true);
   });
 

@@ -117,8 +117,8 @@ describe('Personalized onboarding in App', () => {
         completed: false,
         skipped: false,
         step: 'goals',
-        interests: ['developer'],
-        goals: ['document-software-architecture'],
+        interests: ['freelancer-agency'],
+        goals: ['manage-clients'],
       },
     });
     harness.mount();
@@ -128,7 +128,7 @@ describe('Personalized onboarding in App', () => {
         name: 'What would you like to accomplish with StashBase?',
       }),
     ).not.toBeNull();
-    const goalButton = screen.getByRole('button', { name: 'Document software architecture' });
+    const goalButton = screen.getByRole('button', { name: 'Manage client work and actions' });
     expect(goalButton.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -182,8 +182,8 @@ describe('Personalized onboarding in App', () => {
       initialOnboarding: {
         completed: true,
         skipped: false,
-        interests: ['developer'],
-        goals: ['document-software-architecture'],
+        interests: ['research-analysis'],
+        goals: ['distill-research-docs'],
       },
     });
     harness.mount();
@@ -197,28 +197,29 @@ describe('Personalized onboarding in App', () => {
 
     expect(within(settingsDialog).getByText('Workspace personalization')).not.toBeNull();
     await user.click(within(settingsDialog).getByRole('button', { name: 'Building in Public' }));
-    await user.click(within(settingsDialog).getByRole('button', { name: 'Write SEO articles' }));
+    await user.click(
+      within(settingsDialog).getByRole('button', { name: 'Draft proposals & client updates' }),
+    );
     await user.click(within(settingsDialog).getByRole('button', { name: 'Save preferences' }));
 
     await waitFor(() => expect(harness.getState().interests).toContain('building-in-public'));
     const generatedSection = await within(settingsDialog).findByLabelText('Generated templates');
     expect(within(generatedSection).getByText('LinkedIn Ghostwriter')).not.toBeNull();
-    expect(within(generatedSection).getByText('Software Architect')).not.toBeNull();
-    expect(within(generatedSection).getByText('SEO Article Writer')).not.toBeNull();
+    expect(within(generatedSection).getByText('Client Coordinator')).not.toBeNull();
+    expect(within(generatedSection).getByText('Report Drafter')).not.toBeNull();
+    expect(within(generatedSection).getByText('Research Analyst')).not.toBeNull();
 
     // User can toggle template selection directly inside Settings.
     const selectedButtons = within(generatedSection).getAllByRole('button', { name: 'Selected' });
-    expect(selectedButtons.length).toBeGreaterThanOrEqual(3);
+    expect(selectedButtons.length).toBeGreaterThanOrEqual(2);
     const [firstSelected] = selectedButtons;
     if (!firstSelected) throw new Error('Expected at least one Selected button');
     await user.click(firstSelected);
     await waitFor(() => expect(harness.getState().selectedTemplateIds.length).toBe(2));
 
-    // User can also re-select all generated templates at once.
+    // User can also re-select all modules at once.
     await user.click(within(generatedSection).getByRole('button', { name: 'Select all' }));
-    await waitFor(() =>
-      expect(harness.getState().selectedTemplateIds.length).toBeGreaterThanOrEqual(3),
-    );
+    await waitFor(() => expect(harness.getState().selectedTemplateIds.length).toBe(4));
 
     // User can launch unified workspace creation straight from Settings template picks.
     await user.click(

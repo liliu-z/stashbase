@@ -32,8 +32,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
       'client-coordinator',
       'report-drafter',
       'research-analyst',
-      'software-architect',
-      'seo-article-writer',
     ],
   );
 

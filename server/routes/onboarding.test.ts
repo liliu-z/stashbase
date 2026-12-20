@@ -60,9 +60,9 @@ test('onboarding routes persist preferences in config.json and reject invalid up
       body: JSON.stringify({
         completed: true,
         skipped: false,
-        interests: ['building-in-public', 'developer'],
-        goals: ['document-software-architecture', 'write-linkedin-posts'],
-        workspaceName: 'Engineering Notes',
+        interests: ['building-in-public', 'freelancer-agency'],
+        goals: ['manage-clients', 'write-linkedin-posts'],
+        workspaceName: 'Client Studio',
       }),
     });
     assert.equal(saved.status, 200);
@@ -72,8 +72,8 @@ test('onboarding routes persist preferences in config.json and reject invalid up
       workspaceName: string;
     };
     assert.equal(savedBody.completed, true);
-    assert.deepEqual(savedBody.interests, ['building-in-public', 'developer']);
-    assert.equal(savedBody.workspaceName, 'Engineering Notes');
+    assert.deepEqual(savedBody.interests, ['building-in-public', 'freelancer-agency']);
+    assert.equal(savedBody.workspaceName, 'Client Studio');
 
     const persisted = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     assert.equal(persisted.appearance.theme, 'dark');

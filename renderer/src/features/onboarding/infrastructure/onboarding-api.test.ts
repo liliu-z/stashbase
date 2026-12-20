@@ -14,9 +14,9 @@ describe('createOnboardingAdapter', () => {
         workspaceName: 'Launch HQ',
         copiedTemplates: [
           {
-            id: 'software-architect',
-            name: 'Software Architect',
-            relativePath: 'software-architect',
+            id: 'client-coordinator',
+            name: 'Client Coordinator',
+            relativePath: 'client-ops',
           },
         ],
         rootFiles: [
@@ -24,8 +24,8 @@ describe('createOnboardingAdapter', () => {
           'AGENTS.md',
           'CLAUDE.md',
           'README.md',
+          'client-ops',
           'context',
-          'software-architect',
           'workflows',
         ],
       },
@@ -38,15 +38,15 @@ describe('createOnboardingAdapter', () => {
         location: '/tmp',
         templates: [
           {
-            id: 'software-architect',
-            name: 'Software Architect',
-            dir: 'software-architect',
-            sourceUrl: 'https://github.com/stashbase-org/template-software-architect',
+            id: 'client-coordinator',
+            name: 'Client Coordinator',
+            dir: 'client-ops',
+            sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/client-coordinator',
           },
         ],
         seed: {
           interests: ['building-in-public'],
-          goals: ['document-software-architecture'],
+          goals: ['manage-clients'],
           otherInterest: 'local tools',
         },
       },
@@ -61,14 +61,14 @@ describe('createOnboardingAdapter', () => {
           workspaceName: 'Launch HQ',
           seed: {
             interests: ['building-in-public'],
-            goals: ['document-software-architecture'],
+            goals: ['manage-clients'],
             otherInterest: 'local tools',
           },
         }),
       }),
     );
     expect(result.rootFiles).toContain('README.md');
-    expect(result.copiedTemplates[0]?.relativePath).toBe('software-architect');
+    expect(result.copiedTemplates[0]?.relativePath).toBe('client-ops');
   });
 
   it('recovers from a lost POST response via the operationId receipt and cancels on abort', async () => {

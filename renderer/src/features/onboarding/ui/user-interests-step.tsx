@@ -3,11 +3,11 @@
  * workflow text when "Other" is selected.
  */
 import {
+  Briefcase,
   Check,
-  Code2,
   FileText,
   Megaphone,
-  Rocket,
+  Search,
   SlidersHorizontal,
   Sparkles,
   UserCheck,
@@ -27,11 +27,11 @@ import { cn } from '@/lib/utils';
 
 const INTEREST_ICONS: Readonly<Record<InterestIconKey, IconComponent>> = {
   megaphone: Megaphone,
-  sparkles: Sparkles,
   'user-check': UserCheck,
-  rocket: Rocket,
+  sparkles: Sparkles,
+  briefcase: Briefcase,
   'file-text': FileText,
-  code: Code2,
+  search: Search,
   sliders: SlidersHorizontal,
 };
 
@@ -66,7 +66,7 @@ export function UserInterestsStep({
           What best describes what you&apos;re working on?
         </h2>
         <p className="mt-1.5 text-body text-muted-foreground">
-          Select as many as apply — you can combine roles like developer, creator, and founder.
+          Select as many as apply — you can combine creator, client work, reporting, and research.
         </p>
       </div>
 

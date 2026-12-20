@@ -66,8 +66,8 @@ test('createOnboardingWorkspace creates the base starter when 0 modules are sele
         location: root,
         templates: [],
         seed: {
-          interests: ['developer'],
-          goals: ['document-software-architecture'],
+          interests: ['freelancer-agency'],
+          goals: ['manage-clients'],
           otherInterest: 'local-first writing',
         },
       },
@@ -88,8 +88,8 @@ test('createOnboardingWorkspace creates the base starter when 0 modules are sele
     ]);
     assert.equal(fs.readFileSync(path.join(result.path, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
     const meMd = fs.readFileSync(path.join(result.path, 'context', 'me.md'), 'utf8');
-    assert.match(meMd, /- Interested in: Developer \/ Software Engineer/);
-    assert.match(meMd, /- Goals: Document software architecture/);
+    assert.match(meMd, /- Interested in: Freelancer \/ Agency/);
+    assert.match(meMd, /- Goals: Manage client work and actions/);
     assert.match(meMd, /- Focus note: local-first writing/);
     assert.deepEqual(registered, [result.path]);
   } finally {
@@ -107,9 +107,9 @@ test('createOnboardingWorkspace places modules at root <dir>/ with @<dir>/AGENTS
         location: root,
         templates: [
           {
-            id: 'software-architect',
-            name: 'Software Architect',
-            dir: 'software-architect',
+            id: 'client-coordinator',
+            name: 'Client Coordinator',
+            dir: 'client-ops',
           },
           {
             id: 'linkedin-posts',
@@ -117,14 +117,14 @@ test('createOnboardingWorkspace places modules at root <dir>/ with @<dir>/AGENTS
             dir: 'linkedin-posts',
           },
           {
-            id: 'seo-article-writer',
-            name: 'SEO Article Writer',
-            dir: 'seo-articles',
+            id: 'report-drafter',
+            name: 'Report Drafter',
+            dir: 'reports',
           },
         ],
         seed: {
-          interests: ['building-in-public', 'seo-blog'],
-          goals: ['write-linkedin-posts', 'document-software-architecture', 'write-seo-articles'],
+          interests: ['building-in-public', 'freelancer-agency'],
+          goals: ['write-linkedin-posts', 'manage-clients', 'write-reports'],
           otherInterest: '',
         },
       },
@@ -132,24 +132,24 @@ test('createOnboardingWorkspace places modules at root <dir>/ with @<dir>/AGENTS
     );
 
     assert.deepEqual(result.copiedTemplates, [
-      { id: 'software-architect', name: 'Software Architect', relativePath: 'software-architect' },
+      { id: 'client-coordinator', name: 'Client Coordinator', relativePath: 'client-ops' },
       { id: 'linkedin-posts', name: 'LinkedIn Ghostwriter', relativePath: 'linkedin-posts' },
-      { id: 'seo-article-writer', name: 'SEO Article Writer', relativePath: 'seo-articles' },
+      { id: 'report-drafter', name: 'Report Drafter', relativePath: 'reports' },
     ]);
     assert.deepEqual(result.rootFiles, fs.readdirSync(result.path).sort());
-    assert.ok(result.rootFiles.includes('software-architect'));
+    assert.ok(result.rootFiles.includes('client-ops'));
     assert.ok(result.rootFiles.includes('linkedin-posts'));
-    assert.ok(result.rootFiles.includes('seo-articles'));
+    assert.ok(result.rootFiles.includes('reports'));
     assert.equal(result.rootFiles.includes('modules'), false);
     assert.equal(result.rootFiles.includes('stashbase.modules.json'), false);
 
     // Module-relative paths declared inside module AGENTS.md exist at root <dir>/...
     assert.equal(
-      fs.existsSync(path.join(result.path, 'seo-articles', 'workflows', 'setup.md')),
+      fs.existsSync(path.join(result.path, 'client-ops', 'workflows', 'prep-call.md')),
       true,
     );
     assert.equal(
-      fs.existsSync(path.join(result.path, 'software-architect', 'assets', 'architecture.json')),
+      fs.existsSync(path.join(result.path, 'reports', 'workflows', 'pilot.md')),
       true,
     );
     assert.equal(
@@ -158,17 +158,15 @@ test('createOnboardingWorkspace places modules at root <dir>/ with @<dir>/AGENTS
     );
 
     const rootAgents = fs.readFileSync(path.join(result.path, 'AGENTS.md'), 'utf8');
-    assert.match(rootAgents, /@software-architect\/AGENTS\.md/);
+    assert.match(rootAgents, /@client-ops\/AGENTS\.md/);
     assert.match(rootAgents, /@linkedin-posts\/AGENTS\.md/);
-    assert.match(rootAgents, /@seo-articles\/AGENTS\.md/);
+    assert.match(rootAgents, /@reports\/AGENTS\.md/);
 
     const rootSetup = fs.readFileSync(path.join(result.path, 'workflows', 'setup.md'), 'utf8');
-    assert.match(rootSetup, /\.\.\/software-architect\/workflows\/setup\.md/);
     assert.match(rootSetup, /\.\.\/linkedin-posts\/workflows\/setup\.md/);
-    assert.match(rootSetup, /\.\.\/seo-articles\/workflows\/setup\.md/);
 
     const meMd = fs.readFileSync(path.join(result.path, 'context', 'me.md'), 'utf8');
-    assert.match(meMd, /Interested in: Building in Public, SEO & Blog Writing/);
+    assert.match(meMd, /Interested in: Building in Public, Freelancer \/ Agency/);
     assert.deepEqual(registered, [result.path]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -300,19 +298,18 @@ test('createOnboardingWorkspace stages and assembles real module tarballs cleanl
 
   const archives = new Map<string, Buffer>([
     [
-      'https://assets.stashbase.ai/modules/software-architect.tar.gz',
+      'https://assets.stashbase.ai/modules/client-coordinator.tar.gz',
       await buildTarball({
         'module.json': JSON.stringify({
-          id: 'software-architect',
-          name: 'Software Architect',
-          category: 'engineering',
-          description: 'Design modular software architecture.',
-          about: 'Design modular software systems.',
-          dir: 'software-architect',
+          id: 'client-coordinator',
+          name: 'Client Coordinator',
+          category: 'clients',
+          description: 'Track client decisions and updates.',
+          about: 'Track client decisions and weekly updates.',
+          dir: 'client-ops',
         }),
-        'AGENTS.md': '# Software Architect\n\nDesign modular software architecture.\n',
-        'workflows/setup.md': '# Setup Architect\n\n1. Describe your system.\n',
-        'index.html': '<h1>Architecture Diagram</h1>',
+        'AGENTS.md': '# Client Coordinator\n\nTrack client decisions and updates.\n',
+        'tracker.md': '# Client Tracker\n',
       }),
     ],
     [
@@ -347,9 +344,9 @@ test('createOnboardingWorkspace stages and assembles real module tarballs cleanl
         location: root,
         templates: [
           {
-            id: 'software-architect',
-            name: 'Software Architect',
-            dir: 'software-architect',
+            id: 'client-coordinator',
+            name: 'Client Coordinator',
+            dir: 'client-ops',
           },
           {
             id: 'linkedin-posts',
@@ -359,7 +356,7 @@ test('createOnboardingWorkspace stages and assembles real module tarballs cleanl
         ],
         seed: {
           interests: ['building-in-public'],
-          goals: ['write-linkedin-posts', 'document-software-architecture'],
+          goals: ['write-linkedin-posts', 'manage-clients'],
           otherInterest: '',
         },
       },
@@ -382,13 +379,13 @@ test('createOnboardingWorkspace stages and assembles real module tarballs cleanl
 
     assert.deepEqual(
       result.copiedTemplates.map((t) => t.relativePath),
-      ['software-architect', 'linkedin-posts'],
+      ['client-ops', 'linkedin-posts'],
     );
     assert.equal(
-      fs.readFileSync(path.join(result.path, 'software-architect', 'index.html'), 'utf8'),
-      '<h1>Architecture Diagram</h1>',
+      fs.readFileSync(path.join(result.path, 'client-ops', 'tracker.md'), 'utf8'),
+      '# Client Tracker\n',
     );
-    assert.match(fs.readFileSync(path.join(result.path, 'AGENTS.md'), 'utf8'), /@software-architect\/AGENTS\.md/);
+    assert.match(fs.readFileSync(path.join(result.path, 'AGENTS.md'), 'utf8'), /@client-ops\/AGENTS\.md/);
     assert.match(fs.readFileSync(path.join(result.path, 'AGENTS.md'), 'utf8'), /@linkedin-posts\/AGENTS\.md/);
     assert.match(
       fs.readFileSync(path.join(result.path, 'context', 'me.md'), 'utf8'),

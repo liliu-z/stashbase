@@ -18,24 +18,23 @@ export type OnboardingWorkspaceErrorCode = z.infer<typeof onboardingWorkspaceErr
 
 const ONBOARDING_INTEREST_IDS = [
   'building-in-public',
-  'content-creator',
   'personal-brand',
-  'founder',
-  'seo-blog',
-  'developer',
+  'content-creator',
+  'freelancer-agency',
+  'reporting-proposals',
+  'research-analysis',
   'other',
 ] as const;
 
 const ONBOARDING_GOAL_IDS = [
   'write-linkedin-posts',
-  'create-social-content',
-  'plan-manage-content',
-  'write-seo-articles',
-  'document-software-architecture',
-  'organize-project-research',
-  'manage-recurring-workflows',
-  'create-professional-documents',
-  'track-startup-progress',
+  'share-building-in-public',
+  'manage-clients',
+  'prep-client-calls',
+  'write-reports',
+  'draft-proposals-updates',
+  'analyze-market-competitors',
+  'distill-research-docs',
 ] as const;
 
 const ONBOARDING_STEP_IDS = [
@@ -51,24 +50,23 @@ export type OnboardingGoalId = (typeof ONBOARDING_GOAL_IDS)[number];
 
 export const ONBOARDING_INTEREST_LABELS: Readonly<Record<OnboardingInterestId, string>> = {
   'building-in-public': 'Building in Public',
-  'content-creator': 'Content Creator',
   'personal-brand': 'Building a Personal Brand',
-  founder: 'Founder / Startup Builder',
-  'seo-blog': 'SEO & Blog Writing',
-  developer: 'Developer / Software Engineer',
+  'content-creator': 'Content Creator',
+  'freelancer-agency': 'Freelancer / Agency',
+  'reporting-proposals': 'Writing Reports & Proposals',
+  'research-analysis': 'Research & Competitor Analysis',
   other: 'Other',
 };
 
 export const ONBOARDING_GOAL_LABELS: Readonly<Record<OnboardingGoalId, string>> = {
   'write-linkedin-posts': 'Write LinkedIn posts',
-  'create-social-content': 'Create social media content',
-  'plan-manage-content': 'Plan and manage content',
-  'write-seo-articles': 'Write SEO articles',
-  'document-software-architecture': 'Document software architecture',
-  'organize-project-research': 'Organize project research',
-  'manage-recurring-workflows': 'Manage recurring workflows',
-  'create-professional-documents': 'Create professional documents',
-  'track-startup-progress': 'Track startup/product progress',
+  'share-building-in-public': 'Share building-in-public updates',
+  'manage-clients': 'Manage client work and actions',
+  'prep-client-calls': 'Prep client briefs & meeting notes',
+  'write-reports': 'Write consistent reports',
+  'draft-proposals-updates': 'Draft proposals & client updates',
+  'analyze-market-competitors': 'Run market or competitor analysis',
+  'distill-research-docs': 'Distill PDFs, spreadsheets & docs',
 };
 
 const onboardingInterestIdSchema = z.enum(ONBOARDING_INTEREST_IDS);

@@ -1618,7 +1618,7 @@ test('a template download service outage defers the destination without probing 
   } });
   try {
     service.capture({ event: 'template_download_completed', template_id: 'resume-builder', operation_id: '11111111-1111-4111-8111-111111111111' });
-    service.capture({ event: 'template_download_completed', template_id: 'software-architect', operation_id: '22222222-2222-4222-8222-222222222222' });
+    service.capture({ event: 'template_download_completed', template_id: 'client-coordinator', operation_id: '22222222-2222-4222-8222-222222222222' });
     service.capture({ event: 'app_opened' });
     await service.flush();
     assert.deepEqual(requests, ['resume-builder', 'analytics']);

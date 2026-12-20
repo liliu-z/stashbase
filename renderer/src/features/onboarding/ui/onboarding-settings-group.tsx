@@ -3,14 +3,17 @@
  * goals, immediately generate recommended templates to select, and create one
  * unified modular workspace from those selections.
  */
-import { Check, Eye, FolderOpen, Sparkles } from 'lucide-react';
+import { Check, Eye, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { OnboardingPort } from '@/features/onboarding/application/ports';
-import { getRecommendedTemplates } from '@/features/onboarding/domain/recommendations';
+import {
+  getRecommendedTemplates,
+  orderOnboardingModules,
+} from '@/features/onboarding/domain/recommendations';
 import {
   USER_GOALS,
   USER_INTERESTS,
@@ -67,7 +70,6 @@ export function OnboardingSettingsGroup({
   const { data: prefsData, isLoading } = useOnboardingPreferences(port);
   const update = useUpdateOnboardingPreferences(port);
   const [draft, setDraft] = useState<OnboardingDraft | null>(null);
-  const [browseAll, setBrowseAll] = useState(false);
 
   const prefs = prefsData ?? FALLBACK_PREFERENCES;
 
@@ -97,14 +99,14 @@ export function OnboardingSettingsGroup({
   }
 
   const selectedTemplateIds = prefs.selectedTemplateIds;
+  const { displayedTemplates, recommendedIds } = orderOnboardingModules(
+    recommendations,
+    availableTemplates,
+  );
   const hasSavedCriteria =
     prefs.interests.length > 0 || prefs.goals.length > 0 || prefs.selectedTemplateIds.length > 0;
-  const showTemplatesSection = availableTemplates.length > 0 && hasSavedCriteria;
+  const showTemplatesSection = displayedTemplates.length > 0 && hasSavedCriteria;
   const reasonById = new Map(recommendations.map((item) => [item.template.id, item.reason]));
-  const showingAll = browseAll || recommendations.length === 0;
-  const displayedTemplates = showingAll
-    ? availableTemplates
-    : recommendations.map((item) => item.template);
 
   const toggleInterest = (id: OnboardingInterestId) => {
     setDraft({
@@ -289,29 +291,20 @@ export function OnboardingSettingsGroup({
               >
                 Deselect all
               </Button>
-              {recommendations.length > 0 && (
-                <Button
-                  leadingIcon={FolderOpen}
-                  onClick={() => setBrowseAll((current) => !current)}
-                  size="compact"
-                  variant="tertiary"
-                >
-                  {browseAll ? 'Show recommended' : `Browse all (${availableTemplates.length})`}
-                </Button>
-              )}
             </div>
           </div>
 
           {recommendations.length === 0 && (
             <p className="text-caption text-muted-foreground">
-              No specific template matched those criteria. You can select any template below or
-              create a starter workspace.
+              No specific interests or goals were selected, so nothing is preselected. Pick any
+              module below or create a starter workspace.
             </p>
           )}
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {displayedTemplates.map((template) => {
               const selected = selectedTemplateIds.includes(template.id);
+              const recommended = recommendedIds.has(template.id);
               const reason = reasonById.get(template.id) ?? null;
               return (
                 <div
@@ -327,9 +320,16 @@ export function OnboardingSettingsGroup({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-body font-medium text-foreground">{template.name}</span>
-                      <Badge className="shrink-0 capitalize" color="gray" size="compact">
-                        {template.category}
-                      </Badge>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {recommended && (
+                          <Badge color="blue" size="compact">
+                            Recommended
+                          </Badge>
+                        )}
+                        <Badge className="capitalize" color="gray" size="compact">
+                          {template.category}
+                        </Badge>
+                      </div>
                     </div>
                     <p className="mt-1 text-caption text-muted-foreground">
                       {template.description}

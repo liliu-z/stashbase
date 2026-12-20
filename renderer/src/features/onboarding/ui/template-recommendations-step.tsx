@@ -1,12 +1,15 @@
 /**
- * Step 3 of 4: Present existing Gallery templates matched deterministically to
- * user interests and goals, plus an option to browse all available templates.
+ * Step 3 of 4: Display the four built-in modules, preselecting and labeling
+ * the top 2-3 matches as "Recommended" while letting the user toggle any
+ * module or select all.
  */
-import { Check, Eye, FolderOpen } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Eye } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  orderOnboardingModules,
+} from '@/features/onboarding/domain/recommendations';
 import type {
   OnboardingRecommendation,
   OnboardingTemplate,
@@ -31,12 +34,14 @@ export interface TemplateRecommendationsStepProps {
 function TemplateOptionCard({
   template,
   reason,
+  recommended,
   selected,
   onToggle,
   onPreview,
 }: {
   template: OnboardingTemplate;
   reason: string | null;
+  recommended: boolean;
   selected: boolean;
   onToggle(): void;
   onPreview(): void;
@@ -55,13 +60,20 @@ function TemplateOptionCard({
       <div>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <Badge className="capitalize" color="gray" size="compact">
-              {template.category}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge className="capitalize" color="gray" size="compact">
+                {template.category}
+              </Badge>
+              {recommended && (
+                <Badge color="blue" size="compact">
+                  Recommended
+                </Badge>
+              )}
+            </div>
             <h3 className="mt-2 text-body font-semibold text-foreground">{template.name}</h3>
           </div>
           {selected && (
-            <Badge color="green" size="compact">
+            <Badge className="shrink-0" color="green" size="compact">
               Selected
             </Badge>
           )}
@@ -112,12 +124,11 @@ export function TemplateRecommendationsStep({
   skipping = false,
 }: TemplateRecommendationsStepProps) {
   const shape = useShape();
-  const [browseAll, setBrowseAll] = useState(recommendations.length === 0);
   const reasonById = new Map(recommendations.map((item) => [item.template.id, item.reason]));
-  const showingAll = browseAll || recommendations.length === 0;
-  const displayedTemplates = showingAll
-    ? availableTemplates
-    : recommendations.map((item) => item.template);
+  const { displayedTemplates, recommendedIds } = orderOnboardingModules(
+    recommendations,
+    availableTemplates,
+  );
   const displayedIds = displayedTemplates.map((template) => template.id);
   const selectedInView = displayedIds.filter((id) => selectedTemplateIds.includes(id)).length;
   const allDisplayedSelected = displayedIds.length > 0 && selectedInView === displayedIds.length;
@@ -130,8 +141,9 @@ export function TemplateRecommendationsStep({
             Here are some templates to get you started
           </h2>
           <p className="mt-1.5 text-body text-muted-foreground">
-            Pick any of these generated templates to include in your workspace, or choose Select all
-            to combine all {displayedTemplates.length}.
+            {recommendations.length > 0
+              ? `Your top matches are preselected and labeled Recommended. Toggle any module or choose Select all to combine all ${displayedTemplates.length}.`
+              : `Choose any of the ${displayedTemplates.length} modules below to build your workspace, or choose Select all.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -158,18 +170,6 @@ export function TemplateRecommendationsStep({
           >
             Deselect all
           </Button>
-          {recommendations.length > 0 && (
-            <Button
-              leadingIcon={FolderOpen}
-              onClick={() => setBrowseAll((current) => !current)}
-              size="compact"
-              variant="tertiary"
-            >
-              {browseAll
-                ? 'Show recommended'
-                : `Browse all templates (${availableTemplates.length})`}
-            </Button>
-          )}
         </div>
       </div>
 
@@ -180,8 +180,8 @@ export function TemplateRecommendationsStep({
             shape.panel,
           )}
         >
-          No dedicated templates in the current gallery matched your specific selections. You can
-          browse all existing templates below or continue with the standard StashBase starter.
+          No interests or goals were selected, so nothing is preselected. Pick any module below or
+          continue with the standard StashBase starter.
         </div>
       )}
 
@@ -192,6 +192,7 @@ export function TemplateRecommendationsStep({
             onPreview={() => onPreview(template)}
             onToggle={() => onToggleTemplate(template.id)}
             reason={reasonById.get(template.id) ?? null}
+            recommended={recommendedIds.has(template.id)}
             selected={selectedTemplateIds.includes(template.id)}
             template={template}
           />

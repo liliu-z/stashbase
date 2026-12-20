@@ -112,9 +112,9 @@ test(
         location: homeRoot,
         templates: [
           {
-            id: 'software-architect',
-            name: 'Software Architect',
-            dir: 'software-architect',
+            id: 'client-coordinator',
+            name: 'Client Coordinator',
+            dir: 'client-ops',
           },
           {
             id: 'linkedin-posts',
@@ -122,14 +122,14 @@ test(
             dir: 'linkedin-posts',
           },
           {
-            id: 'seo-article-writer',
-            name: 'SEO Article Writer',
-            dir: 'seo-articles',
+            id: 'report-drafter',
+            name: 'Report Drafter',
+            dir: 'reports',
           },
         ],
         seed: {
-          interests: ['building-in-public', 'seo-blog'],
-          goals: ['write-linkedin-posts', 'document-software-architecture', 'write-seo-articles'],
+          interests: ['building-in-public', 'freelancer-agency'],
+          goals: ['write-linkedin-posts', 'manage-clients', 'write-reports'],
           otherInterest: 'local-first writing tools',
         },
       },
@@ -174,7 +174,7 @@ test(
         tool: {
           name: 'stashbase_read_file',
           arguments: JSON.stringify({
-            path: path.join(workspacePath, 'software-architect', 'AGENTS.md'),
+            path: path.join(workspacePath, 'client-ops', 'AGENTS.md'),
           }),
         },
       },
@@ -188,7 +188,7 @@ test(
       },
       {
         reply:
-          'Drafted a LinkedIn post using software-architect/AGENTS.md and linkedin-posts/AGENTS.md.',
+          'Drafted a LinkedIn post using client-ops/AGENTS.md and linkedin-posts/AGENTS.md.',
       },
       {
         tool: {
@@ -208,7 +208,7 @@ test(
       },
       {
         reply:
-          'I see your interests (Building in Public, SEO & Blog Writing) and goals are already in context/me.md. How do you like to work and write, and what should I avoid?',
+          'I see your interests (Building in Public, Freelancer / Agency) and goals are already in context/me.md. How do you like to work and write, and what should I avoid?',
       },
       {
         tool: {
@@ -446,14 +446,14 @@ test(
     };
 
     // Turn 1: Unified workspace instructions & cross-module routing.
-    await runTurn('Draft a LinkedIn post explaining our software architecture.');
+    await runTurn('Draft a LinkedIn post sharing recent client lessons.');
     const initialModelPayload = JSON.stringify(gatewayRequests[0]);
-    assert.match(initialModelPayload, /@software-architect\/AGENTS\.md/);
+    assert.match(initialModelPayload, /@client-ops\/AGENTS\.md/);
     assert.match(initialModelPayload, /@linkedin-posts\/AGENTS\.md/);
-    assert.match(initialModelPayload, /@seo-articles\/AGENTS\.md/);
+    assert.match(initialModelPayload, /@reports\/AGENTS\.md/);
 
     const turn1Transcript = JSON.stringify(gatewayRequests.slice(0, 3));
-    assert.match(turn1Transcript, /software-architect\/workflows\/design\.md/);
+    assert.match(turn1Transcript, /client-ops\/workflows\/prep-call\.md/);
     assert.match(turn1Transcript, /linkedin-posts\/workflows\/write-post\.md/);
 
     // Turn 2: "Set me up" reads unified setup & seeded root context/me.md, skipping answered background questions.
@@ -462,8 +462,8 @@ test(
     await runTurn('Set me up');
     const setupPayload = JSON.stringify(gatewayRequests.slice(setupStart));
     assert.match(setupPayload, /Set up installed modules/);
-    assert.match(setupPayload, /\.\.\/seo-articles\/workflows\/setup\.md/);
-    assert.match(setupPayload, /Interested in: Building in Public, SEO & Blog Writing/);
+    assert.match(setupPayload, /\.\.\/linkedin-posts\/workflows\/setup\.md/);
+    assert.match(setupPayload, /Interested in: Building in Public, Freelancer \/ Agency/);
     const setupReplyText = socket.events
       .slice(setupEventStart)
       .filter((event) => event.t === 'text')
@@ -474,7 +474,7 @@ test(
     // Turn 3: Save style/avoidance answers to root context/me.md without modifying module context files.
     await runTurn('Keep posts concise and direct, avoid buzzwords.');
     const finalRootMe = fs.readFileSync(path.join(workspacePath, 'context', 'me.md'), 'utf8');
-    assert.match(finalRootMe, /Interested in: Building in Public, SEO & Blog Writing/);
+    assert.match(finalRootMe, /Interested in: Building in Public, Freelancer \/ Agency/);
     assert.match(finalRootMe, /Keep posts concise and direct\./);
     assert.match(finalRootMe, /Avoid buzzwords\./);
     assert.equal(

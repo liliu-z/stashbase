@@ -3,23 +3,22 @@
  */
 export type OnboardingInterestId =
   | 'building-in-public'
-  | 'content-creator'
   | 'personal-brand'
-  | 'founder'
-  | 'seo-blog'
-  | 'developer'
+  | 'content-creator'
+  | 'freelancer-agency'
+  | 'reporting-proposals'
+  | 'research-analysis'
   | 'other';
 
 export type OnboardingGoalId =
   | 'write-linkedin-posts'
-  | 'create-social-content'
-  | 'plan-manage-content'
-  | 'write-seo-articles'
-  | 'document-software-architecture'
-  | 'organize-project-research'
-  | 'manage-recurring-workflows'
-  | 'create-professional-documents'
-  | 'track-startup-progress';
+  | 'share-building-in-public'
+  | 'manage-clients'
+  | 'prep-client-calls'
+  | 'write-reports'
+  | 'draft-proposals-updates'
+  | 'analyze-market-competitors'
+  | 'distill-research-docs';
 
 export type OnboardingStepId = 'welcome' | 'interests' | 'goals' | 'recommendations' | 'workspace';
 
@@ -38,11 +37,11 @@ export interface OnboardingPreferences {
 
 export type InterestIconKey =
   | 'megaphone'
-  | 'sparkles'
   | 'user-check'
-  | 'rocket'
+  | 'sparkles'
+  | 'briefcase'
   | 'file-text'
-  | 'code'
+  | 'search'
   | 'sliders';
 
 export interface UserInterestOption {
@@ -61,38 +60,38 @@ export const USER_INTERESTS: readonly UserInterestOption[] = [
   {
     id: 'building-in-public',
     label: 'Building in Public',
-    description: 'Sharing progress, learnings and product updates publicly.',
+    description: 'Sharing progress, learnings, and updates publicly.',
     icon: 'megaphone',
-  },
-  {
-    id: 'content-creator',
-    label: 'Content Creator',
-    description: 'Creating social media posts, newsletters, videos and other content.',
-    icon: 'sparkles',
   },
   {
     id: 'personal-brand',
     label: 'Building a Personal Brand',
-    description: 'Growing professional visibility and creating a consistent online presence.',
+    description: 'Growing professional visibility and sharing posts in your own voice.',
     icon: 'user-check',
   },
   {
-    id: 'founder',
-    label: 'Founder / Startup Builder',
-    description: 'Managing product development, planning and startup activities.',
-    icon: 'rocket',
+    id: 'content-creator',
+    label: 'Content Creator',
+    description: 'Turning work notes and rough ideas into consistent LinkedIn posts.',
+    icon: 'sparkles',
   },
   {
-    id: 'seo-blog',
-    label: 'SEO & Blog Writing',
-    description: 'Writing SEO-friendly articles, blog posts and website content.',
+    id: 'freelancer-agency',
+    label: 'Freelancer / Agency',
+    description: 'Managing clients, call notes, decisions, and recurring updates.',
+    icon: 'briefcase',
+  },
+  {
+    id: 'reporting-proposals',
+    label: 'Writing Reports & Proposals',
+    description: 'Drafting consistent reports, proposals, and status updates from raw files.',
     icon: 'file-text',
   },
   {
-    id: 'developer',
-    label: 'Developer / Software Engineer',
-    description: 'Managing technical projects, software architecture and documentation.',
-    icon: 'code',
+    id: 'research-analysis',
+    label: 'Research & Competitor Analysis',
+    description: 'Distilling PDFs, spreadsheets, and market research into cited notes.',
+    icon: 'search',
   },
   {
     id: 'other',
@@ -104,14 +103,13 @@ export const USER_INTERESTS: readonly UserInterestOption[] = [
 
 export const USER_GOALS: readonly UserGoalOption[] = [
   { id: 'write-linkedin-posts', label: 'Write LinkedIn posts' },
-  { id: 'create-social-content', label: 'Create social media content' },
-  { id: 'plan-manage-content', label: 'Plan and manage content' },
-  { id: 'write-seo-articles', label: 'Write SEO articles' },
-  { id: 'document-software-architecture', label: 'Document software architecture' },
-  { id: 'organize-project-research', label: 'Organize project research' },
-  { id: 'manage-recurring-workflows', label: 'Manage recurring workflows' },
-  { id: 'create-professional-documents', label: 'Create professional documents' },
-  { id: 'track-startup-progress', label: 'Track startup/product progress' },
+  { id: 'share-building-in-public', label: 'Share building-in-public updates' },
+  { id: 'manage-clients', label: 'Manage client work and actions' },
+  { id: 'prep-client-calls', label: 'Prep client briefs & meeting notes' },
+  { id: 'write-reports', label: 'Write consistent reports' },
+  { id: 'draft-proposals-updates', label: 'Draft proposals & client updates' },
+  { id: 'analyze-market-competitors', label: 'Run market or competitor analysis' },
+  { id: 'distill-research-docs', label: 'Distill PDFs, spreadsheets & docs' },
 ];
 
 /** Existing Templates entry shape consumed by the recommendation engine. */

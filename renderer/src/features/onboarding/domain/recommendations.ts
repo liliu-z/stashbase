@@ -1,6 +1,7 @@
 /**
- * Deterministic recommendation engine mapping user interests and goals to
- * existing templates in the StashBase Gallery. Never fabricates templates.
+ * Deterministic scoring recommender mapping onboarding interests and goals to
+ * the four existing built-in modules (`client-coordinator`, `report-drafter`,
+ * `linkedin-posts`, `research-analyst`). Never fabricates or returns removed modules.
  */
 import {
   USER_GOALS,
@@ -11,101 +12,61 @@ import {
   type OnboardingTemplate,
 } from './types';
 
-interface RecommendationRule {
-  readonly templateIds: readonly string[];
-  readonly keywords: readonly string[];
-  readonly weight: number;
+export const EXISTING_ONBOARDING_MODULE_IDS = [
+  'linkedin-posts',
+  'client-coordinator',
+  'report-drafter',
+  'research-analyst',
+] as const;
+
+export type ExistingOnboardingModuleId = (typeof EXISTING_ONBOARDING_MODULE_IDS)[number];
+
+const EXISTING_MODULE_ID_SET = new Set<string>(EXISTING_ONBOARDING_MODULE_IDS);
+
+const PRIMARY_POINTS = 3;
+const SECONDARY_POINTS = 1;
+const MAX_RECOMMENDATIONS = 3;
+
+interface WeightedRule {
+  readonly primary: ExistingOnboardingModuleId;
+  readonly secondary: ExistingOnboardingModuleId;
 }
 
-const INTEREST_RULES: Readonly<Record<OnboardingInterestId, RecommendationRule>> = {
-  'building-in-public': {
-    templateIds: ['software-architect', 'linkedin-ghostwriter', 'linkedin-posts'],
-    keywords: [],
-    weight: 3,
-  },
-  'content-creator': {
-    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
-    keywords: ['newsletter', 'social media', 'content creator', 'video', 'post'],
-    weight: 3,
-  },
-  'personal-brand': {
-    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'resume-builder'],
-    keywords: ['personal brand', 'career', 'resume'],
-    weight: 3,
-  },
-  founder: {
-    templateIds: ['software-architect', 'paper-tracker-for-industry', 'client-coordinator'],
-    keywords: ['startup', 'founder', 'product planning', 'roadmap'],
-    weight: 3,
-  },
-  'seo-blog': {
-    templateIds: ['seo-article-writer'],
-    keywords: ['seo', 'blog', 'article', 'copywriting', 'editorial'],
-    weight: 3,
-  },
-  developer: {
-    templateIds: ['software-architect'],
-    keywords: ['developer', 'software', 'architecture', 'documentation', 'engineering', 'api docs'],
-    weight: 3,
-  },
-  other: {
-    templateIds: [],
-    keywords: [],
-    weight: 2,
-  },
+const INTEREST_RULES: Readonly<Record<OnboardingInterestId, WeightedRule | null>> = {
+  'building-in-public': { primary: 'linkedin-posts', secondary: 'research-analyst' },
+  'personal-brand': { primary: 'linkedin-posts', secondary: 'research-analyst' },
+  'content-creator': { primary: 'linkedin-posts', secondary: 'research-analyst' },
+  'freelancer-agency': { primary: 'client-coordinator', secondary: 'report-drafter' },
+  'reporting-proposals': { primary: 'report-drafter', secondary: 'client-coordinator' },
+  'research-analysis': { primary: 'research-analyst', secondary: 'report-drafter' },
+  other: null,
 };
 
-const GOAL_RULES: Readonly<Record<OnboardingGoalId, RecommendationRule>> = {
-  'write-linkedin-posts': {
-    templateIds: ['linkedin-ghostwriter', 'linkedin-posts'],
-    keywords: ['linkedin'],
-    weight: 2,
-  },
-  'create-social-content': {
-    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
-    keywords: ['social', 'video', 'post'],
-    weight: 2,
-  },
-  'plan-manage-content': {
-    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
-    keywords: ['content calendar', 'content', 'newsletter'],
-    weight: 2,
-  },
-  'write-seo-articles': {
-    templateIds: ['seo-article-writer'],
-    keywords: ['seo', 'blog', 'article'],
-    weight: 2,
-  },
-  'document-software-architecture': {
-    templateIds: ['software-architect'],
-    keywords: ['architecture', 'software design', 'engineering'],
-    weight: 2,
-  },
-  'organize-project-research': {
-    templateIds: ['llm-wiki-for-papers', 'paper-tracker-for-industry', 'research-analyst'],
-    keywords: ['research', 'papers', 'wiki'],
-    weight: 2,
-  },
-  'manage-recurring-workflows': {
-    templateIds: [
-      'paper-tracker-for-industry',
-      'linkedin-ghostwriter',
-      'client-coordinator',
-      'report-drafter',
-    ],
-    keywords: ['recurring', 'digest', 'tracker'],
-    weight: 1,
-  },
-  'create-professional-documents': {
-    templateIds: ['resume-builder', 'report-drafter'],
-    keywords: ['resume', 'cover letter', 'career', 'report'],
-    weight: 2,
-  },
-  'track-startup-progress': {
-    templateIds: ['software-architect', 'linkedin-ghostwriter', 'client-coordinator'],
-    keywords: ['startup', 'roadmap', 'product'],
-    weight: 2,
-  },
+const GOAL_RULES: Readonly<Record<OnboardingGoalId, WeightedRule>> = {
+  'write-linkedin-posts': { primary: 'linkedin-posts', secondary: 'research-analyst' },
+  'share-building-in-public': { primary: 'linkedin-posts', secondary: 'research-analyst' },
+  'manage-clients': { primary: 'client-coordinator', secondary: 'report-drafter' },
+  'prep-client-calls': { primary: 'client-coordinator', secondary: 'report-drafter' },
+  'write-reports': { primary: 'report-drafter', secondary: 'client-coordinator' },
+  'draft-proposals-updates': { primary: 'report-drafter', secondary: 'client-coordinator' },
+  'analyze-market-competitors': { primary: 'research-analyst', secondary: 'report-drafter' },
+  'distill-research-docs': { primary: 'research-analyst', secondary: 'report-drafter' },
+};
+
+const MODULE_OTHER_KEYWORDS: Readonly<Record<ExistingOnboardingModuleId, readonly string[]>> = {
+  'linkedin-posts': ['linkedin', 'post', 'posts', 'ghostwriter', 'public', 'brand', 'content'],
+  'client-coordinator': ['client', 'clients', 'freelancer', 'agency', 'meeting', 'call', 'brief'],
+  'report-drafter': ['report', 'reports', 'proposal', 'proposals', 'update', 'updates', 'batch'],
+  'research-analyst': [
+    'research',
+    'market',
+    'competitor',
+    'analysis',
+    'papers',
+    'pdf',
+    'spreadsheet',
+    'citations',
+  ],
 };
 
 const STOP_WORDS = new Set([
@@ -132,6 +93,10 @@ const STOP_WORDS = new Set([
   'projects',
   'notes',
 ]);
+
+function isExistingModuleId(id: string): id is ExistingOnboardingModuleId {
+  return EXISTING_MODULE_ID_SET.has(id);
+}
 
 function templateSearchText(template: OnboardingTemplate): string {
   return [template.id, template.name, template.category, template.description]
@@ -169,11 +134,11 @@ function formatRecommendationReason(reasons: readonly string[]): string {
 }
 
 /**
- * Compute deterministic template recommendations from user selections against
- * the actual available Gallery templates. Only existing templates are returned,
- * deduplicated by template ID, with human-readable explanations.
+ * Score selected onboarding answers (primary = 3, secondary = 1) and return the
+ * top 2-3 existing modules sorted descending by score with stable ordering on
+ * ties. Returns [] when nothing is selected.
  */
-export function getRecommendedTemplates(
+export function recommend(
   interests: readonly OnboardingInterestId[],
   goals: readonly OnboardingGoalId[],
   availableTemplates: readonly OnboardingTemplate[],
@@ -186,87 +151,51 @@ export function getRecommendedTemplates(
   const customTokens = uniqueInterests.includes('other') ? extractCustomTokens(otherInterest) : [];
 
   const candidates = new Map<
-    string,
+    ExistingOnboardingModuleId,
     { template: OnboardingTemplate; index: number; score: number; reasons: string[] }
   >();
 
-  const recordMatch = (
-    template: OnboardingTemplate,
-    index: number,
-    points: number,
-    reasonClause: string,
-  ) => {
-    const existing = candidates.get(template.id);
-    if (existing) {
-      existing.score += points;
-      if (!existing.reasons.includes(reasonClause)) {
-        existing.reasons.push(reasonClause);
-      }
-      return;
-    }
-    candidates.set(template.id, {
-      template,
-      index,
-      score: points,
-      reasons: [reasonClause],
-    });
-  };
-
-  const applyRules = <Id extends string>(
-    template: OnboardingTemplate,
-    index: number,
-    haystack: string,
-    ids: readonly Id[],
-    rules: Readonly<Record<Id, RecommendationRule>>,
-    keywordFloor: number,
-    describe: (id: Id) => string,
-  ) => {
-    for (const id of ids) {
-      const rule = rules[id];
-      if (!rule) continue;
-      const idMatch = rule.templateIds.includes(template.id);
-      const keywordMatch =
-        !idMatch && rule.keywords.some((keyword) => matchesKeyword(haystack, keyword));
-      if (idMatch || keywordMatch) {
-        recordMatch(
-          template,
-          index,
-          idMatch ? rule.weight : Math.max(keywordFloor, rule.weight - 1),
-          describe(id),
-        );
-      }
-    }
-  };
-
   for (const [index, template] of availableTemplates.entries()) {
-    const haystack = templateSearchText(template);
+    if (!isExistingModuleId(template.id) || candidates.has(template.id)) continue;
 
-    applyRules(
-      template,
-      index,
-      haystack,
-      uniqueInterests,
-      INTEREST_RULES,
-      0,
-      (interest) => `you selected ${interestLabel(interest)}`,
-    );
+    let score = 0;
+    const reasons: string[] = [];
+    const addScore = (points: number, clause: string) => {
+      score += points;
+      if (!reasons.includes(clause)) reasons.push(clause);
+    };
+
+    for (const interest of uniqueInterests) {
+      const rule = INTEREST_RULES[interest];
+      if (!rule) continue;
+      if (rule.primary === template.id) {
+        addScore(PRIMARY_POINTS, `you selected ${interestLabel(interest)}`);
+      } else if (rule.secondary === template.id) {
+        addScore(SECONDARY_POINTS, `you selected ${interestLabel(interest)}`);
+      }
+    }
 
     if (customTokens.length > 0) {
+      const haystack = `${templateSearchText(template)} ${MODULE_OTHER_KEYWORDS[template.id].join(' ')}`;
       const matchedToken = customTokens.find((token) => matchesKeyword(haystack, token));
       if (matchedToken) {
-        recordMatch(template, index, 2, `your workflow mentions "${matchedToken}"`);
+        addScore(PRIMARY_POINTS, `your workflow mentions "${matchedToken}"`);
       }
     }
 
-    applyRules(
-      template,
-      index,
-      haystack,
-      uniqueGoals,
-      GOAL_RULES,
-      1,
-      (goal) => `you want to ${goalLabel(goal).toLowerCase()}`,
-    );
+    for (const goal of uniqueGoals) {
+      const rule = GOAL_RULES[goal];
+      if (!rule) continue;
+      if (rule.primary === template.id) {
+        addScore(PRIMARY_POINTS, `you want to ${goalLabel(goal).toLowerCase()}`);
+      } else if (rule.secondary === template.id) {
+        addScore(SECONDARY_POINTS, `you want to ${goalLabel(goal).toLowerCase()}`);
+      }
+    }
+
+    if (score > 0) {
+      candidates.set(template.id, { template, index, score, reasons });
+    }
   }
 
   return [...candidates.values()]
@@ -274,10 +203,39 @@ export function getRecommendedTemplates(
       if (right.score !== left.score) return right.score - left.score;
       return left.index - right.index;
     })
+    .slice(0, MAX_RECOMMENDATIONS)
     .map((item) => ({
       template: item.template,
       reasons: item.reasons,
       reason: formatRecommendationReason(item.reasons),
       score: item.score,
     }));
+}
+
+export const getRecommendedTemplates = recommend;
+
+/**
+ * Return the 4 existing modules ordered with top recommendations first,
+ * followed by remaining available modules in catalog order.
+ */
+export function orderOnboardingModules(
+  recommendations: readonly OnboardingRecommendation[],
+  availableTemplates: readonly OnboardingTemplate[],
+): {
+  displayedTemplates: OnboardingTemplate[];
+  recommendedIds: Set<string>;
+} {
+  const existingTemplates = availableTemplates.filter((template) => isExistingModuleId(template.id));
+  const byId = new Map(existingTemplates.map((template) => [template.id, template]));
+  const recommendedTemplates = recommendations
+    .map((item) => byId.get(item.template.id) ?? item.template)
+    .filter((template, index, list) => list.findIndex((entry) => entry.id === template.id) === index);
+  const recommendedIds = new Set(recommendedTemplates.map((template) => template.id));
+  const remainingTemplates = existingTemplates.filter(
+    (template) => !recommendedIds.has(template.id),
+  );
+  return {
+    displayedTemplates: [...recommendedTemplates, ...remainingTemplates],
+    recommendedIds,
+  };
 }
