@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEO Article Writer — Pipeline Dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #fbfbfa;
+    --card: #ffffff;
+    --text: #201f1d;
+    --muted: #66635e;
+    --line: rgba(32, 31, 29, 0.1);
+    --chip-bg: #f3f2ef;
+    --blue-bg: #eef2f7;
+    --blue-fg: #2b4560;
+    --green-bg: #ecf4ea;
+    --green-fg: #2c5126;
+    --amber-bg: #f8f1df;
+    --amber-fg: #6b4e16;
+    --lavender-bg: #f0ecf8;
+    --lavender-fg: #4a376c;
+    --shadow: 0 1px 2px rgba(15, 15, 15, 0.04), 0 0 0 1px var(--line);
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #171717;
+      --surface: #1d1d1c;
+      --card: #1e1e1d;
+      --text: rgba(255, 255, 255, 0.88);
+      --muted: rgba(255, 255, 255, 0.58);
+      --line: rgba(255, 255, 255, 0.1);
+      --chip-bg: rgba(255, 255, 255, 0.07);
+      --blue-bg: rgba(114, 165, 219, 0.16);
+      --blue-fg: #a8ccf2;
+      --green-bg: rgba(132, 196, 120, 0.16);
+      --green-fg: #b1e0a9;
+      --amber-bg: rgba(226, 187, 94, 0.16);
+      --amber-fg: #ecd08b;
+      --lavender-bg: rgba(173, 146, 224, 0.16);
+      --lavender-fg: #cfb8f6;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--line);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .page { max-width: 880px; margin: 0 auto; padding: 28px 28px 64px; }
+  .back { display: inline-block; margin-bottom: 14px; font-size: 13px; color: var(--muted); text-decoration: none; }
+  .back:hover { color: var(--text); }
+  h1 { margin: 0 0 6px; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 24px; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 28px; }
+  .stat-card { padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); }
+  .stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .stat-value { margin-top: 4px; font-size: 24px; font-weight: 650; }
+  .table-wrap { border-radius: 12px; background: var(--card); box-shadow: var(--shadow); overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+  th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; background: var(--surface); }
+  tr:last-child td { border-bottom: 0; }
+  code { font-family: var(--mono); font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--chip-bg); }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; text-transform: capitalize; }
+  .status-brief { background: var(--amber-bg); color: var(--amber-fg); }
+  .status-outline { background: var(--lavender-bg); color: var(--lavender-fg); }
+  .status-draft { background: var(--blue-bg); color: var(--blue-fg); }
+  .status-published { background: var(--green-bg); color: var(--green-fg); }
+  .empty { padding: 24px; text-align: center; color: var(--muted); }
+  @media (max-width: 680px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+  <main class="page">
+    <a class="back" href="../index.html">← Back to Workspace Hub</a>
+    <h1>SEO Article Writer</h1>
+    <p class="lead">Track keyword briefs, outlines, on-page SEO drafts, and published posts from <code>assets/articles.json</code>.</p>
+
+    <section class="stats" aria-label="Pipeline summary">
+      <div class="stat-card"><div class="stat-label">Briefs</div><div class="stat-value" id="count-brief">0</div></div>
+      <div class="stat-card"><div class="stat-label">Outlines</div><div class="stat-value" id="count-outline">0</div></div>
+      <div class="stat-card"><div class="stat-label">Drafts</div><div class="stat-value" id="count-draft">0</div></div>
+      <div class="stat-card"><div class="stat-label">Published</div><div class="stat-value" id="count-published">0</div></div>
+    </section>
+
+    <section class="table-wrap" aria-label="Articles tracker">
+      <table>
+        <thead>
+          <tr>
+            <th>Article</th>
+            <th>Primary keyword</th>
+            <th>Status</th>
+            <th>SEO checklist</th>
+            <th>Published</th>
+          </tr>
+        </thead>
+        <tbody id="articles-body">
+          <tr><td colspan="5" class="empty">Loading tracker…</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      function escapeText(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function render(data) {
+        var articles = data && Array.isArray(data.articles) ? data.articles : [];
+        var counts = { brief: 0, outline: 0, draft: 0, published: 0 };
+        articles.forEach(function (item) {
+          if (item && counts.hasOwnProperty(item.status)) counts[item.status] += 1;
+        });
+        document.getElementById('count-brief').textContent = String(counts.brief);
+        document.getElementById('count-outline').textContent = String(counts.outline);
+        document.getElementById('count-draft').textContent = String(counts.draft);
+        document.getElementById('count-published').textContent = String(counts.published);
+
+        var body = document.getElementById('articles-body');
+        if (articles.length === 0) {
+          body.innerHTML = '<tr><td colspan="5" class="empty">No articles tracked yet. Say "Plan a brief for …" in Chat.</td></tr>';
+          return;
+        }
+        body.innerHTML = articles.map(function (item) {
+          var status = counts.hasOwnProperty(item.status) ? item.status : 'brief';
+          var title = escapeText(item.title || item.slug || 'Untitled');
+          var kw = escapeText(item.primaryKeyword || '—');
+          var checklist = item.checklistComplete ? 'Ready' : 'Pending';
+          var published = item.publishedAt ? escapeText(item.publishedAt) : '—';
+          return '<tr>' +
+            '<td><strong>' + title + '</strong></td>' +
+            '<td><code>' + kw + '</code></td>' +
+            '<td><span class="pill status-' + status + '">' + escapeText(status) + '</span></td>' +
+            '<td>' + checklist + '</td>' +
+            '<td>' + published + '</td>' +
+          '</tr>';
+        }).join('');
+      }
+
+      async function load() {
+        try {
+          if (window.stashbase && window.stashbase.data && typeof window.stashbase.data.load === 'function') {
+            render(await window.stashbase.data.load('./assets/articles.json'));
+            return;
+          }
+          var res = await fetch('./assets/articles.json');
+          if (res.ok) {
+            render(await res.json());
+            return;
+          }
+        } catch (_) {}
+        render({ articles: [] });
+      }
+      load();
+    })();
+  </script>
+</body>
+</html>

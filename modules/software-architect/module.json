@@ -1,0 +1,33 @@
+{
+  "id": "software-architect",
+  "name": "Software Architect",
+  "category": "engineering",
+  "description": "Design modular software systems, interfaces, and architecture decisions a coding agent can build from.",
+  "about": "Talk through the system you are building and turn decisions into clear architecture specs, module boundaries, and ADRs.\n\n1. Set up: say \"Set me up\" in chat to share your project, stack, and constraints.\n\n2. Design: say \"Design the architecture for …\" to map modules, interfaces, and key data flows in software-architect/specs/.\n\n3. Decide and review: say \"Record an ADR for …\" or \"Review this architecture\" to track trade-offs and update the diagram in software-architect/index.html.",
+  "dir": "software-architect",
+  "order": 5,
+  "dashboard": "index.html",
+  "setup": "workflows/setup.md",
+  "shortcuts": [
+    {
+      "id": "design-architecture",
+      "label": "Design architecture",
+      "prompt": "Design the architecture for "
+    },
+    {
+      "id": "record-adr",
+      "label": "Record an ADR",
+      "prompt": "Record an ADR for "
+    },
+    {
+      "id": "review-architecture",
+      "label": "Review architecture",
+      "prompt": "Review this architecture for unnecessary complexity"
+    }
+  ],
+  "quickPrompts": [
+    "Design the architecture for …",
+    "Record an ADR for …",
+    "Review this architecture for unnecessary complexity"
+  ]
+}

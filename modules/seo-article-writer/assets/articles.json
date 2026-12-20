@@ -1,0 +1,18 @@
+{
+  "articles": [
+    {
+      "id": "example-getting-started-brief",
+      "title": "Example: How to structure an SEO content workflow",
+      "slug": "how-to-structure-seo-content-workflow",
+      "primaryKeyword": "seo content workflow",
+      "intent": "how-to",
+      "status": "brief",
+      "briefPath": "briefs/example-getting-started-brief.md",
+      "draftPath": null,
+      "publishedUrl": null,
+      "publishedAt": null,
+      "checklistComplete": false,
+      "notes": "Sample tracker entry. Replace or remove once you add your own briefs."
+    }
+  ]
+}

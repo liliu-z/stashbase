@@ -27,7 +27,14 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.ok(checked.base, '_base starter template should be validated');
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
-    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst'],
+    [
+      'linkedin-posts',
+      'client-coordinator',
+      'report-drafter',
+      'research-analyst',
+      'software-architect',
+      'seo-article-writer',
+    ],
   );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));

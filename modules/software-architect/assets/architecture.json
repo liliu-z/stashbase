@@ -1,0 +1,21 @@
+{
+  "systemName": "System Architecture",
+  "version": "v1",
+  "modules": [
+    {
+      "name": "Core Domain",
+      "owner": "Pending setup",
+      "responsibility": "Sample module entry. Replace once you run \"Design the architecture for …\".",
+      "dependsOn": [],
+      "status": "draft"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "ADR-001",
+      "title": "Example: Start with modular boundaries",
+      "status": "proposed",
+      "date": "2026-12-17"
+    }
+  ]
+}

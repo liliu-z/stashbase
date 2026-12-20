@@ -54,4 +54,32 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/research-analyst',
   },
+  {
+    about:
+      'Talk through the system you are building and turn decisions into clear architecture specs, module boundaries, and ADRs.\n\n1. Set up: say "Set me up" in chat to share your project, stack, and constraints.\n\n2. Design: say "Design the architecture for …" to map modules, interfaces, and key data flows in software-architect/specs/.\n\n3. Decide and review: say "Record an ADR for …" or "Review this architecture" to track trade-offs and update the diagram in software-architect/index.html.',
+    author: null,
+    authorUrl: null,
+    category: 'engineering',
+    description:
+      'Design modular software systems, interfaces, and architecture decisions a coding agent can build from.',
+    dir: 'software-architect',
+    id: 'software-architect',
+    name: 'Software Architect',
+    screenshot: null,
+    sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/software-architect',
+  },
+  {
+    about:
+      'Turn real product knowledge, customer questions, and research notes into search-friendly articles—without generic filler or fabricated metrics.\n\n1. Set up: say "Set me up" in chat to share your website, target reader, core topic clusters, and editorial guardrails.\n\n2. Plan a brief: say "Plan a brief for …" to create a grounded keyword brief and structured outline in briefs/ and update assets/articles.json.\n\n3. Draft & track: say "Write an article about …" to draft with the on-page SEO checklist, and "Audit or mark published …" to keep your pipeline tracker current.',
+    author: null,
+    authorUrl: null,
+    category: 'writing',
+    description:
+      'Plan keyword briefs, outlines, and on-page SEO drafts grounded in your real work without inventing search-volume numbers or facts.',
+    dir: 'seo-articles',
+    id: 'seo-article-writer',
+    name: 'SEO Article Writer',
+    screenshot: null,
+    sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/seo-article-writer',
+  },
 ];

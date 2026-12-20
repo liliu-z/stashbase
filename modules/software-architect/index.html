@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Architect — Architecture Dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #fbfbfa;
+    --card: #ffffff;
+    --text: #201f1d;
+    --muted: #66635e;
+    --line: rgba(32, 31, 29, 0.1);
+    --chip-bg: #f3f2ef;
+    --blue-bg: #eef2f7;
+    --blue-fg: #2b4560;
+    --green-bg: #ecf4ea;
+    --green-fg: #2c5126;
+    --shadow: 0 1px 2px rgba(15, 15, 15, 0.04), 0 0 0 1px var(--line);
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #171717;
+      --surface: #1d1d1c;
+      --card: #1e1e1d;
+      --text: rgba(255, 255, 255, 0.88);
+      --muted: rgba(255, 255, 255, 0.58);
+      --line: rgba(255, 255, 255, 0.1);
+      --chip-bg: rgba(255, 255, 255, 0.07);
+      --blue-bg: rgba(114, 165, 219, 0.16);
+      --blue-fg: #a8ccf2;
+      --green-bg: rgba(132, 196, 120, 0.16);
+      --green-fg: #b1e0a9;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--line);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  a { color: inherit; }
+  .page { max-width: 880px; margin: 0 auto; padding: 28px 28px 64px; }
+  .back { display: inline-block; margin-bottom: 14px; font-size: 13px; color: var(--muted); text-decoration: none; }
+  .back:hover { color: var(--text); }
+  h1 { margin: 0 0 6px; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 24px; color: var(--muted); }
+  h2 { margin: 28px 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card { padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); }
+  .card-title { font-weight: 600; margin-bottom: 4px; }
+  .card-desc { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; background: var(--blue-bg); color: var(--blue-fg); }
+  .pill-accepted { background: var(--green-bg); color: var(--green-fg); }
+  code { font-family: var(--mono); font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--chip-bg); }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <main class="page">
+    <a class="back" href="../index.html">← Back to Workspace Hub</a>
+    <h1 id="system-name">Software Architect</h1>
+    <p class="lead">Modules, boundaries, and Architecture Decision Records backed by <code>assets/architecture.json</code>.</p>
+
+    <h2>Modules</h2>
+    <section class="grid" id="modules-grid"></section>
+
+    <h2>Decisions (ADRs)</h2>
+    <section class="grid" id="decisions-grid"></section>
+  </main>
+
+  <script>
+    (function () {
+      function esc(v) {
+        return String(v == null ? '' : v)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+      function render(data) {
+        if (!data) return;
+        if (data.systemName) document.getElementById('system-name').textContent = data.systemName;
+        var mods = Array.isArray(data.modules) ? data.modules : [];
+        var decs = Array.isArray(data.decisions) ? data.decisions : [];
+        document.getElementById('modules-grid').innerHTML = mods.length
+          ? mods.map(function (m) {
+              var deps = Array.isArray(m.dependsOn) && m.dependsOn.length ? 'Depends on: ' + m.dependsOn.map(esc).join(', ') : 'No dependencies';
+              return '<article class="card"><div class="card-title">' + esc(m.name) + ' <span class="pill">' + esc(m.status || 'draft') + '</span></div><p class="card-desc">' + esc(m.responsibility || '') + '</p><p class="card-desc" style="margin-top:6px"><code>' + deps + '</code></p></article>';
+            }).join('')
+          : '<p class="lead">No modules recorded yet.</p>';
+        document.getElementById('decisions-grid').innerHTML = decs.length
+          ? decs.map(function (d) {
+              var cls = d.status === 'accepted' ? 'pill pill-accepted' : 'pill';
+              return '<article class="card"><div class="card-title">' + esc(d.id) + ': ' + esc(d.title) + '</div><p class="card-desc"><span class="' + cls + '">' + esc(d.status || 'proposed') + '</span> · ' + esc(d.date || '') + '</p></article>';
+            }).join('')
+          : '<p class="lead">No ADRs recorded yet.</p>';
+      }
+      async function load() {
+        try {
+          if (window.stashbase && window.stashbase.data && typeof window.stashbase.data.load === 'function') {
+            render(await window.stashbase.data.load('./assets/architecture.json'));
+            return;
+          }
+          var res = await fetch('./assets/architecture.json');
+          if (res.ok) { render(await res.json()); return; }
+        } catch (_) {}
+        render({ modules: [], decisions: [] });
+      }
+      load();
+    })();
+  </script>
+</body>
+</html>
