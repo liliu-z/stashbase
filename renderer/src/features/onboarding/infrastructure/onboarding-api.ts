@@ -9,24 +9,22 @@ import {
   type OnboardingPort,
 } from '@/features/onboarding/application/ports';
 import type { HttpClient } from '@/platform/http/client';
-import { copyLocationSchema, type GitHubImportErrorCode } from '@/protocols/http/github-import';
 import {
   onboardingPreferencesRequestSchema,
   onboardingPreferencesSchema,
   onboardingWorkspaceCreateFailureSchema,
   onboardingWorkspaceCreateRequestSchema,
   onboardingWorkspaceCreateResultSchema,
+  type OnboardingWorkspaceErrorCode,
 } from '@/protocols/http/onboarding';
+import { copyLocationSchema } from '@/protocols/http/project';
 
-const REFUSALS: Readonly<Record<GitHubImportErrorCode, string>> = {
-  DOWNLOAD_FAILED:
-    'One or more selected templates could not be downloaded. Check your connection and try again.',
+const REFUSALS: Readonly<Record<OnboardingWorkspaceErrorCode, string>> = {
   LOCAL_IMPORT_FAILED:
     'The workspace could not be saved or registered. Check destination permissions and disk space, then try again.',
   DESTINATION_EXISTS:
     'A folder with that workspace name already exists in this location. Choose a different name or another location.',
   INVALID_ARCHIVE: 'A selected template snapshot contains invalid or unsupported files.',
-  ARCHIVE_TOO_LARGE: 'A selected template snapshot exceeds the workspace import size limit.',
   IMPORT_CANCELLED: 'Workspace creation was cancelled. You can try again.',
   IMPORT_INCOMPLETE:
     'Some files were kept after workspace creation failed. Choose a different name or inspect that folder before retrying.',
@@ -34,10 +32,10 @@ const REFUSALS: Readonly<Record<GitHubImportErrorCode, string>> = {
     'The workspace creation result could not be confirmed. Check your projects before trying again.',
   INVALID_FOLDER_NAME: 'That workspace name cannot be used. Choose a different one.',
   INVALID_LOCATION: 'That location is no longer available. Choose another one.',
-  INVALID_GITHUB_URL: 'A selected template has an invalid repository address.',
-  PRIVATE_OR_NOT_FOUND: 'One of the selected templates is unavailable or private.',
-  UNSUPPORTED_LFS: 'A selected template uses Git LFS, which is not supported yet.',
-  UNSUPPORTED_SUBMODULES: 'A selected template uses submodules, which are not supported yet.',
+  UNKNOWN_MODULE: 'One of the selected templates is no longer available.',
+  MODULE_DOWNLOAD_FAILED:
+    'One or more selected templates could not be downloaded. Check your connection and try again.',
+  MODULE_CONFLICT: 'Two selected templates cannot share the same folder name.',
 };
 
 export function createOnboardingAdapter(client: HttpClient): OnboardingPort {
@@ -92,7 +90,8 @@ export function createOnboardingAdapter(client: HttpClient): OnboardingPort {
         templates: input.templates.map((template) => ({
           id: template.id,
           name: template.name,
-          repo: template.repo,
+          ...(template.dir ? { dir: template.dir } : {}),
+          ...(template.sourceUrl ? { sourceUrl: template.sourceUrl } : {}),
         })),
         ...(input.seed ? { seed: input.seed } : {}),
       });
@@ -149,8 +148,6 @@ export function createOnboardingAdapter(client: HttpClient): OnboardingPort {
             ? 'A file already uses that destination. Choose a different workspace name.'
             : REFUSALS[code],
           code === 'DESTINATION_EXISTS' ? 'conflict' : retainedPath ? 'retained' : 'refused',
-          destination ?? null,
-          retainedPath ?? null,
         );
       } finally {
         signal.removeEventListener('abort', cancel);

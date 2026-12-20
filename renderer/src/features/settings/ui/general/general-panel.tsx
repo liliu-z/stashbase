@@ -31,6 +31,7 @@ export function GeneralPanel({
 }: GeneralPanelProps) {
   return (
     <SettingsPane title="General">
+      {onboardingSection}
       {voiceModelApi && <VoiceTypingGroup port={voiceModelApi} />}
       {softwareUpdate && (
         <SettingsGroup
@@ -89,7 +90,6 @@ export function GeneralPanel({
       {telemetryApi && onOpenExternal && (
         <TelemetryGroup port={telemetryApi} onOpenExternal={onOpenExternal} />
       )}
-      {onboardingSection}
     </SettingsPane>
   );
 }

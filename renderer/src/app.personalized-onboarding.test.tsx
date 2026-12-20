@@ -9,7 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { Providers } from '@/app/providers';
 import { App } from '@/app/shell';
 import type { OnboardingPreferences } from '@/features/onboarding/public';
+import type { HostedAccount } from '@/features/settings/domain/account';
 import { appDependencies, onboardingPort } from '@/test/fakes/app';
+import { accountPort, SIGNED_IN_ACCOUNT, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import { projectRegistrySnapshot } from '@/test/fakes/workspace';
 
 afterEach(() => {
@@ -18,8 +20,9 @@ afterEach(() => {
 });
 
 function createHarness(options: {
-  projects?: Array<{ favorite: boolean; openedAt: string; path: string }>;
+  projects?: Array<{ openedAt: string; path: string }>;
   initialOnboarding?: Partial<OnboardingPreferences>;
+  account?: HostedAccount;
 }) {
   let onboardingState: OnboardingPreferences = {
     completed: false,
@@ -40,10 +43,7 @@ function createHarness(options: {
   const enterFolder = vi.fn(async (path: string) => {
     snapshot = projectRegistrySnapshot({
       activeFolder: { path, name: 'My Workspace' },
-      projects: [
-        ...snapshot.projects,
-        { path, favorite: false, openedAt: '2026-12-09T00:00:00.000Z' },
-      ],
+      projects: [...snapshot.projects, { path, openedAt: '2026-12-09T00:00:00.000Z' }],
     });
   });
 
@@ -60,6 +60,7 @@ function createHarness(options: {
   });
 
   const dependencies = appDependencies({ onboarding });
+  dependencies.settings.accountApi = accountPort(options.account ?? SIGNED_OUT_ACCOUNT);
   dependencies.workspace.adapters.project.load = vi.fn(async () => snapshot);
   dependencies.project.api = dependencies.workspace.adapters.project;
   dependencies.workspace.adapters.lifecycle.enterFolder = enterFolder;
@@ -101,9 +102,7 @@ describe('Personalized onboarding in App', () => {
 
   it('does not show onboarding automatically for an existing user who already has projects', async () => {
     const harness = createHarness({
-      projects: [
-        { favorite: false, openedAt: '2026-12-08T00:00:00.000Z', path: '/home/person/Notes' },
-      ],
+      projects: [{ openedAt: '2026-12-08T00:00:00.000Z', path: '/home/person/Notes' }],
     });
     harness.mount();
 
@@ -139,29 +138,27 @@ describe('Personalized onboarding in App', () => {
     harness.mount();
 
     await user.click(await screen.findByRole('button', { name: 'Get started' }));
-    await user.click(screen.getByRole('button', { name: /Developer \/ Software Engineer/u }));
+    await user.click(screen.getByRole('button', { name: /Building in Public/u }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
-    await user.click(screen.getByRole('button', { name: 'Preview Software Architect' }));
+    await user.click(screen.getByRole('button', { name: 'Preview LinkedIn Ghostwriter' }));
     const previewDialog = await screen.findByRole('dialog');
     expect(
-      within(previewDialog).getByRole('heading', { name: 'Software Architect' }),
+      within(previewDialog).getByRole('heading', { name: 'LinkedIn Ghostwriter' }),
     ).not.toBeNull();
-    await user.click(
-      within(previewDialog).getByRole('button', { name: 'Back to recommendations' }),
-    );
+    await user.click(within(previewDialog).getByRole('button', { name: 'All templates' }));
 
-    await user.click(screen.getByRole('button', { name: 'Continue (1 selected)' }));
+    await user.click(screen.getByRole('button', { name: 'Continue (2 selected)' }));
     expect(screen.getByRole('heading', { name: "What you'll get" })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
 
     expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
-    expect(screen.getByText('modules/Software Architect')).not.toBeNull();
+    expect(screen.getByText('modules/LinkedIn Ghostwriter')).not.toBeNull();
     expect(harness.onboarding.createWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({
         seed: {
-          interests: ['developer'],
+          interests: ['building-in-public'],
           goals: [],
           otherInterest: '',
         },
@@ -181,9 +178,7 @@ describe('Personalized onboarding in App', () => {
   it('allows revisiting and updating onboarding preferences from Settings', async () => {
     const user = userEvent.setup();
     const harness = createHarness({
-      projects: [
-        { favorite: false, openedAt: '2026-12-08T00:00:00.000Z', path: '/home/person/Notes' },
-      ],
+      projects: [{ openedAt: '2026-12-08T00:00:00.000Z', path: '/home/person/Notes' }],
       initialOnboarding: {
         completed: true,
         skipped: false,
@@ -201,9 +196,58 @@ describe('Personalized onboarding in App', () => {
     );
 
     expect(within(settingsDialog).getByText('Workspace personalization')).not.toBeNull();
-    await user.click(within(settingsDialog).getByRole('button', { name: 'Content Creator' }));
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Building in Public' }));
+    await user.click(within(settingsDialog).getByRole('button', { name: 'Write SEO articles' }));
     await user.click(within(settingsDialog).getByRole('button', { name: 'Save preferences' }));
 
-    await waitFor(() => expect(harness.getState().interests).toContain('content-creator'));
+    await waitFor(() => expect(harness.getState().interests).toContain('building-in-public'));
+    const generatedSection = await within(settingsDialog).findByLabelText('Generated templates');
+    expect(within(generatedSection).getByText('LinkedIn Ghostwriter')).not.toBeNull();
+    expect(within(generatedSection).getByText('Software Architect')).not.toBeNull();
+    expect(within(generatedSection).getByText('SEO Article Writer')).not.toBeNull();
+
+    // User can toggle template selection directly inside Settings.
+    const selectedButtons = within(generatedSection).getAllByRole('button', { name: 'Selected' });
+    expect(selectedButtons.length).toBeGreaterThanOrEqual(3);
+    const [firstSelected] = selectedButtons;
+    if (!firstSelected) throw new Error('Expected at least one Selected button');
+    await user.click(firstSelected);
+    await waitFor(() => expect(harness.getState().selectedTemplateIds.length).toBe(2));
+
+    // User can also re-select all generated templates at once.
+    await user.click(within(generatedSection).getByRole('button', { name: 'Select all' }));
+    await waitFor(() =>
+      expect(harness.getState().selectedTemplateIds.length).toBeGreaterThanOrEqual(3),
+    );
+
+    // User can launch unified workspace creation straight from Settings template picks.
+    await user.click(
+      within(generatedSection).getByRole('button', { name: /Create unified workspace/u }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Your workspace is almost ready!' }),
+    ).not.toBeNull();
+  });
+
+  it('launches workspace personalization at the beginning when signing in with a new account', async () => {
+    const user = userEvent.setup();
+    const harness = createHarness({
+      projects: [],
+      account: SIGNED_IN_ACCOUNT,
+      initialOnboarding: {
+        completed: true,
+        skipped: false,
+        promptedAccounts: [],
+      },
+    });
+    harness.mount();
+
+    expect(
+      await screen.findByRole('heading', { name: "Let's set up your workspace" }),
+    ).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Skip for now' }));
+    await waitFor(() =>
+      expect(harness.getState().promptedAccounts).toContain(SIGNED_IN_ACCOUNT.email),
+    );
   });
 });

@@ -19,22 +19,22 @@ interface RecommendationRule {
 
 const INTEREST_RULES: Readonly<Record<OnboardingInterestId, RecommendationRule>> = {
   'building-in-public': {
-    templateIds: ['software-architect', 'linkedin-ghostwriter'],
+    templateIds: ['software-architect', 'linkedin-ghostwriter', 'linkedin-posts'],
     keywords: [],
     weight: 3,
   },
   'content-creator': {
-    templateIds: ['linkedin-ghostwriter', 'cartoon-explainer-video'],
+    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
     keywords: ['newsletter', 'social media', 'content creator', 'video', 'post'],
     weight: 3,
   },
   'personal-brand': {
-    templateIds: ['linkedin-ghostwriter', 'resume-builder'],
+    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'resume-builder'],
     keywords: ['personal brand', 'career', 'resume'],
     weight: 3,
   },
   founder: {
-    templateIds: ['software-architect', 'paper-tracker-for-industry'],
+    templateIds: ['software-architect', 'paper-tracker-for-industry', 'client-coordinator'],
     keywords: ['startup', 'founder', 'product planning', 'roadmap'],
     weight: 3,
   },
@@ -57,17 +57,17 @@ const INTEREST_RULES: Readonly<Record<OnboardingInterestId, RecommendationRule>>
 
 const GOAL_RULES: Readonly<Record<OnboardingGoalId, RecommendationRule>> = {
   'write-linkedin-posts': {
-    templateIds: ['linkedin-ghostwriter'],
+    templateIds: ['linkedin-ghostwriter', 'linkedin-posts'],
     keywords: ['linkedin'],
     weight: 2,
   },
   'create-social-content': {
-    templateIds: ['linkedin-ghostwriter', 'cartoon-explainer-video'],
+    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
     keywords: ['social', 'video', 'post'],
     weight: 2,
   },
   'plan-manage-content': {
-    templateIds: ['linkedin-ghostwriter', 'cartoon-explainer-video'],
+    templateIds: ['linkedin-ghostwriter', 'linkedin-posts', 'cartoon-explainer-video'],
     keywords: ['content calendar', 'content', 'newsletter'],
     weight: 2,
   },
@@ -82,22 +82,27 @@ const GOAL_RULES: Readonly<Record<OnboardingGoalId, RecommendationRule>> = {
     weight: 2,
   },
   'organize-project-research': {
-    templateIds: ['llm-wiki-for-papers', 'paper-tracker-for-industry'],
+    templateIds: ['llm-wiki-for-papers', 'paper-tracker-for-industry', 'research-analyst'],
     keywords: ['research', 'papers', 'wiki'],
     weight: 2,
   },
   'manage-recurring-workflows': {
-    templateIds: ['paper-tracker-for-industry', 'linkedin-ghostwriter'],
+    templateIds: [
+      'paper-tracker-for-industry',
+      'linkedin-ghostwriter',
+      'client-coordinator',
+      'report-drafter',
+    ],
     keywords: ['recurring', 'digest', 'tracker'],
     weight: 1,
   },
   'create-professional-documents': {
-    templateIds: ['resume-builder'],
-    keywords: ['resume', 'cover letter', 'career'],
+    templateIds: ['resume-builder', 'report-drafter'],
+    keywords: ['resume', 'cover letter', 'career', 'report'],
     weight: 2,
   },
   'track-startup-progress': {
-    templateIds: ['software-architect', 'linkedin-ghostwriter'],
+    templateIds: ['software-architect', 'linkedin-ghostwriter', 'client-coordinator'],
     keywords: ['startup', 'roadmap', 'product'],
     weight: 2,
   },
@@ -207,25 +212,44 @@ export function getRecommendedTemplates(
     });
   };
 
-  for (const [index, template] of availableTemplates.entries()) {
-    const haystack = templateSearchText(template);
-
-    for (const interest of uniqueInterests) {
-      const rule = INTEREST_RULES[interest];
+  const applyRules = <Id extends string>(
+    template: OnboardingTemplate,
+    index: number,
+    haystack: string,
+    ids: readonly Id[],
+    rules: Readonly<Record<Id, RecommendationRule>>,
+    keywordFloor: number,
+    describe: (id: Id) => string,
+  ) => {
+    for (const id of ids) {
+      const rule = rules[id];
       if (!rule) continue;
       const idMatch = rule.templateIds.includes(template.id);
       const keywordMatch =
         !idMatch && rule.keywords.some((keyword) => matchesKeyword(haystack, keyword));
-
       if (idMatch || keywordMatch) {
         recordMatch(
           template,
           index,
-          idMatch ? rule.weight : rule.weight - 1,
-          `you selected ${interestLabel(interest)}`,
+          idMatch ? rule.weight : Math.max(keywordFloor, rule.weight - 1),
+          describe(id),
         );
       }
     }
+  };
+
+  for (const [index, template] of availableTemplates.entries()) {
+    const haystack = templateSearchText(template);
+
+    applyRules(
+      template,
+      index,
+      haystack,
+      uniqueInterests,
+      INTEREST_RULES,
+      0,
+      (interest) => `you selected ${interestLabel(interest)}`,
+    );
 
     if (customTokens.length > 0) {
       const matchedToken = customTokens.find((token) => matchesKeyword(haystack, token));
@@ -234,22 +258,15 @@ export function getRecommendedTemplates(
       }
     }
 
-    for (const goal of uniqueGoals) {
-      const rule = GOAL_RULES[goal];
-      if (!rule) continue;
-      const idMatch = rule.templateIds.includes(template.id);
-      const keywordMatch =
-        !idMatch && rule.keywords.some((keyword) => matchesKeyword(haystack, keyword));
-
-      if (idMatch || keywordMatch) {
-        recordMatch(
-          template,
-          index,
-          idMatch ? rule.weight : Math.max(1, rule.weight - 1),
-          `you want to ${goalLabel(goal).toLowerCase()}`,
-        );
-      }
-    }
+    applyRules(
+      template,
+      index,
+      haystack,
+      uniqueGoals,
+      GOAL_RULES,
+      1,
+      (goal) => `you want to ${goalLabel(goal).toLowerCase()}`,
+    );
   }
 
   return [...candidates.values()]

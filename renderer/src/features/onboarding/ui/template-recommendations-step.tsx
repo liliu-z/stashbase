@@ -19,6 +19,7 @@ export interface TemplateRecommendationsStepProps {
   availableTemplates: readonly OnboardingTemplate[];
   selectedTemplateIds: readonly string[];
   onToggleTemplate(templateId: string): void;
+  onSelectAll(templateIds: readonly string[]): void;
   onClearSelection(): void;
   onPreview(template: OnboardingTemplate): void;
   onBack(): void;
@@ -102,6 +103,7 @@ export function TemplateRecommendationsStep({
   availableTemplates,
   selectedTemplateIds,
   onToggleTemplate,
+  onSelectAll,
   onClearSelection,
   onPreview,
   onBack,
@@ -116,6 +118,9 @@ export function TemplateRecommendationsStep({
   const displayedTemplates = showingAll
     ? availableTemplates
     : recommendations.map((item) => item.template);
+  const displayedIds = displayedTemplates.map((template) => template.id);
+  const selectedInView = displayedIds.filter((id) => selectedTemplateIds.includes(id)).length;
+  const allDisplayedSelected = displayedIds.length > 0 && selectedInView === displayedIds.length;
 
   return (
     <div className="flex flex-col">
@@ -125,15 +130,34 @@ export function TemplateRecommendationsStep({
             Here are some templates to get you started
           </h2>
           <p className="mt-1.5 text-body text-muted-foreground">
-            Based on your interests, we&apos;ve picked a few templates that might be useful.
+            Pick any of these generated templates to include in your workspace, or choose Select all
+            to combine all {displayedTemplates.length}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {selectedTemplateIds.length > 0 && (
-            <Button onClick={onClearSelection} size="compact" variant="ghost">
-              Deselect all
+          {displayedTemplates.length > 0 && (
+            <Badge color={selectedInView > 0 ? 'green' : 'gray'} size="compact">
+              {selectedInView} of {displayedTemplates.length} selected
+            </Badge>
+          )}
+          {displayedTemplates.length > 0 && (
+            <Button
+              disabled={allDisplayedSelected}
+              onClick={() => onSelectAll(displayedIds)}
+              size="compact"
+              variant="tertiary"
+            >
+              Select all
             </Button>
           )}
+          <Button
+            disabled={selectedTemplateIds.length === 0}
+            onClick={onClearSelection}
+            size="compact"
+            variant="ghost"
+          >
+            Deselect all
+          </Button>
           {recommendations.length > 0 && (
             <Button
               leadingIcon={FolderOpen}

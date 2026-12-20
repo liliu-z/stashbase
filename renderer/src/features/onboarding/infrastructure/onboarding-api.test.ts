@@ -39,7 +39,8 @@ describe('createOnboardingAdapter', () => {
           {
             id: 'software-architect',
             name: 'Software Architect',
-            repo: 'https://github.com/stashbase-org/template-software-architect',
+            dir: 'software-architect',
+            sourceUrl: 'https://github.com/stashbase-org/template-software-architect',
           },
         ],
         seed: {
@@ -110,11 +111,10 @@ describe('createOnboardingAdapter', () => {
   it('maps server refusal codes to OnboardingWorkspaceError outcomes', async () => {
     const codes = [
       ['DESTINATION_EXISTS', 'conflict'],
-      ['PRIVATE_OR_NOT_FOUND', 'refused'],
-      ['DOWNLOAD_FAILED', 'refused'],
+      ['UNKNOWN_MODULE', 'refused'],
+      ['MODULE_DOWNLOAD_FAILED', 'refused'],
       ['INVALID_ARCHIVE', 'refused'],
-      ['UNSUPPORTED_LFS', 'refused'],
-      ['UNSUPPORTED_SUBMODULES', 'refused'],
+      ['MODULE_CONFLICT', 'refused'],
     ] as const;
 
     for (const [code, outcome] of codes) {

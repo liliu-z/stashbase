@@ -22,6 +22,7 @@ export type OnboardingPreferencesUpdate = Partial<{
   goals: OnboardingGoalId[];
   selectedTemplateIds: string[];
   workspaceName: string;
+  promptedAccounts: string[];
 }>;
 
 interface OnboardingPreferencesPort {
@@ -38,7 +39,7 @@ interface OnboardingWorkspacePort {
     input: {
       workspaceName: string;
       location: string;
-      templates: readonly Pick<OnboardingTemplate, 'id' | 'name' | 'repo'>[];
+      templates: readonly Pick<OnboardingTemplate, 'id' | 'name' | 'dir' | 'sourceUrl'>[];
       seed?: OnboardingWorkspaceSeed;
     },
     signal: AbortSignal,
@@ -51,12 +52,10 @@ export type OnboardingError = FeatureError<'rejected'>;
 export const OnboardingError = featureErrorClass<'rejected'>('OnboardingError');
 
 export class OnboardingWorkspaceError extends OnboardingError {
-  constructor(
-    message: string,
-    readonly outcome: 'conflict' | 'retained' | 'unknown' | 'refused',
-    readonly destination: { path: string; directory: boolean } | null = null,
-    readonly retainedPath: string | null = null,
-  ) {
+  readonly outcome: 'conflict' | 'retained' | 'unknown' | 'refused';
+
+  constructor(message: string, outcome: 'conflict' | 'retained' | 'unknown' | 'refused') {
     super('rejected', message);
+    this.outcome = outcome;
   }
 }

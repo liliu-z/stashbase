@@ -1,8 +1,8 @@
 import { vi } from 'vite-plus/test';
 
 import type { AppDependencies } from '@/app/dependencies';
-import type { GalleryPort } from '@/features/gallery/public';
 import type { OnboardingPort } from '@/features/onboarding/public';
+import type { TemplatesPort } from '@/features/templates/public';
 
 import { agentCatalogPort, agentContextPort, agentSessionPort } from './agent';
 import { documentsApi } from './documents';
@@ -21,8 +21,6 @@ export function templatesPort(overrides: Partial<TemplatesPort> = {}): Templates
   };
 }
 
-<<<<<<< Updated upstream
-=======
 export function onboardingPort(overrides: Partial<OnboardingPort> = {}): OnboardingPort {
   return {
     load: vi.fn(async () => ({
@@ -69,8 +67,6 @@ export function onboardingPort(overrides: Partial<OnboardingPort> = {}): Onboard
     ...overrides,
   };
 }
-
->>>>>>> Stashed changes
 /** The whole dependency graph the shell is composed from. Every port is a
  *  `vi.fn`, so a test asserts on calls without building the rest. Override
  *  one slice at a time; each slice is complete on its own. */

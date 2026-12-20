@@ -185,6 +185,20 @@ describe('OnboardingFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByText('Resume Builder')).not.toBeNull();
+
+    // Selecting any subset or using Select all includes all generated templates.
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(screen.getByRole('button', { name: 'Continue (3 selected)' })).not.toBeNull();
+
+    const [firstToggle] = screen.getAllByRole('button', { name: 'Selected' });
+    if (!firstToggle) throw new Error('Expected at least one Selected toggle');
+    await user.click(firstToggle);
+    expect(screen.getByRole('button', { name: 'Continue (2 selected)' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Select all' }).hasAttribute('disabled')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(screen.getByRole('button', { name: 'Continue (3 selected)' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Select all' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('surfaces duplicate-name errors on workspace creation and lets the user rename and retry', async () => {
@@ -195,7 +209,6 @@ describe('OnboardingFlow', () => {
         new OnboardingWorkspaceError(
           'A folder with that workspace name already exists in this location. Choose a different name or another location.',
           'conflict',
-          { path: '/home/person/Documents/StashBase/My Workspace', directory: true },
         ),
       )
       .mockResolvedValueOnce({

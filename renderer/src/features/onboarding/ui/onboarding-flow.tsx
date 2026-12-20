@@ -6,16 +6,16 @@ import { motion } from 'framer-motion';
 import { useState, type ReactNode } from 'react';
 
 import type { OnboardingPort } from '@/features/onboarding/application/ports';
-import {
-  useOnboardingFlow,
-  type OnboardingFlowStage,
-  type OnboardingFolderPicker,
-} from '@/features/onboarding/hooks/use-onboarding';
 import type {
   OnboardingPreferences,
   OnboardingStepId,
   OnboardingTemplate,
 } from '@/features/onboarding/domain/types';
+import {
+  useOnboardingFlow,
+  type OnboardingFlowStage,
+  type OnboardingFolderPicker,
+} from '@/features/onboarding/hooks/use-onboarding';
 import { useShape } from '@/lib/shape-context';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
@@ -41,6 +41,7 @@ export interface OnboardingFlowProps {
   availableTemplates: readonly OnboardingTemplate[];
   initialPreferences: OnboardingPreferences | null;
   initialStage?: OnboardingStepId | undefined;
+  accountEmail?: string | null | undefined;
   onEnterWorkspace(folderPath: string, signal: AbortSignal): Promise<void>;
   onSkipComplete?: (() => void) | undefined;
   onWorkspaceRegistered?: (() => void) | undefined;
@@ -64,6 +65,7 @@ export function OnboardingFlow({
   availableTemplates,
   initialPreferences,
   initialStage,
+  accountEmail,
   onEnterWorkspace,
   onSkipComplete,
   onWorkspaceRegistered,
@@ -79,6 +81,7 @@ export function OnboardingFlow({
     availableTemplates,
     initialPreferences,
     initialStage,
+    accountEmail,
     onEnterWorkspace,
     onSkipComplete,
     onWorkspaceRegistered,
@@ -86,7 +89,7 @@ export function OnboardingFlow({
 
   const activeStepNumber = stepNumberFor(flow.stage);
   const previewTemplate = previewTemplateId
-    ? availableTemplates.find((candidate) => candidate.id === previewTemplateId) ?? null
+    ? (availableTemplates.find((candidate) => candidate.id === previewTemplateId) ?? null)
     : null;
 
   return (
@@ -170,6 +173,7 @@ export function OnboardingFlow({
                 onClearSelection={flow.clearSelectedTemplates}
                 onContinue={() => flow.goToStage('workspace')}
                 onPreview={(template) => setPreviewTemplateId(template.id)}
+                onSelectAll={flow.selectTemplates}
                 onSkip={() => void flow.skipOnboarding()}
                 onToggleTemplate={flow.toggleTemplate}
                 recommendations={flow.recommendations}

@@ -32,6 +32,7 @@ export interface OnboardingPreferences {
   readonly goals: readonly OnboardingGoalId[];
   readonly selectedTemplateIds: readonly string[];
   readonly workspaceName: string;
+  readonly promptedAccounts?: readonly string[];
   readonly updatedAt: string | null;
 }
 
@@ -113,14 +114,16 @@ export const USER_GOALS: readonly UserGoalOption[] = [
   { id: 'track-startup-progress', label: 'Track startup/product progress' },
 ];
 
-/** Existing Gallery template shape consumed by the recommendation engine. */
+/** Existing Templates entry shape consumed by the recommendation engine. */
 export interface OnboardingTemplate {
   readonly id: string;
   readonly name: string;
   readonly category: string;
   readonly description: string;
   readonly about: string | null;
-  readonly repo: string;
+  readonly dir?: string;
+  readonly sourceUrl?: string | null;
+  readonly repo?: string;
   readonly screenshot: string | null;
 }
 

@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
@@ -25,7 +25,6 @@ import {
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
-  ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
@@ -55,6 +54,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -72,9 +72,33 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
   return (
     <DependencyProvider dependencies={dependencies}>
       <ShellBoundary>
-        <WorkspaceWindow />
+        <WorkspaceAccountProvider>
+          <WorkspaceWindow />
+        </WorkspaceAccountProvider>
       </ShellBoundary>
     </DependencyProvider>
+  );
+}
+
+function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
+  const dependencies = useDependencies();
+  return (
+    // One account for the window: the sidebar's footer row, the composer's
+    // runtime picker, Settings, and onboarding all read the same open sign-in
+    // rather than each starting one of their own.
+    <AccountProvider
+      onSignInPrompt={(signInEntry, outcome) =>
+        dependencies.recordUsage({
+          event: 'account_sign_in_prompt',
+          entry: signInEntry,
+          outcome,
+        })
+      }
+      openExternal={dependencies.documents.openExternal}
+      port={dependencies.settings.accountApi}
+    >
+      {children}
+    </AccountProvider>
   );
 }
 
@@ -244,6 +268,13 @@ function WorkspaceWindow() {
     activeFolder?.path ?? null,
     (href) => void dependencies.documents.openExternal(href),
   );
+  const onboarding = useOnboardingExperience({
+    entry,
+    templatesBand: templates.band,
+    isRestoringSession: session.status.kind === 'restoring',
+    onCloseSettings: chrome.settings.close,
+    project: project ?? null,
+  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -269,20 +300,7 @@ function WorkspaceWindow() {
     openFilesPanel(() => workspace?.requestCreate('interactive-note'));
 
   return (
-    // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, and Settings all read the same open sign-in rather than
-    // each starting one of their own.
-    <AccountProvider
-      onSignInPrompt={(signInEntry, outcome) =>
-        dependencies.recordUsage({
-          event: 'account_sign_in_prompt',
-          entry: signInEntry,
-          outcome,
-        })
-      }
-      openExternal={dependencies.documents.openExternal}
-      port={dependencies.settings.accountApi}
-    >
+    <>
       <VoiceReleaseBarrier
         runtime={runtime}
         subscribe={docs.adapters.windowLifecycle.onPrepareContextRelease}
@@ -292,6 +310,7 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {templates.surfaces}
+            {onboarding.modalSurface}
             <CreateProjectDialog
               modules={templates.modules}
               onClose={entry.createDialog.close}
@@ -315,6 +334,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onboardingSection={onboarding.settingsSection}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -424,16 +444,8 @@ function WorkspaceWindow() {
             welcomeUpdate={session.status.kind === 'restoring' ? undefined : notices.titlebarUpdate}
           />
         }
-        welcome={
-          <ProjectWelcome
-            {...dependencies.project}
-            templates={templates.band}
-            entry={entry}
-            isRestoringSession={session.status.kind === 'restoring'}
-            revealLabel={dependencies.workspace.revealLabel}
-          />
-        }
+        welcome={onboarding.welcomeSurface}
       />
-    </AccountProvider>
+    </>
   );
 }

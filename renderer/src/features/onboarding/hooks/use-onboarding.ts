@@ -42,9 +42,20 @@ export interface UseOnboardingFlowOptions {
   availableTemplates: readonly OnboardingTemplate[];
   initialPreferences: OnboardingPreferences | null;
   initialStage?: OnboardingStepId | undefined;
+  accountEmail?: string | null | undefined;
   onEnterWorkspace(folderPath: string, signal: AbortSignal): Promise<void>;
   onSkipComplete?: (() => void) | undefined;
   onWorkspaceRegistered?: (() => void) | undefined;
+}
+
+function mergePromptedAccounts(
+  existing: readonly string[] | undefined,
+  accountEmail: string | null | undefined,
+): string[] | undefined {
+  const normalized = accountEmail?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const current = existing ?? [];
+  return current.includes(normalized) ? [...current] : [...current, normalized];
 }
 
 export function useOnboardingFlow({
@@ -53,6 +64,7 @@ export function useOnboardingFlow({
   availableTemplates,
   initialPreferences,
   initialStage,
+  accountEmail,
   onEnterWorkspace,
   onSkipComplete,
   onWorkspaceRegistered,
@@ -60,12 +72,6 @@ export function useOnboardingFlow({
   const queryClient = useQueryClient();
   const signalFor = useRequestSignals<'save' | 'location' | 'create' | 'open'>();
   const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const [stage, setStage] = useState<OnboardingFlowStage>(
     initialStage ?? initialPreferences?.step ?? 'welcome',
@@ -94,6 +100,7 @@ export function useOnboardingFlow({
   const [createdWorkspace, setCreatedWorkspace] = useState<CreatedOnboardingWorkspace | null>(null);
 
   useEffect(() => {
+    mounted.current = true;
     let active = true;
     const signal = signalFor('location');
     void port
@@ -111,6 +118,7 @@ export function useOnboardingFlow({
       });
     return () => {
       active = false;
+      mounted.current = false;
     };
   }, [port, signalFor]);
 
@@ -211,6 +219,10 @@ export function useOnboardingFlow({
   const skipOnboarding = useCallback(async () => {
     setFailure(null);
     try {
+      const nextPrompted = mergePromptedAccounts(
+        initialPreferences?.promptedAccounts,
+        accountEmail,
+      );
       const updated = await port.save(
         {
           completed: true,
@@ -220,6 +232,7 @@ export function useOnboardingFlow({
           goals,
           selectedTemplateIds,
           workspaceName,
+          ...(nextPrompted ? { promptedAccounts: nextPrompted } : {}),
         },
         signalFor('save'),
       );
@@ -231,7 +244,9 @@ export function useOnboardingFlow({
       if (mounted.current) setFailure(onboardingFailureView(error));
     }
   }, [
+    accountEmail,
     goals,
+    initialPreferences,
     interests,
     onSkipComplete,
     otherInterest,
@@ -248,15 +263,17 @@ export function useOnboardingFlow({
     const chosen = await folderPicker.chooseFolder(
       location ? { defaultPath: location } : undefined,
     );
-    if (!mounted.current || chosen.status === 'cancelled') return;
+    if (!mounted.current) return;
+    if (chosen.status === 'selected') {
+      setLocation(chosen.folderPath);
+      return;
+    }
     if (chosen.status === 'failed') {
       setFailure({
         tone: 'capability',
         message: 'The folder picker is unavailable, so the location was not changed.',
       });
-      return;
     }
-    setLocation(chosen.folderPath);
   }, [creating, folderPicker, location]);
 
   const workspaceNameIssue = useMemo(() => {
@@ -278,7 +295,8 @@ export function useOnboardingFlow({
           templates: selectedTemplates.map((template) => ({
             id: template.id,
             name: template.name,
-            repo: template.repo,
+            ...(template.dir ? { dir: template.dir } : {}),
+            ...(template.sourceUrl ? { sourceUrl: template.sourceUrl } : {}),
           })),
           seed: {
             interests,
@@ -289,6 +307,10 @@ export function useOnboardingFlow({
         signal,
       );
       onWorkspaceRegistered?.();
+      const nextPrompted = mergePromptedAccounts(
+        initialPreferences?.promptedAccounts,
+        accountEmail,
+      );
       const updated = await port.save(
         {
           completed: true,
@@ -298,6 +320,7 @@ export function useOnboardingFlow({
           goals,
           selectedTemplateIds,
           workspaceName: result.workspaceName,
+          ...(nextPrompted ? { promptedAccounts: nextPrompted } : {}),
         },
         signalFor('save'),
       );
@@ -316,8 +339,10 @@ export function useOnboardingFlow({
       }
     }
   }, [
+    accountEmail,
     creating,
     goals,
+    initialPreferences,
     interests,
     location,
     onWorkspaceRegistered,
@@ -374,11 +399,9 @@ export function useOnboardingFlow({
     toggleInterest,
     toggleGoal,
     toggleTemplate,
-    selectAllRecommended: () => {
+    selectTemplates: (templateIds: readonly string[]) => {
       setSelectionInitialized(true);
-      setSelectedTemplateIds((current) => [
-        ...new Set([...current, ...recommendations.map((item) => item.template.id)]),
-      ]);
+      setSelectedTemplateIds((current) => [...new Set([...current, ...templateIds])]);
     },
     clearSelectedTemplates: () => {
       setSelectionInitialized(true);
