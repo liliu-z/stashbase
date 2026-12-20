@@ -368,7 +368,8 @@ export function OnboardingSettingsGroup({
           {onCreateWorkspace && (
             <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
               <p className="text-caption text-muted-foreground">
-                Selected templates merge into one unified project under <code>modules/</code>.
+                Selected templates combine into one project with one shared profile, while each
+                module keeps its own context.
               </p>
               <Button
                 disabled={dirty || update.isPending}

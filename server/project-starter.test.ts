@@ -331,6 +331,31 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     assert.match(readme, /^# Remote Base Project/m);
     assert.match(readme, /## Modules in this project/);
     assert.doesNotMatch(readme, /\{\{/);
+
+    // Without seed, context/me.md stays byte-identical to _base/context/me.md.
+    const unseededMe = await fs.readFile(path.join(result.path, 'context', 'me.md'), 'utf8');
+    const baseMe = await fs.readFile(path.join(repoModules, '_base', 'context', 'me.md'), 'utf8');
+    assert.equal(unseededMe, baseMe);
+
+    // With seed, context/me.md places onboarding answers under ## Background.
+    const seeded = await createStarterProject(
+      {
+        name: 'Seeded Base Project',
+        modules: ['linkedin-posts'],
+        seed: {
+          interests: ['building-in-public'],
+          goals: ['write-linkedin-posts'],
+          otherInterest: 'local-first tools',
+        },
+      },
+      recorded.deps,
+    );
+    const seededMe = await fs.readFile(path.join(seeded.path, 'context', 'me.md'), 'utf8');
+    assert.match(seededMe, /## Background\r?\n\r?\n- Interested in: Building in Public/);
+    assert.match(seededMe, /- Goals: Write LinkedIn posts/);
+    assert.match(seededMe, /- Focus note: local-first tools/);
+    assert.match(seededMe, /## Preferences/);
+    assert.match(seededMe, /## Avoid/);
   });
 });
 

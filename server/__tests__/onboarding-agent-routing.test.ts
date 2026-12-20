@@ -13,6 +13,7 @@ import { createOpencodeClient } from '@opencode-ai/sdk';
 
 import { filesystemPath } from '../filesystem-path.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
+import { stageBaseTemplateFromLocalDir, stageModuleFromLocalDir } from '../module-archive.ts';
 import { OpenCodePanelSession } from '../opencode-agent.ts';
 import {
   BUNDLED_OPENCODE_VERSION,
@@ -102,7 +103,7 @@ test(
     fs.mkdirSync(homeRoot, { recursive: true });
     fs.mkdirSync(runtimeRoot, { recursive: true });
 
-    const seoTemplateDir = path.resolve(process.cwd(), 'scratchpad', 'template-seo-article-writer');
+    const repoModules = path.resolve(process.cwd(), 'modules');
     const registered: string[] = [];
 
     const workspace = await createOnboardingWorkspace(
@@ -116,14 +117,14 @@ test(
             dir: 'software-architect',
           },
           {
-            id: 'linkedin-ghostwriter',
+            id: 'linkedin-posts',
             name: 'LinkedIn Ghostwriter',
             dir: 'linkedin-posts',
           },
           {
             id: 'seo-article-writer',
             name: 'SEO Article Writer',
-            dir: 'seo-article-writer',
+            dir: 'seo-articles',
           },
         ],
         seed: {
@@ -133,46 +134,31 @@ test(
         },
       },
       {
-        folderHome: () => homeRoot,
+        acquireBaseTemplate: (stagingRoot, signal) =>
+          stageBaseTemplateFromLocalDir(
+            path.join(repoModules, '_base'),
+            path.join(stagingRoot, '_base'),
+            signal,
+          ),
+        acquireModules: async (moduleIds, stagingRoot, signal) =>
+          Promise.all(
+            moduleIds.map((id, idx) =>
+              stageModuleFromLocalDir(
+                path.join(repoModules, id),
+                id,
+                path.join(stagingRoot, `${idx}-${id}`),
+                signal,
+              ),
+            ),
+          ),
         assertAvailable: () => {},
+        folderHome: () => homeRoot,
+        noteTreeChanged: () => {},
         register: async (target) => {
           registered.push(target);
         },
-        acquireModules: async (moduleIds, stagingRoot) =>
-          moduleIds.map((id) => {
-            const destination = path.join(stagingRoot, id);
-            fs.mkdirSync(destination, { recursive: true });
-            if (id === 'seo-article-writer') {
-              fs.cpSync(seoTemplateDir, destination, { recursive: true });
-              return { id, stagedDir: destination };
-            }
-            if (id === 'software-architect') {
-              fs.writeFileSync(
-                path.join(destination, 'AGENTS.md'),
-                '# Software Architect\n\nDesign modular architectures and document system boundaries.\n',
-                'utf8',
-              );
-              fs.mkdirSync(path.join(destination, 'context'), { recursive: true });
-              fs.writeFileSync(
-                path.join(destination, 'context', 'system.md'),
-                'ARCHITECTURE_BOUNDARY_NOTE: Modular local-first core.\n',
-                'utf8',
-              );
-              return { id, stagedDir: destination };
-            }
-            fs.writeFileSync(
-              path.join(destination, 'AGENTS.md'),
-              '# LinkedIn Ghostwriter\n\nWrite direct LinkedIn posts grounded in real project notes.\n',
-              'utf8',
-            );
-            fs.mkdirSync(path.join(destination, 'context'), { recursive: true });
-            fs.writeFileSync(
-              path.join(destination, 'context', 'profile.md'),
-              'MODULE_LINKEDIN_PROFILE_UNTOUCHED\n',
-              'utf8',
-            );
-            return { id, stagedDir: destination };
-          }),
+        rememberLocation: () => {},
+        syncFolder: async () => {},
       },
     );
 
@@ -188,7 +174,7 @@ test(
         tool: {
           name: 'stashbase_read_file',
           arguments: JSON.stringify({
-            path: path.join(workspacePath, 'modules', 'Software Architect', 'AGENTS.md'),
+            path: path.join(workspacePath, 'software-architect', 'AGENTS.md'),
           }),
         },
       },
@@ -196,13 +182,13 @@ test(
         tool: {
           name: 'stashbase_read_file',
           arguments: JSON.stringify({
-            path: path.join(workspacePath, 'modules', 'LinkedIn Ghostwriter', 'AGENTS.md'),
+            path: path.join(workspacePath, 'linkedin-posts', 'AGENTS.md'),
           }),
         },
       },
       {
         reply:
-          'Drafted a LinkedIn post using modules/Software Architect/AGENTS.md and modules/LinkedIn Ghostwriter/AGENTS.md.',
+          'Drafted a LinkedIn post using software-architect/AGENTS.md and linkedin-posts/AGENTS.md.',
       },
       {
         tool: {
@@ -216,25 +202,25 @@ test(
         tool: {
           name: 'stashbase_read_file',
           arguments: JSON.stringify({
-            path: path.join(workspacePath, 'context', 'profile.md'),
+            path: path.join(workspacePath, 'context', 'me.md'),
           }),
         },
       },
       {
         reply:
-          'I see your interests (Building in Public, SEO & Blog Writing) and goals are already in context/profile.md. How do you like to work and write, and what should I avoid?',
+          'I see your interests (Building in Public, SEO & Blog Writing) and goals are already in context/me.md. How do you like to work and write, and what should I avoid?',
       },
       {
         tool: {
           name: 'stashbase_write_file',
           arguments: JSON.stringify({
-            path: path.join(workspacePath, 'context', 'profile.md'),
-            content: `${fs.readFileSync(path.join(workspacePath, 'context', 'profile.md'), 'utf8').trimEnd()}\n\n## Working & writing style\n\n- Keep posts concise and direct.\n\n## Avoid\n\n- Avoid buzzwords.\n`,
+            path: path.join(workspacePath, 'context', 'me.md'),
+            content: `${fs.readFileSync(path.join(workspacePath, 'context', 'me.md'), 'utf8').trimEnd()}\n\n## Preferences\n\n- Keep posts concise and direct.\n\n## Avoid\n\n- Avoid buzzwords.\n`,
           }),
         },
       },
       {
-        reply: 'Saved your style and avoidance preferences to [profile.md](context/profile.md).',
+        reply: 'Saved your style and avoidance preferences to [me.md](context/me.md).',
       },
     ];
 
@@ -462,42 +448,38 @@ test(
     // Turn 1: Unified workspace instructions & cross-module routing.
     await runTurn('Draft a LinkedIn post explaining our software architecture.');
     const initialModelPayload = JSON.stringify(gatewayRequests[0]);
-    assert.match(initialModelPayload, /Interested in: Building in Public, SEO & Blog Writing/);
-    assert.match(initialModelPayload, /Software Architect/);
-    assert.match(initialModelPayload, /LinkedIn Ghostwriter/);
-    assert.match(initialModelPayload, /SEO Article Writer/);
-    assert.match(initialModelPayload, /skip any question already answered in root `context\/profile\.md`/);
+    assert.match(initialModelPayload, /@software-architect\/AGENTS\.md/);
+    assert.match(initialModelPayload, /@linkedin-posts\/AGENTS\.md/);
+    assert.match(initialModelPayload, /@seo-articles\/AGENTS\.md/);
 
     const turn1Transcript = JSON.stringify(gatewayRequests.slice(0, 3));
-    assert.match(turn1Transcript, /Design modular architectures and document system boundaries\./);
-    assert.match(turn1Transcript, /Write direct LinkedIn posts grounded in real project notes\./);
+    assert.match(turn1Transcript, /software-architect\/workflows\/design\.md/);
+    assert.match(turn1Transcript, /linkedin-posts\/workflows\/write-post\.md/);
 
-    // Turn 2: "Set me up" reads unified setup & seeded root profile, skipping answered background questions.
+    // Turn 2: "Set me up" reads unified setup & seeded root context/me.md, skipping answered background questions.
     const setupStart = gatewayRequests.length;
     const setupEventStart = socket.events.length;
     await runTurn('Set me up');
     const setupPayload = JSON.stringify(gatewayRequests.slice(setupStart));
-    assert.match(setupPayload, /1\. Shared profile questions/);
+    assert.match(setupPayload, /Set up installed modules/);
+    assert.match(setupPayload, /\.\.\/seo-articles\/workflows\/setup\.md/);
     assert.match(setupPayload, /Interested in: Building in Public, SEO & Blog Writing/);
     const setupReplyText = socket.events
       .slice(setupEventStart)
       .filter((event) => event.t === 'text')
       .map((event) => event.delta ?? '')
       .join('');
-    assert.match(setupReplyText, /already in context\/profile\.md/);
+    assert.match(setupReplyText, /already in context\/me\.md/);
 
-    // Turn 3: Save style/avoidance answers to root context/profile.md without modifying module profiles.
+    // Turn 3: Save style/avoidance answers to root context/me.md without modifying module context files.
     await runTurn('Keep posts concise and direct, avoid buzzwords.');
-    const finalRootProfile = fs.readFileSync(path.join(workspacePath, 'context', 'profile.md'), 'utf8');
-    assert.match(finalRootProfile, /Interested in: Building in Public, SEO & Blog Writing/);
-    assert.match(finalRootProfile, /Keep posts concise and direct\./);
-    assert.match(finalRootProfile, /Avoid buzzwords\./);
+    const finalRootMe = fs.readFileSync(path.join(workspacePath, 'context', 'me.md'), 'utf8');
+    assert.match(finalRootMe, /Interested in: Building in Public, SEO & Blog Writing/);
+    assert.match(finalRootMe, /Keep posts concise and direct\./);
+    assert.match(finalRootMe, /Avoid buzzwords\./);
     assert.equal(
-      fs.readFileSync(
-        path.join(workspacePath, 'modules', 'LinkedIn Ghostwriter', 'context', 'profile.md'),
-        'utf8',
-      ),
-      'MODULE_LINKEDIN_PROFILE_UNTOUCHED\n',
+      fs.existsSync(path.join(workspacePath, 'linkedin-posts', 'context', 'strategy.md')),
+      true,
     );
   },
 );

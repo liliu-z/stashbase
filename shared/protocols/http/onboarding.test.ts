@@ -3,7 +3,6 @@ import { test } from 'node:test';
 
 import {
   DEFAULT_ONBOARDING_PREFERENCES,
-  moduleManifestSchema,
   normalizeOnboardingPreferences,
   onboardingPreferencesRequestSchema,
   onboardingWorkspaceCreateRequestSchema,
@@ -121,23 +120,4 @@ test('onboardingWorkspaceCreateRequestSchema validates template repositories and
     }).success,
     false,
   );
-});
-
-test('moduleManifestSchema accepts safe relative paths and rejects traversal, absolute, and unknown keys', () => {
-  assert.equal(
-    moduleManifestSchema.safeParse({
-      id: 'seo-article-writer',
-      name: 'SEO Article Writer',
-      description: 'Write grounded SEO articles.',
-      guide: 'AGENTS.md',
-      setupWorkflow: 'workflows/setup.md',
-      workflows: [{ when: 'Plan brief', path: 'workflows/brief.md' }],
-      dashboard: 'index.html',
-    }).success,
-    true,
-  );
-  assert.equal(moduleManifestSchema.safeParse({ guide: '../secret.md' }).success, false);
-  assert.equal(moduleManifestSchema.safeParse({ guide: '/etc/passwd' }).success, false);
-  assert.equal(moduleManifestSchema.safeParse({ dashboard: 'C:\\secret.html' }).success, false);
-  assert.equal(moduleManifestSchema.safeParse({ guide: 'AGENTS.md', unknown: 1 }).success, false);
 });

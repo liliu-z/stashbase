@@ -75,29 +75,6 @@ const onboardingInterestIdSchema = z.enum(ONBOARDING_INTEREST_IDS);
 const onboardingGoalIdSchema = z.enum(ONBOARDING_GOAL_IDS);
 const onboardingStepIdSchema = z.enum(ONBOARDING_STEP_IDS);
 
-export function isSafeModuleRelativePath(value: string): boolean {
-  if (!value || value.includes('\0') || value.includes('\\')) return false;
-  if (value.startsWith('/') || /^[a-zA-Z]:/.test(value)) return false;
-  const segments = value.split('/');
-  return segments.every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
-}
-
-const moduleRelativePathSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(300)
-  .refine(isSafeModuleRelativePath, {
-    message: 'Path must stay relative to the module folder.',
-  });
-
-const moduleManifestWorkflowSchema = z
-  .object({
-    when: z.string().trim().min(1).max(200),
-    path: moduleRelativePathSchema,
-  })
-  .strict();
-
 const templateIdSchema = z
   .string()
   .trim()
@@ -215,43 +192,6 @@ const onboardingTemplateSelectionSchema = z
     sourceUrl: z.string().trim().min(1).max(2_048).optional(),
   })
   .strict();
-
-export const moduleManifestSchema = z
-  .object({
-    id: templateIdSchema.optional(),
-    name: z.string().trim().min(1).max(200).optional(),
-    description: z.string().trim().min(1).max(500).optional(),
-    guide: moduleRelativePathSchema.optional(),
-    setupWorkflow: moduleRelativePathSchema.nullable().optional(),
-    workflows: z.array(moduleManifestWorkflowSchema).max(50).optional(),
-    dashboard: moduleRelativePathSchema.nullable().optional(),
-  })
-  .strict();
-
-export type ModuleManifestWire = z.infer<typeof moduleManifestSchema>;
-
-const stashbaseInstalledModuleSchema = z
-  .object({
-    id: templateIdSchema,
-    name: z.string().trim().min(1).max(200),
-    folder: z.string().trim().min(1).max(64),
-    repo: z.string().trim().max(2_048),
-    description: z.string().trim().max(500),
-    guide: moduleRelativePathSchema.nullable(),
-    setupWorkflow: moduleRelativePathSchema.nullable().optional(),
-    workflows: z.array(moduleManifestWorkflowSchema).max(50).optional(),
-    dashboard: moduleRelativePathSchema.nullable(),
-  })
-  .strict();
-
-export const stashbaseModulesManifestSchema = z
-  .object({
-    version: z.literal(1),
-    modules: z.array(stashbaseInstalledModuleSchema).max(50),
-  })
-  .strict();
-
-export type StashbaseInstalledModuleWire = z.infer<typeof stashbaseInstalledModuleSchema>;
 
 const onboardingWorkspaceSeedSchema = z
   .object({

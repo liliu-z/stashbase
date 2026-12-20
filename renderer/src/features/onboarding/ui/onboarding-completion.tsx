@@ -40,7 +40,7 @@ export function OnboardingCompletion({
       </h2>
       <p className="mt-2.5 max-w-lg text-body leading-relaxed text-muted-foreground">
         {count > 0
-          ? 'Your unified workspace is ready. Your selected templates are installed as modules sharing one profile and guide.'
+          ? 'Your unified workspace is ready. Your selected templates are combined into one project with one shared profile, while each module keeps its own context.'
           : 'Your workspace is ready from the standard StashBase starter and you can start working with your AI agents.'}
       </p>
 
@@ -73,7 +73,7 @@ export function OnboardingCompletion({
               >
                 <span className="truncate font-medium">{template.name}</span>
                 <span className="shrink-0 font-mono text-muted-foreground">
-                  {template.relativePath}
+                  {`${template.relativePath}/`}
                 </span>
               </li>
             ))}

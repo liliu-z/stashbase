@@ -5,7 +5,7 @@ import { createOnboardingAdapter } from '@/features/onboarding/infrastructure/on
 import type { HttpClient } from '@/platform/http/client';
 
 describe('createOnboardingAdapter', () => {
-  it('posts seed + templates and parses rootFiles and modules/<folder> results', async () => {
+  it('posts seed + templates and parses rootFiles and <dir> module results', async () => {
     const request = vi.fn<HttpClient['request']>(async () => ({
       status: 200,
       headers: {},
@@ -16,16 +16,17 @@ describe('createOnboardingAdapter', () => {
           {
             id: 'software-architect',
             name: 'Software Architect',
-            relativePath: 'modules/Software Architect',
+            relativePath: 'software-architect',
           },
         ],
         rootFiles: [
+          '.shortcuts.json',
           'AGENTS.md',
           'CLAUDE.md',
-          'context/profile.md',
-          'workflows/setup.md',
-          'index.html',
-          'stashbase.modules.json',
+          'README.md',
+          'context',
+          'software-architect',
+          'workflows',
         ],
       },
     }));
@@ -66,8 +67,8 @@ describe('createOnboardingAdapter', () => {
         }),
       }),
     );
-    expect(result.rootFiles).toContain('stashbase.modules.json');
-    expect(result.copiedTemplates[0]?.relativePath).toBe('modules/Software Architect');
+    expect(result.rootFiles).toContain('README.md');
+    expect(result.copiedTemplates[0]?.relativePath).toBe('software-architect');
   });
 
   it('recovers from a lost POST response via the operationId receipt and cancels on abort', async () => {

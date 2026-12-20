@@ -47,23 +47,27 @@ export function onboardingPort(overrides: Partial<OnboardingPort> = {}): Onboard
     })),
     location: vi.fn(async () => '/home/person/Documents/StashBase'),
     folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
-    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => ({
-      path: `${input.location}/${input.workspaceName}`,
-      workspaceName: input.workspaceName,
-      copiedTemplates: input.templates.map((template) => ({
+    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => {
+      const copiedTemplates = input.templates.map((template) => ({
         id: template.id,
         name: template.name,
-        relativePath: `modules/${template.name}`,
-      })),
-      rootFiles: [
-        'AGENTS.md',
-        'CLAUDE.md',
-        'context/profile.md',
-        'workflows/setup.md',
-        'index.html',
-        'stashbase.modules.json',
-      ],
-    })),
+        relativePath: template.dir ?? template.id,
+      }));
+      return {
+        path: `${input.location}/${input.workspaceName}`,
+        workspaceName: input.workspaceName,
+        copiedTemplates,
+        rootFiles: [
+          '.shortcuts.json',
+          'AGENTS.md',
+          'CLAUDE.md',
+          'README.md',
+          'context',
+          'workflows',
+          ...copiedTemplates.map((template) => template.relativePath),
+        ],
+      };
+    }),
     ...overrides,
   };
 }

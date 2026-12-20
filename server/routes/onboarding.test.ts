@@ -168,9 +168,10 @@ test('onboarding workspace route handles seed, receipt polling, unknown receipts
       };
       assert.deepEqual(createdBody.copiedTemplates, []);
       assert.ok(createdBody.rootFiles.includes('AGENTS.md'));
-      assert.ok(createdBody.rootFiles.includes('stashbase.modules.json'));
+      assert.ok(createdBody.rootFiles.includes('README.md'));
+      assert.ok(createdBody.rootFiles.includes('CLAUDE.md'));
       assert.match(
-        fs.readFileSync(path.join(createdBody.path, 'AGENTS.md'), 'utf8'),
+        fs.readFileSync(path.join(createdBody.path, 'context', 'me.md'), 'utf8'),
         /Interested in: Building in Public/,
       );
 

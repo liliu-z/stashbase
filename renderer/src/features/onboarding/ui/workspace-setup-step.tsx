@@ -53,7 +53,7 @@ export function WorkspaceSetupStep({
         </h2>
         <p className="mt-1.5 text-body text-muted-foreground">
           {selectedTemplates.length > 0
-            ? 'Your selected templates will be combined into one unified project sharing one profile.'
+            ? 'Your selected templates will be combined into one project with one shared profile, while each module keeps its own context.'
             : 'Start from the standard StashBase starter with your shared profile and guide.'}
         </p>
       </div>
@@ -110,8 +110,8 @@ export function WorkspaceSetupStep({
         {selectedTemplates.length > 0 ? (
           <>
             <p className="mt-2 text-caption text-muted-foreground">
-              Combined into one project under <code>modules/</code> with a shared{' '}
-              <code>context/profile.md</code> and root guide.
+              Combined into one project with one shared <code>context/me.md</code>, chained{' '}
+              <code>workflows/setup.md</code>, and each module&apos;s own context folder.
             </p>
             <ul className="mt-3 flex flex-col divide-y divide-border">
               {selectedTemplates.map((template) => (
@@ -154,13 +154,12 @@ export function WorkspaceSetupStep({
             `${workspaceName.trim() || 'My Workspace'}/`,
             '├── AGENTS.md',
             '├── CLAUDE.md',
-            '├── context/profile.md',
-            '├── workflows/setup.md',
-            '├── index.html',
-            `${selectedTemplates.length === 0 ? '└──' : '├──'} stashbase.modules.json`,
+            '├── README.md',
+            '├── context/me.md',
+            `${selectedTemplates.length === 0 ? '└──' : '├──'} workflows/setup.md`,
             ...selectedTemplates.map(
               (template, index) =>
-                `${index === selectedTemplates.length - 1 ? '└──' : '├──'} modules/${template.name}/`,
+                `${index === selectedTemplates.length - 1 ? '└──' : '├──'} ${template.dir ?? template.id}/`,
             ),
           ].join('\n')}
         </pre>

@@ -154,7 +154,7 @@ describe('Personalized onboarding in App', () => {
     await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
 
     expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
-    expect(screen.getByText('modules/LinkedIn Ghostwriter')).not.toBeNull();
+    expect(screen.getByText('linkedin-posts/')).not.toBeNull();
     expect(harness.onboarding.createWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({
         seed: {

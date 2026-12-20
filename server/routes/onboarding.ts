@@ -123,7 +123,6 @@ export function mount(app: express.Express): void {
         diagnostic: errorDiagnostic(err),
         context: {
           operation_id: operationId,
-          ...(err instanceof OnboardingWorkspaceCreateError && err.stage ? { stage: err.stage } : {}),
         },
       });
       if (!(err instanceof OnboardingWorkspaceCreateError)) {
@@ -133,8 +132,8 @@ export function mount(app: express.Express): void {
           body: { code: 'LOCAL_IMPORT_FAILED', error: 'The local workspace creation failed.' },
         };
       }
-      let destination;
-      if (err.code === 'DESTINATION_EXISTS') {
+      let destination = err.destination;
+      if (!destination && err.code === 'DESTINATION_EXISTS') {
         const target = path.join(input.location ?? getFolderHome(), input.workspaceName);
         const stat = await fs.promises.stat(target).catch(() => null);
         destination = stat ? { path: target, directory: stat.isDirectory() } : undefined;
