@@ -10,8 +10,8 @@ import { readAppConfigStrict, type AppConfigFile } from './app-config.ts';
 import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import { usageState, accountUsageId, QUEUE_TTL, usageDistributionSchema, usageAge, clockSkewWarningTime } from './telemetry-state.ts';
-import { diagnosticSchema, errorDiagnostic } from '../shared/protocols/diagnostics.ts';
-import { boundedDiagnosticContext, diagnosticContextSchema, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
+import { diagnosticSchema, diagnosticText, errorDiagnostic } from '../shared/protocols/diagnostics.ts';
+import { boundedDiagnosticContext, diagnosticContextSchema, NATIVE_PROCESS_EXIT_WINDOW_MS, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 
 const recordSchema = z.object({
   uuid: z.string().uuid(), timestamp: z.string().datetime(), version: z.string().max(80),
@@ -24,6 +24,80 @@ const recordSchema = z.object({
   context: diagnosticContextSchema,
 }).strict();
 export type NativeDiagnostic = z.infer<typeof recordSchema>;
+
+type PendingDiagnostic = { file: string; record: NativeDiagnostic };
+
+/** Only actual abnormal native process exits are eligible. Keep normal closure,
+ * startup, suspend and other errors on their original reporting path. */
+function exitGroupKey(record: NativeDiagnostic): string | undefined {
+  const { operation, context, severity } = record;
+  if ((severity ?? 'error') !== 'error' || context.stage !== 'exit'
+    || !context.app_session_id || !context.process || context.reason === 'clean-exit'
+    || !['window-lifecycle', 'host-lifecycle', 'native'].includes(operation)) return undefined;
+  return JSON.stringify([context.app_session_id, record.accountId, record.version, record.distribution, record.os]);
+}
+
+function groupedNativeExit(records: NativeDiagnostic[], startedAt: number): NativeDiagnostic {
+  const first = records[0]!;
+  // Keep the detailed host log when available and use an existing crash
+  // operation so the current escalation and diagnostic routing still applies.
+  const primary = records.find(record => record.operation === 'host-lifecycle')
+    ?? records.find(record => record.operation === 'window-lifecycle') ?? first;
+  return {
+    ...first,
+    identity: records.find(record => record.identity)?.identity,
+    severity: 'error',
+    operation: primary.operation,
+    diagnostic: { ...primary.diagnostic, message: 'Multiple application processes exited unexpectedly', code: 'NATIVE_PROCESS_EXIT_GROUP' },
+    context: {
+      ...primary.context,
+      process_exits: records.slice(0, 50).map(record => ({
+        process: record.context.process!,
+        reason: record.context.reason,
+        message: diagnosticText(record.diagnostic.message, 200),
+        exit_code: record.diagnostic.exit_code,
+        signal: record.diagnostic.signal,
+        offset_ms: Date.parse(record.timestamp) - startedAt,
+        window_id: record.context.window_id,
+        host_instance_id: record.context.host_instance_id,
+        pid: record.context.pid,
+        web_contents_id: record.context.web_contents_id,
+      })),
+    },
+  };
+}
+
+function drainPendingDiagnostics(pending: PendingDiagnostic[], now: number, accept: (record: NativeDiagnostic) => boolean): void {
+  const groups: { key?: string; startedAt: number; hostId?: string; identity?: string; entries: [PendingDiagnostic, ...PendingDiagnostic[]] }[] = [];
+  for (const item of pending) {
+    const { record } = item;
+    const key = exitGroupKey(record);
+    const at = Date.parse(record.timestamp);
+    const hostId = record.context.host_instance_id;
+    const identity = record.identity && JSON.stringify(record.identity);
+    const group = key === undefined ? undefined : groups.find(candidate =>
+      candidate.key === key && at - candidate.startedAt < NATIVE_PROCESS_EXIT_WINDOW_MS
+      && (!hostId || !candidate.hostId || candidate.hostId === hostId)
+      && (!identity || !candidate.identity || candidate.identity === identity));
+    if (group) {
+      group.entries.push(item);
+      group.hostId ??= hostId;
+      group.identity ??= identity;
+    } else groups.push({ key, startedAt: at, hostId, identity, entries: [item] });
+  }
+  for (const group of groups) {
+    // The main process may be killed before a timer could summarize an exit.
+    // Keep original spool files until the host can see the complete window.
+    if (group.key !== undefined && now - group.startedAt < NATIVE_PROCESS_EXIT_WINDOW_MS) continue;
+    const [first, ...rest] = group.entries;
+    const record = rest.length ? groupedNativeExit(group.entries.map(item => item.record), group.startedAt) : first.record;
+    if (!accept(record)) continue;
+    // The oldest original UUID anchors idempotency in the durable host queue.
+    // Remove it last so an interrupted cleanup cannot pick a new incident UUID.
+    for (const { file } of rest) fs.rmSync(file, { force: true });
+    fs.rmSync(first.file, { force: true });
+  }
+}
 
 export function createNativeDiagnostics(options: {
   available: boolean; version: string; directory?: string;
@@ -61,7 +135,7 @@ export function createNativeDiagnostics(options: {
         if (!options.available) return;
         const config = read();
         if (!usageState(config, now()).enabled) { clear(); return; }
-        const pending: { file: string; record: NativeDiagnostic }[] = [];
+        const pending: PendingDiagnostic[] = [];
         for (const name of files()) {
           const file = path.join(directory, name);
           let remove = false;
@@ -80,10 +154,8 @@ export function createNativeDiagnostics(options: {
         }
         // UUID filenames have no chronology. Replay offline diagnostics in
         // occurrence order so aggregation uses their original time windows.
-        pending.sort((a, b) => a.record.timestamp.localeCompare(b.record.timestamp));
-        for (const { file, record } of pending) {
-          if (accept(record)) fs.rmSync(file, { force: true });
-        }
+        pending.sort((a, b) => a.record.timestamp.localeCompare(b.record.timestamp) || a.record.uuid.localeCompare(b.record.uuid));
+        drainPendingDiagnostics(pending, now(), accept);
       } catch { /* Retry after the host or filesystem recovers. */ }
     },
   };

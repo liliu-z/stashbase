@@ -144,6 +144,19 @@ import { diagnosticText, diagnosticSchema as diagnostic } from '../diagnostics';
 /** Occurrences since this installation last reported the same diagnostic,
  * including this one. Absent from envelopes queued by older builds. */
 const occurrences = z.number().int().min(1).max(1_000_000).optional();
+export const NATIVE_PROCESS_EXIT_WINDOW_MS = 2_000;
+const nativeProcessExitSchema = z.object({
+  process: z.string().max(100),
+  reason: z.string().max(500).optional(),
+  message: z.string().max(200),
+  exit_code: z.number().int().optional(),
+  signal: z.string().max(80).optional(),
+  offset_ms: z.number().int().min(0).max(NATIVE_PROCESS_EXIT_WINDOW_MS),
+  window_id: z.string().uuid().optional(),
+  host_instance_id: z.string().uuid().optional(),
+  pid: z.number().int().positive().optional(),
+  web_contents_id: z.number().int().positive().optional(),
+}).strict();
 export const diagnosticContextSchema = z.object({
   operation_id: z.string().uuid().optional(),
   window_id: z.string().uuid().optional(), host_instance_id: z.string().uuid().optional(),
@@ -182,6 +195,7 @@ export const diagnosticContextSchema = z.object({
   unreadable_error: z.string().max(200).optional(),
   occurred_at: z.string().datetime().optional(), app_version: z.string().max(100).optional(),
   clock_skew_seconds: z.number().int().optional(),
+  process_exits: z.array(nativeProcessExitSchema).min(2).max(50).optional(),
 }).strict();
 export type DiagnosticContext = z.infer<typeof diagnosticContextSchema>;
 /** Bound known diagnostic strings before validation; unknown fields still fail. */
@@ -194,8 +208,16 @@ export function boundedDiagnosticContext(input: unknown): unknown {
     file_extensions: { maxItems: 10, maxLength: 32 },
     file_mime_types: { maxItems: 10, maxLength: 100 },
   };
+  const exitTextLimits: Record<string, number> = { process: 100, reason: 500, message: 200, signal: 80 };
   return Object.fromEntries(Object.entries(input).map(([key, value]) => {
     if (typeof value === 'string' && limits[key]) return [key, diagnosticText(value, limits[key])];
+    if (key === 'process_exits' && Array.isArray(value)) {
+      return [key, value.slice(0, 50).map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        return Object.fromEntries(Object.entries(item).map(([field, text]) =>
+          [field, typeof text === 'string' && exitTextLimits[field] ? diagnosticText(text, exitTextLimits[field]) : text]));
+      })];
+    }
     const listLimit = listLimits[key];
     if (listLimit && Array.isArray(value)) {
       return [key, value.slice(0, listLimit.maxItems).map(item => typeof item === 'string' ? diagnosticText(item, listLimit.maxLength) : item)];

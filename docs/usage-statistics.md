@@ -370,11 +370,22 @@ not identify a task across retries in later turns, and a successful terminal doe
 not prove that an earlier difficulty was resolved. Missing terminal evidence is
 unknown, not inferred success.
 For 1006 investigations, join host connection records to native lifecycle records
-by `context.window_id` and `context.host_instance_id`. These are ephemeral UUIDs,
+by `context.window_id` and `context.host_instance_id` (or the corresponding
+fields in `context.process_exits` for a grouped incident). These are ephemeral UUIDs,
 not project paths. Main records renderer load/exit, actual window closure and host
 exit, with available PID, webContents ID and app-session UUID. Expected closure
 uses `native_lifecycle`; a renderer crash or unexpected host exit remains an
-`application_error`. Socket errors retain code/errno if emitted. Their absence
+`application_error`. Abnormal native process exits within two seconds of the
+first exit in the same application session are imported from the native spool
+as one `application_error` with code `NATIVE_PROCESS_EXIT_GROUP` and
+`occurrences = 1`. Different known hosts, analytics identities, accounts,
+source versions and distributions remain separate. The grouped event retains
+the first exit's UUID and occurrence time, the host diagnostic when present,
+and bounded `context.process_exits` entries with each observed process,
+reason, exit code/signal, relative time and available window/host/PID identities.
+The list records observations rather than claiming a common cause; isolated
+exits retain their original diagnostic. Normal lifecycle observations are
+reported independently. Socket errors retain code/errno if emitted. Their absence
 is not proof of a clean exit. OS process IDs alone are not stable join keys.
 Extractor launch failures preserve numeric errno, syscall and bounded launch
 attempt count, without adding command arguments or environment variables.
@@ -432,7 +443,9 @@ Renderer error delivery queues up to 100 errors and retries each up to three tim
 Native processes spool up to 50 bounded diagnostic records for 30 days, including startup,
 renderer/child-process crashes, MCP startup and actual updater failures. The host
 imports them every five seconds or on shutdown, retaining occurrence time and
-source version. Generic native diagnostics captured before any host can run are
+source version. Process-exit correlation waits for its two-second window to
+close; a shutdown during that window leaves the original files for a later
+healthy host. Generic native diagnostics captured before any host can run are
 recoverable only after a later healthy launch; a full spool can lose further errors. Normal lifecycle observations
 stop admission at 25 pending records to leave room for failures.
 

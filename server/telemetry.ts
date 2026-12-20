@@ -143,7 +143,13 @@ export function createTelemetry(options: {
     storageFailures = 0;
     refusedDelivery = {};
   };
-  const sanitizeContext = (context: Record<string, unknown>) => Object.fromEntries(Object.entries(context).map(([key, value]) => [key, typeof value === 'string' ? diagnosticText(value, 500) : Array.isArray(value) ? value.map(item => typeof item === 'string' ? diagnosticText(item, 100) : item) : value]));
+  const sanitizeContext = (context: Record<string, unknown>) => {
+    const bounded = boundedDiagnosticContext(context) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(bounded).map(([key, value]) =>
+      [key, typeof value === 'string' ? diagnosticText(value, 500)
+        : Array.isArray(value) ? value.map(item => typeof item === 'string' ? diagnosticText(item, 100) : item)
+          : value]));
+  };
   const sanitizeTermination = (value: NonNullable<Extract<TelemetryEvent, { event: 'agent_runtime_stop_result' }>['termination']>) => ({
     ...value,
     ...(value.taskkill_error ? { taskkill_error: errorDiagnostic(value.taskkill_error) } : {}),

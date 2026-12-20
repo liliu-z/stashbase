@@ -18,8 +18,10 @@ async function run() {
   await verifyServerStartup();
   const windowId = randomUUID(), hostId = randomUUID();
   // Explicit fixture collector: no network delivery and no real preferences.
+  let clockOffset = 0;
+  const advanceExitWindow = () => { clockOffset += 5000; };
   const native = createNativeDiagnostics({ available: true, distribution: 'source', version: 'fixture',
-    directory: path.join(root, 'diagnostics'), read: () => ({}) });
+    directory: path.join(root, 'diagnostics'), read: () => ({}), now: () => Date.now() + clockOffset });
   const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(sockets, 'listening');
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
@@ -48,6 +50,7 @@ async function run() {
     // from the socket code; a lost transport instead reports 1006.
     assert.ok(code === 1001 || code === 1006, `unexpected close code: ${code}`);
     const records = [];
+    advanceExitWindow();
     native.drain(record => { records.push(record); return true; });
     assert.deepEqual(records.map(record => record.context.stage).sort(), ['closed', 'exit', 'loaded']);
     assert.ok(records.every(record => record.context.window_id === windowId && record.context.host_instance_id === hostId));
@@ -64,7 +67,7 @@ async function run() {
     await new Promise(resolve => sockets.close(resolve));
     native.clear();
   }
-  await verifyNetworkExit(native, hostId);
+  await verifyNetworkExit(native, hostId, advanceExitWindow);
   await verifyIntentionalClose();
 }
 
@@ -181,7 +184,7 @@ async function verifyIntentionalClose() {
   }
 }
 
-async function verifyNetworkExit(native, hostId) {
+async function verifyNetworkExit(native, hostId, advanceExitWindow) {
   attachChildProcessDiagnostics(app, { appSessionId: randomUUID(), hostInstanceId: () => hostId,
     record: (...args) => native.record(...args) });
   const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -211,12 +214,16 @@ async function verifyNetworkExit(native, hostId) {
     const closeCodes = (await Promise.all(closed)).map(([code]) => code);
     assert.deepEqual(closeCodes, [1006, 1006, 1006]);
     const records = [];
+    advanceExitWindow();
     native.drain(record => { records.push(record); return true; });
-    const exit = records.find(record => record.context.process === 'network-service');
+    const exits = records.flatMap(record => record.context.process_exits ?? [{
+      ...record.context, exit_code: record.diagnostic.exit_code,
+    }]);
+    const exit = exits.find(record => record.process === 'network-service');
     assert.ok(exit, 'network service exit must be distinguishable from other utility exits');
-    assert.equal(exit.context.host_instance_id, hostId);
-    assert.equal(exit.context.reason, details.reason);
-    assert.equal(exit.diagnostic.exit_code, details.exitCode);
+    assert.equal(exit.host_instance_id, hostId);
+    assert.equal(exit.reason, details.reason);
+    assert.equal(exit.exit_code, details.exitCode);
     // The renderer remains responsive, and Chromium recreates its network service.
     await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
       window.recoveredSocket = new WebSocket(${JSON.stringify(address)});

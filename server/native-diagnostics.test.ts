@@ -10,6 +10,152 @@ import { randomUUID } from 'node:crypto';
 import type { AppConfigFile } from './app-config.ts';
 import { usageState } from './telemetry-state.ts';
 
+test('one application process exit incident produces one severe alert after the native spool is drained', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-native-exit-group-'));
+  let now = Date.now();
+  const startedAt = now;
+  let config: AppConfigFile = {};
+  const read = () => structuredClone(config);
+  const nativeOptions = { directory, available: true, distribution: 'packaged' as const, version: '2.22.5', now: () => now, read };
+  const producer = createNativeDiagnostics(nativeOptions);
+  // The host reader can belong to the next launch after all processes die.
+  const host = createNativeDiagnostics({ ...nativeOptions, version: '2.22.14' });
+  const sent: any[] = [];
+  const service = createTelemetry({ ...nativeOptions, native: host, version: '2.22.14', os: process.platform,
+    projectToken: 'fixture', host: 'https://example.invalid', write: value => { config = structuredClone(value); },
+    fetch: async (_url, init) => { sent.push(...JSON.parse(String(init?.body)).batch); return new Response(null, { status: 200 }); } });
+  const context = { app_session_id: randomUUID(), host_instance_id: randomUUID(), stage: 'exit' };
+  const windowId = randomUUID();
+  try {
+    producer.record({ message: 'Renderer exited: killed', exitCode: 1 }, 'window-lifecycle',
+      { ...context, process: 'renderer', reason: 'killed', window_id: windowId, pid: 10, web_contents_id: 1 });
+    const first = JSON.parse(fs.readFileSync(path.join(directory, fs.readdirSync(directory)[0]), 'utf8'));
+    // A drain can race the remaining exit notifications. Do not send the first
+    // severe error before the correlation window has closed.
+    t.mock.timers.tick(5000);
+    await service.flush();
+    assert.equal(sent.filter(row => row.event === 'application_error').length, 0);
+    // A host can allocate the initial analytics identity between the first
+    // and later observations of the same anonymous application session.
+    const installationId = randomUUID();
+    config = { telemetry: { enabled: true, installationId, anonymousId: randomUUID(), firstSeenAt: new Date(now).toISOString() } };
+    now += 10;
+    producer.record({ message: 'Host process exited unexpectedly', exitCode: 1, stderr: 'host tail token=private-token' },
+      'host-lifecycle', { ...context, process: 'host', reason: 'unexpected_exit', pid: 11 });
+    now += 21;
+    producer.record({ message: 'Window closed' }, 'window-lifecycle',
+      { ...context, process: 'renderer', reason: 'window_closed', stage: 'closed', window_id: windowId }, 'info');
+    now += 35;
+    producer.record({ message: 'Child process exited: killed', exitCode: 1 }, 'native', { ...context, process: 'network-service', reason: 'killed' });
+    now += 8;
+    producer.record({ message: 'Child process exited: killed', exitCode: 1 }, 'native', { ...context, process: 'GPU', reason: 'killed' });
+    now = startedAt + 2500;
+    t.mock.timers.tick(5000);
+    await service.flush();
+
+    const errors = sent.filter(row => row.event === 'application_error');
+    assert.equal(errors.length, 1);
+    const [incident] = errors;
+    assert.equal(incident.uuid, first.uuid);
+    assert.equal(incident.timestamp, first.timestamp);
+    assert.equal(incident.properties.app_version, '2.22.5');
+    assert.equal(incident.properties.installation_id, installationId);
+    assert.equal(incident.properties.occurrences, 1);
+    assert.equal(incident.properties.operation, 'host-lifecycle');
+    assert.equal(incident.properties.diagnostic.code, 'NATIVE_PROCESS_EXIT_GROUP');
+    assert.match(incident.properties.diagnostic.stderr, /host tail/);
+    assert.doesNotMatch(JSON.stringify(incident), /private-token/);
+    assert.equal(incident.properties.context.app_session_id, context.app_session_id);
+    assert.deepEqual(incident.properties.context.process_exits.map((exit: any) => [exit.process, exit.reason, exit.exit_code, exit.offset_ms]), [
+      ['renderer', 'killed', 1, 0],
+      ['host', 'unexpected_exit', 1, 10],
+      ['network-service', 'killed', 1, 66],
+      ['GPU', 'killed', 1, 74],
+    ]);
+    assert.equal(incident.properties.context.process_exits[0].window_id, windowId);
+    assert.equal(incident.properties.context.process_exits[0].pid, 10);
+    assert.equal(incident.properties.context.process_exits[0].web_contents_id, 1);
+    assert.equal(sent.filter(row => row.event === 'native_lifecycle').length, 1);
+    assert.deepEqual(fs.readdirSync(directory), []);
+  } finally { service.close(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('native exit grouping isolates application sessions, host generations, accounts and fixed time windows', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-native-exit-boundaries-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const startedAt = Date.now();
+  let now = startedAt;
+  let config: AppConfigFile = {};
+  const account = (userId: string) => {
+    config = { account: { session: { userId } }, telemetry: { enabled: true, userId,
+      installationId, anonymousId: randomUUID(), firstSeenAt: new Date(startedAt).toISOString() } } as AppConfigFile;
+  };
+  const installationId = randomUUID();
+  const native = createNativeDiagnostics({ directory, available: true, distribution: 'source', version: 'test', now: () => now, read: () => config });
+  const a = randomUUID(), b = randomUUID(), hostA = randomUUID(), hostB = randomUUID();
+  const exit = (offset: number, appSessionId: string, hostId: string | undefined, process: string) => {
+    now = startedAt + offset;
+    native.record({ message: `${process} exited`, exitCode: 1 }, 'native',
+      { app_session_id: appSessionId, host_instance_id: hostId, stage: 'exit', process, reason: 'killed' });
+  };
+  account('first-user');
+  exit(0, a, hostA, 'GPU');
+  exit(50, a, undefined, 'network-service'); // Host identity might be missing during exit.
+  exit(100, a, hostB, 'other-host');
+  exit(150, b, hostA, 'other-session');
+  exit(1900, a, hostA, 'Utility');
+  exit(2050, a, hostA, 'later-exit'); // Within two seconds of Utility, outside the first fixed window.
+  account('second-user');
+  exit(2100, a, hostA, 'other-account');
+  now = startedAt + 5000;
+  const records: import('./native-diagnostics.ts').NativeDiagnostic[] = [];
+  native.drain(record => { records.push(record); return true; });
+  assert.equal(records.length, 5);
+  const [group, ...independent] = records;
+  assert.equal(group!.identity?.userId, 'first-user');
+  assert.deepEqual(group!.context.process_exits?.map(exit => exit.process), ['GPU', 'network-service', 'Utility']);
+  assert.deepEqual(independent.map(record => record.context.process), ['other-host', 'other-session', 'later-exit', 'other-account']);
+  assert.ok(independent.every(record => !record.context.process_exits));
+  assert.equal(independent.at(-1)?.identity?.userId, 'second-user');
+  assert.deepEqual(fs.readdirSync(directory), []);
+});
+
+test('native exit groups retain the first UUID and original files on refused admission and interrupted cleanup', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-native-exit-retry-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let now = Date.now();
+  const context = { app_session_id: randomUUID(), stage: 'exit', reason: 'killed' };
+  const options = { directory, available: true, distribution: 'source' as const, version: 'test', now: () => now, read: () => ({}) };
+  const producer = createNativeDiagnostics(options);
+  for (const process of ['renderer', 'network-service', 'GPU']) {
+    producer.record({ message: `${process} exited: killed`, exitCode: 1 }, 'native', { ...context, process });
+    now += 10;
+  }
+  now += 2500;
+  const reader = createNativeDiagnostics(options);
+  let firstAttempt: import('./native-diagnostics.ts').NativeDiagnostic | undefined;
+  reader.drain(record => { firstAttempt = record; return false; });
+  assert.equal(firstAttempt?.context.process_exits?.length, 3);
+  assert.equal(fs.readdirSync(directory).length, 3);
+  const leaderFile = `${firstAttempt!.uuid}.json`;
+  const rm = fs.rmSync;
+  let removed = 0;
+  const cleanup = t.mock.method(fs, 'rmSync', (...args: Parameters<typeof rm>) => {
+    if (++removed === 2) throw new Error('interrupted cleanup');
+    return rm(...args);
+  });
+  try {
+    reader.drain(record => { assert.deepEqual(record, firstAttempt); return true; });
+    assert.ok(fs.existsSync(path.join(directory, leaderFile)));
+    assert.equal(fs.readdirSync(directory).length, 2);
+  } finally { cleanup.mock.restore(); }
+  const accepted: string[] = [];
+  createNativeDiagnostics(options).drain(record => { accepted.push(record.uuid); return true; });
+  assert.deepEqual(accepted, [firstAttempt!.uuid]);
+  assert.deepEqual(fs.readdirSync(directory), []);
+});
+
 test('native failures survive host restart with original time/version/distribution, then opt-out erases them', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-native-diagnostics-'));
