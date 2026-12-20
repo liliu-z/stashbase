@@ -73,6 +73,28 @@ const onboardingInterestIdSchema = z.enum(ONBOARDING_INTEREST_IDS);
 const onboardingGoalIdSchema = z.enum(ONBOARDING_GOAL_IDS);
 const onboardingStepIdSchema = z.enum(ONBOARDING_STEP_IDS);
 
+export const ONBOARDING_MODULE_IDS = [
+  'linkedin-posts',
+  'client-coordinator',
+  'report-drafter',
+  'research-analyst',
+] as const;
+
+const ONBOARDING_MODULE_ID_SET = new Set<string>(ONBOARDING_MODULE_IDS);
+
+export function isValidOnboardingModuleId(id: string): boolean {
+  return ONBOARDING_MODULE_ID_SET.has(id);
+}
+
+export function sanitizeOnboardingModuleIds(ids: readonly string[] | undefined): string[] {
+  if (!ids || ids.length === 0) return [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (ONBOARDING_MODULE_ID_SET.has(id)) seen.add(id);
+  }
+  return [...seen];
+}
+
 const templateIdSchema = z
   .string()
   .trim()
@@ -89,7 +111,10 @@ export const onboardingPreferencesSchema = z
     interests: z.array(onboardingInterestIdSchema).max(ONBOARDING_INTEREST_IDS.length),
     otherInterest: z.string().max(300),
     goals: z.array(onboardingGoalIdSchema).max(ONBOARDING_GOAL_IDS.length),
-    selectedTemplateIds: z.array(templateIdSchema).max(50),
+    selectedTemplateIds: z
+      .array(templateIdSchema)
+      .max(50)
+      .transform((ids) => sanitizeOnboardingModuleIds(ids)),
     workspaceName: z.string().max(64),
     promptedAccounts: z.array(z.string().trim().min(1).max(320)).max(50).default([]),
     updatedAt: z.string().nullable(),
@@ -106,7 +131,11 @@ export const onboardingPreferencesRequestSchema = z
     interests: z.array(onboardingInterestIdSchema).max(ONBOARDING_INTEREST_IDS.length).optional(),
     otherInterest: z.string().max(300).optional(),
     goals: z.array(onboardingGoalIdSchema).max(ONBOARDING_GOAL_IDS.length).optional(),
-    selectedTemplateIds: z.array(templateIdSchema).max(50).optional(),
+    selectedTemplateIds: z
+      .array(templateIdSchema)
+      .max(50)
+      .transform((ids) => sanitizeOnboardingModuleIds(ids))
+      .optional(),
     workspaceName: z.string().max(64).optional(),
     promptedAccounts: z.array(z.string().trim().min(1).max(320)).max(50).optional(),
   })
@@ -175,7 +204,9 @@ export function normalizeOnboardingPreferences(value: unknown): OnboardingPrefer
     interests: uniqueValid(raw.interests, onboardingInterestIdSchema),
     otherInterest,
     goals: uniqueValid(raw.goals, onboardingGoalIdSchema),
-    selectedTemplateIds: uniqueValid(raw.selectedTemplateIds, templateIdSchema),
+    selectedTemplateIds: sanitizeOnboardingModuleIds(
+      uniqueValid(raw.selectedTemplateIds, templateIdSchema),
+    ),
     workspaceName,
     promptedAccounts,
     updatedAt,

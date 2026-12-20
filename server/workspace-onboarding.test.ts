@@ -396,3 +396,28 @@ test('createOnboardingWorkspace stages and assembles real module tarballs cleanl
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('createOnboardingWorkspace ignores removed module IDs when assembling a workspace', async () => {
+  const root = makeTempDir('stashbase-onboard-sanitize-');
+  const registered: string[] = [];
+  try {
+    const result = await createOnboardingWorkspace(
+      {
+        workspaceName: 'Sanitized Hub',
+        location: root,
+        templates: [
+          { id: 'linkedin-posts', name: 'LinkedIn Ghostwriter' },
+          { id: 'software-architect', name: 'Software Architect' },
+          { id: 'seo-article-writer', name: 'SEO Article Writer' },
+        ],
+      },
+      makeStarterDeps(root, registered),
+    );
+    assert.deepEqual(result.copiedTemplates, [
+      { id: 'linkedin-posts', name: 'LinkedIn Ghostwriter', relativePath: 'linkedin-posts' },
+    ]);
+    assert.equal(result.rootFiles.includes('linkedin-posts'), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

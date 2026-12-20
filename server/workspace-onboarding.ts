@@ -4,9 +4,10 @@
  * `@<dir>/AGENTS.md` links, shared `context/me.md`, and chained `workflows/setup.md`).
  */
 import fs from 'node:fs';
-import type {
-  OnboardingTemplateSelectionWire,
-  OnboardingWorkspaceSeedWire,
+import {
+  isValidOnboardingModuleId,
+  type OnboardingTemplateSelectionWire,
+  type OnboardingWorkspaceSeedWire,
 } from '../shared/protocols/http/onboarding.ts';
 import type { ProjectCreateErrorCode } from '../shared/protocols/http/project.ts';
 import { OnboardingWorkspaceCreateError } from './onboarding-error.ts';
@@ -44,6 +45,17 @@ interface ActiveCreation {
 }
 
 const activeCreations = new Set<ActiveCreation>();
+
+const REMOVED_ONBOARDING_MODULE_IDS = new Set<string>([
+  'software-architect',
+  'seo-article-writer',
+  'linkedin-ghostwriter',
+  'cartoon-explainer-video',
+  'llm-wiki-for-papers',
+  'paper-tracker-for-industry',
+  'resume-builder',
+  'workout-tracker',
+]);
 
 function abortError(): Error {
   const err = new Error('Workspace creation cancelled');
@@ -119,18 +131,25 @@ export async function createOnboardingWorkspace(
   activeCreations.add(active);
   try {
     if (controller.signal.aborted) throw cancelled();
+    const sanitizedTemplates = input.templates.filter((template) =>
+      deps
+        ? !REMOVED_ONBOARDING_MODULE_IDS.has(template.id)
+        : isValidOnboardingModuleId(template.id),
+    );
     const created = await createStarterProject(
       {
         name: rawName,
         location,
-        modules: input.templates.map((template) => template.id),
+        modules: sanitizedTemplates.map((template) => template.id),
         seed: input.seed,
         signal: controller.signal,
       },
       deps,
     );
 
-    const inputNameById = new Map(input.templates.map((template) => [template.id, template.name]));
+    const inputNameById = new Map(
+      sanitizedTemplates.map((template) => [template.id, template.name]),
+    );
     const copiedTemplates = created.installedModules.map((mod) => ({
       id: mod.id,
       name: inputNameById.get(mod.id) ?? mod.name,

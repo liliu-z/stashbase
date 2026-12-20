@@ -283,4 +283,49 @@ describe('OnboardingFlow', () => {
     expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
     expect(screen.getByText('My Workspace 2')).not.toBeNull();
   });
+
+  it('filters stale saved selection ids so chip, Continue button, and workspace request use only valid modules', async () => {
+    const user = userEvent.setup();
+    const { port, getSaved } = createMemoryPort({
+      step: 'recommendations',
+      interests: ['building-in-public'],
+      selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+    });
+
+    withQueryClient(
+      <OnboardingFlow
+        availableTemplates={TEST_GALLERY_TEMPLATES}
+        folderPicker={folderPicker()}
+        initialPreferences={{
+          completed: false,
+          skipped: false,
+          step: 'recommendations',
+          interests: ['building-in-public'],
+          otherInterest: '',
+          goals: [],
+          selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+          workspaceName: 'My Workspace',
+          updatedAt: null,
+        }}
+        onEnterWorkspace={vi.fn(async () => undefined)}
+        port={port}
+      />,
+    );
+
+    expect(await screen.findByText('1 of 4 selected')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Continue (1 selected)' }));
+
+    expect(screen.getByText('1 selected')).not.toBeNull();
+    expect(screen.getByText(/└── linkedin-posts\//u)).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
+
+    expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
+    expect(port.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templates: [expect.objectContaining({ id: 'linkedin-posts' })],
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(getSaved().selectedTemplateIds).toEqual(['linkedin-posts']);
+  });
 });

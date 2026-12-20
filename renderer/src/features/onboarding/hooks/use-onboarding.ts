@@ -10,7 +10,10 @@ import type {
   OnboardingPort,
   OnboardingPreferencesUpdate,
 } from '@/features/onboarding/application/ports';
-import { getRecommendedTemplates } from '@/features/onboarding/domain/recommendations';
+import {
+  filterValidOnboardingModuleIds,
+  getRecommendedTemplates,
+} from '@/features/onboarding/domain/recommendations';
 import type {
   CreatedOnboardingWorkspace,
   OnboardingGoalId,
@@ -83,11 +86,13 @@ export function useOnboardingFlow({
   const [goals, setGoals] = useState<OnboardingGoalId[]>(() => [
     ...(initialPreferences?.goals ?? []),
   ]);
-  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>(() => [
-    ...(initialPreferences?.selectedTemplateIds ?? []),
-  ]);
+  const [rawSelectedTemplateIds, setRawSelectedTemplateIds] = useState<string[]>(() =>
+    filterValidOnboardingModuleIds(initialPreferences?.selectedTemplateIds, availableTemplates),
+  );
   const [selectionInitialized, setSelectionInitialized] = useState(
-    () => (initialPreferences?.selectedTemplateIds.length ?? 0) > 0,
+    () =>
+      filterValidOnboardingModuleIds(initialPreferences?.selectedTemplateIds, availableTemplates)
+        .length > 0,
   );
   const [workspaceName, setWorkspaceName] = useState(
     () => initialPreferences?.workspaceName || 'My Workspace',
@@ -125,6 +130,11 @@ export function useOnboardingFlow({
   const recommendations = useMemo(
     () => getRecommendedTemplates(interests, goals, availableTemplates, otherInterest),
     [availableTemplates, goals, interests, otherInterest],
+  );
+
+  const selectedTemplateIds = useMemo(
+    () => filterValidOnboardingModuleIds(rawSelectedTemplateIds, availableTemplates),
+    [availableTemplates, rawSelectedTemplateIds],
   );
 
   const selectedTemplates = useMemo(
@@ -180,8 +190,11 @@ export function useOnboardingFlow({
 
   const enterRecommendations = useCallback(() => {
     if (!selectionInitialized) {
-      const nextSelected = recommendations.map((item) => item.template.id);
-      setSelectedTemplateIds(nextSelected);
+      const nextSelected = filterValidOnboardingModuleIds(
+        recommendations.map((item) => item.template.id),
+        availableTemplates,
+      );
+      setRawSelectedTemplateIds(nextSelected);
       setFailure(null);
       setStage('recommendations');
       void persist({
@@ -196,6 +209,7 @@ export function useOnboardingFlow({
     }
     goToStage('recommendations');
   }, [
+    availableTemplates,
     goals,
     goToStage,
     interests,
@@ -206,14 +220,19 @@ export function useOnboardingFlow({
     workspaceName,
   ]);
 
-  const toggleTemplate = useCallback((templateId: string) => {
-    setSelectionInitialized(true);
-    setSelectedTemplateIds((current) =>
-      current.includes(templateId)
-        ? current.filter((id) => id !== templateId)
-        : [...current, templateId],
-    );
-  }, []);
+  const toggleTemplate = useCallback(
+    (templateId: string) => {
+      setSelectionInitialized(true);
+      setRawSelectedTemplateIds((current) => {
+        const validCurrent = filterValidOnboardingModuleIds(current, availableTemplates);
+        const next = validCurrent.includes(templateId)
+          ? validCurrent.filter((id) => id !== templateId)
+          : [...validCurrent, templateId];
+        return filterValidOnboardingModuleIds(next, availableTemplates);
+      });
+    },
+    [availableTemplates],
+  );
 
   const skipOnboarding = useCallback(async () => {
     setFailure(null);
@@ -400,11 +419,13 @@ export function useOnboardingFlow({
     toggleTemplate,
     selectTemplates: (templateIds: readonly string[]) => {
       setSelectionInitialized(true);
-      setSelectedTemplateIds((current) => [...new Set([...current, ...templateIds])]);
+      setRawSelectedTemplateIds((current) =>
+        filterValidOnboardingModuleIds([...current, ...templateIds], availableTemplates),
+      );
     },
     clearSelectedTemplates: () => {
       setSelectionInitialized(true);
-      setSelectedTemplateIds([]);
+      setRawSelectedTemplateIds([]);
     },
     goToStage,
     enterRecommendations,

@@ -215,6 +215,25 @@ export function recommend(
 export const getRecommendedTemplates = recommend;
 
 /**
+ * Intersect candidate module IDs with the 4 valid onboarding modules (and, when
+ * provided, the currently available template entries), deduplicating cleanly.
+ */
+export function filterValidOnboardingModuleIds(
+  ids: readonly string[] | undefined,
+  availableTemplates?: readonly OnboardingTemplate[],
+): string[] {
+  if (!ids || ids.length === 0) return [];
+  const allowedIds = availableTemplates
+    ? new Set(availableTemplates.map((template) => template.id).filter((id) => isExistingModuleId(id)))
+    : EXISTING_MODULE_ID_SET;
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (allowedIds.has(id)) seen.add(id);
+  }
+  return [...seen];
+}
+
+/**
  * Return the 4 existing modules ordered with top recommendations first,
  * followed by remaining available modules in catalog order.
  */

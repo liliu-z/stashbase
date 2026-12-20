@@ -78,6 +78,22 @@ test('onboarding routes persist preferences in config.json and reject invalid up
     const persisted = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     assert.equal(persisted.appearance.theme, 'dark');
     assert.equal(persisted.onboarding.completed, true);
+
+    // Stale removed template IDs stored on disk or sent via PUT are ignored cleanly.
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        onboarding: {
+          ...persisted.onboarding,
+          selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+        },
+      }),
+      'utf8',
+    );
+    const reloaded = await fetch(`${baseUrl}/api/onboarding`);
+    assert.equal(reloaded.status, 200);
+    const reloadedBody = (await reloaded.json()) as { selectedTemplateIds: string[] };
+    assert.deepEqual(reloadedBody.selectedTemplateIds, ['linkedin-posts']);
   });
 });
 
@@ -91,15 +107,20 @@ test('POST /api/onboarding/workspace creates an empty workspace and refuses dupl
         body: JSON.stringify({
           workspaceName: 'My Workspace',
           location: folderHome,
-          templates: [],
+          templates: [
+            { id: 'software-architect', name: 'Software Architect' },
+            { id: 'seo-article-writer', name: 'SEO Article Writer' },
+          ],
         }),
       });
       assert.equal(created.status, 200);
       const createdBody = (await created.json()) as {
         workspaceName: string;
         path: string;
+        copiedTemplates: unknown[];
       };
       assert.equal(createdBody.workspaceName, 'My Workspace');
+      assert.deepEqual(createdBody.copiedTemplates, []);
       assert.equal(fs.statSync(createdBody.path).isDirectory(), true);
 
       const duplicate = await fetch(`${baseUrl}/api/onboarding/workspace`, {

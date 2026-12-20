@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { OnboardingPort } from '@/features/onboarding/application/ports';
 import {
+  filterValidOnboardingModuleIds,
   getRecommendedTemplates,
   orderOnboardingModules,
 } from '@/features/onboarding/domain/recommendations';
@@ -98,13 +99,16 @@ export function OnboardingSettingsGroup({
     );
   }
 
-  const selectedTemplateIds = prefs.selectedTemplateIds;
   const { displayedTemplates, recommendedIds } = orderOnboardingModules(
     recommendations,
     availableTemplates,
   );
+  const selectedTemplateIds = filterValidOnboardingModuleIds(
+    prefs.selectedTemplateIds,
+    displayedTemplates,
+  );
   const hasSavedCriteria =
-    prefs.interests.length > 0 || prefs.goals.length > 0 || prefs.selectedTemplateIds.length > 0;
+    prefs.interests.length > 0 || prefs.goals.length > 0 || selectedTemplateIds.length > 0;
   const showTemplatesSection = displayedTemplates.length > 0 && hasSavedCriteria;
   const reasonById = new Map(recommendations.map((item) => [item.template.id, item.reason]));
 

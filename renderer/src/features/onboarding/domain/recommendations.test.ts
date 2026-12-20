@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 import {
   EXISTING_ONBOARDING_MODULE_IDS,
+  filterValidOnboardingModuleIds,
   getRecommendedTemplates,
   recommend,
 } from '@/features/onboarding/domain/recommendations';
@@ -169,5 +170,14 @@ describe('recommend / getRecommendedTemplates', () => {
     );
     expect(results.map((item) => item.template.id)).toEqual(['research-analyst']);
     expect(results[0]?.reason).toContain('mentions');
+  });
+
+  it('intersects saved template selections with the 4 valid onboarding modules', () => {
+    expect(
+      filterValidOnboardingModuleIds(
+        ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+        TEST_GALLERY_TEMPLATES,
+      ),
+    ).toEqual(['linkedin-posts']);
   });
 });

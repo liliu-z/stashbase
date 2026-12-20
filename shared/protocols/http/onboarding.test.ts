@@ -5,6 +5,7 @@ import {
   DEFAULT_ONBOARDING_PREFERENCES,
   normalizeOnboardingPreferences,
   onboardingPreferencesRequestSchema,
+  onboardingPreferencesSchema,
   onboardingWorkspaceCreateRequestSchema,
 } from './onboarding.ts';
 
@@ -19,7 +20,13 @@ test('normalizeOnboardingPreferences recovers safely from missing or malformed d
       interests: ['developer', 'not-real', 'freelancer-agency', 'freelancer-agency'],
       otherInterest: 123,
       goals: ['write-linkedin-posts', 'bogus'],
-      selectedTemplateIds: ['client-coordinator', 'bad id!', 'client-coordinator'],
+      selectedTemplateIds: [
+        'client-coordinator',
+        'bad id!',
+        'software-architect',
+        'seo-article-writer',
+        'client-coordinator',
+      ],
       workspaceName: '   ',
     }),
     {
@@ -35,6 +42,12 @@ test('normalizeOnboardingPreferences recovers safely from missing or malformed d
       updatedAt: null,
     },
   );
+
+  const parsed = onboardingPreferencesSchema.parse({
+    ...DEFAULT_ONBOARDING_PREFERENCES,
+    selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+  });
+  assert.deepEqual(parsed.selectedTemplateIds, ['linkedin-posts']);
 });
 
 test('onboardingPreferencesRequestSchema rejects unknown keys and empty bodies', () => {

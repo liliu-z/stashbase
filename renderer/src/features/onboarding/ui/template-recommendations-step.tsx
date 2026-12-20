@@ -8,6 +8,7 @@ import { Check, Eye } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+  filterValidOnboardingModuleIds,
   orderOnboardingModules,
 } from '@/features/onboarding/domain/recommendations';
 import type {
@@ -130,8 +131,9 @@ export function TemplateRecommendationsStep({
     availableTemplates,
   );
   const displayedIds = displayedTemplates.map((template) => template.id);
-  const selectedInView = displayedIds.filter((id) => selectedTemplateIds.includes(id)).length;
-  const allDisplayedSelected = displayedIds.length > 0 && selectedInView === displayedIds.length;
+  const selectedIds = filterValidOnboardingModuleIds(selectedTemplateIds, displayedTemplates);
+  const selectedCount = selectedIds.length;
+  const allDisplayedSelected = displayedIds.length > 0 && selectedCount === displayedIds.length;
 
   return (
     <div className="flex flex-col">
@@ -148,8 +150,8 @@ export function TemplateRecommendationsStep({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {displayedTemplates.length > 0 && (
-            <Badge color={selectedInView > 0 ? 'green' : 'gray'} size="compact">
-              {selectedInView} of {displayedTemplates.length} selected
+            <Badge color={selectedCount > 0 ? 'green' : 'gray'} size="compact">
+              {selectedCount} of {displayedTemplates.length} selected
             </Badge>
           )}
           {displayedTemplates.length > 0 && (
@@ -163,7 +165,7 @@ export function TemplateRecommendationsStep({
             </Button>
           )}
           <Button
-            disabled={selectedTemplateIds.length === 0}
+            disabled={selectedCount === 0}
             onClick={onClearSelection}
             size="compact"
             variant="ghost"
@@ -193,7 +195,7 @@ export function TemplateRecommendationsStep({
             onToggle={() => onToggleTemplate(template.id)}
             reason={reasonById.get(template.id) ?? null}
             recommended={recommendedIds.has(template.id)}
-            selected={selectedTemplateIds.includes(template.id)}
+            selected={selectedIds.includes(template.id)}
             template={template}
           />
         ))}
@@ -208,9 +210,9 @@ export function TemplateRecommendationsStep({
             Skip
           </Button>
           <Button onClick={onContinue} variant="primary">
-            {selectedTemplateIds.length === 0
+            {selectedCount === 0
               ? 'Continue without templates'
-              : `Continue (${selectedTemplateIds.length} selected)`}
+              : `Continue (${selectedCount} selected)`}
           </Button>
         </div>
       </div>

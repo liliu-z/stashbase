@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
+  isValidOnboardingModuleId,
   onboardingPreferencesRequestSchema,
   onboardingPreferencesSchema,
   onboardingWorkspaceCreateRequestSchema,
@@ -160,7 +161,11 @@ export function mount(app: express.Express): void {
       });
       return;
     }
-    const { operationId, ...input } = parsed.data;
+    const { operationId, ...rawInput } = parsed.data;
+    const input = {
+      ...rawInput,
+      templates: rawInput.templates.filter((template) => isValidOnboardingModuleId(template.id)),
+    };
     const controller = new AbortController();
     const abort = () => {
       if (!res.writableEnded) controller.abort();
