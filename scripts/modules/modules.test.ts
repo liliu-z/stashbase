@@ -97,6 +97,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     new AbortController().signal,
   );
   assert.equal(stagedChristmasCard.manifest.dir, 'christmas-card');
+  assert.equal(stagedChristmasCard.manifest.placement, 'welcome-card');
   assert.equal(stagedChristmasCard.manifest.dashboard, 'index.html');
   const cardEntries = (await fs.readdir(stagedChristmasCard.stagedDir)).sort();
   assert.equal(cardEntries.includes('module.json'), false, 'module.json must be stripped after validation');
@@ -107,6 +108,33 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     (await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets'))).sort(),
     ['bgm.mp3', 'card.json'],
   );
+});
+
+test('a published module archive with additive manifest metadata still stages successfully', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-module-compatibility-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const modulesRoot = path.join(root, 'modules');
+  const moduleDir = path.join(modulesRoot, 'christmas-card');
+  await fs.cp(path.resolve('modules/christmas-card'), moduleDir, { recursive: true });
+  const manifestPath = path.join(moduleDir, 'module.json');
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, futureMetadata: { featured: true } }));
+
+  const outDir = path.join(root, 'cdn');
+  const packed = await packModules({ modulesRoot, outDir });
+  assert.equal(packed.modules.length, 1);
+  const archive = packed.modules[0].archive;
+  const archiveBytes = await fs.readFile(path.join(outDir, 'modules', path.basename(new URL(archive).pathname)));
+  const staged = await stageModuleFromArchiveUrl(
+    archive,
+    'christmas-card',
+    path.join(root, 'stage'),
+    new AbortController().signal,
+    async () => new Response(new Uint8Array(archiveBytes), { status: 200 }),
+  );
+  assert.equal(staged.manifest.placement, 'welcome-card');
+  assert.equal('futureMetadata' in staged.manifest, false);
+  assert.ok((await fs.stat(path.join(staged.stagedDir, 'index.html'))).isFile());
 });
 
 test('checkModulesDirectory rejects oversized audio assets inside a module', async (t) => {
