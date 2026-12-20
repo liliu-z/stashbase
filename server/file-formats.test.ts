@@ -6,10 +6,13 @@ import {
   NOTE_EXTENSIONS,
   PLAIN_TEXT_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
+  TRANSCRIBABLE_MEDIA_EXTENSIONS,
   VIEWABLE_FILE_EXTENSIONS,
   fileCapabilitiesForPath,
+  hasOnDemandDerivedSupport,
   isExternalFileViewerFormat,
   isSearchableProjectFile,
+  isTranscribableMediaPath,
   viewerFormatOfPath,
 } from '../shared/file-formats.ts';
 import {
@@ -119,4 +122,11 @@ test('FILE_FORMAT_REGISTRY is the single source of truth across server and rende
   assert.equal(isSearchableCandidateName('clips/audio.mp3'), false);
   assert.equal(detectEditableTextFormat('tables/clients.csv'), 'csv');
   assert.equal(detectEditableTextFormat('tables/model.xlsx'), null);
+  assert.deepEqual([...TRANSCRIBABLE_MEDIA_EXTENSIONS], ['wav']);
+  assert.equal(isTranscribableMediaPath('recordings/interview.WAV'), true);
+  assert.equal(isTranscribableMediaPath('recordings/interview.mp3'), false);
+  assert.equal(hasOnDemandDerivedSupport('recordings/interview.wav'), true);
+  assert.equal(hasOnDemandDerivedSupport('recordings/interview.mp3'), false);
+  assert.equal(fileCapabilitiesForPath('recordings/interview.wav')?.preparation, 'on-demand');
+  assert.equal(isConvertibleSource('recordings/interview.wav'), false);
 });

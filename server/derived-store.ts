@@ -21,7 +21,7 @@ import path from 'node:path';
 import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { isConvertibleSource } from './format.ts';
+import { supportsDerivedNote } from './format.ts';
 import { isCloudPlaceholderName, isIndexExcludedDirName } from './indexable.ts';
 import { logger, errorMessage } from './log.ts';
 
@@ -247,7 +247,7 @@ export function hasRegisteredDerivedSource(sourceAbs: string): boolean {
 }
 
 export function registerDerivedSource(sourceAbs: string): void {
-  if (!isConvertibleSource(sourceAbs)) return;
+  if (!supportsDerivedNote(sourceAbs)) return;
   fs.mkdirSync(derivedDir(), { recursive: true });
   const normalized = filesystemPath.absolute(sourceAbs);
   const key = derivedKey(normalized);
@@ -363,7 +363,7 @@ async function linkOrCopyFileAsync(src: string, dest: string): Promise<void> {
  *  cache and update the manifest metadata for `sourceAbs`. Hardlinks when on
  *  the same volume so backing blobs consume zero extra disk blocks. */
 export async function publishDerivedBlobAsync(sourceAbs: string, noteAbs: string): Promise<void> {
-  if (!isConvertibleSource(sourceAbs)) return;
+  if (!supportsDerivedNote(sourceAbs)) return;
   const info = await sourceContentFingerprintAsync(sourceAbs);
   if (!info) return;
   let noteStat: fs.Stats;
@@ -404,7 +404,7 @@ export async function publishDerivedBlobAsync(sourceAbs: string, noteAbs: string
 /** Try to restore derived Markdown for a moved/renamed/duplicated source from
  *  the content-addressed blob cache without re-running extraction. */
 export async function tryRestoreDerivedFromBlobAsync(sourceAbs: string, noteAbs: string): Promise<boolean> {
-  if (!isConvertibleSource(sourceAbs)) return false;
+  if (!supportsDerivedNote(sourceAbs)) return false;
   const info = await sourceContentFingerprintAsync(sourceAbs);
   if (!info) return false;
   const blobAbs = blobPathForFingerprint(info.fingerprint);
@@ -444,7 +444,7 @@ export async function tryRestoreDerivedFromBlobAsync(sourceAbs: string, noteAbs:
 /** Move existing derived Markdown to a new source path during in-app rename/move
  *  so extraction does not re-run. Returns true when migrated cleanly. */
 export function migrateDerivedForMove(oldSourceAbs: string, newSourceAbs: string): boolean {
-  if (!isConvertibleSource(oldSourceAbs) || !isConvertibleSource(newSourceAbs)) return false;
+  if (!supportsDerivedNote(oldSourceAbs) || !supportsDerivedNote(newSourceAbs)) return false;
   const oldNorm = filesystemPath.absolute(oldSourceAbs);
   const newNorm = filesystemPath.absolute(newSourceAbs);
   const oldNote = derivedNoteFor(oldNorm);
@@ -503,7 +503,7 @@ export function deleteDerivedForSource(
   sourceAbs: string,
   options: { purgeUnreferencedBlob?: boolean } = {},
 ): DerivedCleanupStats {
-  if (!isConvertibleSource(sourceAbs)) return { sources: 0, artifacts: 0 };
+  if (!supportsDerivedNote(sourceAbs)) return { sources: 0, artifacts: 0 };
   const purgeBlob = options.purgeUnreferencedBlob !== false;
   const key = derivedKey(sourceAbs);
   const contentHash = loadManifestMap().get(key)?.contentHash;
@@ -567,7 +567,7 @@ export function deleteDerivedUnderFolder(folderAbs: string, excludedRoots: reado
         visit(abs);
         continue;
       }
-      if (!ent.isFile() || !isConvertibleSource(ent.name)) continue;
+      if (!ent.isFile() || !supportsDerivedNote(ent.name)) continue;
       const sourceAbs = filesystemPath.absolute(abs);
       const sourceKey = filesystemPath.identity(sourceAbs);
       if (seen.has(sourceKey)) continue;

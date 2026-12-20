@@ -46,6 +46,28 @@ test('exact search requires a complete bounded request and ordered match ranges'
     false,
   );
   assert.equal(
+    exactSearchResponseSchema.parse({
+      files: [
+        {
+          folder: '/project/research',
+          matches: [
+            {
+              line: 3,
+              timestampMs: 42500,
+              ranges: [[8, 14]],
+              text: '[00:42] answer recorded',
+            },
+          ],
+          path: 'recordings/interview.wav',
+          totalMatches: 1,
+        },
+      ],
+      totalMatches: 1,
+      truncated: false,
+    }).files[0]?.matches[0]?.timestampMs,
+    42500,
+  );
+  assert.equal(
     exactSearchResponseSchema.safeParse({
       files: [
         {

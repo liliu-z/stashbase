@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { createSpeechCoordinator } from './coordinator.ts';
 import { createSpeechService } from './service.ts';
 import type { SpeechEngine } from './worker-client.ts';
 
@@ -257,4 +258,41 @@ test('retry preserves an audio publication already in flight when native recogni
   assert.equal(service.status('one', job.id).nextSequence, 2);
   assert.deepEqual(replayed, [frame, other], 'both accepted frames must reach the replacement worker exactly once');
   assert.equal(service.status('one', job.id).text, 'Segment 1.');
+});
+
+test('Voice typing preempts active file transcription via SpeechCoordinator and notifies idle when finished', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-coordinator-'));
+  const coordinator = createSpeechCoordinator();
+  let preempted = false;
+  let releasePreempt!: () => void;
+  const preemptGate = new Promise<void>((resolve) => { releasePreempt = resolve; });
+  const unregister = coordinator.registerFileTranscription(async () => {
+    preempted = true;
+    await preemptGate;
+  });
+  const engine = fakeEngine();
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  t.after(async () => {
+    unregister();
+    releasePreempt();
+    await service.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const startPromise = service.start('one', '/project', 'chat');
+  await until(() => preempted);
+  assert.equal(coordinator.isDictationActive(), true);
+  let idleResolved = false;
+  const idlePromise = coordinator.whenDictationIdle().then(() => { idleResolved = true; });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(idleResolved, false);
+
+  releasePreempt();
+  const job = await startPromise;
+  await service.push('one', job.id, 0, frame);
+  await service.finish('one', job.id, 1);
+  await until(() => service.status('one', job.id).phase === 'ready');
+  await idlePromise;
+  assert.equal(coordinator.isDictationActive(), false);
+  assert.equal(idleResolved, true);
 });

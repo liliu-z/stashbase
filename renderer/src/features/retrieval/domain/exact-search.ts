@@ -19,6 +19,7 @@ export interface ExactSearchMatch {
   readonly slide?: number;
   readonly sheet?: string;
   readonly column?: number;
+  readonly timestampMs?: number;
   readonly ranges: readonly ExactSearchRange[];
   readonly text: string;
 }
@@ -56,6 +57,7 @@ export interface ExactSearchNavigationIntent {
     readonly query: string;
     readonly sheet?: string;
     readonly column?: number;
+    readonly timestampMs?: number;
     readonly wholeWord: boolean;
   };
   readonly type: 'open-search-source';
@@ -127,6 +129,9 @@ export function exactSearchNavigationIntent(
       ...(occurrence.match.slide === undefined ? {} : { slide: occurrence.match.slide }),
       ...(occurrence.match.column === undefined ? {} : { column: occurrence.match.column }),
       ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
+      ...(occurrence.match.timestampMs === undefined
+        ? {}
+        : { timestampMs: occurrence.match.timestampMs }),
       query: request.query,
       wholeWord: request.wholeWord,
     },

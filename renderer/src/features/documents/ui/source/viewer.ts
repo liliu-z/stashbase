@@ -17,6 +17,7 @@ import type {
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  MediaTranscriptPort,
   PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentViewerFormat } from '@/features/documents/domain/document-format';
@@ -53,6 +54,7 @@ export interface DocumentViewerServices {
   docxPreviewApi: DocxPreviewPort;
   exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
+  mediaTranscriptApi: MediaTranscriptPort;
   pptxPreviewApi: PptxPreviewPort;
   navigation: DocumentNavigationRuntime;
   /** Absent where no Agent sits beside the document; the surfaces that

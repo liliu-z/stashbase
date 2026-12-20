@@ -26,6 +26,7 @@ import {
   LEGACY_DERIVED_SOURCE_EXTENSIONS,
   NOTE_EXTENSIONS,
   fileCapabilitiesForPath,
+  hasOnDemandDerivedSupport,
   isPptxPath,
   isSpreadsheetPath,
   type DirectTextFormat,
@@ -99,6 +100,7 @@ export function isPptxFile(name: string): boolean {
  *  (direct text, convertible PDF/DOCX, CSV/TSV, XLSX/ODS), derived directly
  *  from `FILE_FORMAT_REGISTRY`. */
 export function isSearchableCandidateName(name: string): boolean {
+  if (hasOnDemandDerivedSupport(name)) return true;
   const capability = fileCapabilitiesForPath(name);
   return capability !== null && capability.searchKind !== 'none';
 }
@@ -110,6 +112,18 @@ export function isSearchableCandidateName(name: string): boolean {
  *  notes; it lets the conversion path own their index entry. */
 export function isConvertibleSource(name: string): boolean {
   return fileCapabilitiesForPath(name)?.searchKind === 'convertible';
+}
+
+/** True for formats that generate derived Markdown transcripts only on
+ *  explicit user request (never in automatic background preparation). */
+export function isOnDemandDerivedSource(name: string): boolean {
+  return hasOnDemandDerivedSupport(name);
+}
+
+/** True for any source format that stores a derived Markdown artifact under
+ *  AppData (`derived.nosync/`). */
+export function supportsDerivedNote(name: string): boolean {
+  return isConvertibleSource(name) || isOnDemandDerivedSource(name);
 }
 
 function extensionsForSearchCategory(category: SearchTypeCategory): readonly string[] {

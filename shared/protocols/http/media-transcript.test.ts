@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  mediaTranscribeRequestSchema,
+  mediaTranscriptResponseSchema,
+  transcriptSegmentSchema,
+} from './media-transcript.ts';
+
+test('media transcript protocol validates segments, status payloads, and request envelopes', () => {
+  assert.equal(
+    transcriptSegmentSchema.safeParse({ startMs: 1200, endMs: 4500, text: 'Hello world.' }).success,
+    true,
+  );
+  assert.equal(
+    transcriptSegmentSchema.safeParse({ startMs: 5000, endMs: 4500, text: 'Invalid order' }).success,
+    false,
+  );
+  assert.equal(
+    mediaTranscribeRequestSchema.safeParse({ folder: '/project/a', path: 'recordings/call.wav' }).success,
+    true,
+  );
+  assert.equal(
+    mediaTranscribeRequestSchema.safeParse({ folder: '', path: 'recordings/call.wav' }).success,
+    false,
+  );
+  assert.equal(
+    mediaTranscriptResponseSchema.parse({
+      status: 'ready',
+      segments: [{ startMs: 0, endMs: 2400, text: 'Welcome.' }],
+      modelPhase: 'ready',
+    }).segments?.[0]?.text,
+    'Welcome.',
+  );
+  assert.equal(
+    mediaTranscriptResponseSchema.parse({
+      status: 'transcribing',
+      progress: { phase: 'transcribing', decodedMs: 15_000, durationMs: 60_000 },
+      modelPhase: 'ready',
+    }).progress?.decodedMs,
+    15_000,
+  );
+});

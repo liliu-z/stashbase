@@ -704,3 +704,87 @@ $$`;
 
   assert.equal(folder.getCurrentFolder(), null);
 });
+
+test('MCP move_file and delete_file preserve and clean up on-demand .wav transcripts', async (t) => {
+  const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-audio-mutations-'));
+  const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
+  let clearCurrentFolder: (() => void) | undefined;
+  let closeStateDb: (() => void) | undefined;
+  let server: HttpServer | undefined;
+
+  t.after(async () => {
+    if (server?.listening) {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+    clearCurrentFolder?.();
+    closeStateDb?.();
+    for (const [name, value] of originalEnv) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(testHome, { recursive: true, force: true });
+  });
+
+  process.env.HOME = testHome;
+  process.env.USERPROFILE = testHome;
+  process.env.LOCALAPPDATA = path.join(testHome, 'AppData', 'Local');
+  process.env.XDG_DATA_HOME = path.join(testHome, '.local', 'share');
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'AppData', 'Local', 'StashBase');
+
+  const [expressModule, folder, projectRoutes, mcpRoutes, derivedStore, audioTx, stateDb] = await Promise.all([
+    import('express'),
+    import('./folder.ts'),
+    import('./routes/project-files.ts'),
+    import('./routes/mcp-http.ts'),
+    import('./derived-store.ts'),
+    import('./audio-transcription.ts'),
+    import('./state-db.ts'),
+  ]);
+  clearCurrentFolder = folder.clearCurrentFolder;
+  closeStateDb = stateDb.closeStateDb;
+
+  const root = path.join(testHome, 'Project');
+  fs.mkdirSync(root, { recursive: true });
+  await folder.openProjectFolder(root);
+  folder.clearCurrentFolder();
+
+  const app = expressModule.default();
+  app.use(expressModule.default.json());
+  projectRoutes.mount(app);
+  server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve, reject) => {
+    server?.once('listening', resolve);
+    server?.once('error', reject);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+  const token = 'b'.repeat(64);
+  mcpRoutes.mount(app, { webBase: base, getToken: () => token });
+
+  const audioSource = path.join(root, 'Recordings', 'meeting.wav');
+  const audioTarget = path.join(root, 'Archive', 'meeting.wav');
+  fs.mkdirSync(path.dirname(audioSource), { recursive: true });
+  fs.writeFileSync(audioSource, Buffer.from([0x52, 0x49, 0x46, 0x46, 0xff, 0x00, 0x80]));
+  derivedStore.registerDerivedSource(audioSource);
+  const audioNote = derivedStore.derivedNoteFor(audioSource);
+  fs.mkdirSync(path.dirname(audioNote), { recursive: true });
+  fs.writeFileSync(audioNote, `[00:01] Action item\n\n${audioTx.AUDIO_COMPLETE_MARKER}`);
+
+  const movedAudio = await callTool<{ path: string }>(base, token, 'move_file', {
+    path: audioSource,
+    new_path: audioTarget,
+  });
+  assert.equal(movedAudio.path, audioTarget.replace(/\\/g, '/'));
+  assert.equal(derivedStore.hasRegisteredDerivedSource(audioSource), false);
+  assert.equal(derivedStore.hasRegisteredDerivedSource(audioTarget), true);
+  assert.equal(fs.existsSync(audioNote), false);
+
+  const readMovedAudio = await callTool<{ content: string; format: string }>(base, token, 'read_file', { path: audioTarget });
+  assert.equal(readMovedAudio.format, 'audio-derived-md');
+  assert.match(readMovedAudio.content, /\[00:01\] Action item/);
+
+  await callTool(base, token, 'delete_file', { path: audioTarget });
+  assert.equal(derivedStore.hasRegisteredDerivedSource(audioTarget), false);
+  assert.equal(fs.existsSync(derivedStore.derivedNoteFor(audioTarget)), false);
+});

@@ -12,7 +12,7 @@ describe('exact search API', () => {
           files: [
             {
               folder: '/project/research',
-              matches: [{ line: 4, ranges: [[0, 6]], text: 'answer text' }],
+              matches: [{ line: 4, ranges: [[0, 6]], text: 'answer text', timestampMs: 12_000 }],
               path: 'notes/answer.md',
               totalMatches: 1,
             },
@@ -39,6 +39,7 @@ describe('exact search API', () => {
       files: [
         {
           id: '/project/research\u0000notes/answer.md',
+          matches: [{ line: 4, timestampMs: 12_000 }],
           source: { folderPath: '/project/research', path: 'notes/answer.md' },
         },
       ],

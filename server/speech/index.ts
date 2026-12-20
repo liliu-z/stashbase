@@ -1,10 +1,12 @@
 import os from 'node:os';
 import path from 'node:path';
 import { readAppConfigStrict, writeAppConfigStrict } from '../app-config.ts';
+import { createSpeechCoordinator } from './coordinator.ts';
 import { createSpeechModel } from './model.ts';
 import { createSpeechService } from './service.ts';
 
 const root = path.join(os.homedir(), '.stashbase', 'speech');
+export const speechCoordinator = createSpeechCoordinator();
 export const speechModel = createSpeechModel({
   root: path.join(root, 'models'),
   paused: () => readAppConfigStrict().voiceTypingDownloadPaused === true,
@@ -14,7 +16,11 @@ export const speechModel = createSpeechModel({
     writeAppConfigStrict(config);
   },
 });
-export const speechService = createSpeechService({ root: path.join(root, 'recordings'), modelPath: speechModel.path });
+export const speechService = createSpeechService({
+  root: path.join(root, 'recordings'),
+  modelPath: speechModel.path,
+  coordinator: speechCoordinator,
+});
 
 export async function startSpeechPreparation(): Promise<void> {
   await speechService.initialize();

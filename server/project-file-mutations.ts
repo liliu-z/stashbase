@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueConvertibleSource } from './conversion-dispatch.ts';
+import { isAutoConvertibleSource, queueConvertibleSource } from './conversion-dispatch.ts';
 import { clearRecord } from './conversion-status.ts';
 import { deleteDerivedForSource, migrateDerivedForMove } from './derived-store.ts';
 import { prepareFileOperation } from './file-operation-guard.ts';
@@ -15,7 +15,7 @@ import {
 import { filesystemPath } from './filesystem-path.ts';
 import { isSameExistingPathAsync, resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { runWithFolderRoot } from './folder.ts';
-import { detectFormat, detectViewerFormat, isConvertibleSource } from './format.ts';
+import { detectFormat, detectViewerFormat, supportsDerivedNote } from './format.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
 import {
   normalizeProjectFilePath,
@@ -255,7 +255,7 @@ export async function moveProjectFile(
           throw routeError('source is not a regular file; move_file moves one file at a time, not folders', 415, 'UNSUPPORTED_FORMAT');
         }
       }
-      const viewerOnly = !opaque && !oldStructuredFormat && isConvertibleSource(oldTarget.folderRel);
+      const viewerOnly = !opaque && !oldStructuredFormat && supportsDerivedNote(oldTarget.folderRel);
       if (!(await pathExistsAsync(oldTarget.folderRel))) throw routeError('not found', 404);
       if ((await pathExistsAsync(newTarget.folderRel)) && !(await isSameExistingPathAsync(oldTarget.folderRel, newTarget.folderRel))) {
         throw routeError('target exists', 409);
@@ -303,7 +303,7 @@ export async function moveProjectFile(
             log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
           }
         }
-        if (eligibleDest) {
+        if (eligibleDest && isAutoConvertibleSource(newTarget.folderRel)) {
           try {
             // `queueConvertibleSource` is a no-op when the migrated note is
             // already complete and fresh, and re-queues automatically if stale.

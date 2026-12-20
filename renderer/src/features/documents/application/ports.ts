@@ -18,6 +18,7 @@ import type {
 } from '@/features/documents/domain/generic-preview';
 import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
 import type { DelimitedTablePage } from '@/features/documents/domain/table';
+import type { MediaTranscriptState, SpeechModelPhase } from '@/features/documents/domain/transcript';
 import {
   featureErrorClass,
   FeatureError,
@@ -167,6 +168,13 @@ export interface PptxPreviewPort {
   mediaUrl(source: SourceReference, entry: string, version: string): string;
 }
 
+export interface MediaTranscriptPort {
+  load(source: SourceReference, signal: AbortSignal): Promise<MediaTranscriptState>;
+  start(source: SourceReference, signal: AbortSignal): Promise<MediaTranscriptState>;
+  cancel(source: SourceReference, signal: AbortSignal): Promise<void>;
+  downloadModel(signal: AbortSignal): Promise<SpeechModelPhase>;
+}
+
 export interface DocumentQueryScope {
   cancel(): Promise<void>;
   remove(): void;
@@ -245,6 +253,15 @@ export type PptxPreviewFailureKind = FeatureFailureKind<'missing'>;
 
 export type PptxPreviewError = FeatureError<'missing'>;
 export const PptxPreviewError = featureErrorClass<'missing'>('PptxPreviewError');
+
+type MediaTranscriptFailureKind = FeatureFailureKind<
+  'missing' | 'unsupported' | 'model-not-ready' | 'unavailable'
+>;
+
+export type MediaTranscriptError = FeatureError<MediaTranscriptFailureKind>;
+export const MediaTranscriptError = featureErrorClass<MediaTranscriptFailureKind>(
+  'MediaTranscriptError',
+);
 
 export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 

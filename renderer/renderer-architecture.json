@@ -77,6 +77,7 @@
     "shared/protocols/http/scheduled-tasks.ts",
     "shared/protocols/http/mcp.ts",
     "shared/protocols/http/local-components.ts",
+    "shared/protocols/http/media-transcript.ts",
     "shared/protocols/http/preparation.ts",
     "shared/protocols/http/search.ts",
     "shared/protocols/http/speech.ts",

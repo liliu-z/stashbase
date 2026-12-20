@@ -13,7 +13,7 @@ let queue = Promise.resolve();
 type Command = { id: number; kind: 'load'; path: string; cpu: boolean }
   | { id: number; kind: 'begin' }
   | { id: number; kind: 'reset' }
-  | { id: number; kind: 'finish'; startSample?: number; endSample?: number }
+  | { id: number; kind: 'finish'; startSample?: number; endSample?: number; timestamps?: boolean }
   | { id: number; kind: 'feed'; pcm: Uint8Array };
 
 function reset() {
@@ -52,6 +52,11 @@ async function run(command: Command): Promise<unknown> {
     for (let i = 0; i < pcm.length; i++) pcm[i] = bytes.readInt16LE(i * 2) / 32768;
     await recognition.feed(pcm);
     return null;
+  }
+  if (command.timestamps) {
+    const result = await recognition.finishTimed(command);
+    reset();
+    return result;
   }
   const text = await recognition.finish(command);
   reset();

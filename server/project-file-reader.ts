@@ -8,7 +8,7 @@ import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
-import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
+import { detectFormat, detectViewerFormat, isKnownBinaryFile, isOnDemandDerivedSource } from './format.ts';
 import {
   fileAbsoluteStatVersionAsync,
   fileStatVersionAsync,
@@ -86,6 +86,29 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         sourceFormat,
         available: false,
         reason: 'This file is a cloud placeholder and has not been downloaded to this computer yet.',
+      };
+    }
+
+    if (sourceFormat === 'audio' && isOnDemandDerivedSource(target.folderRel)) {
+      if (await currentPreparedTextPathAsync(target.abs)) {
+        return {
+          path: target.abs,
+          folder: folderName,
+          sourcePath: target.folderRel,
+          kind: 'derived',
+          sourceFormat,
+          available: true,
+          reason: 'Use read_file with the source path for the current transcript; use the original only when raw audio detail is needed.',
+        };
+      }
+      return {
+        path: target.abs,
+        folder: folderName,
+        sourcePath: target.folderRel,
+        kind: 'direct',
+        sourceFormat,
+        available: true,
+        reason: 'This recording has not been transcribed yet. The runtime reads this source directly using its available native tools.',
       };
     }
 
@@ -216,6 +239,9 @@ async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof s
       }
       if (viewerFormat === 'docx') {
         return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx', signal);
+      }
+      if (viewerFormat === 'audio' && isOnDemandDerivedSource(target.folderRel)) {
+        return readOnDemandTranscriptFile(target.abs, target.folderRel, signal);
       }
       if (viewerFormat === 'pptx') {
         return readPptxFile(target.abs, target.folderRel, signal);
@@ -495,10 +521,11 @@ export async function hasPreparedTextForNativeRead(input: {
   sourceAbs: string;
   folderRoot: string;
   folderRel: string;
-  sourceFormat: 'pdf' | 'docx';
+  sourceFormat: 'pdf' | 'docx' | 'audio';
   runtime: NonNullable<UnavailableEvent['runtime']>;
 }): Promise<boolean> {
   if (await currentPreparedTextPathAsync(input.sourceAbs)) return true;
+  if (input.sourceFormat === 'audio') return false;
   const derivedPath = preparedTextCandidatePath(input.sourceAbs, input.folderRel);
   observePreparedTextUnavailable({
     surface: 'native_redirect',
@@ -583,7 +610,6 @@ async function waitForPreparationBounded(
   try {
     return await new Promise<'completed' | 'timed-out'>((resolve, reject) => {
       timer = setTimeout(() => resolve('timed-out'), timeoutMs);
-      timer.unref?.();
       if (signal) {
         onAbort = () => reject(signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
         signal.addEventListener('abort', onAbort, { once: true });
@@ -602,7 +628,7 @@ async function waitForPreparationBounded(
 async function readReadyDerivedMarkdown(
   sourceAbs: string,
   folderRel: string,
-  sourceFormat: 'pdf' | 'docx',
+  sourceFormat: 'pdf' | 'docx' | 'audio',
   expectedVersion: string,
 ): Promise<{ read: ProjectFileRead } | { derivedExists: boolean; raced?: boolean }> {
   const derivedAbs = preparedTextCandidatePath(sourceAbs, folderRel);
@@ -634,13 +660,48 @@ async function readReadyDerivedMarkdown(
   return {
     read: {
       path: sourceAbs,
-      format: sourceFormat === 'docx' ? 'docx-derived-md' : 'pdf-derived-md',
+      format: sourceFormat === 'docx'
+        ? 'docx-derived-md'
+        : sourceFormat === 'audio'
+          ? 'audio-derived-md'
+          : 'pdf-derived-md',
       sourceFormat,
       derived: true,
       content,
       version: expectedVersion,
     },
   };
+}
+
+async function readOnDemandTranscriptFile(
+  sourceAbs: string,
+  folderRel: string,
+  signal?: AbortSignal,
+): Promise<ProjectFileRead> {
+  signal?.throwIfAborted();
+  const version = await fileStatVersionAsync(folderRel);
+  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  const ready = await readReadyDerivedMarkdown(sourceAbs, folderRel, 'audio', version);
+  if ('read' in ready) return ready.read;
+  if (isConversionPending(sourceAbs)) {
+    throw routeError(
+      `Transcript for this recording is currently being generated; check back shortly or read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
+  }
+  if (ready.derivedExists) {
+    throw routeError(
+      `Transcript for this recording is out of date after the recording changed; re-transcribe it in Documents or read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
+  }
+  throw routeError(
+    `This recording has not been transcribed yet. Transcribe it in Documents to generate a searchable transcript, or read the original file directly at ${sourceAbs} with native tools if supported.`,
+    415,
+    'UNSUPPORTED_FORMAT',
+  );
 }
 
 async function readSourceDerivedFile(

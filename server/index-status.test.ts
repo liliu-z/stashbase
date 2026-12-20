@@ -86,3 +86,29 @@ test('index status conversion maps are scoped and folder-relative', () => {
     'docs/paper.pdf': 11,
   });
 });
+
+test('on-demand audio failures and cancellations never surface in global folder preparation status', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-audio-status-'));
+  const wavFailed = path.join(root, 'failed.wav');
+  const wavCancelled = path.join(root, 'cancelled.wav');
+  const pdfFailed = path.join(root, 'paper.pdf');
+  fs.writeFileSync(wavFailed, 'RIFF');
+  fs.writeFileSync(wavCancelled, 'RIFF');
+  fs.writeFileSync(pdfFailed, '%PDF-1.4');
+  t.after(() => {
+    clearRecord(wavFailed);
+    clearRecord(wavCancelled);
+    clearRecord(pdfFailed);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  markFailed(wavFailed, 'Missing speech model');
+  markCancelled(wavCancelled);
+  markFailed(pdfFailed, 'Corrupt PDF');
+
+  const status = buildIndexStatus(root);
+  assert.deepEqual(
+    status.preparationFailures.map((entry) => entry.path),
+    ['paper.pdf'],
+  );
+  assert.deepEqual(status.pendingConversions, []);
+});

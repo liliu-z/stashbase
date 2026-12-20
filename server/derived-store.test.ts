@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   deleteDerivedForSource,
+  deleteDerivedUnderFolder,
   derivedDir,
   derivedNoteFor,
   enforceDerivedStoreBudget,
@@ -120,4 +121,48 @@ test('content-addressed blobs restore extracted Markdown across external renames
   const copyAfterDelete = path.join(root, 'copy-after-delete.pdf');
   fs.copyFileSync(movedAgain, copyAfterDelete);
   assert.equal(await tryRestoreDerivedFromBlobAsync(copyAfterDelete, derivedNoteFor(copyAfterDelete)), false);
+});
+
+test('on-demand .wav derived transcripts follow move, blob restore, delete, and folder cleanup lifecycles', async (t) => {
+  const dir = derivedDir();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-wav-'));
+  fs.rmSync(dir, { recursive: true, force: true });
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const wav = path.join(root, 'calls', 'discovery.wav');
+  const movedWav = path.join(root, 'archive', 'discovery.wav');
+  fs.mkdirSync(path.dirname(wav), { recursive: true });
+  fs.writeFileSync(wav, 'RIFFwavbytes');
+  registerDerivedSource(wav);
+  const wavNote = derivedNoteFor(wav);
+  fs.mkdirSync(path.dirname(wavNote), { recursive: true });
+  fs.writeFileSync(wavNote, '[00:01] Welcome\n<!-- stashbase-audio-transcription: complete v1 -->\n');
+  await publishDerivedBlobAsync(wav, wavNote);
+  await flushDerivedManifestAsync();
+
+  assert.equal(migrateDerivedForMove(wav, movedWav), true);
+  fs.mkdirSync(path.dirname(movedWav), { recursive: true });
+  fs.renameSync(wav, movedWav);
+  assert.equal(hasRegisteredDerivedSource(wav), false);
+  assert.equal(hasRegisteredDerivedSource(movedWav), true);
+  assert.equal(fs.existsSync(wavNote), false);
+  assert.match(fs.readFileSync(derivedNoteFor(movedWav), 'utf8'), /\[00:01\] Welcome/);
+
+  // Content-addressed blob restoration recovers an externally moved/renamed .wav transcript.
+  const copied = path.join(root, 'calls', 'discovery-copy.wav');
+  fs.copyFileSync(movedWav, copied);
+  deleteDerivedForSource(movedWav, { purgeUnreferencedBlob: false });
+  assert.equal(await tryRestoreDerivedFromBlobAsync(copied, derivedNoteFor(copied)), true);
+  assert.match(fs.readFileSync(derivedNoteFor(copied), 'utf8'), /\[00:01\] Welcome/);
+
+  // Folder cleanup removes remaining registrations and purges unreferenced blobs.
+  deleteDerivedUnderFolder(path.join(root, 'calls'));
+  assert.equal(hasRegisteredDerivedSource(copied), false);
+  assert.equal(fs.existsSync(derivedNoteFor(copied)), false);
+  const afterPurge = path.join(root, 'calls', 'after-purge.wav');
+  fs.copyFileSync(movedWav, afterPurge);
+  assert.equal(await tryRestoreDerivedFromBlobAsync(afterPurge, derivedNoteFor(afterPurge)), false);
 });

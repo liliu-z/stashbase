@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import * as XLSX from 'xlsx';
+import { AUDIO_COMPLETE_MARKER } from './audio-transcription.ts';
+import { nativeDerivedReadRedirect } from './claude-session-helpers.ts';
 import { cancelAllConversions } from './conversion.ts';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
 import { maybeConvert } from './conversion.ts';
@@ -203,7 +205,11 @@ test('media remains a project file but has no prepared content or Agent read pat
     assert.equal(mediaContext.kind, 'direct');
     assert.equal(mediaContext.available, true);
     assert.equal(mediaContext.sourceFormat, 'audio');
-    await assert.rejects(readProjectFile(source), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /read this binary file directly/ });
+    await assert.rejects(readProjectFile(source), {
+      status: 415,
+      code: 'UNSUPPORTED_FORMAT',
+      message: name.endsWith('.wav') ? /has not been transcribed yet/ : /read this binary file directly/,
+    });
     await assert.rejects(reprocessFileInFolder(name, root), { status: 415 });
     assert.deepEqual(fs.readFileSync(source), bytes);
   }
@@ -402,4 +408,63 @@ test('built-in agent read_file reads digest-verified live transient attachments 
   await withAgentProjectScope(sessionA, async () => {
     await assert.rejects(readProjectFile(txtPath), { status: 409, code: 'ATTACHMENT_CHANGED' });
   }, 'mcp');
+});
+
+test('on-demand audio transcripts require ready complete output and redirect native Read only when transcribed', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-audio-read-'));
+  const wav = path.join(root, 'interview.wav');
+  const mp3 = path.join(root, 'clip.mp3');
+  t.after(() => {
+    deleteDerivedForSourceOrCleanup(wav);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  function deleteDerivedForSourceOrCleanup(src: string): void {
+    const derived = derivedNoteFor(src);
+    if (fs.existsSync(derived)) fs.rmSync(derived, { force: true });
+  }
+  await registerProjectFolderAsync(root);
+  fs.writeFileSync(wav, 'RIFFwav');
+  fs.utimesSync(wav, 100, 100);
+  fs.writeFileSync(mp3, 'MP3bytes');
+
+  // Untranscribed WAV reports direct context (not prepared) and rejects read_file with 415 without enqueueing.
+  const untranscribedContext = await agentContextFile(wav);
+  assert.equal(untranscribedContext.kind, 'direct');
+  assert.equal(untranscribedContext.available, true);
+  await assert.rejects(readProjectFile(wav), { status: 415, code: 'UNSUPPORTED_FORMAT' });
+  await assert.rejects(readProjectFile(mp3), { status: 415, code: 'UNSUPPORTED_FORMAT' });
+
+  const redirected = new Set<string>();
+  assert.equal(await nativeDerivedReadRedirect('Read', { file_path: wav }, root, redirected), null);
+
+  // Ready WAV transcript reads back as audio-derived-md and redirects native Read once.
+  registerDerivedSource(wav);
+  const derived = derivedNoteFor(wav);
+  fs.mkdirSync(path.dirname(derived), { recursive: true });
+  const transcript = `[00:00] First line\n[00:05] Second line\n\n${AUDIO_COMPLETE_MARKER}`;
+  fs.writeFileSync(derived, transcript);
+  fs.utimesSync(derived, 200, 200);
+
+  const context = await agentContextFile(wav);
+  assert.equal(context.available, true);
+  assert.equal(context.sourceFormat, 'audio');
+  const read = await readProjectFile(wav);
+  assert.equal(read.format, 'audio-derived-md');
+  assert.equal(read.sourceFormat, 'audio');
+  assert.equal(read.derived, true);
+  assert.ok(read.version);
+  assert.equal(read.content, transcript);
+
+  const window = await readProjectFile(wav, { offset: 2, limit: 1 });
+  assert.equal(window.partial, true);
+  assert.match(window.content, /\[00:05\] Second line/);
+
+  const firstRedirect = await nativeDerivedReadRedirect('Read', { file_path: wav }, root, redirected);
+  assert.equal(firstRedirect?.behavior, 'deny');
+  assert.match(firstRedirect?.behavior === 'deny' ? firstRedirect.message : '', /mcp__stashbase__read_file/);
+  assert.equal(await nativeDerivedReadRedirect('Read', { file_path: wav }, root, redirected), null);
+
+  // Newer source makes the transcript stale -> 409 CONVERSION_NOT_READY.
+  fs.utimesSync(wav, 300, 300);
+  await assert.rejects(readProjectFile(wav), { status: 409, code: 'CONVERSION_NOT_READY' });
 });

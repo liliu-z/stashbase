@@ -106,4 +106,37 @@ describe('exact search domain', () => {
       { highlighted: false, offset: 13, text: 're' },
     ]);
   });
+
+  it('propagates timestampMs on transcribed media navigation intents', () => {
+    const mediaFile: ExactSearchFile = {
+      id: '/project/research\u0000calls/meeting.wav',
+      matches: [
+        {
+          line: 4,
+          ranges: [{ end: 18, start: 8 }],
+          text: '[01:15] Crucial needle quote',
+          timestampMs: 75_000,
+        },
+      ],
+      source: { folderPath: '/project/research', path: 'calls/meeting.wav' },
+      totalMatches: 1,
+    };
+    const [first] = exactSearchOccurrences(mediaFile);
+    expect(first).toBeDefined();
+    expect(
+      exactSearchNavigationIntent(first!, {
+        caseSensitive: false,
+        folderPath: '/project/research',
+        query: 'needle',
+        wholeWord: false,
+      }).target,
+    ).toEqual({
+      caseSensitive: false,
+      line: 4,
+      occurrenceIndex: 0,
+      query: 'needle',
+      timestampMs: 75_000,
+      wholeWord: false,
+    });
+  });
 });

@@ -17,6 +17,7 @@ import type {
   DocxPreviewPort,
   ExternalFilePort,
   GenericFilePreviewPort,
+  MediaTranscriptPort,
   PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentTabsRuntimeOptions } from '@/features/documents/application/tabs-runtime';
@@ -78,6 +79,18 @@ export function genericPreviewApi(
 ): GenericFilePreviewPort {
   return {
     load: vi.fn(async () => ({ kind: 'binary' as const, name: 'file.bin', size: 0 })),
+    ...overrides,
+  };
+}
+
+export function mediaTranscriptApi(
+  overrides: Partial<MediaTranscriptPort> = {},
+): MediaTranscriptPort {
+  return {
+    load: vi.fn(async () => ({ status: 'none' as const, modelPhase: 'ready' as const })),
+    start: vi.fn(async () => ({ status: 'queued' as const, modelPhase: 'ready' as const })),
+    cancel: vi.fn(async () => undefined),
+    downloadModel: vi.fn(async () => 'ready' as const),
     ...overrides,
   };
 }
@@ -186,6 +199,7 @@ export function documentAdapters(overrides: Partial<DocumentAdapters> = {}): Doc
     docxPreview: docxPreviewApi(),
     externalFiles: externalFilesApi(),
     genericPreview: genericPreviewApi(),
+    mediaTranscript: mediaTranscriptApi(),
     pptxPreview: pptxPreviewApi(),
     source: sourceApi(),
     table: tableApi(),

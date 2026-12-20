@@ -41,8 +41,10 @@ import {
   DEFAULT_DERIVED_MAX_BYTES,
   noteDerivedAccess,
 } from './derived-store.ts';
+import { AUDIO_TRANSCRIPTION_SPEC } from './audio-transcription.ts';
 import { DOCX_SPEC, estimateDocxCostFromBytes } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { isOnDemandDerivedSource } from './format.ts';
 import { onClose, registeredRootForAbs } from './folder.ts';
 import { createEventLoopYielder } from './indexable.ts';
 import { logger } from './log.ts';
@@ -102,8 +104,9 @@ const NON_RETRYABLE_OPEN_FAILURE_KINDS = new Set(['too_large', 'encrypted', 'dis
 
 /** Formats prepared into derived Markdown during folder discovery, uploads,
  *  and moves. DOCX runs before PDF; within each format smaller files run ahead
- *  of large/scanned documents. Standalone images are not prepared. */
-const CONVERSION_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC];
+ *  of large/scanned documents. Audio/video transcription is strictly on-demand. */
+const AUTO_CONVERSION_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC];
+const CONVERSION_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC, AUDIO_TRANSCRIPTION_SPEC];
 
 export interface DiscoverConvertibleOptions {
   batchSize?: number;
@@ -353,7 +356,7 @@ export async function discoverConvertibleSources(
     ?? await collectSourceCandidates(absRoot, (candidate) => findAutoSpec(candidate) != null);
 
   const extractorVersions = new Map<ConversionSpec, string | undefined>();
-  for (const spec of CONVERSION_SPECS) {
+  for (const spec of AUTO_CONVERSION_SPECS) {
     extractorVersions.set(spec, await spec.extractor?.version());
   }
 
@@ -378,8 +381,8 @@ export async function discoverConvertibleSources(
 
   // Preserve DOCX-before-PDF priority and smaller-before-larger ordering so
   // lightweight files finish before large scanned PDFs across streaming batches.
-  for (let specRank = 0; specRank < CONVERSION_SPECS.length; specRank += 1) {
-    const spec = CONVERSION_SPECS[specRank]!;
+  for (let specRank = 0; specRank < AUTO_CONVERSION_SPECS.length; specRank += 1) {
+    const spec = AUTO_CONVERSION_SPECS[specRank]!;
     const extractorVersion = extractorVersions.get(spec);
     for (const abs of candidates) {
       const wait = maybeYield();
@@ -685,9 +688,28 @@ export function classifyUnpreparedSource(
   });
 }
 
+/** Start explicit user-triggered transcription for one supported media file.
+ *  Clears any prior cancelled/failed record and queues on the heavy lane at
+ *  interactive urgency, never triggered automatically in the background. */
+export function startOnDemandTranscription(
+  sourceAbs: string,
+  displayName = sourceAbs,
+): Promise<void> | null {
+  if (!isOnDemandDerivedSource(displayName)) return null;
+  const spec = findSpec(displayName);
+  if (!spec) return null;
+  const sourcePath = filesystemPath.absolute(sourceAbs);
+  if (isConversionPending(sourcePath)) {
+    promoteConversion(sourcePath, 'interactive');
+    return getConversionCompletion(sourcePath);
+  }
+  clearRecord(sourcePath);
+  return maybeConvert(sourceAbs, spec, { urgency: 'interactive', retryFailed: true });
+}
+
 function findAutoSpec(candidate: string): ConversionSpec | null {
   if (fileCapabilitiesForPath(candidate)?.preparation !== 'auto') return null;
-  return CONVERSION_SPECS.find((spec) => spec.matches(candidate)) ?? null;
+  return AUTO_CONVERSION_SPECS.find((spec) => spec.matches(candidate)) ?? null;
 }
 
 function findSpec(candidate: string): ConversionSpec | null {

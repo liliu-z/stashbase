@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { getConversionSchedulerSnapshot, getInFlightConversions } from './conversion.ts';
 import { clearRecord, listPreparationProblems, readProgress, type ConversionProgress } from './conversion-status.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { isOnDemandDerivedSource } from './format.ts';
 import { getFsChangeCounter } from './watcher.ts';
 import { getFolderSourceCount, getIndexWarning } from './state.ts';
 import { getFolderPreparationPause } from './preparation-diagnostics.ts';
@@ -18,7 +19,7 @@ export function buildIndexStatus(folderRoot: string): IndexStatus {
   return {
     folder: curRoot,
     total: getFolderSourceCount(curRoot),
-    pendingConversions: getInFlightConversions(curRoot),
+    pendingConversions: getInFlightConversions(curRoot).filter((rel) => !isOnDemandDerivedSource(rel)),
     conversionProgress: conversionProgressForFolder(curRoot, schedulerSnapshot),
     conversionRevision: schedulerSnapshot.revision,
     conversionVersions: conversionVersionsForFolder(curRoot, schedulerSnapshot),
@@ -33,6 +34,7 @@ function preparationFailuresForFolder(folderRoot: string): PreparationFailure[] 
   const root = filesystemPath.absolute(folderRoot);
   const out: PreparationFailure[] = [];
   for (const { path: sourcePath, entry } of listPreparationProblems()) {
+    if (isOnDemandDerivedSource(sourcePath)) continue;
     const rel = filesystemPath.relative(root, sourcePath);
     if (rel == null) continue;
     try {

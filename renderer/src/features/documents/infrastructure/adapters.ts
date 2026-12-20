@@ -8,6 +8,7 @@ import type {
   DocxPreviewPort,
   ExternalFilePort,
   GenericFilePreviewPort,
+  MediaTranscriptPort,
   PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentExportBridge } from '@/platform/electron/document-export';
@@ -23,6 +24,7 @@ import { createGenericFilePreviewAdapter } from './generic-preview-api';
 import { createPptxPreviewAdapter } from './pptx-preview-api';
 import { createDocumentSourceAdapter } from './source-api';
 import { createDelimitedTableAdapter } from './table-api';
+import { createMediaTranscriptAdapter } from './transcript-api';
 import { createDocumentTurnChangesAdapter } from './turn-change-api';
 import { createDocumentWindowLifecycleAdapter } from './window-lifecycle';
 
@@ -34,6 +36,7 @@ export interface DocumentAdapters {
   export?: DocumentExportPort | undefined;
   externalFiles: ExternalFilePort;
   genericPreview: GenericFilePreviewPort;
+  mediaTranscript: MediaTranscriptPort;
   pptxPreview: PptxPreviewPort;
   source: DocumentSourcePort;
   table: DelimitedTablePort;
@@ -71,6 +74,7 @@ export function createDocumentAdapters({
     ...(documentExport ? { export: createDocumentExportAdapter(documentExport) } : {}),
     externalFiles: createExternalFileAdapter(http, externalFiles),
     genericPreview: createGenericFilePreviewAdapter(http),
+    mediaTranscript: createMediaTranscriptAdapter(http),
     pptxPreview: createPptxPreviewAdapter(http, serverOrigin),
     source: createDocumentSourceAdapter(http),
     table: createDelimitedTableAdapter(http),

@@ -29,7 +29,7 @@ import {
 import { hasPreparedTextForNativeRead } from './project-file-reader.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { registeredRootForAbs } from './folder.ts';
-import { detectViewerFormat } from './format.ts';
+import { detectViewerFormat, isOnDemandDerivedSource } from './format.ts';
 import { logger } from './log.ts';
 import { nativeAgentCliSpec } from './native-agents.ts';
 import { isSpreadsheetFile } from './spreadsheet-preview.ts';
@@ -230,10 +230,11 @@ export function answeredInput(p: ClaudePendingApproval, answers: unknown): Recor
   return { ...p.input, answers };
 }
 
-type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'ods';
+type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'ods' | 'audio';
 
 function agentReadableDerivedFormat(rel: string): AgentReadableDerivedFormat | null {
   if (isSpreadsheetFile(rel)) return /\.ods$/i.test(rel) ? 'ods' : 'xlsx';
+  if (isOnDemandDerivedSource(rel)) return 'audio';
   const format = detectViewerFormat(rel);
   return format === 'pdf' || format === 'docx' || format === 'pptx' ? format : null;
 }
@@ -264,7 +265,7 @@ export async function nativeDerivedReadRedirect(
   const transient = resolveUploadedAttachmentForFolder(abs, cwd);
   if (transient) {
     const sourceFormat = agentReadableDerivedFormat(path.basename(transient.safePath));
-    if (!sourceFormat || sourceFormat === 'pdf') return null;
+    if (!sourceFormat || sourceFormat === 'pdf' || sourceFormat === 'audio') return null;
     const key = filesystemPath.identity(transient.safePath);
     if (alreadyRedirected.has(key)) return null;
     alreadyRedirected.add(key);
@@ -284,6 +285,7 @@ export async function nativeDerivedReadRedirect(
   const sourceFormat = agentReadableDerivedFormat(rel);
   if (!sourceFormat) return null;
   // Workbooks and PPTX presentations are parsed on demand, so they have no prepared file to wait for.
+  // On-demand audio transcripts are only redirected when already transcribed.
   if (
     sourceFormat !== 'xlsx'
     && sourceFormat !== 'ods'
@@ -303,7 +305,9 @@ export async function nativeDerivedReadRedirect(
   alreadyRedirected.add(key);
   const textKind = sourceFormat === 'xlsx' || sourceFormat === 'ods'
     ? 'worksheet tables'
-    : 'extracted Markdown';
+    : sourceFormat === 'audio'
+      ? 'a timestamped transcript'
+      : 'extracted Markdown';
   return {
     behavior: 'deny',
     message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,

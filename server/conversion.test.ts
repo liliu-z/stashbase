@@ -632,3 +632,41 @@ test('discoverCandidateSources caps eager background queueing while skipping alr
   assert.deepEqual(queued, ['a.pdf', 'b.pdf']);
   assert.equal(budget.remaining, 0);
 });
+
+test('audio files stay out of automatic discovery and run only via explicit startOnDemandTranscription', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-audio-dispatch-'));
+  const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
+  const wav = path.join(root, 'interview.wav');
+  const mp3 = path.join(root, 'music.mp3');
+  fs.writeFileSync(wav, 'RIFFwav');
+  fs.writeFileSync(mp3, 'MP3bytes');
+
+  const { discoverConvertibleSources, queueConvertibleSource, startOnDemandTranscription } = await import('./conversion-dispatch.ts');
+  const { getAudioTranscriptionProgress } = await import('./audio-transcription.ts');
+  const { getInFlightConversions } = await import('./conversion.ts');
+  const { clearRecord, markCancelled, readAll } = await import('./conversion-status.ts');
+  const { filesystemPath } = await import('./filesystem-path.ts');
+
+  t.after(() => {
+    clearRecord(wav);
+    closeStateDb();
+    if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  await discoverConvertibleSources(root);
+  assert.equal(queueConvertibleSource(wav), false);
+  assert.equal(queueConvertibleSource(mp3), false);
+  assert.deepEqual(getInFlightConversions(root), []);
+  assert.equal(startOnDemandTranscription(mp3), null);
+
+  // Explicit transcription clears prior cancellation and cleans up transient progress on exit.
+  markCancelled(wav);
+  const task = startOnDemandTranscription(wav);
+  assert.ok(task);
+  await task;
+  assert.equal(getAudioTranscriptionProgress(wav), undefined);
+  assert.equal(readAll()[filesystemPath.absolute(wav)]?.status, 'failed');
+});

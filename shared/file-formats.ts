@@ -50,6 +50,8 @@ export const AUDIO_SOURCE_EXTENSIONS = [
   ...AUDIO_ONLY_SOURCE_EXTENSIONS,
   ...VIDEO_SOURCE_EXTENSIONS,
 ] as const;
+/** Media extensions supported for explicit on-demand local transcription. */
+export const TRANSCRIBABLE_MEDIA_EXTENSIONS = ['wav'] as const;
 
 export const CONVERTIBLE_SOURCE_EXTENSIONS = [
   ...PDF_EXTENSIONS,
@@ -134,8 +136,8 @@ export type ViewerFormat = (typeof VIEWER_FORMATS)[number];
 /** The viewer format a file name's extension claims; an unclaimed name is
  *  `generic`. The server's listing reaches the same answer for every name it
  *  shows, so a tab and a tree row agree. */
-export type FormatPreparationMode = 'none' | 'auto';
-export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'presentation' | 'convertible';
+export type FormatPreparationMode = 'none' | 'auto' | 'on-demand';
+export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'presentation' | 'convertible' | 'on-demand';
 export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'docx' | 'pptx';
 
 export interface FileFormatCapability {
@@ -333,7 +335,7 @@ export const FILE_FORMAT_REGISTRY = [
     isNote: false,
     searchKind: 'none',
     searchCategory: null,
-    preparation: 'none',
+    preparation: 'on-demand',
     excludeOfficeLocks: false,
     externalPreview: false,
   },
@@ -377,6 +379,24 @@ export function isRetrievableViewerFormat(
   return format !== 'generic' && format !== 'audio' && format !== 'image';
 }
 
+const TRANSCRIBABLE_MEDIA_SET = new Set<string>(TRANSCRIBABLE_MEDIA_EXTENSIONS);
+
+/** True when `filePath` uses an extension supported by explicit local
+ *  on-demand media transcription. */
+export function isTranscribableMediaPath(filePath: string): boolean {
+  const name = basenameOfPath(filePath);
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  return TRANSCRIBABLE_MEDIA_SET.has(name.slice(dot + 1).toLowerCase());
+}
+
+/** True when `filePath` supports explicit on-demand derived Markdown
+ *  transcription (never automatic background preparation). */
+export function hasOnDemandDerivedSupport(filePath: string): boolean {
+  return fileCapabilitiesForPath(filePath)?.preparation === 'on-demand'
+    && isTranscribableMediaPath(filePath);
+}
+
 /** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office
  *  temporary lock files (`~$...`, `.~...`). */
 export function isSpreadsheetPath(filePath: string): boolean {
@@ -396,6 +416,7 @@ export function isSearchableProjectFile(
   filePath: string,
   format: ViewerFormat = viewerFormatOfPath(filePath),
 ): boolean {
+  if (hasOnDemandDerivedSupport(filePath)) return true;
   const capability = fileCapabilitiesForPath(filePath);
   if (capability) return capability.searchKind !== 'none';
   return isRetrievableViewerFormat(format);

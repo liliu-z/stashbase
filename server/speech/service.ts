@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SpeechJob } from '../../shared/protocols/http/speech.ts';
+import type { SpeechCoordinator } from './coordinator.ts';
 import { createSpeechEngine, type SpeechEngine } from './worker-client.ts';
 import { SPEECH_SEGMENT_MAX_SAMPLES, SPEECH_LEFT_CONTEXT_SAMPLES, SPEECH_RIGHT_CONTEXT_SAMPLES } from './model-manifest.ts';
 
@@ -39,6 +40,7 @@ export function createSpeechService(options: {
   root: string;
   modelPath(): string | null;
   engine?: SpeechEngine;
+  coordinator?: SpeechCoordinator;
   cpu?: boolean;
   pendingLimit?: number;
 }) {
@@ -129,6 +131,7 @@ export function createSpeechService(options: {
           if (current(job)) {
             job.phase = job.forcedError ? 'failed' : 'ready';
             job.error = job.forcedError;
+            options.coordinator?.endDictation(job.id);
           }
         }
       } catch {
@@ -144,6 +147,7 @@ export function createSpeechService(options: {
         } else {
           job.phase = 'failed';
           job.error = 'Local speech recognition stopped. Retry transcription or keep the completed text. Your existing draft was kept.';
+          options.coordinator?.endDictation(job.id);
         }
       } finally {
         job.pumping = null;
@@ -164,6 +168,7 @@ export function createSpeechService(options: {
       await job.pumping;
       await job.mutation.catch(() => {});
       await fs.rm(directory(job), { recursive: true, force: true });
+      options.coordinator?.endDictation(job.id);
       if (recording === job) {
         recording = undefined;
         if (warm && !closed) {
@@ -198,9 +203,18 @@ export function createSpeechService(options: {
       };
       recording = job;
       job.mutation = fs.mkdir(directory(job), { mode: 0o700 });
-      try { await job.mutation; }
-      catch (error) { if (recording === job) recording = undefined; throw error; }
-      if (!current(job)) throw failure('That recording was cancelled.');
+      try {
+        await job.mutation;
+        await options.coordinator?.beginDictation(job.id);
+      } catch (error) {
+        options.coordinator?.endDictation(job.id);
+        if (recording === job) recording = undefined;
+        throw error;
+      }
+      if (!current(job)) {
+        options.coordinator?.endDictation(job.id);
+        throw failure('That recording was cancelled.');
+      }
       pump(job);
       return snapshot(job);
     },
@@ -277,6 +291,8 @@ export function createSpeechService(options: {
         await engine.close();
         // Cancellation/window retirement wins over an in-flight retry. Sharing
         // this flight also prevents a second retry from closing its replacement.
+        ensureOwner();
+        await options.coordinator?.beginDictation(job.id);
         ensureOwner();
         job.cursor = job.segmentStart;
         job.segmentSamples = 0;

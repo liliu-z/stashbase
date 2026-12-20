@@ -39,6 +39,8 @@ export interface SearchHit {
   sheetRow?: number;
   /** A1 range to pass to read_file together with sheet. */
   range?: string;
+  /** For hits inside a transcribed audio/video recording: start offset in ms. */
+  timestampMs?: number;
   /** Kept for response compatibility; keyword hits carry 0. */
   score: number;
 }

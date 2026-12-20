@@ -11,6 +11,7 @@ import type {
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  MediaTranscriptPort,
   PptxPreviewPort,
   SubscribeDocumentInput,
 } from '@/features/documents/application/ports';
@@ -52,6 +53,13 @@ const fallbackPptxPreviewApi: PptxPreviewPort = {
   mediaUrl: () => '',
 };
 
+const fallbackMediaTranscriptApi: MediaTranscriptPort = {
+  load: async () => ({ status: 'unsupported' }),
+  start: async () => ({ status: 'unsupported' }),
+  cancel: async () => undefined,
+  downloadModel: async () => 'unsupported',
+};
+
 export interface DocumentWorkspaceProps {
   /** False while Chat mode or the New tab page covers the retained documents. */
   active?: boolean;
@@ -61,6 +69,7 @@ export interface DocumentWorkspaceProps {
   docxPreviewApi: DocxPreviewPort;
   exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
+  mediaTranscriptApi?: MediaTranscriptPort | undefined;
   pptxPreviewApi?: PptxPreviewPort | undefined;
   /** Binds a selected Markdown passage to the Agent beside the document. */
   onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
@@ -98,6 +107,7 @@ export function DocumentWorkspace({
   docxPreviewApi,
   exportApi,
   genericPreviewApi,
+  mediaTranscriptApi,
   pptxPreviewApi,
   onAskAgent,
   referencedPassages,
@@ -188,6 +198,7 @@ export function DocumentWorkspace({
               docxPreviewApi={docxPreviewApi}
               exportApi={exportApi}
               genericPreviewApi={genericPreviewApi}
+              mediaTranscriptApi={mediaTranscriptApi ?? fallbackMediaTranscriptApi}
               pptxPreviewApi={pptxPreviewApi ?? fallbackPptxPreviewApi}
               navigation={runtime.navigation}
               onAskAgent={onAskAgent}
