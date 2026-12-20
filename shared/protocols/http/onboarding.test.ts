@@ -32,6 +32,7 @@ test('normalizeOnboardingPreferences recovers safely from missing or malformed d
       goals: ['write-linkedin-posts'],
       selectedTemplateIds: ['software-architect'],
       workspaceName: 'My Workspace',
+      promptedAccounts: [],
       updatedAt: null,
     },
   );
@@ -60,7 +61,8 @@ test('onboardingWorkspaceCreateRequestSchema validates template repositories and
         {
           id: 'software-architect',
           name: 'Software Architect',
-          repo: 'https://github.com/stashbase-org/template-software-architect',
+          dir: 'software-architect',
+          sourceUrl: 'https://github.com/stashbase-org/template-software-architect',
         },
       ],
     }).success,
@@ -112,9 +114,8 @@ test('onboardingWorkspaceCreateRequestSchema validates template repositories and
       workspaceName: 'My Workspace',
       templates: [
         {
-          id: 'bad',
+          id: 'bad id!',
           name: 'Bad',
-          repo: 'https://example.com/not-github/repo',
         },
       ],
     }).success,

@@ -12,7 +12,6 @@ import type { WebSocket } from 'ws';
 import { createOpencodeClient } from '@opencode-ai/sdk';
 
 import { filesystemPath } from '../filesystem-path.ts';
-import { publishStagedRepository } from '../github-import.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { OpenCodePanelSession } from '../opencode-agent.ts';
 import {
@@ -114,17 +113,17 @@ test(
           {
             id: 'software-architect',
             name: 'Software Architect',
-            repo: 'https://github.com/stashbase-org/template-software-architect',
+            dir: 'software-architect',
           },
           {
             id: 'linkedin-ghostwriter',
             name: 'LinkedIn Ghostwriter',
-            repo: 'https://github.com/stashbase-org/template-linkedin-ghostwriter',
+            dir: 'linkedin-posts',
           },
           {
             id: 'seo-article-writer',
             name: 'SEO Article Writer',
-            repo: 'https://github.com/stashbase-org/template-seo-article-writer',
+            dir: 'seo-article-writer',
           },
         ],
         seed: {
@@ -135,42 +134,45 @@ test(
       },
       {
         folderHome: () => homeRoot,
-        fetch: globalThis.fetch,
+        assertAvailable: () => {},
         register: async (target) => {
           registered.push(target);
         },
-        publish: publishStagedRepository,
-        download: async (repo, destination) => {
-          if (repo.repo === 'template-seo-article-writer') {
-            fs.cpSync(seoTemplateDir, destination, { recursive: true });
-            return;
-          }
-          if (repo.repo === 'template-software-architect') {
+        acquireModules: async (moduleIds, stagingRoot) =>
+          moduleIds.map((id) => {
+            const destination = path.join(stagingRoot, id);
+            fs.mkdirSync(destination, { recursive: true });
+            if (id === 'seo-article-writer') {
+              fs.cpSync(seoTemplateDir, destination, { recursive: true });
+              return { id, stagedDir: destination };
+            }
+            if (id === 'software-architect') {
+              fs.writeFileSync(
+                path.join(destination, 'AGENTS.md'),
+                '# Software Architect\n\nDesign modular architectures and document system boundaries.\n',
+                'utf8',
+              );
+              fs.mkdirSync(path.join(destination, 'context'), { recursive: true });
+              fs.writeFileSync(
+                path.join(destination, 'context', 'system.md'),
+                'ARCHITECTURE_BOUNDARY_NOTE: Modular local-first core.\n',
+                'utf8',
+              );
+              return { id, stagedDir: destination };
+            }
             fs.writeFileSync(
               path.join(destination, 'AGENTS.md'),
-              '# Software Architect\n\nDesign modular architectures and document system boundaries.\n',
+              '# LinkedIn Ghostwriter\n\nWrite direct LinkedIn posts grounded in real project notes.\n',
               'utf8',
             );
             fs.mkdirSync(path.join(destination, 'context'), { recursive: true });
             fs.writeFileSync(
-              path.join(destination, 'context', 'system.md'),
-              'ARCHITECTURE_BOUNDARY_NOTE: Modular local-first core.\n',
+              path.join(destination, 'context', 'profile.md'),
+              'MODULE_LINKEDIN_PROFILE_UNTOUCHED\n',
               'utf8',
             );
-            return;
-          }
-          fs.writeFileSync(
-            path.join(destination, 'AGENTS.md'),
-            '# LinkedIn Ghostwriter\n\nWrite direct LinkedIn posts grounded in real project notes.\n',
-            'utf8',
-          );
-          fs.mkdirSync(path.join(destination, 'context'), { recursive: true });
-          fs.writeFileSync(
-            path.join(destination, 'context', 'profile.md'),
-            'MODULE_LINKEDIN_PROFILE_UNTOUCHED\n',
-            'utf8',
-          );
-        },
+            return { id, stagedDir: destination };
+          }),
       },
     );
 
@@ -444,8 +446,6 @@ test(
         models: async () => PROFILES,
         client: async () => client,
         beginTurn: (turnId, selected) => broker.beginTurn('onboarding-agent-routing', turnId, selected),
-        complete: (profile, messages, signal) =>
-          broker.complete('onboarding-agent-routing', profile, messages, signal),
         endTurn: () => broker.endTurn('onboarding-agent-routing'),
         onExit: () => () => {},
         close: async () => {},

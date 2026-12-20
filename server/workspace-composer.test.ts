@@ -4,10 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { GitHubImportError } from './github-import-error.ts';
+import { OnboardingWorkspaceCreateError } from './onboarding-error.ts';
 import { composeWorkspace } from './workspace-composer.ts';
 import { createOnboardingWorkspace, type OnboardingWorkspaceDeps } from './workspace-onboarding.ts';
-import { publishStagedRepository } from './github-import.ts';
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -152,7 +151,7 @@ test('composeWorkspace rejects malicious manifest paths (traversal, absolute, sy
               repo: 'https://github.com/stashbase-org/bad',
             },
           ]),
-        (err: unknown) => err instanceof GitHubImportError && err.stage === 'composition',
+        (err: unknown) => err instanceof OnboardingWorkspaceCreateError && err.stage === 'composition',
       );
     }
 
@@ -194,7 +193,7 @@ test('composeWorkspace rejects malicious manifest paths (traversal, absolute, sy
             repo: 'https://github.com/stashbase-org/symlinked',
           },
         ]),
-      (err: unknown) => err instanceof GitHubImportError && err.stage === 'composition',
+      (err: unknown) => err instanceof OnboardingWorkspaceCreateError && err.stage === 'composition',
     );
     if (!createdRealSymlink) {
       t.mock.restoreAll();
@@ -248,14 +247,22 @@ test('composeWorkspace is idempotent on re-run and preserves standing instructio
       'AGENTS.md': '# Module A\n\nFirst module.\n',
     });
 
-    await composeWorkspace(root, [
+    await composeWorkspace(
+      root,
+      [
+        {
+          id: 'module-a',
+          name: 'Module A',
+          folder: 'Module A',
+          repo: 'https://github.com/stashbase-org/module-a',
+        },
+      ],
       {
-        id: 'module-a',
-        name: 'Module A',
-        folder: 'Module A',
-        repo: 'https://github.com/stashbase-org/module-a',
+        interests: ['building-in-public'],
+        goals: ['write-linkedin-posts'],
+        otherInterest: 'developer notes',
       },
-    ]);
+    );
 
     // Simulate user edits to standing instructions, profile, context/work, and past-work.
     const agentsPath = path.join(root, 'AGENTS.md');
@@ -269,7 +276,7 @@ test('composeWorkspace is idempotent on re-run and preserves standing instructio
     fs.writeFileSync(path.join(root, 'context', 'work', 'roadmap.md'), 'Q1 Launch\n', 'utf8');
     fs.writeFileSync(path.join(root, 'past-work', 'post-1.md'), 'Original post.\n', 'utf8');
 
-    // Add Module B and re-run composeWorkspace.
+    // Add Module B and re-run composeWorkspace without seed.
     writeFiles(path.join(root, 'modules', 'Module B'), {
       'AGENTS.md': '# Module B\n\nSecond module.\n',
       'index.html': '<h1>Module B Dashboard</h1>',
@@ -293,6 +300,8 @@ test('composeWorkspace is idempotent on re-run and preserves standing instructio
     const regeneratedAgents = fs.readFileSync(agentsPath, 'utf8');
     assert.match(regeneratedAgents, /Module A/);
     assert.match(regeneratedAgents, /Module B/);
+    assert.match(regeneratedAgents, /### Who this workspace is for/);
+    assert.match(regeneratedAgents, /- Interested in: Building in Public/);
     assert.match(regeneratedAgents, /\* Always use short, direct sentences\./);
     assert.match(regeneratedAgents, /\* Never use emojis\./);
     assert.equal(
@@ -312,16 +321,18 @@ test('createOnboardingWorkspace handles colliding template folder names under mo
   const registered: string[] = [];
   const deps: OnboardingWorkspaceDeps = {
     folderHome: () => root,
-    fetch: globalThis.fetch,
+    assertAvailable: () => {},
     register: async (target) => {
       registered.push(target);
     },
-    publish: publishStagedRepository,
-    download: async (repository, destination) => {
-      writeFiles(destination, {
-        'AGENTS.md': `# ${repository.repo}\n\nNotes for ${repository.repo}.\n`,
-      });
-    },
+    acquireModules: async (moduleIds, stagingRoot) =>
+      moduleIds.map((id) => {
+        const stagedDir = path.join(stagingRoot, id);
+        writeFiles(stagedDir, {
+          'AGENTS.md': `# ${id}\n\nNotes for ${id}.\n`,
+        });
+        return { id, stagedDir };
+      }),
   };
   try {
     const result = await createOnboardingWorkspace(
@@ -332,12 +343,12 @@ test('createOnboardingWorkspace handles colliding template folder names under mo
           {
             id: 'writer-one',
             name: 'Writing Kit',
-            repo: 'https://github.com/stashbase-org/writer-one',
+            dir: 'writer-one',
           },
           {
             id: 'writer-two',
             name: 'writing kit',
-            repo: 'https://github.com/stashbase-org/writer-two',
+            dir: 'writer-two',
           },
         ],
       },

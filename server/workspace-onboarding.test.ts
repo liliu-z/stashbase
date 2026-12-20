@@ -5,8 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import * as tar from 'tar';
 
-import { GitHubImportError, publishStagedRepository } from './github-import.ts';
-import { downloadGitHubSnapshot } from './github-snapshot.ts';
+import { ModuleAcquisitionError, stageModuleFromArchiveUrl } from './module-archive.ts';
+import { OnboardingWorkspaceCreateError } from './onboarding-error.ts';
 import {
   allocateTemplateSubfolderName,
   createOnboardingWorkspace,
@@ -21,31 +21,33 @@ function fakeDeps(
   homeRoot: string,
   registered: string[],
   repoFiles: Record<string, Record<string, string>>,
-  failingRepo?: string,
+  failingId?: string,
 ): OnboardingWorkspaceDeps {
   return {
     folderHome: () => homeRoot,
-    fetch: globalThis.fetch,
+    assertAvailable: () => {},
     register: async (target) => {
       registered.push(target);
     },
-    publish: publishStagedRepository,
-    download: async (repository, destination, signal) => {
+    acquireModules: async (moduleIds, stagingRoot, signal) => {
       signal.throwIfAborted();
-      const key = `${repository.owner}/${repository.repo}`;
-      if (failingRepo && key === failingRepo) {
-        throw new GitHubImportError(
-          'Repository not found or private.',
-          'PRIVATE_OR_NOT_FOUND',
-          404,
-        );
-      }
-      const files = repoFiles[key] ?? { 'README.md': `# ${repository.repo}\n` };
-      for (const [rel, content] of Object.entries(files)) {
-        const full = path.join(destination, rel);
-        await fs.promises.mkdir(path.dirname(full), { recursive: true });
-        await fs.promises.writeFile(full, content, 'utf8');
-      }
+      return moduleIds.map((id) => {
+        if (failingId && id === failingId) {
+          throw new ModuleAcquisitionError(
+            `Module "${id}" is no longer available in Templates.`,
+            'UNKNOWN_MODULE',
+            404,
+          );
+        }
+        const stagedDir = path.join(stagingRoot, id);
+        const files = repoFiles[id] ?? { 'README.md': `# ${id}\n` };
+        for (const [rel, content] of Object.entries(files)) {
+          const full = path.join(stagedDir, rel);
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, content, 'utf8');
+        }
+        return { id, stagedDir };
+      });
     },
   };
 }
@@ -101,12 +103,12 @@ test('createOnboardingWorkspace places a single template under modules/<folder> 
           {
             id: 'linkedin-ghostwriter',
             name: 'LinkedIn Ghostwriter',
-            repo: 'https://github.com/stashbase-org/template-linkedin-ghostwriter',
+            dir: 'linkedin-posts',
           },
         ],
       },
       fakeDeps(root, registered, {
-        'stashbase-org/template-linkedin-ghostwriter': {
+        'linkedin-ghostwriter': {
           'README.md': '# LinkedIn Ghostwriter\n',
           'AGENTS.md': '# LinkedIn Ghostwriter\n\nTurn ideas into LinkedIn posts.\n',
           'index.html': '<h1>Dashboard</h1>',
@@ -158,12 +160,12 @@ test('createOnboardingWorkspace merges multiple templates into modules/<folder> 
           {
             id: 'linkedin-ghostwriter',
             name: 'LinkedIn Ghostwriter',
-            repo: 'https://github.com/stashbase-org/template-linkedin-ghostwriter',
+            dir: 'linkedin-posts',
           },
           {
             id: 'software-architect',
             name: 'Software Architect',
-            repo: 'https://github.com/stashbase-org/template-software-architect',
+            dir: 'software-architect',
           },
         ],
         seed: {
@@ -173,12 +175,12 @@ test('createOnboardingWorkspace merges multiple templates into modules/<folder> 
         },
       },
       fakeDeps(root, registered, {
-        'stashbase-org/template-linkedin-ghostwriter': {
+        'linkedin-ghostwriter': {
           'README.md': '# LinkedIn\n',
           'AGENTS.md': '# LinkedIn Ghostwriter\n\nWrite LinkedIn posts.\n',
           'index.html': '<h1>LinkedIn</h1>',
         },
-        'stashbase-org/template-software-architect': {
+        'software-architect': {
           'README.md': '# Architect\n',
           'AGENTS.md': '# Software Architect\n\nDesign software architecture.\n',
           'index.html': '<h1>Architect</h1>',
@@ -227,7 +229,8 @@ test('createOnboardingWorkspace refuses existing workspace directory without mod
           { workspaceName: 'My Workspace', location: root, templates: [] },
           fakeDeps(root, registered, {}),
         ),
-      (err: unknown) => err instanceof GitHubImportError && err.code === 'DESTINATION_EXISTS',
+      (err: unknown) =>
+        err instanceof OnboardingWorkspaceCreateError && err.code === 'DESTINATION_EXISTS',
     );
     assert.equal(fs.readFileSync(path.join(existing, 'keep.txt'), 'utf8'), 'important user data');
     assert.deepEqual(registered, []);
@@ -250,18 +253,16 @@ test('createOnboardingWorkspace cleans staging and leaves no partial folder when
               {
                 id: 'linkedin-ghostwriter',
                 name: 'LinkedIn Ghostwriter',
-                repo: 'https://github.com/stashbase-org/template-linkedin-ghostwriter',
               },
               {
                 id: 'missing-template',
                 name: 'Missing Template',
-                repo: 'https://github.com/stashbase-org/missing-template',
               },
             ],
           },
-          fakeDeps(root, registered, {}, 'stashbase-org/missing-template'),
+          fakeDeps(root, registered, {}, 'missing-template'),
         ),
-      (err: unknown) => err instanceof GitHubImportError && err.code === 'PRIVATE_OR_NOT_FOUND',
+      (err: unknown) => err instanceof OnboardingWorkspaceCreateError && err.code === 'UNKNOWN_MODULE',
     );
     assert.deepEqual(fs.readdirSync(root), []);
     assert.deepEqual(registered, []);
@@ -284,18 +285,17 @@ test('createOnboardingWorkspace cleans staging on composition failure or cancell
               {
                 id: 'bad-template',
                 name: 'Bad Template',
-                repo: 'https://github.com/stashbase-org/bad-template',
               },
             ],
           },
           fakeDeps(root, registered, {
-            'stashbase-org/bad-template': {
+            'bad-template': {
               'stashbase-module.json': JSON.stringify({ guide: '../escape.md' }),
             },
           }),
         ),
       (err: unknown) =>
-        err instanceof GitHubImportError &&
+        err instanceof OnboardingWorkspaceCreateError &&
         err.code === 'INVALID_ARCHIVE' &&
         err.stage === 'composition',
     );
@@ -310,7 +310,8 @@ test('createOnboardingWorkspace cleans staging on composition failure or cancell
           { workspaceName: 'Cancelled Workspace', location: root, templates: [], signal: controller.signal },
           fakeDeps(root, registered, {}),
         ),
-      (err: unknown) => err instanceof GitHubImportError && err.code === 'IMPORT_CANCELLED',
+      (err: unknown) =>
+        err instanceof OnboardingWorkspaceCreateError && err.code === 'IMPORT_CANCELLED',
     );
     assert.deepEqual(fs.readdirSync(root), []);
     assert.deepEqual(registered, []);
@@ -319,22 +320,20 @@ test('createOnboardingWorkspace cleans staging on composition failure or cancell
   }
 });
 
-test('createOnboardingWorkspace downloads, extracts, inspects, and composes real GitHub tarball archives', async () => {
+test('createOnboardingWorkspace stages, extracts, and composes real module tarballs cleanly', async () => {
   const root = makeTempDir('stashbase-onboard-tarball-');
   const registered: string[] = [];
 
   async function buildTarball(files: Record<string, string>): Promise<Buffer> {
     const fixture = makeTempDir('stashbase-tar-fixture-');
     try {
-      const repoDir = path.join(fixture, 'repo-sha');
-      fs.mkdirSync(repoDir, { recursive: true });
       for (const [rel, content] of Object.entries(files)) {
-        const full = path.join(repoDir, rel);
+        const full = path.join(fixture, rel);
         fs.mkdirSync(path.dirname(full), { recursive: true });
         fs.writeFileSync(full, content, 'utf8');
       }
       const chunks: Buffer[] = [];
-      for await (const chunk of tar.c({ cwd: fixture, gzip: true }, ['repo-sha'])) {
+      for await (const chunk of tar.c({ cwd: fixture, gzip: true }, Object.keys(files))) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
       return Buffer.concat(chunks);
@@ -345,16 +344,32 @@ test('createOnboardingWorkspace downloads, extracts, inspects, and composes real
 
   const archives = new Map<string, Buffer>([
     [
-      'https://codeload.github.com/stashbase-org/template-software-architect/tar.gz/main',
+      'https://assets.stashbase.ai/modules/software-architect.tar.gz',
       await buildTarball({
+        'module.json': JSON.stringify({
+          id: 'software-architect',
+          name: 'Software Architect',
+          category: 'engineering',
+          description: 'Design modular software architecture.',
+          about: 'Design modular software systems.',
+          dir: 'software-architect',
+        }),
         'AGENTS.md': '# Software Architect\n\nDesign modular software architecture.\n',
         'workflows/setup.md': '# Setup Architect\n\n1. Describe your system.\n',
         'index.html': '<h1>Architecture Diagram</h1>',
       }),
     ],
     [
-      'https://codeload.github.com/stashbase-org/template-linkedin-ghostwriter/tar.gz/main',
+      'https://assets.stashbase.ai/modules/linkedin-posts.tar.gz',
       await buildTarball({
+        'module.json': JSON.stringify({
+          id: 'linkedin-posts',
+          name: 'LinkedIn Ghostwriter',
+          category: 'writing',
+          description: 'Turn work notes into posts.',
+          about: 'Turn work notes into LinkedIn posts.',
+          dir: 'linkedin-posts',
+        }),
         'AGENTS.md': '# LinkedIn Ghostwriter\n\nTurn work notes into posts.\n',
         'workflows/setup.md': '# Setup Ghostwriter\n\n1. Share your LinkedIn goals.\n',
       }),
@@ -362,17 +377,7 @@ test('createOnboardingWorkspace downloads, extracts, inspects, and composes real
   ]);
 
   const fakeFetch: typeof fetch = async (input) => {
-    const url = String(input);
-    const redirectMatch = /^https:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)\/tarball$/.exec(url);
-    if (redirectMatch) {
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: `https://codeload.github.com/${redirectMatch[1]}/${redirectMatch[2]}/tar.gz/main`,
-        },
-      });
-    }
-    const archive = archives.get(url);
+    const archive = archives.get(String(input));
     if (archive) {
       return new Response(new Uint8Array(archive), { status: 200 });
     }
@@ -388,12 +393,12 @@ test('createOnboardingWorkspace downloads, extracts, inspects, and composes real
           {
             id: 'software-architect',
             name: 'Software Architect',
-            repo: 'https://github.com/stashbase-org/template-software-architect',
+            dir: 'software-architect',
           },
           {
-            id: 'linkedin-ghostwriter',
+            id: 'linkedin-posts',
             name: 'LinkedIn Ghostwriter',
-            repo: 'https://github.com/stashbase-org/template-linkedin-ghostwriter',
+            dir: 'linkedin-posts',
           },
         ],
         seed: {
@@ -404,12 +409,28 @@ test('createOnboardingWorkspace downloads, extracts, inspects, and composes real
       },
       {
         folderHome: () => root,
-        fetch: fakeFetch,
+        assertAvailable: () => {},
         register: async (target) => {
           registered.push(target);
         },
-        publish: publishStagedRepository,
-        download: downloadGitHubSnapshot,
+        acquireModules: async (moduleIds, stagingRoot, signal) => {
+          const results = [];
+          for (const id of moduleIds) {
+            const staged = await stageModuleFromArchiveUrl(
+              `https://assets.stashbase.ai/modules/${id}.tar.gz`,
+              id,
+              path.join(stagingRoot, id),
+              signal,
+              fakeFetch,
+            );
+            results.push({
+              id: staged.manifest.id,
+              stagedDir: staged.stagedDir,
+              description: staged.manifest.description,
+            });
+          }
+          return results;
+        },
       },
     );
 
@@ -426,75 +447,6 @@ test('createOnboardingWorkspace downloads, extracts, inspects, and composes real
     );
     assert.match(fs.readFileSync(path.join(result.path, 'AGENTS.md'), 'utf8'), /Interested in: Building in Public/);
     assert.deepEqual(registered, [result.path]);
-
-    // Verify snapshot error handling: 404, 502, corrupt archive, submodules, LFS all clean staging.
-    const lfsArchive = await buildTarball({ '.gitattributes': '*.bin filter=lfs diff=lfs merge=lfs -text\n' });
-    const submodulesArchive = await buildTarball({ '.gitmodules': '[submodule "sub"]\n\tpath = sub\n' });
-    const errorCases: Array<{
-      name: string;
-      repo: string;
-      responder: typeof fetch;
-      expectedCode: string;
-    }> = [
-      {
-        name: 'Missing',
-        repo: 'https://github.com/stashbase-org/missing',
-        responder: async () => new Response('', { status: 404 }),
-        expectedCode: 'PRIVATE_OR_NOT_FOUND',
-      },
-      {
-        name: 'Upstream',
-        repo: 'https://github.com/stashbase-org/upstream-err',
-        responder: async () => new Response('Bad Gateway', { status: 502 }),
-        expectedCode: 'DOWNLOAD_FAILED',
-      },
-      {
-        name: 'Corrupt',
-        repo: 'https://github.com/stashbase-org/corrupt',
-        responder: async () => new Response(Buffer.from('not-a-gzip-tar'), { status: 200 }),
-        expectedCode: 'INVALID_ARCHIVE',
-      },
-      {
-        name: 'Lfs',
-        repo: 'https://github.com/stashbase-org/lfs-repo',
-        responder: async () => new Response(new Uint8Array(lfsArchive), { status: 200 }),
-        expectedCode: 'UNSUPPORTED_LFS',
-      },
-      {
-        name: 'Submodules',
-        repo: 'https://github.com/stashbase-org/submod-repo',
-        responder: async () => new Response(new Uint8Array(submodulesArchive), { status: 200 }),
-        expectedCode: 'UNSUPPORTED_SUBMODULES',
-      },
-    ];
-
-    for (const errCase of errorCases) {
-      await assert.rejects(
-        () =>
-          createOnboardingWorkspace(
-            {
-              workspaceName: `Fail ${errCase.name}`,
-              location: root,
-              templates: [{ id: 'bad', name: errCase.name, repo: errCase.repo }],
-            },
-            {
-              folderHome: () => root,
-              fetch: errCase.responder,
-              register: async (target) => {
-                registered.push(target);
-              },
-              publish: publishStagedRepository,
-              download: downloadGitHubSnapshot,
-            },
-          ),
-        (err: unknown) => err instanceof GitHubImportError && err.code === errCase.expectedCode,
-      );
-      assert.equal(fs.existsSync(path.join(root, `Fail ${errCase.name}`)), false);
-    }
-    assert.deepEqual(
-      fs.readdirSync(root).filter((entry) => entry.startsWith('.onboarding-staging-')),
-      [],
-    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

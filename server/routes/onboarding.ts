@@ -12,6 +12,7 @@ import {
   onboardingPreferencesRequestSchema,
   onboardingPreferencesSchema,
   onboardingWorkspaceCreateRequestSchema,
+  type OnboardingTemplateSelectionWire,
   type OnboardingWorkspaceSeedWire,
 } from '../../shared/protocols/http/onboarding.ts';
 import {
@@ -21,11 +22,50 @@ import {
 } from '../app-config.ts';
 import { errorDiagnostic } from '../error-diagnostics.ts';
 import { currentWindowId, getFolderHome } from '../folder.ts';
-import { GitHubImportError } from '../github-import-error.ts';
 import { sendError } from '../http.ts';
-import { createProjectImportOperations } from '../project-import-operations.ts';
+import { OnboardingWorkspaceCreateError } from '../onboarding-error.ts';
 import { telemetry } from '../telemetry.ts';
 import { createOnboardingWorkspace } from '../workspace-onboarding.ts';
+
+function createOnboardingOperations<T>(maxCompleted = 128) {
+  const entries = new Map<string, {
+    input: string;
+    controller: AbortController;
+    result: Promise<T>;
+    completed: boolean;
+  }>();
+  const key = (windowId: string, id: string) => JSON.stringify([windowId, id]);
+  return {
+    start(windowId: string, id: string, input: string, run: (signal: AbortSignal) => Promise<T>) {
+      const receipt = key(windowId, id);
+      const previous = entries.get(receipt);
+      if (previous) {
+        if (previous.input && previous.input !== input) throw new Error('An onboarding receipt cannot change its request.');
+        return previous.result;
+      }
+      const controller = new AbortController();
+      const result = Promise.resolve().then(() => run(controller.signal));
+      const entry = { input, controller, result, completed: false };
+      entries.set(receipt, entry);
+      const complete = () => {
+        entry.completed = true;
+        const completed = [...entries].filter(([, value]) => value.completed);
+        for (const [old] of completed.slice(0, Math.max(0, completed.length - maxCompleted))) entries.delete(old);
+      };
+      void result.then(complete, complete);
+      return result;
+    },
+    result(windowId: string, id: string) { return entries.get(key(windowId, id))?.result ?? null; },
+    cancel(windowId: string, id: string, cancelled: T) {
+      const receipt = key(windowId, id);
+      const entry = entries.get(receipt);
+      if (entry) entry.controller.abort();
+      else {
+        this.start(windowId, id, '', async () => cancelled);
+      }
+    },
+  };
+}
 
 export function mount(app: express.Express): void {
   app.get('/api/onboarding', (_req, res) => {
@@ -46,7 +86,7 @@ export function mount(app: express.Express): void {
     }
   });
 
-  const creations = createProjectImportOperations<{
+  const creations = createOnboardingOperations<{
     status: number;
     body: unknown;
     diagnosticReported?: boolean;
@@ -56,7 +96,7 @@ export function mount(app: express.Express): void {
     input: {
       workspaceName: string;
       location?: string | undefined;
-      templates: Array<{ id: string; name: string; repo: string }>;
+      templates: OnboardingTemplateSelectionWire[];
       seed?: OnboardingWorkspaceSeedWire | undefined;
     },
     signal: AbortSignal,
@@ -67,7 +107,7 @@ export function mount(app: express.Express): void {
       const result = await createOnboardingWorkspace({ ...input, signal });
       for (const template of result.copiedTemplates) {
         record({
-          event: 'gallery_download_completed',
+          event: 'template_download_completed',
           template_id: template.id,
           operation_id: `${operationId}:${template.id}`,
         });
@@ -75,7 +115,7 @@ export function mount(app: express.Express): void {
       rememberCopyLocation(path.dirname(result.path));
       return { status: 200, body: result };
     } catch (err: unknown) {
-      const status = err instanceof GitHubImportError ? err.status : 500;
+      const status = err instanceof OnboardingWorkspaceCreateError ? err.status : 500;
       record({
         event: status >= 500 ? 'application_error' : 'application_warning',
         source: 'server',
@@ -83,10 +123,10 @@ export function mount(app: express.Express): void {
         diagnostic: errorDiagnostic(err),
         context: {
           operation_id: operationId,
-          ...(err instanceof GitHubImportError && err.stage ? { stage: err.stage } : {}),
+          ...(err instanceof OnboardingWorkspaceCreateError && err.stage ? { stage: err.stage } : {}),
         },
       });
-      if (!(err instanceof GitHubImportError)) {
+      if (!(err instanceof OnboardingWorkspaceCreateError)) {
         return {
           status: 500,
           diagnosticReported: true,

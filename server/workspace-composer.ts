@@ -15,7 +15,7 @@ import {
   type OnboardingWorkspaceSeedWire,
   type StashbaseInstalledModuleWire,
 } from '../shared/protocols/http/onboarding.ts';
-import { GitHubImportError } from './github-import-error.ts';
+import { OnboardingWorkspaceCreateError } from './onboarding-error.ts';
 import {
   escapeHtml,
   STARTER_CLAUDE_MD,
@@ -29,7 +29,7 @@ import {
   STARTER_STANDING_INSTRUCTIONS_HEADING,
   starterAgentsMd,
   starterIndexHtml,
-} from './project-starter.ts';
+} from './onboarding-starter.ts';
 
 export interface ComposeModuleInput {
   id: string;
@@ -37,6 +37,8 @@ export interface ComposeModuleInput {
   folder: string;
   repo: string;
   description?: string | undefined;
+  setupWorkflow?: string | null | undefined;
+  dashboard?: string | null | undefined;
 }
 
 export interface ComposeWorkspaceOptions {
@@ -52,8 +54,8 @@ export interface ComposeWorkspaceResult {
 const MODULES_MANIFEST_FILE = 'stashbase.modules.json';
 const MODULE_MANIFEST_FILE = 'stashbase-module.json';
 
-function compositionError(message: string, cause?: unknown): GitHubImportError {
-  return new GitHubImportError(message, 'INVALID_ARCHIVE', 400, {
+function compositionError(message: string, cause?: unknown): OnboardingWorkspaceCreateError {
+  return new OnboardingWorkspaceCreateError(message, 'INVALID_ARCHIVE', 400, {
     ...(cause !== undefined ? { cause } : {}),
     stage: 'composition',
   });
@@ -61,7 +63,7 @@ function compositionError(message: string, cause?: unknown): GitHubImportError {
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return;
-  throw new GitHubImportError('Workspace creation was cancelled.', 'IMPORT_CANCELLED', 499, {
+  throw new OnboardingWorkspaceCreateError('Workspace creation was cancelled.', 'IMPORT_CANCELLED', 499, {
     stage: 'composition',
   });
 }
@@ -273,15 +275,21 @@ async function resolveModuleMetadata(
           ? 'README.md'
           : null;
 
+  for (const fallbackCandidate of [mod.setupWorkflow, mod.dashboard]) {
+    if (fallbackCandidate) await assertNoSymlinkedPath(moduleDir, fallbackCandidate);
+  }
+
   const dashboard =
     parsedManifest?.dashboard !== undefined
       ? parsedManifest.dashboard
       : indexStat?.isFile()
         ? 'index.html'
-        : null;
+        : mod.dashboard ?? null;
 
   const setupWorkflow =
-    parsedManifest?.setupWorkflow !== undefined ? parsedManifest.setupWorkflow : derivedSetupWorkflow;
+    parsedManifest?.setupWorkflow !== undefined
+      ? parsedManifest.setupWorkflow
+      : derivedSetupWorkflow ?? mod.setupWorkflow ?? null;
 
   const workflows = parsedManifest?.workflows ?? derivedWorkflows;
 
@@ -371,6 +379,19 @@ function extractStandingInstructionsBody(existingAgentsMd: string | null): strin
   return body.endsWith('\n') ? body : `${body}\n`;
 }
 
+const WHO_THIS_WORKSPACE_HEADING = '### Who this workspace is for';
+
+function extractExistingWorkspaceForSection(existingAgentsMd: string | null): string | null {
+  if (!existingAgentsMd) return null;
+  const normalized = existingAgentsMd.replace(/\r\n/g, '\n');
+  const headingIndex = normalized.indexOf(WHO_THIS_WORKSPACE_HEADING);
+  if (headingIndex < 0) return null;
+  const afterHeading = normalized.slice(headingIndex + WHO_THIS_WORKSPACE_HEADING.length);
+  const nextSectionMatch = /\n##\s+/.exec(afterHeading);
+  const body = (nextSectionMatch ? afterHeading.slice(0, nextSectionMatch.index) : afterHeading).trim();
+  return body ? `${WHO_THIS_WORKSPACE_HEADING}\n\n${body}` : null;
+}
+
 function escapeMarkdownCell(text: string): string {
   return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
@@ -382,16 +403,22 @@ function encodeRelativeHref(relPath: string): string {
     .join('/');
 }
 
-function buildWorkspaceForLine(workspaceName: string, seed?: OnboardingWorkspaceSeedWire): string {
+function buildWorkspaceForLine(
+  workspaceName: string,
+  seed?: OnboardingWorkspaceSeedWire,
+  existingWorkspaceForSection?: string | null,
+): string {
   const { interestsLine, goalsLine, noteLine } = formatSeedFacts(seed);
   const intro = `This workspace (**${workspaceName}**) is my local workspace for recurring work. Keep my background, notes, and past work organized here so I don't have to re-explain things across chats.`;
-  if (!interestsLine && !goalsLine && !noteLine) return intro;
+  if (!interestsLine && !goalsLine && !noteLine) {
+    return existingWorkspaceForSection ? `${intro}\n\n${existingWorkspaceForSection}` : intro;
+  }
 
   const facts: string[] = [];
   if (interestsLine) facts.push(`- Interested in: ${interestsLine}`);
   if (goalsLine) facts.push(`- Goals: ${goalsLine}`);
   if (noteLine) facts.push(`- Focus note: ${noteLine}`);
-  return `${intro}\n\n### Who this workspace is for\n\n${facts.join('\n')}`;
+  return `${intro}\n\n${WHO_THIS_WORKSPACE_HEADING}\n\n${facts.join('\n')}`;
 }
 
 function buildRootAgentsMd(
@@ -399,14 +426,18 @@ function buildRootAgentsMd(
   modules: readonly StashbaseInstalledModuleWire[],
   seed: OnboardingWorkspaceSeedWire | undefined,
   standingInstructionsBody: string,
+  existingWorkspaceForSection: string | null,
 ): string {
   if (modules.length === 0) {
     const base = starterAgentsMd(workspaceName);
     const { interestsLine, goalsLine, noteLine } = formatSeedFacts(seed);
     let updated = base;
-    if (interestsLine || goalsLine || noteLine) {
+    if (interestsLine || goalsLine || noteLine || existingWorkspaceForSection) {
       const introLine = `This project (**${workspaceName}**) is my local workspace for recurring work. Keep my background, notes, and past work organized here so I don't have to re-explain things across chats.`;
-      updated = updated.replace(introLine, buildWorkspaceForLine(workspaceName, seed));
+      updated = updated.replace(
+        introLine,
+        buildWorkspaceForLine(workspaceName, seed, existingWorkspaceForSection),
+      );
     }
     const headingIdx = updated.indexOf(STARTER_STANDING_INSTRUCTIONS_HEADING);
     if (headingIdx >= 0) {
@@ -436,7 +467,7 @@ function buildRootAgentsMd(
 
   return `# Agent Guide
 
-${buildWorkspaceForLine(workspaceName, seed)}
+${buildWorkspaceForLine(workspaceName, seed, existingWorkspaceForSection)}
 
 ${STARTER_HOW_WE_TALK_SECTION}
 
@@ -765,6 +796,7 @@ export async function composeWorkspace(
       ? await fs.promises.readFile(agentsPath, 'utf8')
       : null;
   const standingInstructionsBody = extractStandingInstructionsBody(existingAgents);
+  const existingWorkspaceForSection = extractExistingWorkspaceForSection(existingAgents);
 
   const profilePath = path.join(root, 'context', 'profile.md');
   const existingProfileStat = await lstatOrNull(profilePath);
@@ -774,7 +806,13 @@ export async function composeWorkspace(
 
   await fs.promises.writeFile(
     agentsPath,
-    buildRootAgentsMd(workspaceName, manifest.modules, seed, standingInstructionsBody),
+    buildRootAgentsMd(
+      workspaceName,
+      manifest.modules,
+      seed,
+      standingInstructionsBody,
+      existingWorkspaceForSection,
+    ),
     'utf8',
   );
   await fs.promises.writeFile(path.join(root, 'CLAUDE.md'), STARTER_CLAUDE_MD, 'utf8');

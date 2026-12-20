@@ -205,7 +205,16 @@ You keep these files organized and up to date. Do not ask me to edit them by han
   return renderBaseTemplateText('AGENTS.md', raw, projectName, modules);
 }
 
-const STARTER_CLAUDE_MD = '@AGENTS.md\n';
+export const STARTER_CLAUDE_MD = '@AGENTS.md\n';
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const STARTER_ME_MD = `# About Me
 

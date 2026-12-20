@@ -1,7 +1,20 @@
 import { z } from 'zod';
 
-import { parseGitHubRepositoryUrl } from '../../github-import';
-import { githubImportErrorCodeSchema } from './github-import';
+const onboardingWorkspaceErrorCodeSchema = z.enum([
+  'DESTINATION_EXISTS',
+  'INVALID_FOLDER_NAME',
+  'INVALID_LOCATION',
+  'LOCAL_IMPORT_FAILED',
+  'IMPORT_CANCELLED',
+  'IMPORT_INCOMPLETE',
+  'OUTCOME_UNKNOWN',
+  'UNKNOWN_MODULE',
+  'MODULE_DOWNLOAD_FAILED',
+  'INVALID_ARCHIVE',
+  'MODULE_CONFLICT',
+]);
+
+export type OnboardingWorkspaceErrorCode = z.infer<typeof onboardingWorkspaceErrorCodeSchema>;
 
 const ONBOARDING_INTEREST_IDS = [
   'building-in-public',
@@ -103,6 +116,7 @@ export const onboardingPreferencesSchema = z
     goals: z.array(onboardingGoalIdSchema).max(ONBOARDING_GOAL_IDS.length),
     selectedTemplateIds: z.array(templateIdSchema).max(50),
     workspaceName: z.string().max(64),
+    promptedAccounts: z.array(z.string().trim().min(1).max(320)).max(50).default([]),
     updatedAt: z.string().nullable(),
   })
   .strip();
@@ -119,6 +133,7 @@ export const onboardingPreferencesRequestSchema = z
     goals: z.array(onboardingGoalIdSchema).max(ONBOARDING_GOAL_IDS.length).optional(),
     selectedTemplateIds: z.array(templateIdSchema).max(50).optional(),
     workspaceName: z.string().max(64).optional(),
+    promptedAccounts: z.array(z.string().trim().min(1).max(320)).max(50).optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, {
@@ -136,6 +151,7 @@ export const DEFAULT_ONBOARDING_PREFERENCES: OnboardingPreferencesWire = {
   goals: [],
   selectedTemplateIds: [],
   workspaceName: 'My Workspace',
+  promptedAccounts: [],
   updatedAt: null,
 };
 
@@ -170,6 +186,12 @@ export function normalizeOnboardingPreferences(value: unknown): OnboardingPrefer
     typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
       ? raw.updatedAt
       : null;
+  const promptedAccounts = uniqueValid(
+    Array.isArray(raw.promptedAccounts)
+      ? raw.promptedAccounts.map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : item))
+      : [],
+    z.string().trim().min(1).max(320),
+  );
 
   return {
     completed: typeof raw.completed === 'boolean' ? raw.completed : false,
@@ -180,6 +202,7 @@ export function normalizeOnboardingPreferences(value: unknown): OnboardingPrefer
     goals: uniqueValid(raw.goals, onboardingGoalIdSchema),
     selectedTemplateIds: uniqueValid(raw.selectedTemplateIds, templateIdSchema),
     workspaceName,
+    promptedAccounts,
     updatedAt,
   };
 }
@@ -188,14 +211,8 @@ const onboardingTemplateSelectionSchema = z
   .object({
     id: templateIdSchema,
     name: z.string().trim().min(1).max(200),
-    repo: z
-      .string()
-      .trim()
-      .min(1)
-      .max(2_048)
-      .refine((value) => parseGitHubRepositoryUrl(value).ok, {
-        message: 'A public HTTPS GitHub repository URL is required.',
-      }),
+    dir: z.string().trim().min(1).max(64).optional(),
+    sourceUrl: z.string().trim().min(1).max(2_048).optional(),
   })
   .strict();
 
@@ -218,7 +235,7 @@ const stashbaseInstalledModuleSchema = z
     id: templateIdSchema,
     name: z.string().trim().min(1).max(200),
     folder: z.string().trim().min(1).max(64),
-    repo: z.string().trim().min(1).max(2_048),
+    repo: z.string().trim().max(2_048),
     description: z.string().trim().max(500),
     guide: moduleRelativePathSchema.nullable(),
     setupWorkflow: moduleRelativePathSchema.nullable().optional(),
@@ -275,7 +292,7 @@ export const onboardingWorkspaceCreateResultSchema = z
 
 export const onboardingWorkspaceCreateFailureSchema = z
   .object({
-    code: githubImportErrorCodeSchema.optional(),
+    code: onboardingWorkspaceErrorCodeSchema.optional(),
     destination: z.object({ path: z.string().min(1), directory: z.boolean() }).optional(),
     retainedPath: z.string().min(1).optional(),
     error: z.string().trim().min(1).max(500),
