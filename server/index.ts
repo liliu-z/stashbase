@@ -69,6 +69,7 @@ import { mount as mountFoldersRoutes } from './routes/folders.ts';
 import { mount as mountUploadRoutes } from './routes/upload.ts';
 import { mount as mountAttachRoutes } from './routes/attach.ts';
 import { mount as mountIndexingRoutes } from './routes/indexing.ts';
+import { mount as mountMediaTranscriptRoutes } from './routes/media-transcript.ts';
 import { mount as mountProjectFileRoutes } from './routes/project-files.ts';
 import { mount as mountTerminalRoutes } from './routes/terminal.ts';
 import { mount as mountMcpRoutes } from './routes/mcp.ts';
@@ -318,9 +319,10 @@ mountTelemetryRoutes(app);
 mountAccountRoutes(app, {
   appReturnToken: process.env.STASHBASE_OAUTH_RETURN_TOKEN ?? '',
 });
-// Register exact `/api/files/prepare` and `/api/files/reprocess` endpoints
-// before the generic file-content wildcard routes.
+// Register exact `/api/files/prepare`, `/api/files/reprocess`, and
+// `/api/files/transcript(s)` endpoints before the generic file-content wildcard routes.
 mountIndexingRoutes(app);
+mountMediaTranscriptRoutes(app);
 mountFileOperationReceipts(app);
 mountFilesRoutes(app);
 mountFoldersRoutes(app);

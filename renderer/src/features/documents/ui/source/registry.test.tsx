@@ -100,8 +100,7 @@ describe('document viewer registry', () => {
 
   it('offers Find only for the formats whose viewers claim a controller', () => {
     expect(documentViewerEntry('image').find).toBe(false);
-    expect(documentViewerEntry('audio').find).toBe(false);
-    for (const format of ['docx', 'html', 'json', 'md', 'pdf', 'pptx', 'txt'] as const) {
+    for (const format of ['audio', 'docx', 'html', 'json', 'md', 'pdf', 'pptx', 'txt'] as const) {
       expect(documentViewerEntry(format).find, format).toBe(true);
     }
   });

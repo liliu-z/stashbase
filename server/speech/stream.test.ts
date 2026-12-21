@@ -82,3 +82,49 @@ test('timestamp ownership retains complete BPE words and intentional repetitions
   assert.equal(await before.finish({ endSample: 40000 }), 'going go');
   assert.equal(await after.finish({ startSample: 40000 }), 'go');
 });
+
+test('finishTimed reconstructs monotonic timestamped segments across rollovers, sentences, and pauses', async () => {
+  const token = (text: string, t0Ms: number, t1Ms = t0Ms + 200) => ({ text, t0Ms, t1Ms }) as Token;
+  const partTokens: Token[][] = [
+    [
+      token(' First', 100, 300),
+      token(' sentence.', 400, 700),
+      token(' Pause', 900, 1100),
+      token(' here', 2200, 2400),
+    ],
+    [
+      token(' Roll', 150, 350),
+      token('over', 350, 550),
+      token(' speech.', 600, 900),
+      token(' Later', 1900, 2100),
+    ],
+  ];
+  let idx = 0;
+  const createSession = () => {
+    const tokens = partTokens[idx++] ?? [];
+    let finished = false;
+    const stream = {
+      async feed() {},
+      async finalize() { finished = true; return { isFinal: true }; },
+      get state() { return finished ? 'finished' : 'active'; },
+      get snapshot() { return { tokens }; },
+      get text() { return { full: tokens.map((item) => item.text).join('').trim() }; },
+      reset() {},
+    } as unknown as Stream;
+    return {
+      limits: { effectiveMaxAudioMs: 3000 }, // 48,000 samples per part
+      async stream() { return stream; },
+      dispose() {},
+    } as unknown as Session;
+  };
+  const recognition = createBufferedRecognition(createSession);
+  await recognition.feed(new Float32Array(60_000)); // rolls at 48,000 (3,000 ms), remaining 12,000
+  const result = await recognition.finishTimed();
+  assert.equal(result.text, 'First sentence. Pause here Rollover speech. Later');
+  assert.deepEqual(result.segments, [
+    { startMs: 100, endMs: 700, text: 'First sentence.' },
+    { startMs: 900, endMs: 1100, text: 'Pause' },
+    { startMs: 2200, endMs: 3900, text: 'here Rollover speech.' },
+    { startMs: 4900, endMs: 5100, text: 'Later' },
+  ]);
+});

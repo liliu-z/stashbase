@@ -10,5 +10,6 @@ test('cancellation cannot launch a late worker and failed native loading never r
   await refused;
   try {
     await assert.rejects(engine.load('/no-such-voice-model.gguf', true), /failed|stopped/u);
+    await assert.rejects(engine.finishTimed!(), /failed|stopped/u);
   } finally { await engine.close(); }
 });

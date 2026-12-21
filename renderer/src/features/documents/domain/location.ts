@@ -30,6 +30,8 @@ export interface DocumentSearchTarget extends FindOptions {
   /** Worksheet name when a search hit lives inside an XLSX/ODS workbook. */
   sheet?: string;
   column?: number;
+  /** Playback offset in milliseconds when a search hit lives inside a transcribed recording. */
+  timestampMs?: number;
 }
 
 /** A cited passage: its first occurrence, found as the reader would type it. */

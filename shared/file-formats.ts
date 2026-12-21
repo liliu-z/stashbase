@@ -40,11 +40,20 @@ export function attachmentImageContentType(path: string): string | null {
 }
 export const DOCX_EXTENSIONS = ['docx'] as const;
 export const PPTX_EXTENSIONS = ['pptx'] as const;
+/** Media extensions supported for explicit on-demand local transcription. */
+export const TRANSCRIBABLE_MEDIA_EXTENSIONS = ['wav'] as const;
+const NON_TRANSCRIBABLE_AUDIO_EXTENSIONS = [
+  'mp3', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
+] as const;
 export const AUDIO_ONLY_SOURCE_EXTENSIONS = [
   'mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
 ] as const;
 export const VIDEO_SOURCE_EXTENSIONS = [
   'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi',
+] as const;
+const NON_TRANSCRIBABLE_MEDIA_EXTENSIONS = [
+  ...NON_TRANSCRIBABLE_AUDIO_EXTENSIONS,
+  ...VIDEO_SOURCE_EXTENSIONS,
 ] as const;
 export const AUDIO_SOURCE_EXTENSIONS = [
   ...AUDIO_ONLY_SOURCE_EXTENSIONS,
@@ -134,8 +143,8 @@ export type ViewerFormat = (typeof VIEWER_FORMATS)[number];
 /** The viewer format a file name's extension claims; an unclaimed name is
  *  `generic`. The server's listing reaches the same answer for every name it
  *  shows, so a tab and a tree row agree. */
-export type FormatPreparationMode = 'none' | 'auto';
-export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'presentation' | 'convertible';
+export type FormatPreparationMode = 'none' | 'auto' | 'on-demand';
+export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'presentation' | 'convertible' | 'on-demand';
 export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'docx' | 'pptx';
 
 export interface FileFormatCapability {
@@ -151,6 +160,7 @@ export interface FileFormatCapability {
     | 'image'
     | 'docx'
     | 'pptx'
+    | 'transcribable-audio'
     | 'audio-video';
   readonly extensions: readonly string[];
   readonly viewerFormat: ViewerFormat;
@@ -325,8 +335,21 @@ export const FILE_FORMAT_REGISTRY = [
     externalPreview: true,
   },
   {
+    id: 'transcribable-audio',
+    extensions: TRANSCRIBABLE_MEDIA_EXTENSIONS,
+    viewerFormat: 'audio',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'on-demand',
+    searchCategory: null,
+    preparation: 'on-demand',
+    excludeOfficeLocks: false,
+    externalPreview: false,
+  },
+  {
     id: 'audio-video',
-    extensions: AUDIO_SOURCE_EXTENSIONS,
+    extensions: NON_TRANSCRIBABLE_MEDIA_EXTENSIONS,
     viewerFormat: 'audio',
     directTextFormat: null,
     editableInDocuments: false,
@@ -375,6 +398,23 @@ export function isRetrievableViewerFormat(
   format: ViewerFormat,
 ): format is Exclude<KnownViewerFormat, 'audio' | 'image'> {
   return format !== 'generic' && format !== 'audio' && format !== 'image';
+}
+
+const TRANSCRIBABLE_MEDIA_SET = new Set<string>(TRANSCRIBABLE_MEDIA_EXTENSIONS);
+
+/** True when `filePath` uses an extension supported by explicit local
+ *  on-demand media transcription. */
+export function isTranscribableMediaPath(filePath: string): boolean {
+  const name = basenameOfPath(filePath);
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  return TRANSCRIBABLE_MEDIA_SET.has(name.slice(dot + 1).toLowerCase());
+}
+
+/** True when `filePath` supports explicit on-demand derived Markdown
+ *  transcription (never automatic background preparation). */
+export function hasOnDemandDerivedSupport(filePath: string): boolean {
+  return fileCapabilitiesForPath(filePath)?.preparation === 'on-demand';
 }
 
 /** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office

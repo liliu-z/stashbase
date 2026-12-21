@@ -88,6 +88,7 @@ function toSearchHit(
     ...(match.pdfPage == null ? {} : { pdfPage: match.pdfPage }),
     ...(match.slide == null ? {} : { slide: match.slide }),
     ...(match.sheet == null ? {} : { sheet: match.sheet, sheetRow: match.line }),
+    ...(match.timestampMs == null ? {} : { timestampMs: match.timestampMs }),
     score: 0,
   };
 }

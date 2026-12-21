@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import type { TranscriptSegment } from '../../shared/protocols/http/media-transcript.ts';
 import { logger } from '../log.ts';
 
 const log = logger('speech-worker');
@@ -7,7 +8,7 @@ const MAX_STDERR_CHARS = 4_096;
 
 type Call = { kind: 'load'; path: string; cpu: boolean }
   | { kind: 'begin' | 'reset' }
-  | { kind: 'finish'; startSample?: number; endSample?: number }
+  | { kind: 'finish'; startSample?: number; endSample?: number; timestamps?: boolean }
   | { kind: 'feed'; pcm: Uint8Array };
 
 export interface SpeechEngine {
@@ -15,6 +16,7 @@ export interface SpeechEngine {
   begin(): Promise<void>;
   feed(pcm: Uint8Array): Promise<void>;
   finish(range?: { startSample?: number; endSample?: number }): Promise<string>;
+  finishTimed?(range?: { startSample?: number; endSample?: number }): Promise<{ text: string; segments: TranscriptSegment[] }>;
   close(): Promise<void>;
 }
 
@@ -142,6 +144,30 @@ export function createSpeechEngine(): SpeechEngine {
         || typeof result.text !== 'string' || result.text.length > 262144)
         throw new Error('Local speech recognition returned an invalid result.');
       return result.text;
+    },
+    async finishTimed(range = {}) {
+      const result = await call({ kind: 'finish', ...range, timestamps: true });
+      if (!result || typeof result !== 'object' || !('text' in result)
+        || typeof result.text !== 'string' || result.text.length > 262144
+        || !('segments' in result) || !Array.isArray(result.segments)) {
+        throw new Error('Local speech recognition returned an invalid result.');
+      }
+      const segments: TranscriptSegment[] = [];
+      for (const item of result.segments) {
+        if (!item || typeof item !== 'object') {
+          throw new Error('Local speech recognition returned an invalid segment.');
+        }
+        const row = item as { startMs?: unknown; endMs?: unknown; text?: unknown };
+        if (
+          typeof row.startMs !== 'number' || !Number.isFinite(row.startMs) || row.startMs < 0
+          || typeof row.endMs !== 'number' || !Number.isFinite(row.endMs) || row.endMs < row.startMs
+          || typeof row.text !== 'string' || row.text.length > 16384
+        ) {
+          throw new Error('Local speech recognition returned an invalid segment.');
+        }
+        segments.push({ startMs: row.startMs, endMs: row.endMs, text: row.text });
+      }
+      return { text: result.text, segments };
     },
     async close() {
       const owned = child;

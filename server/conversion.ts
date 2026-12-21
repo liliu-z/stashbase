@@ -451,8 +451,9 @@ function preparedTextSizeError(noteAbs: string): string | null {
     : `extracted text could not be read: ${error}`;
 }
 
-function specFormat(spec: ConversionSpec): 'pdf' | 'docx' {
+function specFormat(spec: ConversionSpec): 'pdf' | 'docx' | 'audio' {
   if (spec.kind === 'docx_extract') return 'docx';
+  if (spec.kind === 'audio_transcribe') return 'audio';
   return 'pdf';
 }
 
@@ -468,12 +469,14 @@ function recordWaveOutcome(
     lastError?: string;
   },
 ): void {
+  const format = specFormat(spec);
+  if (format === 'audio') return;
   const folderRoot = registeredRootForAbs(sourcePath);
   if (!folderRoot) return;
   recordPreparationFileResult({
     folderRoot,
     sourceAbs: sourcePath,
-    format: specFormat(spec),
+    format,
     outcome,
     workMs: details.workMs,
     ...(details.sourceBytes !== undefined ? { sourceBytes: details.sourceBytes } : {}),
@@ -740,6 +743,10 @@ function runConversion(
     },
     onSettled: () => {
       if (rediscoverAfterFinish) {
+        if (spec.kind === 'audio_transcribe') {
+          clearRecord(sourcePath);
+          return;
+        }
         // Folder removal and source replacement both retire the old task first.
         // Re-check membership and disk state before safely enqueueing the current
         // source; delete/rename and permanently removed folders stay retired.
@@ -962,4 +969,10 @@ export function getInFlightConversions(folderRoot?: string): string[] {
   }
   out.sort();
   return out;
+}
+
+export function getConversionTaskState(sourcePath: string): 'queued' | 'running' | 'yielded' | null {
+  const normalized = sourcePathOf(sourcePath);
+  const task = scheduler.snapshot().tasks.find((candidate) => candidate.key === normalized);
+  return task?.state ?? null;
 }

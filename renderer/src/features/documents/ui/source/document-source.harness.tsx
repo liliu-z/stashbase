@@ -77,6 +77,7 @@ type SourceOptions = Partial<
     | 'assetApi'
     | 'exportApi'
     | 'genericPreviewApi'
+    | 'mediaTranscriptApi'
     | 'pptxPreviewApi'
     | 'onAskAgent'
     | 'onInputActivity'
@@ -116,6 +117,7 @@ export function renderSource(
       docxPreviewApi={docxPreviewApi({ load: vi.fn(pending()) })}
       exportApi={options.exportApi}
       genericPreviewApi={options.genericPreviewApi ?? genericPreviewApi({ load: vi.fn(pending()) })}
+      mediaTranscriptApi={options.mediaTranscriptApi}
       pptxPreviewApi={options.pptxPreviewApi ?? pptxPreviewApi({ load: vi.fn(pending()) })}
       tableApi={options.tableApi ?? tableApi()}
       onAskAgent={options.onAskAgent}

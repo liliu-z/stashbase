@@ -632,3 +632,61 @@ test('discoverCandidateSources caps eager background queueing while skipping alr
   assert.deepEqual(queued, ['a.pdf', 'b.pdf']);
   assert.equal(budget.remaining, 0);
 });
+
+test('audio files stay out of automatic discovery and run only via explicit startOnDemandTranscription', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-audio-dispatch-'));
+  const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
+  const wav = path.join(root, 'interview.wav');
+  const mp3 = path.join(root, 'music.mp3');
+  fs.writeFileSync(wav, 'RIFFwav');
+  fs.writeFileSync(mp3, 'MP3bytes');
+
+  const { discoverConvertibleSources, queueConvertibleSource, startOnDemandTranscription } = await import('./conversion-dispatch.ts');
+  const { getAudioTranscriptionProgress } = await import('./audio-transcription.ts');
+  const { getInFlightConversions } = await import('./conversion.ts');
+  const { clearRecord, markCancelled, readAll } = await import('./conversion-status.ts');
+  const { filesystemPath } = await import('./filesystem-path.ts');
+
+  t.after(() => {
+    clearRecord(wav);
+    closeStateDb();
+    if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  await discoverConvertibleSources(root);
+  assert.equal(queueConvertibleSource(wav), false);
+  assert.equal(queueConvertibleSource(mp3), false);
+  assert.deepEqual(getInFlightConversions(root), []);
+  assert.equal(startOnDemandTranscription(mp3), null);
+
+  // Explicit transcription clears prior cancellation and cleans up transient progress on exit.
+  markCancelled(wav);
+  const task = startOnDemandTranscription(wav);
+  assert.ok(task);
+  await task;
+  assert.equal(getAudioTranscriptionProgress(wav), undefined);
+  assert.equal(readAll()[filesystemPath.absolute(wav)]?.status, 'failed');
+
+  // Re-transcribe on an already-ready WAV with a fresh derived note must clear the derived note
+  // and bypass the blob cache rather than returning null (which caused HTTP 415 on re-transcribe).
+  const { registerDerivedSource, derivedNoteFor } = await import('./derived-store.ts');
+  const { currentPreparedTextPathAsync } = await import('./conversion-dispatch.ts');
+  const { AUDIO_COMPLETE_MARKER } = await import('./audio-transcription.ts');
+  const { markDone } = await import('./conversion-status.ts');
+  registerDerivedSource(wav);
+  const existingNote = derivedNoteFor(wav);
+  fs.mkdirSync(path.dirname(existingNote), { recursive: true });
+  fs.writeFileSync(existingNote, `[00:00] Old transcript\n\n${AUDIO_COMPLETE_MARKER}\n`);
+  const futureSec = (Date.now() + 60_000) / 1000;
+  fs.utimesSync(existingNote, futureSec, futureSec);
+  markDone(wav);
+  assert.ok(await currentPreparedTextPathAsync(wav, 'interview.wav'));
+
+  const reprocessTask = startOnDemandTranscription(wav);
+  assert.ok(reprocessTask, 're-transcribing a ready recording must enqueue work rather than returning null');
+  assert.equal(await currentPreparedTextPathAsync(wav, 'interview.wav'), null, 're-transcribe clears prior derived note before conversion');
+  await reprocessTask;
+});

@@ -223,6 +223,29 @@ function seedPreparedPdf(localDataRoot: string, pdfPath: string, derivedMarkdown
   fs.utimesSync(noteFile, derivedTime, derivedTime);
 }
 
+function seedPreparedAudio(localDataRoot: string, wavPath: string, derivedMarkdown: string): void {
+  fs.mkdirSync(path.dirname(wavPath), { recursive: true });
+  fs.writeFileSync(wavPath, 'RIFF....WAVEfmt dummy');
+  const sourceTime = new Date('2026-01-01T00:00:00Z');
+  fs.utimesSync(wavPath, sourceTime, sourceTime);
+
+  const canonical = filesystemPath.absolute(wavPath);
+  const key = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
+  const derivedRoot = path.join(localDataRoot, 'derived.nosync');
+  fs.mkdirSync(derivedRoot, { recursive: true });
+  const manifestFile = path.join(derivedRoot, 'manifest.json');
+  const manifest: Record<string, string> = fs.existsSync(manifestFile)
+    ? JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+    : {};
+  manifest[key] = canonical;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+
+  const noteFile = path.join(derivedRoot, `${key}.md`);
+  fs.writeFileSync(noteFile, `${derivedMarkdown}\n<!-- stashbase-audio-transcription: complete v1 -->\n`, 'utf8');
+  const derivedTime = new Date('2026-01-02T00:00:00Z');
+  fs.utimesSync(noteFile, derivedTime, derivedTime);
+}
+
 test('real host keyword search preserves isolation, query semantics, mutations, resilience, and MCP', { timeout: 120_000 }, async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-kw-e2e-'));
   const profileDir = path.join(scratch, 'profile');
@@ -381,6 +404,13 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
       '# Page 2',
       'Findings mention pdf_page_two_beacon clearly.',
     ].join('\n'),
+  );
+
+  // Pre-prepared WAV transcript with timestamp cues.
+  seedPreparedAudio(
+    host.localDataRoot,
+    path.join(lab, 'notes', 'interview.wav'),
+    '[00:12] Discussion about audio_transcript_beacon milestones.',
   );
 
   // Unreadable subtree (POSIX non-root only).
@@ -604,4 +634,23 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   }));
   assert.equal(mcpRead.derived, true);
   assert.match(mcpRead.content, /pdf_page_two_beacon/);
+
+  // Prepared WAV transcript hit over real MCP -> returns timestampMs and audio read_hint.
+  const mcpAudio = parseMcpJson<{
+    hits: Array<{ path: string; timestampMs?: number; read_hint?: string }>;
+  }>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'audio_transcript_beacon', folder: lab, mode: 'keyword' },
+  }));
+  assert.equal(mcpAudio.hits.length, 1);
+  assert.equal(mcpAudio.hits[0]?.path.replaceAll('\\', '/'), 'notes/interview.wav');
+  assert.equal(mcpAudio.hits[0]?.timestampMs, 12_000);
+  assert.match(mcpAudio.hits[0]?.read_hint ?? '', /recording.*timestampMs/i);
+
+  const mcpAudioRead = parseMcpJson<{ content: string; derived?: boolean }>(await mcpClient.callTool({
+    name: 'read_file',
+    arguments: { path: path.join(lab, 'notes', 'interview.wav') },
+  }));
+  assert.equal(mcpAudioRead.derived, true);
+  assert.match(mcpAudioRead.content, /audio_transcript_beacon/);
 });

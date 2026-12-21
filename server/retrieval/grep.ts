@@ -19,9 +19,11 @@ import {
   isConvertibleSource,
   isDelimitedTextFile,
   isDerivedNoteName,
+  isOnDemandDerivedSource,
   isPptxFile,
   isSearchableCandidateName,
   isSpreadsheetFile,
+  supportsDerivedNote,
 } from '../format.ts';
 import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
@@ -100,7 +102,7 @@ const SNIPPET_MAX_CHARS = 240;
 interface Candidate {
   relative: string;
   absolute: string;
-  kind: 'direct' | 'convertible' | 'delimited' | 'spreadsheet' | 'presentation';
+  kind: 'direct' | 'convertible' | 'on-demand-derived' | 'delimited' | 'spreadsheet' | 'presentation';
 }
 
 /** Python `str.isalnum()` or `_`, the word rule MFS applies around a match. */
@@ -358,6 +360,33 @@ function pdfPageForLine(markers: readonly { line: number; page: number }[], line
   return page;
 }
 
+const TRANSCRIPT_TIMESTAMP_RE = /^\[(?:(\d+):)?(\d{2}):(\d{2})\]\s/u;
+
+function transcriptTimestampMarkers(text: string): Array<{ line: number; timestampMs: number }> {
+  const markers: Array<{ line: number; timestampMs: number }> = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = TRANSCRIPT_TIMESTAMP_RE.exec(lines[i]!);
+    if (!match) continue;
+    const hours = match[1] ? Number(match[1]) : 0;
+    const minutes = Number(match[2]);
+    const seconds = Number(match[3]);
+    if (Number.isFinite(hours) && Number.isFinite(minutes) && Number.isFinite(seconds)) {
+      markers.push({ line: i + 1, timestampMs: (hours * 3600 + minutes * 60 + seconds) * 1000 });
+    }
+  }
+  return markers;
+}
+
+function transcriptTimestampForLine(markers: readonly { line: number; timestampMs: number }[], line: number): number | undefined {
+  let timestampMs: number | undefined;
+  for (const marker of markers) {
+    if (marker.line > line) break;
+    timestampMs = marker.timestampMs;
+  }
+  return timestampMs;
+}
+
 /** Split matches into 1-based lines with line-relative UTF-16 ranges. Lines
  * end at `\n`, `\r\n` or `\r`, like Python `bytes.splitlines`. The count is
  * taken before snippets drop ranges outside their window. */
@@ -366,6 +395,7 @@ function matchesByLine(
   ranges: Array<[number, number]>,
   includePdfPages: boolean,
   sourceLines?: readonly number[],
+  includeTranscriptTimestamps = false,
 ): { matches: KeywordHitFile['matches']; count: number } {
   const lines: Array<{ start: number; end: number }> = [];
   let offset = 0;
@@ -388,6 +418,7 @@ function matchesByLine(
     }
   }
   const pageMarkers = includePdfPages ? pdfPageMarkers(text) : null;
+  const timeMarkers = includeTranscriptTimestamps ? transcriptTimestampMarkers(text) : null;
   let count = 0;
   const matches = [...byLine.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -395,9 +426,15 @@ function matchesByLine(
       count += lineRanges.length;
       const reportedLine = sourceLines?.[line] ?? (line + 1);
       const item = snippet(reportedLine, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
-      if (!pageMarkers) return item;
-      const pdfPage = pdfPageForLine(pageMarkers, line + 1);
-      return pdfPage == null ? item : { ...item, pdfPage };
+      if (pageMarkers) {
+        const pdfPage = pdfPageForLine(pageMarkers, line + 1);
+        if (pdfPage != null) return { ...item, pdfPage };
+      }
+      if (timeMarkers) {
+        const timestampMs = transcriptTimestampForLine(timeMarkers, line + 1);
+        if (timestampMs != null) return { ...item, timestampMs };
+      }
+      return item;
     });
   return { matches, count };
 }
@@ -486,7 +523,7 @@ async function candidates(
   });
   const list: Candidate[] = [];
   const fileMatchCandidates: ProjectFileMatch[] = [];
-  const needsDerivedSnapshot = paths.some((absolute) => isConvertibleSource(absolute));
+  const needsDerivedSnapshot = paths.some((absolute) => supportsDerivedNote(absolute));
   const derivedFiles = needsDerivedSnapshot
     ? await existingDerivedFileNamesAsync()
     : null;
@@ -520,13 +557,15 @@ async function candidates(
     if (!isRetrievalEligiblePath(relative)) continue;
     const kind: Candidate['kind'] = isConvertibleSource(rawAbsolute)
       ? 'convertible'
-      : isSpreadsheetFile(rawAbsolute)
-        ? 'spreadsheet'
-        : isPptxFile(rawAbsolute)
-          ? 'presentation'
-          : isDelimitedTextFile(rawAbsolute)
-            ? 'delimited'
-            : 'direct';
+      : isOnDemandDerivedSource(rawAbsolute)
+        ? 'on-demand-derived'
+        : isSpreadsheetFile(rawAbsolute)
+          ? 'spreadsheet'
+          : isPptxFile(rawAbsolute)
+            ? 'presentation'
+            : isDelimitedTextFile(rawAbsolute)
+              ? 'delimited'
+              : 'direct';
     list.push({ relative, absolute: rawAbsolute, kind });
   }
   options.signal?.throwIfAborted();
@@ -588,7 +627,7 @@ type SearchableText = {
   sourceLines?: readonly number[];
 };
 
-type SearchableSkipKind = 'unprepared' | 'too_large' | 'decode_error' | 'empty_file';
+type SearchableSkipKind = 'unprepared' | 'not_transcribed' | 'too_large' | 'decode_error' | 'empty_file';
 type SearchableOutcome =
   | { kind: 'ok'; value: SearchableText }
   | { kind: 'skip'; reason: SearchableSkipKind };
@@ -623,10 +662,10 @@ async function searchableText(
   scratch: ReadScratch,
 ): Promise<SearchableOutcome> {
   const limit = Math.min(GREP_BUDGET.maxFileBytes, remaining);
-  if (candidate.kind === 'convertible') {
+  if (candidate.kind === 'convertible' || candidate.kind === 'on-demand-derived') {
     const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
-    if (!prepared) return { kind: 'skip', reason: 'unprepared' };
-    // All prepared sources (PDF and DOCX) are stored as clean Markdown.
+    if (!prepared) return { kind: 'skip', reason: candidate.kind === 'on-demand-derived' ? 'not_transcribed' : 'unprepared' };
+    // All prepared sources (PDF, DOCX, and transcribed audio) are stored as clean Markdown.
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
     if (size === 0) return { kind: 'skip', reason: 'empty_file' };
     if (size > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
@@ -905,6 +944,9 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       continue;
     }
     if (outcome.kind === 'skip') {
+      if (outcome.reason === 'not_transcribed') {
+        continue;
+      }
       if (outcome.reason === 'unprepared') {
         skippedUnpreparedTotal += 1;
         const derivedCandidate = preparedTextCandidatePath(candidate.absolute, candidate.relative);
@@ -951,6 +993,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
           mergeRanges(kept),
           isPdf,
           source.sourceLines,
+          candidate.kind === 'on-demand-derived',
         );
         if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
       }

@@ -44,6 +44,17 @@ interface ExactGroup {
   readonly totalMatches: number;
 }
 
+function formatMatchTimestamp(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 function matchLocation(match: ExactSearchMatch): string {
   if (match.sheet) {
     const address = match.column ? columnLabel(match.column - 1) + match.line : `Row ${match.line}`;
@@ -51,6 +62,7 @@ function matchLocation(match: ExactSearchMatch): string {
   }
   if (match.pdfPage) return `Page ${match.pdfPage}`;
   if (match.slide) return `Slide ${match.slide}`;
+  if (match.timestampMs !== undefined) return formatMatchTimestamp(match.timestampMs);
   return `Line ${match.line}`;
 }
 

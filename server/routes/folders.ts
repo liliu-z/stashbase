@@ -4,6 +4,7 @@
  * so anchors elsewhere in the folder still resolve after the move.
  */
 import express from 'express';
+import path from 'node:path';
 import {
   createFolderAsync,
   deleteFolderAsync,
@@ -22,8 +23,15 @@ import { clearRecordsUnder } from '../conversion-status.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { discoverConvertibleSources } from '../conversion-dispatch.ts';
-import { deleteDerivedUnderFolder } from '../derived-store.ts';
-import { isRetrievalEligibleDirectoryPath } from '../indexable.ts';
+import {
+  deleteDerivedForSource,
+  deleteDerivedUnderFolder,
+  knownDerivedSourcesUnderFolder,
+  migrateDerivedForMove,
+} from '../derived-store.ts';
+import { isOnDemandDerivedSource } from '../format.ts';
+import { filesystemPath } from '../filesystem-path.ts';
+import { isRetrievalEligibleDirectoryPath, isRetrievalEligiblePath } from '../indexable.ts';
 
 const log = logger('routes/folders');
 
@@ -157,8 +165,32 @@ export function mount(app: express.Express): void {
             }
           },
           okResponse: () => {
+            for (const oldDerivedAbs of knownDerivedSourcesUnderFolder(oldSourcePrefix)) {
+              if (!isOnDemandDerivedSource(oldDerivedAbs)) continue;
+              const rel = filesystemPath.relative(oldSourcePrefix, oldDerivedAbs);
+              if (!rel) continue;
+              const newDerivedAbs = filesystemPath.absolute(rel, newSourcePrefix);
+              const eligible = newPrefixIsRetrievalEligible && isRetrievalEligiblePath(path.posix.join(newPath, rel));
+              let migrated = false;
+              if (eligible) {
+                try { migrated = migrateDerivedForMove(oldDerivedAbs, newDerivedAbs); } catch (err: unknown) {
+                  log.warn(`rename_folder: derived migration failed for ${oldDerivedAbs}:`, err);
+                }
+              }
+              if (!migrated) {
+                try { deleteDerivedForSource(oldDerivedAbs); } catch (err: unknown) {
+                  log.warn(`rename_folder: derived cleanup failed for ${oldDerivedAbs}:`, err);
+                }
+              }
+            }
             try { deleteDerivedUnderFolder(oldSourcePrefix); }
             catch (err: unknown) { log.warn(`rename_folder: old derived cleanup failed for ${oldPath}:`, err); }
+            try {
+              clearRecordsUnder(oldSourcePrefix);
+              clearRecordsUnder(newSourcePrefix);
+            } catch (err: unknown) {
+              log.warn(`rename_folder: preparation status cleanup failed for ${oldPath}:`, err);
+            }
             if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
             noteTreeChanged();
             return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };

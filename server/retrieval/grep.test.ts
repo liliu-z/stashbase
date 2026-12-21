@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { GREP_BUDGET, grepFolder, literalMatches } from './grep.ts';
-import { derivedNoteFor } from '../derived-store.ts';
+import { AUDIO_COMPLETE_MARKER } from '../audio-transcription.ts';
+import { deleteDerivedForSource, derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 
 const plain = { caseStrict: false, wholeWord: false };
 
@@ -490,4 +491,44 @@ test('P2-10: blank-prefix truncation in CSV and prepared Markdown reports incomp
   const pdfRes = await grepFolder('needle', pdfRoot, plain);
   assert.equal(pdfRes.totalMatches, 0);
   assert.equal(pdfRes.truncated, true, 'prepared Markdown blank-prefix truncation must report truncated');
+});
+
+test('keyword search skips untranscribed audio silently and attaches timestampMs to transcribed hits', async (t) => {
+  const root = project(t, {
+    'notes.md': 'quarterly needle',
+    'pending.wav': 'RIFFpending',
+    'interview.wav': 'RIFFready',
+  });
+  const pendingWav = path.join(root, 'pending.wav');
+  const readyWav = path.join(root, 'interview.wav');
+  fs.utimesSync(pendingWav, 100, 100);
+  fs.utimesSync(readyWav, 100, 100);
+
+  // Untranscribed WAV must not trigger skippedUnpreparedCount.
+  const before = await grepFolder('needle', root, plain);
+  assert.equal(before.skippedUnpreparedCount, undefined);
+  assert.deepEqual(before.files.map((f) => f.path), ['notes.md']);
+
+  registerDerivedSource(readyWav);
+  const derived = derivedNoteFor(readyWav);
+  fs.mkdirSync(path.dirname(derived), { recursive: true });
+  fs.writeFileSync(
+    derived,
+    `[00:05] Opening\n[01:02:03] Crucial needle quote\nContinuation needle line\n\n${AUDIO_COMPLETE_MARKER}`,
+    'utf8',
+  );
+  fs.utimesSync(derived, 200, 200);
+  t.after(() => deleteDerivedForSource(readyWav));
+
+  const after = await grepFolder('needle', root, plain);
+  assert.equal(after.skippedUnpreparedCount, undefined);
+  const wavFile = after.files.find((f) => f.path === 'interview.wav');
+  assert.ok(wavFile);
+  assert.deepEqual(
+    wavFile.matches.map((m) => ({ line: m.line, timestampMs: m.timestampMs })),
+    [
+      { line: 2, timestampMs: 3_723_000 },
+      { line: 3, timestampMs: 3_723_000 },
+    ],
+  );
 });

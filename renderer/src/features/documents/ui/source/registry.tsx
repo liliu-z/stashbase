@@ -165,10 +165,10 @@ const pdf = viewerEntry({
 
 const audio = viewerEntry({
   component: lazy(() => import('./viewers/audio')),
-  find: false,
+  find: true,
   icon: (path) => (mediaKind(path) === 'video' ? FileVideo : FileAudio),
   outline: false,
-  services: ['assetApi'],
+  services: ['assetApi', 'mediaTranscriptApi', 'navigation'],
   status: assetStatus,
 });
 

@@ -25,6 +25,7 @@ function mapResult(result: ExactSearchResponseWire): ExactSearchResult {
           ...(match.slide === undefined ? {} : { slide: match.slide }),
           ...(match.column === undefined ? {} : { column: match.column }),
           ...(match.sheet === undefined ? {} : { sheet: match.sheet }),
+          ...(match.timestampMs === undefined ? {} : { timestampMs: match.timestampMs }),
           ranges: match.ranges.map(([start, end]) => ({ end, start })),
           text: match.text,
         })),

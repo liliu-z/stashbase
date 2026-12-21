@@ -23,7 +23,7 @@ import {
 } from './source-walk.ts';
 import { logger } from './log.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath } from './indexable.ts';
-import { isConvertibleSource, isSearchableCandidateName } from './format.ts';
+import { isSearchableCandidateName, supportsDerivedNote } from './format.ts';
 import { clearRecord } from './conversion-status.ts';
 import {
   deleteDerivedForSource,
@@ -112,7 +112,7 @@ async function collectCurrentSources(root: string): Promise<{
 }
 
 function cleanupRemovedSource(sourcePath: string): void {
-  if (!isConvertibleSource(sourcePath)) return;
+  if (!supportsDerivedNote(sourcePath)) return;
   try { cancelConversion(sourcePath); } catch { /* best effort */ }
   try { clearRecord(sourcePath); } catch { /* best effort */ }
   // Preserve the content-addressed blob during reconcile so an external rename

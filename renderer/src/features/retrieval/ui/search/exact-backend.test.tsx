@@ -302,6 +302,42 @@ describe('exact search navigation intents', () => {
     });
   });
 
+  it('shows formatted timestamp for media transcript matches and forwards timestampMs', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [
+              match({
+                line: 7,
+                text: '[01:02:03] Alpha milestone',
+                timestampMs: 3_723_000,
+              }),
+            ],
+            source: { folderPath: FOLDER, path: 'calls/review.wav' },
+          }),
+        ],
+      }),
+      'Alpha',
+    );
+
+    renderRows(rows);
+
+    expect(screen.getAllByText('01:02:03').length).toBeGreaterThan(0);
+    expect(rows.intent(0)).toEqual({
+      source: { folderPath: FOLDER, path: 'calls/review.wav' },
+      target: {
+        caseSensitive: true,
+        line: 7,
+        occurrenceIndex: 0,
+        query: 'Alpha',
+        timestampMs: 3_723_000,
+        wholeWord: false,
+      },
+      type: 'open-search-source',
+    });
+  });
+
   it('has nowhere to send a row that is not there', async () => {
     const { rows } = await fetchRows(result());
 
