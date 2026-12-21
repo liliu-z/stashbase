@@ -53,9 +53,9 @@ Download StashBase for macOS, Windows, or Linux at
    ```
 
 2. **Choose an agent.** Connect **Claude** (Claude Code), **Codex**, or
-   **Antigravity** using your existing provider account. No agent set up yet?
-   Sign in to use the built-in **StashBase Agent** with free monthly credits
-   ([Plus and Pro](https://stashbase.ai/pricing/) add more).
+   **Antigravity** using your existing provider account, or sign in to use the
+   built-in **StashBase Agent** (free monthly credits; [Plus and Pro](https://stashbase.ai/pricing/)
+   plans available).
 3. **Work beside your files.** Ask your agent to search local documents, cite
    passages, draft updates, or save reusable steps into `workflows/`.
 4. **Review edits inline.** After a turn, Chat shows **Changed in this turn**.
@@ -88,9 +88,8 @@ search, and edit supported files in the project you explicitly authorize.
 Your documents stay in local project folders. Removing a project from StashBase
 doesn't delete its files. Browsing, editing, previews, and local keyword search
 work without an account or API key. PDF/DOCX extraction, OCR, and
-spreadsheet/slide parsing run locally, with optional PDF/OCR components
-downloaded on first use. Source PDFs, Word documents (`.docx`), spreadsheets
-(`.xlsx`, `.ods`), and presentations (`.pptx`) remain read-only.
+spreadsheet/slide parsing run locally (optional PDF/OCR components download on
+first use), and original files stay read-only.
 
 Agent conversations send your prompts and relevant context to model services.
 Claude, Codex, and Antigravity use your provider accounts; StashBase Agent
