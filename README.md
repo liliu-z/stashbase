@@ -32,26 +32,9 @@ shared workspace for your AI agents:
 
 ## Get Started
 
-**macOS 12+ (Apple Silicon and Intel)** and **Windows 10+ (x64)** are the
-primary platforms. **Linux x86_64** (Debian 12+ / Ubuntu 22.04+) is
-community-supported. On Intel Macs, local search and PDF text extraction
-require macOS 15+; older supported systems can still open projects and edit
-files. Agent runtime requirements may vary.
-
-On macOS, install with Homebrew:
-
-```bash
-brew install --cask liliu-z/stashbase/stashbase
-```
-
-Or download from [stashbase.ai/download](https://stashbase.ai/download/) / [GitHub Releases](https://github.com/liliu-z/stashbase/releases/latest):
-
-| Platform | Download |
-|---|---|
-| macOS Apple Silicon | `StashBase-*-mac-arm64.dmg` |
-| macOS Intel | `StashBase-*-mac-x64.dmg` |
-| Windows x64 | [Microsoft Store](https://apps.microsoft.com/detail/9n1z6tb2h2p5) (Recommended, signed MSIX) or `StashBase-*-win-x64.exe` |
-| Linux x86_64 | `StashBase-*-linux-amd64.deb` or `StashBase-*-linux-x86_64.AppImage` |
+Download StashBase for macOS, Windows, or Linux at
+**[stashbase.ai/download](https://stashbase.ai/download/)** (or from
+[GitHub Releases](https://github.com/liliu-z/stashbase/releases/latest)).
 
 ### Start a Project
 
