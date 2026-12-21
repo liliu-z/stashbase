@@ -12,19 +12,20 @@ Let Claude and other agents search and work with the files on your computer.
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
 StashBase is a free, open-source desktop app that turns any local folder into a
-shared workspace for **Claude**, **Codex**, **Antigravity**, or the built-in
-**StashBase Agent**, without uploading files or migrating into a proprietary
-database:
+shared workspace for your AI agents, without uploading files or migrating into a
+proprietary database:
 
-- **Makes non-text files readable to agents.** Extracts text locally from PDFs
-  (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
-  local Markdown cache while keeping original files untouched.
-- **Direct local search, no index.** Runs keyword search directly across your
-  project files and extracted text without embeddings, a background index
-  daemon, or an account.
-- **Project-scoped MCP and folder boundaries.** Exposes `search_project` and
-  `read_file` to built-in agents and external MCP clients per authorized
-  project, with realpath write guards protecting `.git` and `.stashbase`.
+- **Make non-text files searchable and readable for agents.** Extracts text
+  locally from PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and
+  `.pptx` into a local Markdown cache so agents can search and read them while
+  leaving the originals untouched.
+- **Bring the agents you already pay for, and switch freely.** Connect your
+  existing **Claude**, **Codex**, or **Antigravity** subscriptions over the same
+  local folder, switch between them anytime, or fall back to the built-in
+  **StashBase Agent**.
+- **Preview files and changes beside chat.** View your project files right next
+  to your conversation, edit Markdown directly, and see changes as your agent
+  updates files.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
@@ -39,10 +40,10 @@ Local folder (PDF, DOCX, XLSX, PPTX, Markdown, AGENTS.md)
   │
   ▼
 Electron UI ──► Local Node Server
-                  ├─ Local preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct grep
-                  ├─ Native agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
-                  ├─ Project-scoped MCP server (HTTP + stdio) & realpath write guardrails
-                  └─ Side-by-side file tree, document viewer, editor & chat
+                  ├─ Local preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct keyword search
+                  ├─ Multi-agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
+                  ├─ Project-scoped MCP server (HTTP + stdio) & file safety guards
+                  └─ Side-by-side file preview, Markdown editor & chat
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership and module
