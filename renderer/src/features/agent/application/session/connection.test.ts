@@ -163,6 +163,10 @@ describe('agent transport', () => {
       context: [],
       at: 1,
     });
+    test.transition({
+      kind: 'set-queue',
+      queue: [{ id: 'queued-1', text: 'Next step', context: [], skill: null }],
+    });
     test.listeners[0]?.onClose(graceMs);
     await test.drainWait(graceMs);
     expect(test.state()).toMatchObject({

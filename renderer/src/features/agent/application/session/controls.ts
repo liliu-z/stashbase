@@ -93,6 +93,7 @@ export function createSessionControls({
     if (
       disposed() ||
       !target ||
+      current.draftLocked ||
       current.delivery === 'unknown' ||
       current.connection.kind === 'retired' ||
       current.connection.kind === 'restoring'
@@ -103,7 +104,8 @@ export function createSessionControls({
       return session()
         .sendPrompt(target.text, { queuedId: target.id })
         .then((result) => {
-          if (!result.ok) transition({ kind: 'pause-queue', paused: true });
+          if (!result.ok && state().queuedPrompts.length > 0)
+            transition({ kind: 'pause-queue', paused: true });
           return result.ok;
         });
     };
@@ -120,9 +122,27 @@ export function createSessionControls({
       if (!agentSessionIsBusy(state())) return dispatchQueued();
       return Promise.resolve(true);
     }
-    // Sending one specific queued message never silently unpauses the rest of
-    // a paused queue; only explicit Resume (`continueQueue`) clears pause.
     return dispatchQueued();
+  };
+  const advanceQueue = () => {
+    const current = state();
+    if (disposed() || agentSessionIsBusy(current)) return;
+    const { delivery, draftLocked, queuePaused, queuedPrompts } = current;
+    if (pendingSendQueuedId) {
+      const targetId = pendingSendQueuedId;
+      pendingSendQueuedId = null;
+      if (
+        !draftLocked &&
+        (delivery === 'stopped' || delivery === 'completed' || delivery === 'failed') &&
+        queuedPrompts.some((item) => item.id === targetId)
+      ) {
+        queueMicrotask(() => void sendQueued(targetId));
+        return;
+      }
+    }
+    if (editingQueued || draftLocked) return;
+    if (delivery === 'completed' && !queuePaused && queuedPrompts.length > 0)
+      queueMicrotask(() => void session().continueQueue());
   };
   return {
     replyPermission(
@@ -247,6 +267,8 @@ export function createSessionControls({
       if (plan.draftTaken) {
         transition({ context: [], kind: 'set-context' });
         transition({ skill: null, kind: 'set-skill' });
+        // Catch an enqueue that raced a turn settling before the composer re-rendered idle.
+        advanceQueue();
       }
     },
     dispose() {
@@ -255,32 +277,11 @@ export function createSessionControls({
     /** After a turn completes normally, the next queued message goes unless
      *  the queue is paused; stopped and failed turns hold the queue unless the
      *  reader explicitly asked to interrupt and send a queued message now. */
-    advanceQueue() {
-      const { delivery, queuePaused, queuedPrompts } = state();
-      if (pendingSendQueuedId) {
-        const targetId = pendingSendQueuedId;
-        pendingSendQueuedId = null;
-        if (
-          (delivery === 'stopped' || delivery === 'completed' || delivery === 'failed') &&
-          queuedPrompts.some((item) => item.id === targetId)
-        ) {
-          queueMicrotask(() => void sendQueued(targetId));
-          return;
-        }
-      }
-      if (editingQueued) return;
-      if (delivery === 'completed' && !queuePaused)
-        queueMicrotask(() => void session().continueQueue());
-    },
+    advanceQueue,
     setQueueEditing(editing: boolean) {
       if (editingQueued === editing) return;
       editingQueued = editing;
-      if (!editing && !disposed() && !agentSessionIsBusy(state())) {
-        const { delivery, queuePaused, queuedPrompts } = state();
-        if (delivery === 'completed' && !queuePaused && queuedPrompts.length > 0) {
-          queueMicrotask(() => void session().continueQueue());
-        }
-      }
+      if (!editing) advanceQueue();
     },
     interrupt() {
       pendingSendQueuedId = null;
@@ -289,7 +290,12 @@ export function createSessionControls({
     continueQueue() {
       const current = state();
       const first = current.queuedPrompts[0];
-      if (!first || agentSessionIsBusy(current) || current.connection.kind !== 'live')
+      if (
+        !first ||
+        current.draftLocked ||
+        agentSessionIsBusy(current) ||
+        current.connection.kind !== 'live'
+      )
         return Promise.resolve(false);
       transition({ kind: 'pause-queue', paused: false });
       return sendQueued(first.id);

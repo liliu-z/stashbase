@@ -93,7 +93,10 @@ export function createAgentSessionRuntime({
             if (!disposed) store.setState({ draft, contextIssue: null });
           },
           lock: (draftLocked) => {
-            if (!disposed) store.setState({ draftLocked });
+            if (disposed) return;
+            const wasLocked = state().draftLocked;
+            store.setState({ draftLocked });
+            if (wasLocked && !draftLocked) controls.advanceQueue();
           },
         })
       : undefined;
@@ -299,8 +302,13 @@ export function createAgentSessionRuntime({
     async sendPrompt(text = state().draft, options = {}) {
       if (state().draftLocked) return { ok: false, reason: 'busy' };
       if (disposed || agentTurnIsActive(state().connection)) return dispatcher.send(text, options);
-      if (!text.trim() && !state().context.length && !state().skill)
-        return dispatcher.send(text, options);
+      const queued =
+        options.queuedId === undefined
+          ? undefined
+          : state().queuedPrompts.find((item) => item.id === options.queuedId);
+      const hasContext = (queued?.context ?? state().context).length > 0;
+      const hasSkill = Boolean(queued ? queued.skill : state().skill);
+      if (!text.trim() && !hasContext && !hasSkill) return dispatcher.send(text, options);
       usage.start();
       try {
         const result = await dispatcher.send(text, options);

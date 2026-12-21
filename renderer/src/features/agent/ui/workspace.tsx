@@ -122,7 +122,6 @@ function ChatWorkspace({
       ),
       hasTranscript: session.transcript.length > 0,
       preparingPrompt: session.preparingPrompt,
-      queuePaused: session.queuePaused,
       effort: session.effort,
       model: session.model,
       models: session.models,

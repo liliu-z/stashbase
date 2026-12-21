@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { agentContextPort, agentSessionPort } from '@/test/fakes/agent';
+import { speechFixture } from '@/test/fakes/speech';
 
 import { AgentContextError } from './ports';
 import { createAgentSessionRuntime, type AgentSessionRuntime } from './session-runtime';
@@ -194,8 +195,9 @@ describe('conversation recovery and pending work', () => {
     expect(session.store.getState().queuedPrompts).toEqual([]);
   });
 
-  it('interrupts the running turn and sends the chosen queued message when Send now is triggered mid-turn', async () => {
+  it('interrupts the running turn, sends the chosen queued message, and continues the remaining queue after completion', async () => {
     const { session, emit, sent } = live();
+    const prompts = () => sent.filter((command) => command.kind === 'prompt');
     await session.sendPrompt('First');
     session.setQueue([
       { id: 'q1', text: 'Second' },
@@ -208,16 +210,18 @@ describe('conversation recovery and pending work', () => {
 
     // Once cancellation settles, the chosen queued message sends immediately while q1 remains queued.
     emit({ kind: 'turn-ended', isError: false });
-    await vi.waitFor(() =>
-      expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2),
-    );
-    expect(sent.filter((command) => command.kind === 'prompt')[1]).toMatchObject({
-      text: 'Urgent third',
-    });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    expect(prompts()[1]).toMatchObject({ text: 'Urgent third' });
     expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual(['Second']);
+
+    // Once the chosen queued message finishes normally, the remaining queue advances automatically.
+    emit({ kind: 'turn-ended', isError: false });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(3));
+    expect(prompts()[2]).toMatchObject({ text: 'Second' });
+    expect(session.store.getState().queuedPrompts).toEqual([]);
   });
 
-  it('keeps a paused queue paused across unrelated prompts and single queued sends until explicitly resumed', async () => {
+  it('pauses a non-empty queue on failure and releases the hold once a later turn completes', async () => {
     const { session, emit, sent } = live();
     const prompts = () => sent.filter((command) => command.kind === 'prompt');
     await session.sendPrompt('First');
@@ -230,28 +234,112 @@ describe('conversation recovery and pending work', () => {
     expect(session.store.getState().queuePaused).toBe(true);
     expect(prompts()).toHaveLength(1);
 
-    // An unrelated prompt finishing must NOT auto-run the paused queue.
-    await session.sendPrompt('Unrelated question');
+    // Sending a follow-up prompt and completing it normally resumes the held queue.
+    await session.sendPrompt('Fix the error');
     emit({ kind: 'turn-ended', isError: false });
-    await Promise.resolve();
-    expect(session.store.getState().queuePaused).toBe(true);
-    expect(prompts()).toHaveLength(2);
+    await vi.waitFor(() => expect(prompts()).toHaveLength(3));
+    expect(session.store.getState().queuePaused).toBe(false);
+    expect(prompts()[2]).toMatchObject({ text: 'Depends on first' });
 
-    // Sending one specific queued message while paused must NOT auto-run the rest.
-    expect(await session.sendQueued('q2')).toBe(true);
+    // Stopping mid-way holds the remaining queue again until a later Send now completes.
+    expect(session.interrupt()).toBe(true);
     emit({ kind: 'turn-ended', isError: false });
     await Promise.resolve();
     expect(session.store.getState().queuePaused).toBe(true);
-    expect(prompts()).toHaveLength(3);
     expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual([
-      'Depends on first',
+      'Also queued',
+    ]);
+    session.setQueue([
+      { id: 'q2', text: 'Also queued' },
+      { id: 'q3', text: 'Final step' },
     ]);
 
-    // Explicit Resume clears pause and runs the remaining queue.
-    expect(await session.continueQueue()).toBe(true);
+    expect(await session.sendQueued('q2')).toBe(true);
+    emit({ kind: 'turn-ended', isError: false });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(5));
+    expect(prompts().at(-1)).toMatchObject({ text: 'Final step' });
+    expect(session.store.getState().queuedPrompts).toEqual([]);
+  });
+
+  it('does not leave later queued messages stuck after an earlier Stop, error, or empty queue clear', async () => {
+    const { session, emit, sent } = live();
+    const prompts = () => sent.filter((command) => command.kind === 'prompt');
+
+    // Stopping with an empty queue must not latch queuePaused for future turns.
+    await session.sendPrompt('Cancelled early');
+    expect(session.interrupt()).toBe(true);
+    emit({ kind: 'turn-ended', isError: false });
     expect(session.store.getState().queuePaused).toBe(false);
-    expect(prompts()).toHaveLength(4);
-    expect(prompts().at(-1)).toMatchObject({ text: 'Depends on first' });
+
+    // A later failed turn with an empty queue also does not latch queuePaused.
+    await session.sendPrompt('Errored early');
+    emit({ kind: 'turn-ended', isError: true });
+    expect(session.store.getState().queuePaused).toBe(false);
+
+    // Next normal turn with queued follow-ups advances automatically.
+    await session.sendPrompt('Healthy turn');
+    session.setQueue([
+      { id: 'q1', text: 'Next 1' },
+      { id: 'q2', text: 'Next 2' },
+    ]);
+    emit({ kind: 'turn-ended', isError: false });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(4));
+    expect(prompts()[3]).toMatchObject({ text: 'Next 1' });
+
+    // Pausing a non-empty queue and then removing all queued items clears pause.
+    emit({ kind: 'turn-ended', isError: true });
+    expect(session.store.getState().queuePaused).toBe(true);
+    session.setQueue([]);
+    expect(session.store.getState().queuePaused).toBe(false);
+  });
+
+  it('dispatches a message enqueued just after a turn completes', async () => {
+    const { session, emit, sent } = live();
+    const prompts = () => sent.filter((command) => command.kind === 'prompt');
+    await session.sendPrompt('First');
+    emit({ kind: 'turn-ended', isError: false });
+
+    // Composer still saw streaming in the same frame and enqueued after turn-ended settled.
+    session.setQueue([{ id: 'late-q', text: 'Right after finish' }]);
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    expect(prompts()[1]).toMatchObject({ text: 'Right after finish' });
+    expect(session.store.getState().queuedPrompts).toEqual([]);
+  });
+
+  it('defers automatic queue advancement while dictation locks the draft and resumes afterward', async () => {
+    const fake = agentSessionPort();
+    const fixture = speechFixture();
+    const session = createAgentSessionRuntime({
+      agent: 'codex',
+      id: 'chat-voice-queue',
+      port: fake.port,
+      scope: { kind: 'folder', path: '/project' },
+      scheduler: heldScheduler().scheduler,
+      voice: fixture.ports,
+    });
+    sessions.push(session);
+    const emit = fake.listeners[0]?.onEvent;
+    if (!emit) throw new Error('Expected a connected session');
+    const prompts = () => fake.sent.filter((command) => command.kind === 'prompt');
+    emit({ kind: 'ready' });
+    await session.sendPrompt('First');
+    session.setQueue([{ id: 'q1', text: 'After dictation' }]);
+
+    await session.voice?.start();
+    expect(session.store.getState().draftLocked).toBe(true);
+
+    // Turn finishes while dictating: hold without permanently pausing.
+    emit({ kind: 'turn-ended', isError: false });
+    await Promise.resolve();
+    expect(prompts()).toHaveLength(1);
+    expect(session.store.getState().queuePaused).toBe(false);
+
+    // Ending dictation unlocks the draft and dispatches the waiting queue item.
+    fixture.emit();
+    await session.voice?.stop();
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    expect(prompts()[1]).toMatchObject({ text: 'After dictation' });
+    expect(session.store.getState().queuedPrompts).toEqual([]);
   });
 
   it('holds automatic queue advancement while editing a queued row and sends the updated text afterward', async () => {
@@ -350,6 +438,7 @@ describe('conversation recovery and pending work', () => {
     await vi.waitFor(() =>
       expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2),
     );
+    session.setQueue([{ id: 'q2', text: 'After failure' }]);
     listeners[1]?.onEvent({ kind: 'failed', message: 'Try later', failure: 'rate-limit' });
     emit({ kind: 'text', delta: 'late old output' });
     expect(session.store.getState().queuePaused).toBe(true);
