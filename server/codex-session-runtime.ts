@@ -1110,7 +1110,7 @@ export class CodexSession extends AgentSessionBase {
   private onItemCompleted(item: unknown): void {
     if (!item || typeof item !== 'object') return;
     const result = toolResultFromItem(item as ThreadItem);
-    if (result) this.send({ t: 'tool-result', id: result.id, content: result.content, isError: result.isError });
+    if (result) this.send({ t: 'tool-result', id: result.id, content: result.content, isError: result.isError }, result.failure);
   }
 
   private onTurnCompleted(params: JsonObject): void {

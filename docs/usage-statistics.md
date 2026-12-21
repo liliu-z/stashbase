@@ -249,14 +249,23 @@ Tool failures report only fixed failure categories (`not_found`,
 `edit_mismatch`, `edit_ambiguous`, `version_conflict`, `unsupported_file`,
 `conversion_unavailable`, `cancelled`, `command_failed`, or `unknown`). Explicit
 codes and message prefixes, including MCP JSON-RPC error wrappers and bounded
-structured native error envelopes, are classified locally; tool output and
-document content are never included in those reports. From schema 10, expected
+structured native error envelopes, are classified locally. Codex and Antigravity
+also use native terminal status and numeric command exit codes, even when the
+display output contains no failure prefix. The diagnostic message includes the
+fixed failure category; `diagnostic.exit_code` records an available exit code,
+and `diagnostic.causes[].code` may record a recognized native error code or
+bounded JSON-RPC error number. Tool output and document content are never
+included in those reports. From schema 10, expected
 tool rejections (such as `permission_denied`, `not_found`, `edit_mismatch`,
 `conversion_unavailable`, `cancelled`, and `command_failed`) report as
 `application_warning`, reserving `application_error` for `timeout` and `unknown`
 failures; internal StashBase native-read redirects emit `agent_turn_friction`
-(`native_read_redirect`) instead of a tool error. Unrecognized failures stay
-`unknown`, and a tool failure alone is not a failed turn.
+(`native_read_redirect`) instead of a tool error. After an explicit user Stop,
+an unspecified failure or generic command exit is classified as `cancelled`;
+explicit error codes, timeouts, and other specific failure reasons retain their
+classification.
+Otherwise unrecognized failures stay `unknown`, and a tool failure alone is not
+a failed turn.
 
 An identical diagnostic is reported when first seen. Repeats within its window
 (one minute for errors, ten minutes for warnings) are counted locally and sent as

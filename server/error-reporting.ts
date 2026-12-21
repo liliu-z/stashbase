@@ -11,6 +11,7 @@ import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type A
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
 import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
 import { shellOperation } from './default-agent-permissions.ts';
+import { classifyToolFailure, type ToolFailureEvidence } from './agent-tool-failure.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
 const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach',
@@ -279,31 +280,6 @@ export function beginAgentDiagnosticTurn(connection: object, turnId: string | un
   agentDiagnosticStage(connection, 'host_accepted');
 }
 
-/** Only recognize an error prefix; never retain arbitrary tool output or paths. */
-function toolFailureKind(content: string): NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']> {
-  // Codex MCP failures stringify a structured error. Inspect only its explicit
-  // code/message, not result/content blocks that may contain source documents.
-  if (content.trimStart().startsWith('{') && content.length <= 16_384) {
-    try {
-      const value = JSON.parse(content);
-      const error = value?.error && typeof value.error === 'object' ? value.error : value;
-      if (error && typeof error === 'object' && !Array.isArray(error)) {
-        for (const field of ['code', 'message']) {
-          if (typeof error[field] !== 'string') continue;
-          const kind = toolFailurePrefix(error[field]);
-          if (kind !== 'unknown') return kind;
-        }
-      }
-    } catch { /* Unrecognized tool output retains the unknown category. */ }
-  }
-  return toolFailurePrefix(content);
-}
-
-const EXPECTED_TOOL_FAILURE_KINDS = new Set<NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']>>([
-  'permission_denied', 'cancelled', 'not_found', 'edit_mismatch', 'edit_ambiguous', 'version_conflict',
-  'path_rejected', 'unsupported_file', 'conversion_unavailable', 'invalid_arguments', 'command_failed',
-]);
-
 const EXPECTED_TURN_FAILURE_KINDS = new Set([
   'allowance-exhausted', 'quota', 'access-restricted', 'auth-expired',
   'runtime-outdated', 'app-outdated', 'model-changed', 'context-too-large', 'rate-limit',
@@ -321,27 +297,6 @@ function isExpectedSteerDeferral(message: string | undefined): boolean {
 
 function isExpectedTurnGuardMessage(message: string): boolean {
   return /^(?:That skill is no longer available\b|(?:Codex|Antigravity) is (?:not ready yet|already working on a turn)\.$)/i.test(message.trim());
-}
-
-function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']> {
-  let prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
-  const mcp = prefix.match(/^MCP error (-?\d+):\s*/i);
-  if (mcp) prefix = prefix.slice(mcp[0].length).trimStart().replace(/^Error:\s*/i, '');
-  if (/^(CONVERSION_NOT_READY|CONVERSION_FAILED)\b/.test(prefix)) return 'conversion_unavailable';
-  if (/^(?:Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled|The approval request was withdrawn|Interrupted|READ_APPROVAL_STALE\b|The approved read is no longer available\b)\b/i.test(prefix)) return 'cancelled';
-  if (/^(EDIT_MISMATCH\b|old_text not found\b|oldString not found\b)/i.test(prefix)) return 'edit_mismatch';
-  if (/^(EDIT_AMBIGUOUS\b|old_text matched multiple times\b|oldString found multiple times\b|Found multiple matches\b)/i.test(prefix)) return 'edit_ambiguous';
-  if (/^(FILE_CHANGED\b|EEXIST\b|target exists\b|(?:file )?already exists\b|You must read the file\b|File has been modified since\b)/i.test(prefix)) return 'version_conflict';
-  if (/^(PATH_[A-Z_]+|PROJECT_PATH_OUTSIDE|PROJECT_SCOPE_MISMATCH|FOLDER_REQUIRED|FILE_PATH_REQUIRED|DERIVED_NOTE_HIDDEN|DERIVED_PATH_FORBIDDEN|SESSION_UNAVAILABLE|move_file currently supports moves within the same folder only|new_path must keep)\b/.test(prefix)) return 'path_rejected';
-  if (/^(UNSUPPORTED_FORMAT|NOT_REGULAR_FILE|FILE_TOO_LARGE|INVALID_UTF8|BINARY_FILE|EISDIR\b|Cannot read binary file\b)/i.test(prefix)) return 'unsupported_file';
-  if (/^(INVALID_(?:ARGUMENTS|TEXT_CONTENT|FILE_WRITE|SEARCH_TYPES|SEARCH_MODE)|SEMANTIC_SEARCH_RETIRED)\b/.test(prefix)) return 'invalid_arguments';
-  if (/^(ENOENT\b|FILE_NOT_FOUND\b|FOLDER_NOT_FOUND\b|(?:file|directory) not found\b|not found\b|no such file or directory\b)/i.test(prefix)) return 'not_found';
-  if (/^(EACCES\b|EPERM\b|READ_APPROVAL_REQUIRED\b|Reading this sensitive path requires approval\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b|(?:tool call )?denied by (?:pre-tool )?hook\b|This workspace directory\b.*protected in StashBase\b|The reader declined this action\b|StashBase could not (?:review|identify) this action\b|This action does not belong to the StashBase chat\b|This action does not support that approval scope\b)/i.test(prefix)) return 'permission_denied';
-  if (/^(invalid (?:arguments|parameters)\b|validation error\b|unknown tool:|`?query`? (?:is )?required\b|path required\b|must be a positive integer\b)/i.test(prefix)) return 'invalid_arguments';
-  if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool|command) timed out\b|timed out after\b|No one answered the approval request in time\b)/i.test(prefix)) return 'timeout';
-  if (/^(Command failed\b|Command exited with\b|Process exited with\b|Exit code\s+\d+\b)/i.test(prefix)) return 'command_failed';
-  if (mcp?.[1] === '-32602') return 'invalid_arguments';
-  return 'unknown';
 }
 
 /** Native adapters expose both MCP names and display names. Classify only the
@@ -459,13 +414,18 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
   } else if (nativeRedirect) {
     observeAgentFriction(connection, { runtime, kind: 'native_read_redirect' });
   } else if (event.t === 'tool-result' && event.isError && !duplicateToolResult) {
-    // Tool output can contain source text. Export only fixed categories, never the matched text.
-    const kind = toolFailureKind(event.content);
-    captureDiagnostic(EXPECTED_TOOL_FAILURE_KINDS.has(kind) ? 'warning' : 'error',
-      { message: 'Agent tool call failed', code: 'AGENT_TOOL_FAILED' }, { ...context,
-        context: { ...context.context, tool_call_id: event.id, tool_category: tool?.category ?? 'other', tool_operation: tool?.operation,
-          tool_failure_kind: kind },
-        source: 'agent', operation: 'tool', runtime });
+    // Keep native evidence host-only, and export a fixed reason plus safe
+    // numeric exit status / recognized error code rather than tool output.
+    const interrupted = (runtime === 'codex' || runtime === 'antigravity') && state?.interrupted === true;
+    const failure = classifyToolFailure(event.content, cause as ToolFailureEvidence | undefined, interrupted);
+    captureDiagnostic(failure.severity, {
+      message: failure.kind === 'unknown' ? 'Agent tool call failed' : `Agent tool call failed: ${failure.kind.replaceAll('_', ' ')}`,
+      code: 'AGENT_TOOL_FAILED',
+      exitCode: failure.exitCode,
+      ...(failure.errorCode ? { cause: { code: failure.errorCode, message: 'Native tool reported this error code.' } } : {}),
+    }, { ...context, context: { ...context.context, tool_call_id: event.id,
+      tool_category: tool?.category ?? 'other', tool_operation: tool?.operation, tool_failure_kind: failure.kind },
+      source: 'agent', operation: 'tool', runtime });
   } else if (event.t === 'skills' && event.state === 'failed') {
     captureDiagnostic('error', event.error ?? 'Could not load agent skills', { ...context, source: 'agent', operation: 'skills', runtime });
   } else if (event.t === 'steer-result' && !event.ok) {

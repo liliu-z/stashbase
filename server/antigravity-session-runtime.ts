@@ -1,5 +1,6 @@
 import { agentDiagnosticStage, agentToolOperation, observeAgentFriction, observeAgentPermission } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
+import { isFailedToolStatus } from './agent-tool-failure.ts';
 import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './agent-process.ts';
 /**
  * Live Antigravity WebSocket session runtime over `agy acp` (Agent Client Protocol).
@@ -578,11 +579,11 @@ export class AntigravitySession extends AgentSessionBase {
       tool.hasDiff = true;
       this.send({ t: 'tool', id, name: tool.name, input: tool.input });
     }
-    if ((toolCall.status === 'completed' || toolCall.status === 'failed') && !tool.done) {
+    const isError = isFailedToolStatus(toolCall.status);
+    if ((toolCall.status === 'completed' || isError) && !tool.done) {
       tool.done = true;
-      const isError = toolCall.status === 'failed';
       const content = toolCall.output || (isError ? 'The tool failed.' : '');
-      this.send({ t: 'tool-result', id, content, isError });
+      this.send({ t: 'tool-result', id, content, isError }, toolCall.failure);
       turn.blocks.push({
         kind: 'tool',
         id,

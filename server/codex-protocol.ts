@@ -1,3 +1,5 @@
+import { isFailedToolStatus, type ToolFailureEvidence } from './agent-tool-failure.ts';
+
 export type JsonObject = Record<string, unknown>;
 export type JsonRpcId = string | number;
 export type CodexTurnStatus = 'completed' | 'interrupted' | 'failed' | 'inProgress';
@@ -64,35 +66,39 @@ export function toolStartFromItem(item: ThreadItem): { id: string; name: string;
   }
 }
 
-export function toolResultFromItem(item: ThreadItem): { id: string; content: string; isError: boolean } | null {
+export function toolResultFromItem(item: ThreadItem): { id: string; content: string; isError: boolean; failure?: ToolFailureEvidence } | null {
   const type = stringValue(item.type);
   const id = stringValue(item.id);
   if (!type || !id) return null;
+  const status = stringValue(item.status);
+  const failed = isFailedToolStatus(status);
+  const result = (content: string, isError: boolean, evidence: ToolFailureEvidence = {}) => ({
+    id, content, isError, ...(isError ? { failure: { status, ...evidence } } : {}),
+  });
   switch (type) {
-    case 'commandExecution':
-      return {
-        id,
-        content: stringValue(item.aggregatedOutput) || exitSummary(item.exitCode),
-        isError: typeof item.exitCode === 'number' && item.exitCode !== 0,
-      };
+    case 'commandExecution': {
+      const rawExit = item.exitCode ?? item.exit_code;
+      const exitCode = typeof rawExit === 'number' && Number.isSafeInteger(rawExit) ? rawExit : undefined;
+      return result(stringValue(item.aggregatedOutput ?? item.aggregated_output) || exitSummary(exitCode),
+        failed || (exitCode !== undefined && exitCode !== 0), { exitCode, error: item.error });
+    }
     case 'fileChange':
-      return { id, content: stringifyCodexValue(item.changes ?? []), isError: stringValue(item.status) === 'failed' };
+      return result(stringifyCodexValue(item.changes ?? []), failed, { error: item.error });
     case 'mcpToolCall': {
       const error = item.error;
-      return {
-        id,
-        content: error ? stringifyCodexValue(error) : stringifyCodexValue(item.result),
-        isError: !!error || stringValue(item.status) === 'failed',
-      };
+      return result(error ? stringifyCodexValue(error) : stringifyCodexValue(item.result), !!error || failed, { error });
     }
-    case 'dynamicToolCall':
-      return {
-        id,
-        content: stringifyCodexValue(item.contentItems ?? []),
-        isError: item.success === false || stringValue(item.status) === 'failed',
-      };
+    case 'dynamicToolCall': {
+      const items = item.contentItems ?? item.content_items;
+      const isError = item.success === false || failed;
+      // On an explicitly failed dynamic call, the first text item can carry
+      // the failure explanation. Keep the complete display payload intact.
+      const text = isError && Array.isArray(items) ? items.map(objectValue).find(entry =>
+        ['inputText', 'input_text', 'text'].includes(stringValue(entry.type)) && typeof entry.text === 'string')?.text : undefined;
+      return result(stringifyCodexValue(items ?? []), isError, { error: item.error, text: typeof text === 'string' ? text : undefined });
+    }
     case 'webSearch':
-      return { id, content: stringifyCodexValue(item.action ?? ''), isError: false };
+      return result(stringifyCodexValue(item.action ?? ''), false);
     default:
       return null;
   }

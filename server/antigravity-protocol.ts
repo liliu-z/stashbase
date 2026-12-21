@@ -10,6 +10,7 @@
  */
 import type { AgentModel } from '../shared/agent-protocol.ts';
 import type { AgentAccessMode } from './agent-contract.ts';
+import { isFailedToolStatus, type ToolFailureEvidence } from './agent-tool-failure.ts';
 import {
   classifyProjectNativeWrite,
   isAllowedAgentFileRead,
@@ -290,6 +291,7 @@ export interface AcpToolCall {
   rawInput: JsonObject;
   output: string;
   diff?: AcpToolDiff;
+  failure?: ToolFailureEvidence;
 }
 
 export interface AcpPermissionOption {
@@ -380,7 +382,11 @@ export function parseAcpToolCall(raw: unknown): AcpToolCall {
   const status = stringValue(obj.status).toLowerCase();
   const locations = parseAcpLocations(obj.locations);
   const rawInput = jsonObjectValue(obj.rawInput ?? obj.raw_input ?? obj.args ?? obj.arguments);
-  const { output, diff } = parseAcpToolContent(obj.content, obj.rawOutput ?? obj.raw_output);
+  const rawOutput = obj.rawOutput ?? obj.raw_output;
+  const { output, diff } = parseAcpToolContent(obj.content, rawOutput);
+  const rawResult = objectValue(rawOutput);
+  const exitCode = rawResult.exitCode ?? rawResult.exit_code ?? obj.exitCode ?? obj.exit_code;
+  const failureText = stringValue(rawResult.stderr) || stringValue(rawResult.output ?? rawResult.text);
   return {
     toolCallId,
     name,
@@ -391,6 +397,14 @@ export function parseAcpToolCall(raw: unknown): AcpToolCall {
     rawInput,
     output,
     ...(diff ? { diff } : {}),
+    ...(isFailedToolStatus(status) ? {
+      failure: {
+        status,
+        exitCode: typeof exitCode === 'number' && Number.isSafeInteger(exitCode) ? exitCode : undefined,
+        error: obj.error ?? rawOutput,
+        text: failureText || undefined,
+      },
+    } : {}),
   };
 }
 

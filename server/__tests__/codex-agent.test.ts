@@ -374,6 +374,67 @@ test('Codex publishes its native model catalog before ready and forwards a selec
   session.dispose();
 });
 
+test('Codex tool diagnostics preserve native failure evidence without copying command output to telemetry', async (t) => {
+  const { telemetry } = await import('../telemetry.ts');
+  const captured: TelemetryEvent[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => captured.push(telemetryEventSchema.parse(event)));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-codex-tool-errors-'));
+  await runWithWindowId('tool-errors-window', () => openProjectFolder(folder));
+  const ws = new FakeWebSocket();
+  const native = catalogProcess();
+  attachAgentDiagnostics(ws as unknown as WebSocket, 'codex');
+  const session = new CodexSession(ws as unknown as WebSocket, 'tool-errors-window', undefined, undefined, undefined, undefined, undefined, undefined, () => native.proc as unknown as ChildProcessWithoutNullStreams);
+  t.after(() => {
+    session.dispose();
+    runWithWindowId('tool-errors-window', () => clearCurrentFolder());
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  session.begin();
+  await settle();
+  ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Try the tools' }));
+  await settle();
+  const notify = (method: string, item: Record<string, unknown>) => native.proc.stdout.write(`${JSON.stringify({
+    method, params: { threadId: 'thread-1', turnId: 'turn-1', item },
+  })}\n`);
+  const complete = (item: Record<string, unknown>) => {
+    notify('item/started', { ...item, status: 'inProgress' });
+    notify('item/completed', item);
+  };
+  const command = { type: 'commandExecution', command: 'PRIVATE_COMMAND', cwd: folder };
+  complete({ ...command, id: 'command', status: 'failed', exitCode: 1, aggregatedOutput: 'PRIVATE_OUTPUT with no error prefix' });
+  complete({ ...command, id: 'legacy-exit', exitCode: 2, aggregatedOutput: 'PRIVATE_OUTPUT' });
+  complete({ ...command, id: 'declined', status: 'declined', exitCode: null });
+  complete({ ...command, id: 'timeout', status: 'failed', exitCode: 124, aggregatedOutput: 'Command timed out after 10 seconds: PRIVATE_OUTPUT' });
+  complete({ ...command, id: 'uncertain', status: 'failed', exitCode: null, aggregatedOutput: 'PRIVATE_OUTPUT' });
+  complete({ type: 'dynamicToolCall', id: 'dynamic', tool: 'fixture_tool', success: false, status: 'failed',
+    contentItems: [{ type: 'inputText', text: 'Error: File not found: PRIVATE_PATH' }] });
+  complete({ type: 'mcpToolCall', id: 'mcp', server: 'fixture', tool: 'read_file', status: 'failed',
+    error: { code: 'EACCES', message: 'PRIVATE_PATH could not be opened' } });
+  complete({ type: 'dynamicToolCall', id: 'successful', tool: 'fixture_tool', success: true, status: 'completed',
+    contentItems: [{ type: 'inputText', text: 'Error: File not found: PRIVATE_PATH' }] });
+  ws.emit('message', JSON.stringify({ t: 'interrupt' }));
+  complete({ ...command, id: 'cancelled', status: 'failed', exitCode: 130, aggregatedOutput: 'PRIVATE_OUTPUT' });
+  await settle();
+
+  const diagnostics = captured.filter(event => (event.event === 'application_error' || event.event === 'application_warning') && event.operation === 'tool');
+  assert.deepEqual(diagnostics.map(event => {
+    assert.ok(event.event === 'application_error' || event.event === 'application_warning');
+    return [event.context?.tool_call_id, event.event, event.context?.tool_failure_kind, event.diagnostic.exit_code, event.diagnostic.causes?.[0]?.code];
+  }), [
+    ['command', 'application_warning', 'command_failed', 1, undefined],
+    ['legacy-exit', 'application_warning', 'command_failed', 2, undefined],
+    ['declined', 'application_warning', 'permission_denied', undefined, undefined],
+    ['timeout', 'application_error', 'timeout', 124, undefined],
+    ['uncertain', 'application_error', 'unknown', undefined, undefined],
+    ['dynamic', 'application_warning', 'not_found', undefined, undefined],
+    ['mcp', 'application_warning', 'permission_denied', undefined, 'EACCES'],
+    ['cancelled', 'application_warning', 'cancelled', 130, undefined],
+  ]);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_/);
+  assert.deepEqual(ws.sent.map(value => JSON.parse(value)).find(event => event.t === 'tool-result' && event.id === 'command'),
+    { t: 'tool-result', id: 'command', content: 'PRIVATE_OUTPUT with no error prefix', isError: true });
+});
+
 test("Codex injects the shared role and StashBase routing policy", async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-codex-instructions-'));
   await runWithWindowId('instructions-window', () => openProjectFolder(folder));

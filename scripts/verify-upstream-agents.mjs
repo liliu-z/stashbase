@@ -51,13 +51,15 @@ import { smokeNativeAgentProtocol } from '../server/agent-native-smoke.ts';
 import { probeAgentCommand } from '../server/agent-probe.ts';
 import { agentExecutableFor } from '../server/agent-registry.ts';
 import { AGENT_RELEASE_FEEDS, isNewerRelease } from '../server/agent-runtime-releases.ts';
+import { classifyToolFailure } from '../server/agent-tool-failure.ts';
 import { connectAntigravityAcp } from '../server/antigravity-acp-transport.ts';
 import { createAntigravityHistoryStore } from '../server/antigravity-history.ts';
-import { antigravityAcpArgs, parseAcpSessionResult } from '../server/antigravity-protocol.ts';
+import { antigravityAcpArgs, parseAcpSessionResult, parseAcpToolCall } from '../server/antigravity-protocol.ts';
 import { AntigravitySession } from '../server/antigravity-session-runtime.ts';
 import { antigravityAuthState } from '../server/antigravity-setup.ts';
 import { claudeAccessModeFromNative } from '../server/claude-session-helpers.ts';
 import { loadCodexModelCatalog } from '../server/codex-model-catalog.ts';
+import { toolResultFromItem } from '../server/codex-protocol.ts';
 import { connectCodexAppServer } from '../server/codex-rpc-transport.ts';
 import { NATIVE_AGENTS, nativeAgentInstallerUrl } from '../server/native-agents.ts';
 
@@ -781,8 +783,30 @@ async function checkAntigravityLiveCanary(discoveredModel) {
   }
 }
 
+function checkNativeToolFailureEvidence(id) {
+  const fixtures = id === 'codex' ? [
+    { frame: { type: 'commandExecution', id: 'probe', exitCode: 1, aggregatedOutput: 'probe output' }, kind: 'command_failed', exitCode: 1 },
+    { frame: { type: 'commandExecution', id: 'probe', status: 'declined', exitCode: null }, kind: 'permission_denied' },
+    { frame: { type: 'dynamicToolCall', id: 'probe', success: false, contentItems: [{ type: 'inputText', text: 'File not found' }] }, kind: 'not_found' },
+  ] : [
+    { frame: { toolCallId: 'probe', status: 'failed', rawOutput: { exitCode: 1 }, content: [{ type: 'text', text: 'probe output' }] }, kind: 'command_failed', exitCode: 1 },
+    { frame: { tool_call_id: 'probe', status: 'failed', raw_output: { error: { code: 'EACCES' } } }, kind: 'permission_denied', errorCode: 'EACCES' },
+    { frame: { toolCallId: 'probe', status: 'cancelled' }, kind: 'cancelled' },
+  ];
+  for (const { frame, kind, exitCode, errorCode } of fixtures) {
+    const parsed = id === 'codex' ? toolResultFromItem(frame) : parseAcpToolCall(frame);
+    const content = parsed?.content ?? parsed?.output ?? '';
+    const failure = classifyToolFailure(content, parsed?.failure);
+    if (!parsed?.failure || failure.kind !== kind || failure.exitCode !== exitCode || failure.errorCode !== errorCode || failure.severity !== 'warning') {
+      return checkResult('tool-failure-evidence', 'fail', `expected ${kind}, received ${failure.kind}`);
+    }
+  }
+  return checkResult('tool-failure-evidence', 'pass', 'terminal status and error metadata survive native parsing (offline fixtures)');
+}
+
 async function auditRuntime(id, opts) {
   const checks = [];
+  if (id === 'codex' || id === 'antigravity') checks.push(checkNativeToolFailureEvidence(id));
   const executable = agentExecutableFor(id);
   const installedVersion = executable ? await agentCliVersion(executable) : null;
 

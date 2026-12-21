@@ -12,6 +12,8 @@ import type { WebSocket } from 'ws';
 import { AntigravitySession, type AntigravityMcpServerSpec } from '../antigravity-session-runtime.ts';
 import { antigravityToolDisplay, parseAcpToolCall } from '../antigravity-protocol.ts';
 import { createAntigravityHistoryStore } from '../antigravity-history.ts';
+import { attachAgentDiagnostics } from '../error-reporting.ts';
+import { telemetryEventSchema, type TelemetryEvent } from '../../shared/protocols/http/telemetry.ts';
 
 interface RpcEnvelope {
   jsonrpc?: string;
@@ -632,6 +634,68 @@ test('ACP diff content renders canonical Write and Edit tool cards regardless of
     name: 'Edit',
     input: { file_path: '/project/notes.md', old_string: 'old', new_string: 'new' },
   });
+});
+
+test('Antigravity classifies structured tool failures and user cancellation without exporting private content', async (t) => {
+  const { telemetry } = await import('../telemetry.ts');
+  const captured: TelemetryEvent[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => captured.push(telemetryEventSchema.parse(event)));
+  const h = harness(t);
+  attachAgentDiagnostics(h.ws as unknown as WebSocket, 'antigravity');
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  const proc = await startTurn(h, 'Try the tools');
+  const complete = (id: string, kind: string, terminal: Record<string, unknown>) => {
+    proc.notifyUpdate('conv-1', {
+      sessionUpdate: 'tool_call', toolCallId: id, kind, status: 'in_progress',
+      name: kind === 'execute' ? 'run_command' : 'write_to_file',
+      rawInput: { CommandLine: 'PRIVATE_COMMAND', path: 'PRIVATE_PATH' },
+    });
+    proc.notifyUpdate('conv-1', {
+      sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed',
+      content: [{ type: 'content', content: { type: 'text', text: 'PRIVATE_OUTPUT' } }],
+      ...terminal,
+    });
+  };
+  complete('exit-code', 'execute', { rawOutput: { exitCode: 7, output: 'PRIVATE_STDOUT' } });
+  complete('permission', 'edit', { raw_output: { error: { code: 'EACCES', message: 'PRIVATE_PATH' } } });
+  complete('missing-file', 'edit', { rawOutput: { stderr: 'ENOENT: PRIVATE_PATH' } });
+  complete('bad-args', 'edit', { rawOutput: { error: { code: -32602, message: 'PRIVATE_ARGUMENTS' } } });
+  complete('unknown', 'edit', { rawOutput: { error: { code: 'PRIVATE_VENDOR_CODE', message: 'PRIVATE_REASON' } } });
+  complete('explicit-cancel', 'execute', { status: 'cancelled' });
+  h.ws.client({ t: 'interrupt' });
+  await until(() => proc.received.some(msg => msg.method === 'session/cancel'), 'cancel request');
+  complete('stopped', 'execute', { raw_output: { exit_code: 130 } });
+  complete('timeout', 'execute', { rawOutput: { exitCode: 124, error: { code: 'ETIMEDOUT', message: 'PRIVATE_TIMEOUT' } } });
+  complete('internal-error', 'edit', { rawOutput: { error: { code: -32603, message: 'PRIVATE_INTERNAL_FAILURE' } } });
+  proc.finishPrompt('cancelled');
+  await until(() => h.ws.events('turn-end').length === 1, 'cancelled turn end');
+  await startTurn(h, 'Try again');
+  complete('next-turn', 'edit', {});
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 2, 'next turn end');
+
+  const diagnostics = captured.filter(event => (event.event === 'application_error' || event.event === 'application_warning') && event.operation === 'tool');
+  assert.deepEqual(diagnostics.map(event => {
+    assert.ok(event.event === 'application_error' || event.event === 'application_warning');
+    return [event.context?.tool_call_id, event.event, event.context?.tool_failure_kind, event.diagnostic.exit_code, event.diagnostic.causes?.[0]?.code];
+  }), [
+    ['exit-code', 'application_warning', 'command_failed', 7, undefined],
+    ['permission', 'application_warning', 'permission_denied', undefined, 'EACCES'],
+    ['missing-file', 'application_warning', 'not_found', undefined, 'ENOENT'],
+    ['bad-args', 'application_warning', 'invalid_arguments', undefined, '-32602'],
+    ['unknown', 'application_error', 'unknown', undefined, undefined],
+    ['explicit-cancel', 'application_warning', 'cancelled', undefined, undefined],
+    ['stopped', 'application_warning', 'cancelled', 130, undefined],
+    ['timeout', 'application_error', 'timeout', 124, 'ETIMEDOUT'],
+    ['internal-error', 'application_error', 'unknown', undefined, '-32603'],
+    ['next-turn', 'application_error', 'unknown', undefined, undefined],
+  ]);
+  assert.ok(diagnostics.some(event => (event.event === 'application_warning' || event.event === 'application_error')
+    && event.context?.tool_call_id === 'missing-file' && event.diagnostic.message === 'Agent tool call failed: not found'));
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE_/);
+  assert.deepEqual(h.ws.events('tool-result').find(event => event.id === 'exit-code'),
+    { t: 'tool-result', id: 'exit-code', content: 'PRIVATE_OUTPUT', isError: true });
 });
 
 test('interrupt sends session/cancel and settles cleanly without restarting the ACP process', async (t) => {
