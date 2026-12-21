@@ -1,22 +1,12 @@
 import type { FolderScopeWarning } from '@/features/workspace/application/ports';
 import type { FailureView } from '@/shared/domain/feature-error';
 
-export interface ProjectModuleOption {
-  readonly id: string;
-  readonly name: string;
-  readonly category: string;
-  readonly description: string;
-  readonly dir: string;
-}
-
 export interface CreateProjectView {
   folderName: string;
   /** The directory the project is created in: the reader's choice, otherwise
    *  where the last project went, otherwise the folder home. */
   location: string | null;
-  /** Module IDs checked for assembly into the new project (0, 1, or many). */
-  selectedModules: readonly string[];
-  /** True when opened from a specific template (copy only that template, no multi-select picker). */
+  /** True when opened from a specific template (copy only that template). */
   fromTemplate?: boolean;
   nameIssue: string | null;
   failure: FailureView | null;
@@ -28,7 +18,6 @@ export interface CreateProjectView {
   cancel(): void;
   chooseLocation(): void;
   setFolderName(next: string): void;
-  toggleModule(id: string): void;
   submit(): void;
   openExisting(): void;
   startAnotherCopy(): void;

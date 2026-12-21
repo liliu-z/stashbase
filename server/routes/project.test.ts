@@ -223,6 +223,46 @@ test('project routes return authoritative membership and open the selected folde
   });
   assert.equal(reopened.status, 200);
   assert.equal((await reopened.json() as { current: { path: string } }).current.path, selectedFolderPath);
+
+  // Adding a template module requires a registered project and rejects duplicates.
+  const addUnregistered = await fetch(`${baseUrl}/api/projects/add-module`, {
+    body: JSON.stringify({ folderPath: testHome, moduleId: 'linkedin-posts' }),
+    headers,
+    method: 'POST',
+  });
+  assert.equal(addUnregistered.status, 404);
+  const addMalformed = await fetch(`${baseUrl}/api/projects/add-module`, {
+    body: JSON.stringify({ folderPath: selectedFolder, moduleId: '../bad' }),
+    headers,
+    method: 'POST',
+  });
+  assert.equal(addMalformed.status, 400);
+  const prevLocalModules = process.env.STASHBASE_LOCAL_MODULES_DIR;
+  process.env.STASHBASE_LOCAL_MODULES_DIR = path.resolve('modules');
+  try {
+    const added = await fetch(`${baseUrl}/api/projects/add-module`, {
+      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-posts' }),
+      headers,
+      method: 'POST',
+    });
+    assert.equal(added.status, 200);
+    const addedPayload = (await added.json()) as { dir: string; moduleId: string; updatedFiles: string[] };
+    assert.equal(addedPayload.dir, 'linkedin-posts');
+    assert.equal(addedPayload.moduleId, 'linkedin-posts');
+    assert.ok(fs.statSync(path.join(selectedFolder, 'linkedin-posts', 'AGENTS.md')).isFile());
+
+    const duplicate = await fetch(`${baseUrl}/api/projects/add-module`, {
+      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-posts' }),
+      headers,
+      method: 'POST',
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json() as { code?: string }).code, 'MODULE_ALREADY_EXISTS');
+  } finally {
+    if (prevLocalModules === undefined) delete process.env.STASHBASE_LOCAL_MODULES_DIR;
+    else process.env.STASHBASE_LOCAL_MODULES_DIR = prevLocalModules;
+  }
+
   const favorite = await fetch(`${baseUrl}/api/folders/favorite`, {
     body: JSON.stringify({ path: selectedFolder, favorite: true }), headers, method: 'POST',
   });

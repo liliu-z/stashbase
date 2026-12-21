@@ -12,10 +12,12 @@ import { TemplatesIndexRecovery, type TemplatesRecovery } from './index-recovery
  * either knowing about the other.
  */
 export function TemplatesShop({
+  addedDirs,
   entries,
   onOpen,
   recovery = null,
 }: {
+  addedDirs?: ReadonlySet<string> | undefined;
   entries: readonly TemplateEntry[];
   onOpen(entry: TemplateEntry): void;
   recovery?: TemplatesRecovery | null;
@@ -25,7 +27,12 @@ export function TemplatesShop({
       <TemplatesIndexRecovery recovery={recovery} />
       <div className="grid grid-cols-1 gap-6 @xs:grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-4">
         {entries.map((entry) => (
-          <TemplateCard entry={entry} key={entry.id} onOpen={onOpen} />
+          <TemplateCard
+            added={Boolean(addedDirs?.has(entry.dir.toLowerCase()))}
+            entry={entry}
+            key={entry.id}
+            onOpen={onOpen}
+          />
         ))}
       </div>
     </div>

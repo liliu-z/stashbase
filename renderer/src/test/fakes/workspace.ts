@@ -191,6 +191,11 @@ export function createProjectApi(overrides: Partial<CreateProjectPort> = {}): Cr
     location: vi.fn(async () => '/home/person/Documents/StashBase'),
     folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
     create: vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`),
+    addModule: vi.fn(async (_folderPath: string, moduleId: string) => ({
+      dir: moduleId,
+      moduleId,
+      updatedFiles: [],
+    })),
     ...overrides,
   };
 }

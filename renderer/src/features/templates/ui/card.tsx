@@ -23,9 +23,11 @@ import { TemplateImage } from './image';
  * the grid.
  */
 export function TemplateCard({
+  added = false,
   entry,
   onOpen,
 }: {
+  added?: boolean;
   entry: TemplateEntry;
   onOpen(entry: TemplateEntry): void;
 }) {
@@ -53,11 +55,14 @@ export function TemplateCard({
         )}
       </span>
       <span className="relative flex flex-1 flex-col bg-surface-3 px-4 py-3">
-        <span
-          className="line-clamp-2 min-w-0 text-body font-medium text-foreground"
-          title={entry.name}
-        >
-          {entry.name}
+        <span className="flex items-baseline justify-between gap-2">
+          <span
+            className="line-clamp-2 min-w-0 text-body font-medium text-foreground"
+            title={entry.name}
+          >
+            {entry.name}
+          </span>
+          {added && <span className="shrink-0 text-caption text-muted-foreground">Added</span>}
         </span>
         {/* Rows from nothing to content: the one way to animate a height CSS
          * has never been told. It reads after the name but draws above the

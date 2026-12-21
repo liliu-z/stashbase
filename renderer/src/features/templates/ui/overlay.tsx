@@ -14,9 +14,12 @@ import { TemplatesIndexRecovery, type TemplatesRecovery } from './index-recovery
 import { TemplatesShop } from './shop';
 
 export function TemplatesOverlay({
+  addedDirs,
   copying,
   entries,
   entry,
+  failure = null,
+  mode = 'create-project',
   recovery = null,
   unavailable = false,
   onBack,
@@ -26,9 +29,12 @@ export function TemplatesOverlay({
   onOpenExternal,
   open,
 }: {
+  addedDirs?: ReadonlySet<string> | undefined;
   copying: boolean;
   entries: readonly TemplateEntry[];
   entry: TemplateEntry | null;
+  failure?: string | null;
+  mode?: 'create-project' | 'add-to-project';
   recovery?: TemplatesRecovery | null;
   unavailable?: boolean;
   onBack(): void;
@@ -38,6 +44,7 @@ export function TemplatesOverlay({
   onOpenExternal?: ((href: string) => void) | undefined;
   open: boolean;
 }) {
+  const addingToProject = mode === 'add-to-project';
   return (
     <Dialog onOpenChange={(next) => !next && onClose()} open={open}>
       <DialogContent
@@ -47,7 +54,11 @@ export function TemplatesOverlay({
       >
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Templates</DialogTitle>
-          <DialogDescription>Use one or more in a new project.</DialogDescription>
+          <DialogDescription>
+            {addingToProject
+              ? 'Add a template to this project.'
+              : 'Start a new project from a template.'}
+          </DialogDescription>
         </DialogHeader>
         <TemplatesIndexRecovery recovery={recovery} />
         {unavailable && (
@@ -58,15 +69,22 @@ export function TemplatesOverlay({
         {entry ? (
           <TemplateEntryPage
             key={entry.id}
+            actionLabel={addingToProject ? 'Add to this project' : 'Use in new project'}
+            added={addingToProject && Boolean(addedDirs?.has(entry.dir.toLowerCase()))}
             copying={copying}
             entry={entry}
+            failure={failure}
             onBack={onBack}
             onCopy={onCopy}
             onOpenExternal={onOpenExternal}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <TemplatesShop entries={entries} onOpen={onOpen} />
+            <TemplatesShop
+              addedDirs={addingToProject ? addedDirs : undefined}
+              entries={entries}
+              onOpen={onOpen}
+            />
           </div>
         )}
       </DialogContent>

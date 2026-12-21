@@ -8,7 +8,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
+import {
+  askAbout,
+  refreshPromptShortcuts,
+  useAgentWorkspaceRuntime,
+  VoiceReleaseBarrier,
+} from '@/features/agent/public';
 import {
   RevisionPreview,
   useDocumentCommands,
@@ -26,6 +31,7 @@ import { AccountProvider, TitlebarAccountControls } from '@/features/settings/pu
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
   ProjectWelcome,
+  refreshFolderListing,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
@@ -40,6 +46,7 @@ import {
 import { usePreparationCommands } from './composition/commands/use-preparation-commands';
 import { useWorkspaceCommands } from './composition/commands/use-workspace-commands';
 import { DependencyProvider, useDependencies } from './composition/dependency-context';
+import { refreshFolder } from './composition/folder/refresh-folder';
 import { useAgentEnvironment } from './composition/folder/use-agent-environment';
 import { useDocumentSources } from './composition/folder/use-document-sources';
 import { useDocumentWorkspace } from './composition/folder/use-document-workspace';
@@ -287,12 +294,64 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     documents ? folderPath : null,
   );
+  const showDocuments = useCallback(() => {
+    chrome.navigator.selectMode('documents');
+  }, [chrome.navigator]);
+  const activeFolderRef = useRef(activeFolder);
+  activeFolderRef.current = activeFolder;
+  const installedModuleDirs = useMemo(() => {
+    if (!activeFolder || !listing) return undefined;
+    const dirs = new Set<string>();
+    for (const folderEntry of listing.folders) {
+      if (!folderEntry.path.includes('/')) dirs.add(folderEntry.path.toLowerCase());
+    }
+    return dirs;
+  }, [activeFolder, listing]);
+  const handleAddTemplate = useCallback(
+    async (mod: { readonly id: string }, signal: AbortSignal) => {
+      const targetFolderPath = activeFolderRef.current?.path;
+      if (!targetFolderPath) return;
+      const added = await workspaceDeps.adapters.createProject.addModule(
+        targetFolderPath,
+        mod.id,
+        signal,
+      );
+      if (signal.aborted || activeFolderRef.current?.path !== targetFolderPath) return;
+      refreshFolder(queryClient, targetFolderPath, {
+        documents: added.updatedFiles.map((filePath) => ({
+          folderPath: targetFolderPath,
+          path: filePath,
+        })),
+        listing: true,
+        scheduledTasks: true,
+        search: true,
+        status: true,
+      });
+      void refreshPromptShortcuts(queryClient, targetFolderPath);
+      if (added.dashboard) {
+        showDocuments();
+        sources.open({ folderPath: targetFolderPath, path: added.dashboard }, { keep: true });
+      } else {
+        workspace?.revealPath(added.dir);
+      }
+    },
+    [queryClient, showDocuments, sources, workspace, workspaceDeps.adapters.createProject],
+  );
+  const handleBeforeBrowseTemplates = useCallback(() => {
+    const targetFolderPath = activeFolderRef.current?.path;
+    if (targetFolderPath) void refreshFolderListing(queryClient, targetFolderPath);
+  }, [queryClient]);
   const templates = useTemplatesShop(
     dependencies.templates,
     (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
-    (href) => void dependencies.documents.openExternal(href),
+    {
+      addedDirs: installedModuleDirs,
+      onAddToProject: handleAddTemplate,
+      onBeforeBrowse: handleBeforeBrowseTemplates,
+      onOpenExternal: (href) => void dependencies.documents.openExternal(href),
+    },
   );
   allTemplateModules.current = templates.allModules;
   const featuredTemplate = templates.welcomeCard;
@@ -318,9 +377,6 @@ function WorkspaceWindow() {
     chrome.navigator.select('files');
     after();
   };
-  const showDocuments = useCallback(() => {
-    chrome.navigator.selectMode('documents');
-  }, [chrome.navigator]);
   const agentProp = useMemo(() => ({ runtime }), [runtime]);
   const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
   const revealFolder = (treeFolder: string) =>
@@ -341,7 +397,6 @@ function WorkspaceWindow() {
             {templates.surfaces}
             {onboarding.modalSurface}
             <CreateProjectDialog
-              modules={templates.modules}
               onClose={entry.createDialog.close}
               open={entry.createDialog.open}
               request={entry.createDialog.request}
