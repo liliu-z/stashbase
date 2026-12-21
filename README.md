@@ -13,20 +13,20 @@ Let Claude and other agents search and work with the files on your computer.
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
 Coding agents excel on plain-text repos, but hit a wall on folders full of
-non-searchable documents—while web chats trap files and context inside one
+non-searchable documents, while web chats trap files and context inside one
 vendor's uploads and hidden memory. StashBase is a free, open-source desktop
 host that lets **Claude**, **Codex**, **Antigravity**, or the built-in
 **StashBase Agent** work over any ordinary local folder:
 
 - **Local preparation for non-searchable formats.** Extracts text on demand from
   PDFs (with local OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx`
-  into a content-addressed Markdown cache—so agents can search and read them via
-  `search_project` and `read_file` without touching the originals or re-running
-  OCR after renames.
+  into a content-addressed Markdown cache, so agents can search and read them
+  via `search_project` and `read_file` without touching the originals or
+  re-running OCR after renames.
 - **Direct local search, no index daemon.** Runs bounded keyword grep across
   source files and prepared text inside one project scope (with per-file match
-  quotas and PDF line-wrap tolerance)—no embeddings, no index to rebuild, and no
-  account or API key required.
+  quotas and PDF line-wrap tolerance). No embeddings, no index to rebuild, and
+  no account or API key required.
 - **Side-by-side workspace with inline review.** Keeps your folder, document
   viewer/editor, and agent chat together, tracks per-turn Markdown changes so
   you can `Keep` or `Undo` edits inline, and enforces realpath confinement
@@ -58,9 +58,9 @@ Obsidian.
 
 ## How to Start
 
-Start either way—no migration required:
+Start either way, with no migration required:
 
-- **Create a new project** — StashBase creates a clean local folder with agent
+- **Create a new project:** StashBase creates a clean local folder with agent
   rules, context, and workflows, which you can customize in chat or extend with
   optional templates:
 
@@ -73,7 +73,7 @@ Start either way—no migration required:
   └── reports/         # Optional template module
   ```
 
-- **Open an existing folder** — Already have a client folder, research library,
+- **Open an existing folder:** Already have a client folder, research library,
   or Obsidian vault on your computer? Open it directly without moving or
   converting files.
 
@@ -81,7 +81,7 @@ Start either way—no migration required:
 
 **macOS 12+ (Apple Silicon and Intel)** and **Windows 10+ (x64)** are the
 primary platforms. **Linux x86_64** (Debian 12+ / Ubuntu 22.04+) is
-community-supported. On Intel Macs, local search and PDF/image text extraction
+community-supported. On Intel Macs, local search and PDF text extraction
 require macOS 15+; older supported systems can still open projects and edit
 files. Agent runtime requirements may vary.
 
@@ -116,18 +116,18 @@ Or download from [stashbase.ai/download](https://stashbase.ai/download/) / [GitH
 
 ## Templates & Documentation
 
-- **[Templates](https://stashbase.ai/templates/)** — Modular starter folders you
+- **[Templates](https://stashbase.ai/templates/):** Modular starter folders you
   can add to any project:
-  - [Client Coordinator](https://stashbase.ai/templates/client-coordinator/) — Track client decisions, open actions, meeting briefs, and weekly updates.
-  - [Report Drafter](https://stashbase.ai/templates/report-drafter/) — Draft and verify consistent reports from templates and raw project files.
-  - [Research Analyst](https://stashbase.ai/templates/research-analyst/) — Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.
-  - [LinkedIn Ghostwriter](https://stashbase.ai/templates/linkedin-posts/) — Turn work notes and rough ideas into LinkedIn posts in your own voice.
-- **[Docs](https://stashbase.ai/docs/)** — Guides on
+  - [Client Coordinator](https://stashbase.ai/templates/client-coordinator/): Track client decisions, open actions, meeting briefs, and weekly updates.
+  - [Report Drafter](https://stashbase.ai/templates/report-drafter/): Draft and verify consistent reports from templates and raw project files.
+  - [Research Analyst](https://stashbase.ai/templates/research-analyst/): Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.
+  - [LinkedIn Ghostwriter](https://stashbase.ai/templates/linkedin-posts/): Turn work notes and rough ideas into LinkedIn posts in your own voice.
+- **[Docs](https://stashbase.ai/docs/):** Guides on
   [Workspaces & Wiki Pages](https://stashbase.ai/docs/workspaces/),
   [Search & Supported Files](https://stashbase.ai/docs/search/),
   [Agents](https://stashbase.ai/docs/agents/), and
   [Local-First Privacy](https://stashbase.ai/docs/local-first/).
-- **[Tutorials](https://stashbase.ai/tutorials/)** — Step-by-step workflow
+- **[Tutorials](https://stashbase.ai/tutorials/):** Step-by-step workflow
   walkthroughs.
 
 ## Your Files and Your Data
