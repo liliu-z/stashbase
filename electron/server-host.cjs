@@ -135,13 +135,13 @@ function createServerHost({
       : message;
   }
 
-  function probeServer(port, timeoutMs, instanceId) {
+  function probeServer(port, timeoutMs, instanceId, signal) {
     return probeServerHealth(port, timeoutMs, {
       protocolVersion,
       appRoot: projectRoot,
       resourcesPath: resourcesRoot,
       instanceId,
-    });
+    }, signal);
   }
 
   function spawnServer(instanceId, port = currentPort) {
@@ -285,12 +285,16 @@ function createServerHost({
           if (changed) onPortChanged?.(selectedPort);
         },
         onStage: (stage, context) => attempt.stage(stage, context),
-        probe: (instanceId, timeoutMs = 300, targetPort = currentPort) => (
-          probeServer(targetPort, timeoutMs, instanceId)
+        probe: (instanceId, timeoutMs = 300, targetPort = currentPort, signal) => (
+          probeServer(targetPort, timeoutMs, instanceId, signal)
         ),
-        onReady: (health) => {
+        onReady: (health, _selectedPort, startupContext) => {
           hostInstanceId = health.instanceId;
-          attempt.stage('ready', health.instanceId ? { host_instance_id: health.instanceId } : {});
+          attempt.stage('ready', {
+            ...startupContext,
+            ...(health.instanceId ? { host_instance_id: health.instanceId } : {}),
+            ...(health.startupHost ? { startup_host: health.startupHost } : {}),
+          });
           preparationStorageWarning = health.preparationStorageWarning ?? null;
         },
         spawn: (instanceId, targetPort = currentPort) => {

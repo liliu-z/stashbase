@@ -479,6 +479,114 @@ test('owned startup accepts a healthy response slower than the short port probe'
   assert.equal(requests, 1, 'a healthy response should not be repeatedly abandoned');
 });
 
+test('owned startup retries a slow connected health endpoint with a longer response budget', async (t) => {
+  const http = require('node:http');
+  let ownedInstance;
+  let readyContext;
+  const timers = new Set();
+  const server = http.createServer((_req, res) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      res.end(JSON.stringify(health(ownedInstance)));
+    }, 1200);
+    timers.add(timer);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const timer of timers) clearTimeout(timer); server.closeAllConnections(); server.close(); });
+  const port = server.address().port;
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const result = await startServer({
+    packaged: true, port, timeoutMs: 4500,
+    spawn(instanceId) { ownedInstance = instanceId; return child; },
+    probe: (instanceId, timeoutMs = 300) => instanceId
+      ? probeServerHealth(port, timeoutMs, { ...identity, instanceId })
+      : { compatible: false, occupied: false },
+    onReady: (_health, _port, context) => { readyContext = context; },
+  });
+  assert.equal(result, child);
+  assert.equal(readyContext.probe_result, 'ready');
+  assert.ok(readyContext.probe_results.response_timeout >= 1);
+  assert.equal(readyContext.probe_results.ready, 1);
+  assert.ok(readyContext.probe_max_timeout_ms >= 2000);
+  assert.ok(readyContext.probe_first_connected_ms < readyContext.probe_first_response_ms);
+});
+
+test('startup host timings are retained only from a compatible health response', async (t) => {
+  const http = require('node:http');
+  const validStartup = { listen_ms: 730, first_health_ms: 1600, event_loop_delay_ms: 840 };
+  let instanceId = 'expected-instance';
+  let startup = { ...validStartup, detail: 'PRIVATE_DATA' };
+  const server = http.createServer((_req, res) => {
+    res.end(JSON.stringify({ ...health(instanceId), startup }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = server.address().port;
+  const probe = () => probeServerHealth(port, 1000, { ...identity, instanceId: 'expected-instance' });
+  const valid = await probe();
+  assert.equal(valid.compatible, true);
+  assert.deepEqual(valid.startupHost, validStartup);
+  startup = { listen_ms: 730, first_health_ms: -1, event_loop_delay_ms: 'PRIVATE_DATA' };
+  const invalidTimings = await probe();
+  assert.equal(invalidTimings.compatible, true);
+  assert.deepEqual(invalidTimings.startupHost, { listen_ms: 730 });
+  instanceId = 'old-instance';
+  const foreign = await probe();
+  assert.equal(foreign.compatible, false);
+  assert.equal(foreign.startupHost, undefined);
+});
+
+test('a connected but stalled owned server receives bounded longer probes and still times out', async () => {
+  const fixture = startupFixture();
+  fixture.options.timeoutMs = 30_000;
+  const budgets = [];
+  fixture.options.probe = async (instanceId, timeoutMs) => {
+    if (!instanceId) return { compatible: false, occupied: false };
+    budgets.push(timeoutMs);
+    await fixture.options.sleep(timeoutMs);
+    return { compatible: false, occupied: true, probe_result: 'response_timeout' };
+  };
+  await assert.rejects(startServer(fixture.options), error => {
+    assert.equal(error.startupContext.probe_results.response_timeout, budgets.length);
+    assert.equal(error.startupContext.probe_max_timeout_ms, 5000);
+    assert.equal(error.startupContext.probe_timeout_ms, budgets.at(-1));
+    assert.equal(error.startupContext.elapsed_ms, 30_000);
+    return true;
+  });
+  assert.deepEqual(budgets.slice(0, 4), [1000, 2000, 4000, 5000]);
+  assert.ok(budgets.every(budget => budget <= 5000));
+  assert.equal(fixture.elapsed(), 30_000);
+});
+
+test('a child exiting during a longer health probe cancels the request immediately', async t => {
+  const http = require('node:http');
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  let requests = 0;
+  const server = http.createServer(() => {
+    if (++requests === 2) {
+      child.exitCode = 1;
+      child.emit('exit', 1, null);
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = server.address().port;
+  await assert.rejects(startServer({
+    packaged: true, port, timeoutMs: 5000,
+    spawn: () => child,
+    probe: (instanceId, timeoutMs, _targetPort, signal) => instanceId
+      ? probeServerHealth(port, timeoutMs, { ...identity, instanceId }, signal)
+      : { compatible: false, occupied: false },
+  }), error => {
+    assert.match(error.message, /exited with code 1/);
+    assert.equal(error.startupContext.probe_result, 'cancelled');
+    assert.equal(error.startupContext.probe_timeout_ms, 2000);
+    return true;
+  });
+  assert.equal(requests, 2);
+  assert.equal(child.listenerCount('exit'), 0);
+});
+
 
 test('owned readiness clamps a stalled probe to the remaining startup budget', async () => {
   const fixture = startupFixture();

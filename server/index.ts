@@ -21,6 +21,7 @@ import { mountFileOperationReceipts } from './routes/file-mutations.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { WebSocketServer } from 'ws';
@@ -88,9 +89,25 @@ import { stopOpenCodeRuntime } from './opencode-runtime.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
 import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
+import type { DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 
 const log = logger('server');
 installHostErrorReporting();
+
+// Keep the sampler and its diagnostic payload bounded to startup. Process
+// uptime includes module loading before the HTTP listener was created.
+const startupHost: NonNullable<DiagnosticContext['startup_host']> = {};
+const startupLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+startupLoopDelay.enable();
+function stopStartupSampling() {
+  if (startupLoopDelay.max > 0) startupHost.event_loop_delay_ms = Math.round(startupLoopDelay.max / 1e6);
+  startupLoopDelay.disable();
+}
+const startupSamplingDeadline = setTimeout(() => {
+  stopStartupSampling();
+  log.info('startup observation window ended', startupHost);
+}, 30_000);
+startupSamplingDeadline.unref();
 
 // Compatibility adapters preserve the established Claude SDK and Codex
 // app-server behaviour behind one panel contract.  Their native protocols
@@ -211,6 +228,13 @@ for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
 // or prevent independent editing. Restart rechecks the repaired environment.
 const preparationStorage = checkPreparationStorage();
 app.get('/api/health', (_req, res) => {
+  if (startupHost.first_health_ms === undefined) {
+    startupHost.first_health_ms = Math.round(process.uptime() * 1000);
+    clearTimeout(startupSamplingDeadline);
+    stopStartupSampling();
+    log.info('startup first health request', startupHost);
+    res.once('finish', () => log.info('startup first health response finished', { elapsed_ms: Math.round(process.uptime() * 1000) }));
+  }
   res.json({
     app: 'stashbase',
     ok: true,
@@ -220,6 +244,7 @@ app.get('/api/health', (_req, res) => {
     pid: process.pid,
     instanceId: process.env.STASHBASE_SERVER_INSTANCE_ID,
     preparationStorage,
+    startup: startupHost,
   });
 });
 
@@ -331,6 +356,8 @@ if (viteProxy) app.use(viteProxy);
 app.use(unhandledHttpError);
 
 const server = app.listen(PORT, '127.0.0.1', () => {
+  startupHost.listen_ms = Math.round(process.uptime() * 1000);
+  log.info('startup listener bound', { listen_ms: startupHost.listen_ms });
   try { ensureMcpLauncher(); }
   catch (err: unknown) { log.warn(`MCP launcher refresh failed:`, err); }
   log.info(`listening on http://127.0.0.1:${PORT}`);

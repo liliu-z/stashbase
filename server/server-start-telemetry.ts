@@ -143,19 +143,34 @@ export function createServerStartTelemetry(options: {
       const attemptId = randomUUID();
       const started = clock();
       let stage: ServerStartEvent['stage'] = 'network';
+      let stageStarted = started;
+      const stageTimings: NonNullable<DiagnosticContext['startup_stage_ms']> = {};
       let context: DiagnosticContext = {};
       let finished = false;
-      const fields = () => ({ app_session_id: appSessionId, attempt_id: attemptId, stage,
-        elapsed_ms: Math.max(0, Math.round(clock() - started)), context });
+      const stageElapsed = (at: number) => (stageTimings[stage] ?? 0) + Math.max(0, Math.round(at - stageStarted));
+      const enterStage = (next: ServerStartEvent['stage'], details: DiagnosticContext = {}) => {
+        const at = clock();
+        stageTimings[stage] = stageElapsed(at);
+        stage = next;
+        stageStarted = at;
+        context = { ...context, ...details };
+      };
+      const fields = () => {
+        const at = clock();
+        return { app_session_id: appSessionId, attempt_id: attemptId, stage,
+          elapsed_ms: Math.max(0, Math.round(at - started)),
+          context: { ...context, startup_stage_ms: { ...stageTimings, [stage]: stageElapsed(at) } } };
+      };
       capture({ event: 'server_start_initiated', ...fields() });
       void flush();
       return {
         stage(next: ServerStartEvent['stage'], details: DiagnosticContext = {}) {
-          if (!finished) { stage = next; context = { ...context, ...details }; }
+          if (!finished) enterStage(next, details);
         },
         success(reused: boolean) {
           if (finished) return;
-          finished = true; stage = 'ready';
+          if (stage !== 'ready') enterStage('ready');
+          finished = true;
           capture({ event: 'server_start_success', ...fields(), reused });
           void settle();
         },

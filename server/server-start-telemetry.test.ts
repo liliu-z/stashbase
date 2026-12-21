@@ -12,7 +12,7 @@ import { initialUsageIdentity, clearServerStartTelemetry } from './telemetry-sta
 import { createTelemetry } from './telemetry.ts';
 import { QUEUE_TTL, usageIdentity } from './telemetry-state.ts';
 import type { AppConfigFile } from './app-config.ts';
-import { rendererTelemetryEventSchema } from '../shared/protocols/http/telemetry.ts';
+import { rendererTelemetryEventSchema, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import { SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
 
 const { startServer, SERVER_PORT_BIND_EXIT_CODE: PROBE_BIND_EXIT_CODE } = createRequire(import.meta.url)('../electron/main-probe.cjs');
@@ -62,6 +62,8 @@ test('first-launch timeout reaches transport without a host or renderer and join
   assert.equal(failed.properties.elapsed_ms, 10_000);
   assert.equal(failed.properties.stage, 'waiting_ready');
   assert.equal(failed.properties.context.probe_result, 'connection_refused');
+  assert.equal(failed.properties.context.probe_results.connection_refused, failed.properties.context.probe_count);
+  assert.equal(failed.properties.context.startup_stage_ms.waiting_ready, 10_000);
   assert.equal(failed.properties.context.process_start_id, processId);
   assert.match(failed.properties.diagnostic.message, /within 10s/);
   assert.equal(failed.properties.app_session_id, appSessionId);
@@ -117,6 +119,48 @@ test('successful owned startup and source reuse each produce one terminal event;
   assert.equal(f.sent.some(event => event.event === 'server_start_failed'), false);
   assert.equal(rendererTelemetryEventSchema.safeParse({ event: 'server_start_success', app_session_id: randomUUID(),
     attempt_id: randomUUID(), stage: 'ready', elapsed_ms: 425, reused: false }).success, false);
+});
+
+test('a recovered slow startup reports phase durations and both probe outcomes in its terminal event', async t => {
+  const f = fixture(t);
+  const reporter = createServerStartTelemetry(f.options);
+  const attempt = reporter.begin(randomUUID());
+  f.advance(50);
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  let ownedProbes = 0;
+  const result = await startServer({
+    packaged: true, port: 8090, timeoutMs: 5000,
+    now: f.now, sleep: async (ms: number) => f.advance(ms),
+    onStage: attempt.stage,
+    spawn: () => { f.advance(30); return child; },
+    probe: async (instanceId?: string, timeoutMs?: number) => {
+      if (!instanceId) { f.advance(20); return { compatible: false, occupied: false }; }
+      if (++ownedProbes === 1) {
+        f.advance(timeoutMs!);
+        return { compatible: false, occupied: true, probe_result: 'response_timeout', probe_duration_ms: 1000 };
+      }
+      f.advance(1200);
+      return { compatible: true, occupied: true, instanceId, probe_result: 'ready', probe_duration_ms: 1200, probe_http_status: 200,
+        startupHost: { listen_ms: 700, first_health_ms: 900, event_loop_delay_ms: 80 } };
+    },
+    onReady: (health: { instanceId: string; startupHost: NonNullable<DiagnosticContext['startup_host']> }, _port: number, context: DiagnosticContext) => {
+      attempt.stage('ready', { ...context, host_instance_id: health.instanceId, startup_host: health.startupHost });
+    },
+  });
+  attempt.success(!result);
+  await reporter.settle();
+  const success = f.sent.find(event => event.event === 'server_start_success');
+  assert.ok(success);
+  assert.equal(success.properties.elapsed_ms, 2450);
+  assert.deepEqual(success.properties.context.startup_stage_ms, {
+    network: 50, arbitration: 20, spawn: 30, waiting_ready: 2350, ready: 0,
+  });
+  assert.deepEqual(success.properties.context.probe_results, { response_timeout: 1, ready: 1 });
+  assert.equal(success.properties.context.probe_count, 2);
+  assert.equal(success.properties.context.probe_timeout_ms, 2000);
+  assert.equal(success.properties.context.probe_first_connected_ms, 1000);
+  assert.equal(success.properties.context.probe_first_response_ms, 2350);
+  assert.deepEqual(success.properties.context.startup_host, { listen_ms: 700, first_health_ms: 900, event_loop_delay_ms: 80 });
 });
 
 test('offline failure retries with original identity, UUID, timestamp, version and redacted errors', async t => {

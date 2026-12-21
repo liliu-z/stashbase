@@ -157,6 +157,8 @@ const nativeProcessExitSchema = z.object({
   pid: z.number().int().positive().optional(),
   web_contents_id: z.number().int().positive().optional(),
 }).strict();
+const healthProbeResultSchema = z.enum(['ready', 'connection_refused', 'connect_timeout', 'response_timeout', 'transport_error', 'http_error', 'invalid_json', 'identity_mismatch', 'not_ready', 'cancelled']);
+const serverStartStageSchema = z.enum(['network', 'arbitration', 'spawn', 'waiting_ready', 'ready']);
 export const diagnosticContextSchema = z.object({
   operation_id: z.string().uuid().optional(),
   window_id: z.string().uuid().optional(), host_instance_id: z.string().uuid().optional(),
@@ -178,7 +180,14 @@ export const diagnosticContextSchema = z.object({
   process_start_id: z.string().uuid().optional(), process_generation: z.number().int().positive().optional(),
   pending_rpc_methods: z.array(z.string().max(100)).max(20).optional(),
   probe_count: z.number().int().nonnegative().optional(), probe_duration_ms: z.number().nonnegative().optional(),
-  probe_result: z.enum(['ready', 'connection_refused', 'connect_timeout', 'response_timeout', 'transport_error', 'http_error', 'invalid_json', 'identity_mismatch', 'not_ready']).optional(),
+  probe_result: healthProbeResultSchema.optional(),
+  probe_results: z.record(healthProbeResultSchema, nonNegInt).optional(),
+  probe_timeout_ms: nonNegInt.optional(), probe_max_timeout_ms: nonNegInt.optional(),
+  probe_first_connected_ms: nonNegInt.optional(), probe_first_response_ms: nonNegInt.optional(),
+  startup_stage_ms: z.record(serverStartStageSchema, nonNegInt).optional(),
+  startup_host: z.object({
+    listen_ms: nonNegInt.optional(), first_health_ms: nonNegInt.optional(), event_loop_delay_ms: nonNegInt.optional(),
+  }).strict().optional(),
   probe_http_status: z.number().int().min(100).max(599).optional(),
   probe_mismatch: z.enum(['app', 'ok', 'protocolVersion', 'appRoot', 'resourcesPath', 'instanceId']).optional(),
   connection_id: z.string().uuid().optional(), native_session_id: z.string().max(512).optional(),
@@ -233,7 +242,6 @@ const diagnosticFields = {
   turn_id: z.string().uuid().optional(), request_id: z.string().uuid().optional(),
   context: diagnosticContextSchema.optional(),
 };
-const serverStartStageSchema = z.enum(['network', 'arbitration', 'spawn', 'waiting_ready', 'ready']);
 const serverStartFields = {
   app_session_id: z.string().uuid(), attempt_id: z.string().uuid(),
   stage: serverStartStageSchema, elapsed_ms: z.number().nonnegative(),

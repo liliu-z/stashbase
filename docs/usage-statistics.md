@@ -45,8 +45,8 @@ in provider history; absence is not evidence of source use.
 | Event | Meaning | Additional fields |
 |---|---|---|
 | `server_start_initiated` | Main starts a shared server-readiness attempt, before the workspace exists | `app_session_id`, `attempt_id`, `stage`, `elapsed_ms` |
-| `server_start_success` | The expected server passes health, before creating the workspace window | Same IDs, `elapsed_ms`, `stage: ready`, `reused`, available `context.host_instance_id` |
-| `server_start_failed` | Network initialization, port arbitration, spawn or readiness fails | Same IDs, `elapsed_ms`, last `stage`, redacted `diagnostic.message`/cause and available probe `context` |
+| `server_start_success` | The expected server passes health, before creating the workspace window | Same IDs, `elapsed_ms`, `stage: ready`, `reused`, available `context.host_instance_id`, stage, probe and host timings |
+| `server_start_failed` | Network initialization, port arbitration, spawn or readiness fails | Same IDs, `elapsed_ms`, last `stage`, redacted `diagnostic.message`/cause, stage timings and available probe `context` |
 | `app_opened` | Workspace mounts, once per host lifetime | None |
 | `app_active` | Trusted pointer, keyboard or wheel input in a visible, focused app window | `mode`: welcome / documents / chat |
 | `document_engaged` | Interaction inside the active document surface, or an actual editor change | `activity`: read / edit; allowlisted `format` |
@@ -188,9 +188,9 @@ request/response body or user-supplied path components.
 For desktop startup, filter the three `server_start_*` events by
 `installation_id`, then group by `app_session_id` and `attempt_id`. The last
 entered `stage` is `network`, `arbitration`, `spawn`, `waiting_ready`, or `ready`.
-`context.process_start_id` joins the owned child, and a failed readiness wait
-also includes the last `probe_result`, duration/status, probe count and any
-identity mismatch field. `elapsed_ms` includes setup and arbitration as well
+`context.process_start_id` joins the owned child. Terminal events carry
+`context.startup_stage_ms`, accumulated monotonic milliseconds in each entered
+stage, including any port fallback. `elapsed_ms` includes setup and arbitration as well
 as readiness; it excludes the later diagnostic upload. A first-use failure is
 anonymous until a subsequent sign-in links that identity. An initiation without
 a terminal event can mean abrupt termination or lost delivery, not a proven hang.
@@ -216,11 +216,23 @@ entry retries a timeout/early exit once after retirement, without replaying task
 Use request ID to join its startup attempts to a terminal HTTP failure. Do not
 count a recovered startup attempt as a failed user turn.
 
-Host readiness failures carry `probe_result`, `probe_count`, `probe_duration_ms`,
-`elapsed_ms`, and, when available, `probe_http_status`, `probe_mismatch` and
-`process_start_id`. Results distinguish connection refusal, connect timeout,
-response timeout, transport error, HTTP error, invalid JSON, identity mismatch
-and explicit not-ready health. A listening log alone does not establish readiness.
+Owned host readiness outcomes carry `probe_result`, `probe_count`,
+`probe_duration_ms`, `probe_timeout_ms`, `probe_max_timeout_ms`, per-result
+`probe_results` counts for the final child, and, when observed,
+`probe_first_connected_ms`, `probe_first_response_ms`, `probe_http_status` and
+`probe_mismatch`. The first connected and response timings measure when main
+first observed those outcomes during readiness. Results distinguish connection
+refusal, connect timeout, response timeout, transport error, HTTP error, invalid
+JSON, identity mismatch, explicit not-ready health and cancellation when the
+child exits. The initial owned-child probe budget is 1 s, doubling after a
+response timeout up to 5 s, within the same 30 s startup deadline. A successful
+verified health response can include `context.startup_host` with child process
+uptime at listen and first health request (`listen_ms`, `first_health_ms`), and
+`event_loop_delay_ms` (maximum sampled delay during the bounded startup window).
+Host logs include the listener, first health request and response completion
+timings for failed-start correlation. Health content and mismatched-instance
+metrics are excluded from telemetry. A listening log alone does not establish
+readiness.
 
 Codex process errors retain stderr and exit code/signal in the original cause.
 `process_start_id` and `process_generation` distinguish replacements inside one

@@ -73,7 +73,7 @@ function requestJson(port, requestPath, timeoutMs, options = {}) {
     };
     const failed = (result) => finish({ reachable: false, statusCode: 0, body: null, result });
     const req = http.request({ host: '127.0.0.1', port, path: requestPath, agent: false,
-      method: options.method || 'GET', headers: options.headers }, (res) => {
+      method: options.method || 'GET', headers: options.headers, signal: options.signal }, (res) => {
       let body = '';
       let oversized = false;
       res.setEncoding('utf8');
@@ -81,7 +81,7 @@ function requestJson(port, requestPath, timeoutMs, options = {}) {
         oversized ||= body.length + chunk.length > 4096;
         body = (body + chunk).slice(0, 4096);
       });
-      res.on('error', () => failed('transport_error'));
+      res.on('error', () => failed(options.signal?.aborted ? 'cancelled' : 'transport_error'));
       res.on('end', () => {
         try {
           const parsed = oversized ? null : JSON.parse(body);
@@ -100,13 +100,14 @@ function requestJson(port, requestPath, timeoutMs, options = {}) {
       if (!socket.connecting) connected = true;
       else socket.once('connect', () => { connected = true; });
     });
-    req.on('error', (error) => failed(error.code === 'ECONNREFUSED' ? 'connection_refused' : 'transport_error'));
+    req.on('error', (error) => failed(options.signal?.aborted ? 'cancelled'
+      : error.code === 'ECONNREFUSED' ? 'connection_refused' : 'transport_error'));
     req.end(options.body);
   });
 }
 
-async function probeServerHealth(port, timeoutMs, expected) {
-  const health = await requestJson(port, '/api/health', timeoutMs);
+async function probeServerHealth(port, timeoutMs, expected, signal) {
+  const health = await requestJson(port, '/api/health', timeoutMs, { signal });
   const evidence = { probe_duration_ms: health.durationMs };
   if (!health.reachable) return { compatible: false, occupied: health.connected,
     transient: health.connected,
@@ -117,8 +118,14 @@ async function probeServerHealth(port, timeoutMs, expected) {
     && Boolean(health.body && typeof health.body === 'object' && health.body.app === 'stashbase');
   const mismatch = serverHealthMismatch(health.body, expected);
   if (health.statusCode === 200 && health.result !== 'invalid_json' && !mismatch) {
+    const startupHost = {};
+    for (const key of ['listen_ms', 'first_health_ms', 'event_loop_delay_ms']) {
+      const value = health.body.startup?.[key];
+      if (Number.isSafeInteger(value) && value >= 0) startupHost[key] = value;
+    }
     return { compatible: true, occupied: true, transient: false, stashbase: true,
       ...evidence, probe_result: 'ready',
+      ...(Object.keys(startupHost).length ? { startupHost } : {}),
       ...(typeof health.body.instanceId === 'string'
         && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(health.body.instanceId)
         ? { instanceId: health.body.instanceId } : {}),
@@ -198,15 +205,15 @@ async function startServer({
   onStage = () => {},
   timeoutMs = serverStartupTimeoutMs({ packaged }),
   handoffTimeoutMs = 12_000,
-  now = Date.now,
+  now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   onStage('arbitration');
   let activePort = port;
   let fallbackUsed = false;
   const canFallback = typeof reserveFallbackPort === 'function';
-  const probeAt = (targetPort, instanceId, probeTimeoutMs) => (
-    probe(instanceId, probeTimeoutMs, targetPort)
+  const probeAt = (targetPort, instanceId, probeTimeoutMs, signal) => (
+    probe(instanceId, probeTimeoutMs, targetPort, signal)
   );
   let existing = await waitForStableServerProbe(() => probeAt(activePort), probeOptions);
   if (existing.compatible && !packaged) {
@@ -264,22 +271,48 @@ async function startServer({
     const child = spawn(instanceId, activePort);
     onStage('waiting_ready');
     let spawnError = null;
-    const onError = (error) => { spawnError = error; };
+    const probeController = new AbortController();
+    const onError = (error) => { spawnError = error; probeController.abort(); };
+    const onExit = () => probeController.abort();
     child.on('error', onError);
+    child.on('exit', onExit);
     const startedAt = now();
     const deadline = startedAt + timeoutMs;
     let probeCount = 0;
     let lastProbe = {};
+    const probeResults = {};
+    let ownedProbeTimeoutMs = 1000;
+    let maxProbeTimeoutMs = 0;
+    let firstConnectedMs;
+    let firstResponseMs;
+    const startupContext = () => ({
+      process_start_id: instanceId,
+      elapsed_ms: Math.max(0, Math.round(now() - startedAt)),
+      probe_count: probeCount,
+      probe_results: { ...probeResults },
+      probe_max_timeout_ms: maxProbeTimeoutMs,
+      ...(firstConnectedMs !== undefined ? { probe_first_connected_ms: firstConnectedMs } : {}),
+      ...(firstResponseMs !== undefined ? { probe_first_response_ms: firstResponseMs } : {}),
+      ...lastProbe,
+    });
     let bindRetry = false;
     try {
       while (now() < deadline) {
         const probeStartedAt = now();
-        // Port arbitration needs a quick answer, but an owned child may be
-        // contended while booting. Do not repeatedly abandon a healthy response
-        // at the arbitration budget; keep every probe inside the startup deadline.
-        const health = await probeAt(activePort, instanceId, Math.min(1000, Math.max(1, deadline - now())));
+        // A connected child may be contended while booting. Give subsequent
+        // response probes room to finish, within the same startup deadline.
+        const probeTimeoutMs = Math.min(ownedProbeTimeoutMs, Math.max(1, Math.floor(deadline - now())));
+        const health = await probeAt(activePort, instanceId, probeTimeoutMs, probeController.signal);
+        const observedMs = Math.max(0, Math.round(now() - startedAt));
         probeCount += 1;
+        maxProbeTimeoutMs = Math.max(maxProbeTimeoutMs, probeTimeoutMs);
+        if (health.probe_result) {
+          probeResults[health.probe_result] = (probeResults[health.probe_result] ?? 0) + 1;
+        }
+        if (health.occupied) firstConnectedMs ??= observedMs;
+        if (health.probe_http_status) firstResponseMs ??= observedMs;
         lastProbe = {
+          probe_timeout_ms: probeTimeoutMs,
           probe_duration_ms: health.probe_duration_ms ?? Math.max(0, now() - probeStartedAt),
           ...(health.probe_result ? { probe_result: health.probe_result } : {}),
           ...(health.probe_http_status ? { probe_http_status: health.probe_http_status } : {}),
@@ -296,19 +329,20 @@ async function startServer({
             : `server exited with signal ${child.signalCode}`;
           throw new Error(`${detail} before reporting healthy on :${activePort}`);
         }
-        if (health.compatible) { onReady(health, activePort); return child; }
+        if (health.compatible) { onReady(health, activePort, startupContext()); return child; }
+        if (health.probe_result === 'response_timeout') {
+          ownedProbeTimeoutMs = Math.min(5000, ownedProbeTimeoutMs * 2);
+        }
         await sleep(Math.min(150, Math.max(0, deadline - now())));
       }
       if (!bindRetry) {
         throw new Error(`server did not come up on :${activePort} within ${timeoutMs / 1000}s`);
       }
     } catch (error) {
-      throw Object.assign(error, { startupContext: {
-        process_start_id: instanceId, elapsed_ms: Math.max(0, now() - startedAt),
-        probe_count: probeCount, ...lastProbe,
-      } });
+      throw Object.assign(error, { startupContext: startupContext() });
     } finally {
       child.removeListener('error', onError);
+      child.removeListener('exit', onExit);
     }
     if (!fallbackUsed) {
       const current = await probeAt(port);
@@ -363,7 +397,7 @@ function serverStartupTimeoutMs() {
 async function waitForStableServerProbe(probe, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5_000;
   const retryMs = options.retryMs ?? 150;
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => performance.now());
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const deadline = now() + timeoutMs;
 
