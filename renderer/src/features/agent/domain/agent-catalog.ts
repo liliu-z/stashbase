@@ -87,6 +87,8 @@ export interface AgentSetupFailure {
   /** Signed in, but the provider refuses the account, so signing in again
    *  is not the way forward. */
   readonly accountRefused?: boolean;
+  /** Browser sign-in ran out of time before authorization completed. */
+  readonly timedOut?: boolean;
 }
 
 /** A model an installed runtime cannot run yet, named by that runtime. */

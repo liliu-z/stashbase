@@ -38,6 +38,7 @@ type AgentPreparationRefusal =
   | 'account-required'
   | 'authentication-required'
   | 'authentication-check-failed'
+  | 'authentication-timed-out'
   | 'account-refused';
 
 export interface AgentPreparationFailure {

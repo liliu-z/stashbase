@@ -32,6 +32,19 @@ describe('agent failure messages', () => {
     expect(text).not.toContain('Sign-in failed.');
   });
 
+  it('explains a browser sign-in timeout directly in the summary rather than hiding it under Sign-in failed', () => {
+    const text = agentAccessFailure(
+      new AgentSetupRefused({
+        stage: 'authentication',
+        message: 'Claude sign-in timed out after 10 minutes.',
+        timedOut: true,
+      }),
+    );
+    expect(text.startsWith('Sign-in timed out before the browser finished.')).toBe(true);
+    expect(text).toContain('Authorize prompt');
+    expect(text).not.toContain('Sign-in failed.');
+  });
+
   it('keeps recovery readable when no detail was supplied, without repeating a mapped sentence', () => {
     const fallback = 'Could not connect.\n\nYour message was kept.';
     expect(agentAccessFailure(null)).toBe(fallback);

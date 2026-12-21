@@ -11,7 +11,12 @@ import path from 'node:path';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
-import { AgentAuthenticationRequiredError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
+import {
+  AgentAuthenticationRequiredError,
+  AgentSignInTimeoutError,
+  loginOutputDetail,
+  redactLoginOutput,
+} from './agent-setup-diagnostic.ts';
 import { classifyAgentTurnFailure } from './agent-turn-failure.ts';
 import { agentCliEnv, commandDir, environmentValue } from './agent-cli.ts';
 import { writeFileAtomic } from './atomic-write.ts';
@@ -575,14 +580,20 @@ export async function loginToAgent(
     if (!timedOut && watch && await signedIn()) return;
     const detail = loginOutputDetail(output);
     const host = signInUrl && /^https:\/\/([^/?#]+)/.exec(signInUrl)?.[1];
-    const opened = host ? ` It opened its sign-in page (${host}), but sign-in did not finish.` : '';
     const terminalHint = options.reauthenticate
       ? ''
       : ` You can also run \`${NATIVE_AGENTS[id].signInCommand}\` in your terminal.`;
+    const minutes = Math.round((overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS) / 60_000);
+    const timeoutDetail = id === 'claude'
+      ? ` Make sure every step ${host ? `on ${host}` : 'in your browser'} (including any second sign-in or Authorize prompt) is finished, then retry.`
+      : host
+        ? ` It opened its sign-in page (${host}), but sign-in did not finish.`
+        : '';
     const message = timedOut
-      ? `${label} sign-in timed out after ${Math.round((overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS) / 60_000)} minutes.${opened}${terminalHint}`
+      ? `${label} sign-in timed out after ${minutes} minutes.${timeoutDetail}${terminalHint}`
       : `${label} sign-in exited with code ${code ?? 'unknown'}.`;
-    throw Object.assign(new Error(detail ? `${message}\nLast output: ${detail}` : message), {
+    const ErrorClass = timedOut ? AgentSignInTimeoutError : Error;
+    throw Object.assign(new ErrorClass(detail ? `${message}\nLast output: ${detail}` : message), {
       exitCode: code,
       stderr: detail,
     });

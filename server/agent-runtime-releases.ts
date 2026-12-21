@@ -118,6 +118,11 @@ export function createAgentReleaseChecker({
 }: AgentReleaseCheckerOptions = {}) {
   const readings = new Map<NativeAgentId, { version: string | null; nextCheckAt: number }>();
   const pending = new Map<NativeAgentId, Promise<void>>();
+  /** Feed versions already unreachable after an official install/update landed
+   * on `installed` (for example, a provider rollout cap holding installers
+   * behind the static feed). Cleared once the feed moves past `ceiling` or the
+   * installed version changes. */
+  const suppressed = new Map<NativeAgentId, { installed: string; ceiling: string | null }>();
 
   function check(id: NativeAgentId): Promise<void> {
     const running = pending.get(id);
@@ -130,9 +135,19 @@ export function createAgentReleaseChecker({
           ? feeds[id].version(await fetchText(url, AbortSignal.timeout(REQUEST_TIMEOUT_MS), feeds[id].maxBytes))
           : null;
         readings.set(id, { version, nextCheckAt: now() + CHECK_INTERVAL_MS });
+        const held = suppressed.get(id);
+        if (held && held.ceiling === null) {
+          if (version && isNewerRelease(version, held.installed)) {
+            suppressed.set(id, { installed: held.installed, ceiling: version });
+          } else {
+            suppressed.delete(id);
+          }
+        }
       } catch (error) {
         log.debug(`${id} release check failed: ${errorMessage(error)}`);
         readings.set(id, { version: previous, nextCheckAt: now() + RETRY_INTERVAL_MS });
+        const held = suppressed.get(id);
+        if (held && held.ceiling === null) suppressed.delete(id);
       }
     })().finally(() => pending.delete(id));
     pending.set(id, work);
@@ -147,7 +162,36 @@ export function createAgentReleaseChecker({
       const reading = readings.get(id);
       if (!reading || now() >= reading.nextCheckAt) void check(id);
       const latest = reading?.version ?? null;
-      return latest && isNewerRelease(latest, installed) ? latest : null;
+      if (!latest || !isNewerRelease(latest, installed)) return null;
+      const held = suppressed.get(id);
+      if (held && held.installed === installed) {
+        if (held.ceiling === null || !isNewerRelease(latest, held.ceiling)) return null;
+        suppressed.delete(id);
+      } else if (held) {
+        suppressed.delete(id);
+      }
+      return latest;
+    },
+    /** Record what the official installer just installed. When the installer
+     *  exits successfully at a version older than the current feed (e.g. a
+     *  server-side rollout cap), stop offering that same feed version in a
+     *  loop until a later release appears. */
+    noteInstalled(id: NativeAgentId, installed: string): void {
+      if (!enabled()) {
+        suppressed.delete(id);
+        return;
+      }
+      const reading = readings.get(id);
+      if (reading && !pending.has(id)) {
+        if (reading.version && isNewerRelease(reading.version, installed)) {
+          suppressed.set(id, { installed, ceiling: reading.version });
+        } else {
+          suppressed.delete(id);
+        }
+        return;
+      }
+      suppressed.set(id, { installed, ceiling: null });
+      void check(id);
     },
     /** Settles once every reading in flight has. */
     async settled(): Promise<void> {

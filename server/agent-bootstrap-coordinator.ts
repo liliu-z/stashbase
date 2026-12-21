@@ -16,6 +16,7 @@ import {
   AgentAuthenticationRequiredError,
   AgentBrowserSignInUnsupportedError,
   AgentConfigurationError,
+  AgentSignInTimeoutError,
   agentSetupDiagnostic,
 } from './agent-setup-diagnostic.ts';
 import type { AgentTurnFailure } from './agent-turn-failure.ts';
@@ -67,6 +68,8 @@ export interface AgentBootstrapDependencies {
   installRuntime(id: NativeAgentId, update: (next: ProgressUpdate) => void, signal: AbortSignal, action: 'bootstrap' | 'update'): Promise<void>;
   /** Run the installed executable once; throws when it cannot start. */
   verifyExecutable(id: NativeAgentId, executable: string, signal: AbortSignal): Promise<void>;
+  /** Called once an official install or update succeeds with a verified native executable. */
+  onInstalled?(id: NativeAgentId, executable: string): void | Promise<void>;
   isAuthenticated(id: NativeAgentId, executable: string, signal?: AbortSignal): boolean | Promise<boolean>;
   /** `verified` means the login itself already checked readiness. */
   login(id: NativeAgentId, executable: string, signal: AbortSignal, options: AgentLoginOptions): Promise<void | 'verified'>;
@@ -290,6 +293,8 @@ export class AgentBootstrapCoordinator {
           if (executable !== this.dependencies.resolveNativeExecutable(id)) {
             throw new Error(`${agentLabel(id)} native installation is not the selected executable. Check your executable override.`);
           }
+          await this.dependencies.onInstalled?.(id, executable);
+          signal.throwIfAborted();
         }
         if (stage === 'installation') reportStage(stage, 'success');
         stage = 'authentication';
@@ -331,7 +336,11 @@ export class AgentBootstrapCoordinator {
           this.fail(id, action, stage, 'authentication-check-failed', recovery, undefined, inApp ? 'update' : 'login');
           return;
         }
-        const code = !signal.aborted && error instanceof AgentAccountRefusedError ? 'account-refused' : 'operation-failed';
+        const code = !signal.aborted && error instanceof AgentAccountRefusedError
+          ? 'account-refused'
+          : !signal.aborted && error instanceof AgentSignInTimeoutError
+            ? 'authentication-timed-out'
+            : 'operation-failed';
         this.fail(id, action, stage, code, signal.aborted ? signal.reason : error, stage === 'installation' ? 'install-command' : undefined);
       }
     }).finally(() => {
@@ -427,7 +436,9 @@ export class AgentBootstrapCoordinator {
     options?: { enterprise?: true; resetProvider?: true; browserHandoff?: 'client' },
   ): Promise<boolean> {
     if (action === 'login') {
-      const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
+      const browser = id === 'claude'
+        ? 'Finish signing in to Claude in your browser — Claude may ask you to sign in again or click Authorize, and it can take a few minutes to connect.'
+        : `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
       const refusal = this.refusedSignIns.get(id);
       const reauthenticate = refusal !== undefined;
       // External terminal sign-in is only auto-detected while status polling is

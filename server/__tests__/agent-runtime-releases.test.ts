@@ -114,3 +114,87 @@ test('turning automatic update checks off stops reading feeds and offering updat
   assert.equal(checker.availableUpdate('claude', '1.0.0'), null);
   assert.equal(requests, 1);
 });
+
+test('an install or update that lands behind the feed suppresses that same feed version until a newer one arrives', async () => {
+  let time = 0;
+  let latest = '2.1.353';
+  const checker = createAgentReleaseChecker({
+    feeds: feeds(),
+    enabled: () => true,
+    now: () => time,
+    fetchText: async () => latest,
+  });
+
+  checker.availableUpdate('claude', '2.1.351');
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), '2.1.353');
+
+  // Official installer exited 0 but left Claude on 2.1.351 (e.g. rollout cap).
+  checker.noteInstalled('claude', '2.1.351');
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+
+  // Periodic refresh returning the same capped release keeps it suppressed.
+  time += 60 * 60_000;
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+
+  // Moving past the capped feed version resumes offering updates.
+  time += 60 * 60_000;
+  latest = '2.1.354';
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), '2.1.354');
+});
+
+test('a fresh install behind the feed does not immediately offer the feed version active at install time', async () => {
+  let time = 0;
+  let latest = '2.1.353';
+  const checker = createAgentReleaseChecker({
+    feeds: feeds(),
+    enabled: () => true,
+    now: () => time,
+    fetchText: async () => latest,
+  });
+
+  // No feed reading existed before the fresh install completed.
+  checker.noteInstalled('claude', '2.1.351');
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+
+  // External change in installed version clears the prior install suppression.
+  assert.equal(checker.availableUpdate('claude', '2.1.350'), '2.1.353');
+
+  // Re-suppressing on 2.1.351 still re-offers once 2.1.354 is out.
+  checker.noteInstalled('claude', '2.1.351');
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), null);
+  time += 60 * 60_000;
+  latest = '2.1.354';
+  checker.availableUpdate('claude', '2.1.351');
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), '2.1.354');
+});
+
+test('a failed initial feed read after fresh install does not suppress a later reading', async () => {
+  let time = 0;
+  let fail = true;
+  const checker = createAgentReleaseChecker({
+    feeds: feeds(),
+    enabled: () => true,
+    now: () => time,
+    fetchText: async () => {
+      if (fail) throw new Error('offline');
+      return '2.1.353';
+    },
+  });
+
+  checker.noteInstalled('claude', '2.1.351');
+  await checker.settled();
+
+  fail = false;
+  time += 15 * 60_000;
+  checker.availableUpdate('claude', '2.1.351');
+  await checker.settled();
+  assert.equal(checker.availableUpdate('claude', '2.1.351'), '2.1.353');
+});
