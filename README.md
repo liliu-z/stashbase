@@ -14,17 +14,15 @@ Let Claude and other agents search and work with the files on your computer.
 StashBase is a free, open-source desktop app that turns any local folder into a
 shared workspace for your AI agents:
 
-- **Make non-text files searchable and readable for agents.** Extracts text
-  locally from PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and
-  `.pptx` into a local Markdown cache so agents can search and read them while
-  leaving the originals untouched.
-- **Bring the agents you already pay for, and switch freely.** Connect your
-  existing **Claude**, **Codex**, or **Antigravity** subscriptions over the same
-  local folder, switch between them anytime, or fall back to the built-in
-  **StashBase Agent**.
-- **Preview files and changes beside chat.** View your project files right next
-  to your conversation, edit Markdown directly, and see changes as your agent
-  updates files.
+- **Let agents read and search your documents.** Locally extracts text from PDFs
+  (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
+  Markdown cache while leaving the original files untouched.
+- **Bring your own agents.** Connect your existing **Claude**, **Codex**, or
+  **Antigravity** accounts to the same folder and switch between them anytime,
+  or use the built-in **StashBase Agent**.
+- **View files and edits beside chat.** Preview project files next to the
+  conversation, edit Markdown directly, and inspect what changed after each
+  turn.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
