@@ -16,18 +16,15 @@ shared workspace for **Claude**, **Codex**, **Antigravity**, or the built-in
 **StashBase Agent**, without uploading files or migrating into a proprietary
 database:
 
-- **Local preparation for non-searchable formats.** Extracts text from PDFs
-  (with local OCR), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
-  content-addressed Markdown cache, so agents can search and read them via
-  `search_project` and `read_file` without touching originals or re-running OCR
-  after renames.
-- **Direct local search, no index daemon.** Runs keyword grep directly across
-  source files and prepared text within one project, with no embeddings, search
-  index, or account required.
-- **Side-by-side workspace with inline review.** Keeps your folder, editor, and
-  agent chat together, lets you `Keep` or `Undo` Markdown edits inline per turn,
-  and enforces realpath write confinement (`.git`/`.stashbase`) across runtimes
-  and MCP.
+- **Makes non-text files readable to agents.** Extracts text locally from PDFs
+  (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
+  local Markdown cache while keeping original files untouched.
+- **Direct local search, no index.** Runs keyword search directly across your
+  project files and extracted text without embeddings, a background index
+  daemon, or an account.
+- **Project-scoped MCP and folder boundaries.** Exposes `search_project` and
+  `read_file` to built-in agents and external MCP clients per authorized
+  project, with realpath write guards protecting `.git` and `.stashbase`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
@@ -45,7 +42,7 @@ Electron UI ──► Local Node Server
                   ├─ Local preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct grep
                   ├─ Native agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
                   ├─ Project-scoped MCP server (HTTP + stdio) & realpath write guardrails
-                  └─ Side-by-side document viewer, editor & inline Markdown diff review
+                  └─ Side-by-side file tree, document viewer, editor & chat
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership and module
