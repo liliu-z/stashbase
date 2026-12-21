@@ -25,11 +25,11 @@ const PROJECT_MEMORY_SUGGESTION: ShortcutSuggestionWire = {
   id: 'set-up-project-memory',
   label: 'Set up project memory',
   prompt: [
-    'Look through this folder to understand what this project is for, then draft a concise `AGENTS.md` tailored to it:',
+    'Look through this folder to understand what this project is for, then create a concise `AGENTS.md` tailored to it:',
     '1. Briefly state what this project is about, your role and responsibilities here, and how we should work together.',
     "2. Include clear rules so I don't have to repeat myself—save project background, facts, and preferences in `context/`, save repeatable workflows in `workflows/`, and record explicit ongoing rules in `AGENTS.md` (linking any files you update).",
     '',
-    "Ask 1–2 short questions only if the project's goal isn't clear from the files. Show me the draft first, and once I approve, save `AGENTS.md` (and a `CLAUDE.md` containing `@AGENTS.md`). Only create `context/` or `workflows/` when saving the first file there—don't leave empty folders behind.",
+    "Save `AGENTS.md` directly without modifying existing project files, and only create `context/` or `workflows/` when saving the first file there (don't leave empty folders behind). In chat, keep your reply brief with a clickable link to `AGENTS.md` so I can review it directly—don't paste the full file—and ask 1–2 short follow-up questions only if anything is unclear.",
   ].join('\n'),
 };
 

@@ -167,6 +167,7 @@ test('surfaces a built-in project memory suggestion only when both .shortcuts.js
   assert.equal(initial.suggestions?.[0]?.id, 'set-up-project-memory');
   assert.equal(initial.suggestions?.[0]?.label, 'Set up project memory');
   assert.match(initial.suggestions?.[0]?.prompt ?? '', /AGENTS\.md/u);
+  assert.doesNotMatch(initial.suggestions?.[0]?.prompt ?? '', /CLAUDE\.md/u);
   assert.match(initial.suggestions?.[0]?.prompt ?? '', /context\//u);
   assert.match(initial.suggestions?.[0]?.prompt ?? '', /workflows\//u);
   // Reading suggestions never creates `.shortcuts.json` or any other file.
