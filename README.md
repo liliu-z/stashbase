@@ -12,8 +12,7 @@ Let Claude and other agents search and work with the files on your computer.
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
 StashBase is a free, open-source desktop app that turns any local folder into a
-shared workspace for your AI agents, without uploading files or migrating into a
-proprietary database:
+shared workspace for your AI agents:
 
 - **Make non-text files searchable and readable for agents.** Extracts text
   locally from PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and
