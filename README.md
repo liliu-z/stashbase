@@ -12,20 +12,18 @@ Let Claude and other agents search and work with the files on your computer.
 [![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
-StashBase is a free, open-source desktop AI workspace for your local files.
-Keep your notes, instructions, PDFs, Word docs, spreadsheets, and Markdown in
-ordinary folders on your computer—and work beside them with **Claude**,
-**Codex**, **Antigravity**, or the built-in **StashBase Agent**.
+StashBase is a free, open-source desktop AI workspace for your local folders.
+Work beside your files with **Claude**, **Codex**, **Antigravity**, or the
+built-in **StashBase Agent**—no uploading, no cloud migration.
 
 - **Work on your computer.** Search local PDFs, Word docs, spreadsheets, and
-  Markdown without uploading files to a cloud chat.
-- **Keep your voice.** Store your instructions, notes, and past work in plain
-  files (`AGENTS.md`, `context/`) instead of a single provider's hidden memory.
-- **Reuse your workflows.** Save repeatable steps under `workflows/` so your
-  agent builds on what worked last time instead of starting from scratch.
+  Markdown without uploading.
+- **Keep your voice.** Store rules and past work in plain files (`AGENTS.md`,
+  `context/`) instead of a provider's hidden memory.
+- **Reuse your workflows.** Save repeatable steps under `workflows/` and run
+  them every time.
 - **Edit across files.** Ask once to draft or update related files together,
-  then open `Review` on any edited Markdown document to `Keep` or `Undo` each
-  change inline.
+  then `Keep` or `Undo` each Markdown edit inline in `Review`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
@@ -37,9 +35,8 @@ ordinary folders on your computer—and work beside them with **Claude**,
 
 Some work belongs in a quick chat thread. Ongoing projects belong in a workspace.
 
-1. **Your context lives in open files.** Keep notes, rules, and reference
-   material in ordinary local files you own, shared across Claude, Codex,
-   Antigravity, and StashBase Agent. ([Agents guide →](https://stashbase.ai/docs/agents/))
+1. **Your context lives in open files.** Keep notes and instructions in plain
+   local files you own, shared across every agent you use. ([Agents guide →](https://stashbase.ai/docs/agents/))
 2. **Your folder stays open beside chat.** StashBase searches your folder
    locally so your agent finds the right passages, cites exact sources, and
    edits drafts right in front of you. ([Local search & supported files →](https://stashbase.ai/docs/search/))
