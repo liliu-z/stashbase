@@ -4,9 +4,14 @@ import {
   projectShortcutsSchema,
   shortcutSaveRequestSchema,
   shortcutDeleteRequestSchema,
+  shortcutSuggestionDismissRequestSchema,
 } from '../../shared/protocols/http/prompt-shortcuts.ts';
 import { sendError } from '../http.ts';
-import { readProjectShortcuts, changeShortcut } from '../prompt-shortcuts.ts';
+import {
+  readProjectShortcuts,
+  changeShortcut,
+  dismissShortcutSuggestion,
+} from '../prompt-shortcuts.ts';
 import { projectRoot } from './project-root.ts';
 
 export function mount(app: express.Express) {
@@ -14,6 +19,19 @@ export function mount(app: express.Express) {
   app.get(route, async (req, res) => {
     try {
       const root = await projectRoot(req.query.folder);
+      res.json(projectShortcutsSchema.parse(await readProjectShortcuts(root)));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+  app.post(`${route}/dismiss-suggestion`, async (req, res) => {
+    try {
+      const parsed = shortcutSuggestionDismissRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid suggestion.', code: 'INVALID_SHORTCUT' });
+      }
+      const root = await projectRoot(parsed.data.folderPath);
+      dismissShortcutSuggestion(root, parsed.data.suggestionId);
       res.json(projectShortcutsSchema.parse(await readProjectShortcuts(root)));
     } catch (error) {
       sendError(res, error);

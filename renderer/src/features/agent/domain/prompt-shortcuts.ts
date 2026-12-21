@@ -24,6 +24,10 @@ export interface ShortcutSuggestion {
   prompt: string;
 }
 
+export interface EmptyChatShortcutItem extends ShortcutSuggestion {
+  dismissible: boolean;
+}
+
 export interface ProjectShortcuts {
   shortcuts: Shortcut[];
   suggestions?: ShortcutSuggestion[] | undefined;
@@ -36,9 +40,23 @@ export interface ProjectShortcuts {
  *  no valid project shortcuts are present. */
 export function emptyChatShortcutItems(
   data: ProjectShortcuts | undefined,
-): readonly ShortcutSuggestion[] {
+): readonly EmptyChatShortcutItem[] {
   if (!data) return [];
   const valid = data.shortcuts.filter((item) => !item.problem);
-  if (valid.length > 0) return valid;
-  return data.problem ? [] : (data.suggestions ?? []);
+  if (valid.length > 0) {
+    return valid.map((item) => ({
+      id: item.id,
+      label: item.label,
+      prompt: item.prompt,
+      dismissible: false,
+    }));
+  }
+  return data.problem
+    ? []
+    : (data.suggestions ?? []).map((item) => ({
+        id: item.id,
+        label: item.label,
+        prompt: item.prompt,
+        dismissible: true,
+      }));
 }

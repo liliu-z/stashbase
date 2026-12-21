@@ -1,4 +1,6 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   SHORTCUTS_FILE_NAME,
   SHORTCUT_LIMITS,
@@ -9,8 +11,11 @@ import {
   type ShortcutDraftWire,
   type ProjectShortcutsWire,
 } from '../shared/protocols/http/prompt-shortcuts.ts';
+import { writeFileAtomic } from './atomic-write.ts';
 import { saveFileContent } from './file-save.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
+import { appDataRoot } from './local-data.ts';
 import { errorCode, logger } from './log.ts';
 import { fileChanged, readTextSnapshotAsync } from './text-file-transaction.ts';
 
@@ -27,6 +32,80 @@ const PROJECT_MEMORY_SUGGESTION: ShortcutSuggestionWire = {
     "Ask 1–2 short questions only if the project's goal isn't clear from the files. Show me the draft first, and once I approve, save `AGENTS.md` (and a `CLAUDE.md` containing `@AGENTS.md`). Only create `context/` or `workflows/` when saving the first file there—don't leave empty folders behind.",
   ].join('\n'),
 };
+
+type DismissedSuggestionsMap = Record<string, string[]>;
+
+let dismissedCachePath: string | null = null;
+let dismissedCache: DismissedSuggestionsMap | null = null;
+
+function dismissedSuggestionsFilePath(): string {
+  return path.join(appDataRoot(), 'state', 'dismissed-shortcut-suggestions.json');
+}
+
+function folderSuggestionKey(folderPath: string): string {
+  return filesystemPath.identity(filesystemPath.absolute(folderPath));
+}
+
+function loadDismissedSuggestions(): DismissedSuggestionsMap {
+  const file = dismissedSuggestionsFilePath();
+  if (dismissedCache && dismissedCachePath === file) return dismissedCache;
+  const loaded: DismissedSuggestionsMap = {};
+  try {
+    if (fsSync.existsSync(file)) {
+      const parsed: unknown = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+      if (isRecord(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (!Array.isArray(value)) continue;
+          const ids = Array.from(
+            new Set(value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)),
+          );
+          if (ids.length > 0) loaded[key] = ids;
+        }
+      }
+    }
+  } catch (error) {
+    log.warn('failed to read dismissed shortcut suggestions store:', error);
+  }
+  dismissedCachePath = file;
+  dismissedCache = loaded;
+  return loaded;
+}
+
+function saveDismissedSuggestions(next: DismissedSuggestionsMap): void {
+  const file = dismissedSuggestionsFilePath();
+  try {
+    writeFileAtomic(file, JSON.stringify(next, null, 2));
+    dismissedCachePath = file;
+    dismissedCache = next;
+  } catch (error) {
+    log.warn('failed to save dismissed shortcut suggestions store:', error);
+  }
+}
+
+function isSuggestionDismissed(folderPath: string, suggestionId: string): boolean {
+  const ids = loadDismissedSuggestions()[folderSuggestionKey(folderPath)];
+  return Array.isArray(ids) && ids.includes(suggestionId);
+}
+
+export function dismissShortcutSuggestion(folderPath: string, suggestionId: string): void {
+  const key = folderSuggestionKey(folderPath);
+  const current = loadDismissedSuggestions();
+  const existing = current[key] ?? [];
+  if (existing.includes(suggestionId)) return;
+  saveDismissedSuggestions({
+    ...current,
+    [key]: [...existing, suggestionId],
+  });
+}
+
+export function clearDismissedShortcutSuggestions(folderPath: string): void {
+  const key = folderSuggestionKey(folderPath);
+  const current = loadDismissedSuggestions();
+  if (!(key in current)) return;
+  const next = { ...current };
+  delete next[key];
+  saveDismissedSuggestions(next);
+}
 
 async function hasRootInstructionFileAsync(folderPath: string): Promise<boolean> {
   try {
@@ -177,7 +256,10 @@ export async function readProjectShortcuts(folderPath: string): Promise<ProjectS
     );
     const { shortcuts, problem } = parseShortcutsFile(snapshot?.content ?? null);
     const suggestions =
-      snapshot === null && problem === null && !(await hasRootInstructionFileAsync(folderPath))
+      snapshot === null &&
+      problem === null &&
+      !isSuggestionDismissed(folderPath, PROJECT_MEMORY_SUGGESTION.id) &&
+      !(await hasRootInstructionFileAsync(folderPath))
         ? [PROJECT_MEMORY_SUGGESTION]
         : [];
     return { folderPath, shortcuts, suggestions, problem, version: snapshot?.version ?? null };

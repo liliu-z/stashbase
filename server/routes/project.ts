@@ -33,6 +33,7 @@ import { clearRecordsUnder } from '../conversion-status.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedUnderFolder } from '../derived-store.ts';
+import { clearDismissedShortcutSuggestions } from '../prompt-shortcuts.ts';
 import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
   projectCreateRequestSchema,
@@ -68,6 +69,8 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   catch (err: unknown) { log.warn(`conversion-state cleanup failed for ${abs}:`, err); }
   cleanupDerivedForFolder(abs, retainedRoots);
   forgetFolderTurnChanges(abs, retainedRoots);
+  try { clearDismissedShortcutSuggestions(abs); }
+  catch (err: unknown) { log.warn(`shortcut-suggestion cleanup failed for ${abs}:`, err); }
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).
   try { await deleteFolderRuntimeState(abs); }
   catch (err: unknown) { log.warn(`runtime-state cleanup failed for ${abs}:`, err); }

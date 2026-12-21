@@ -79,6 +79,13 @@ export const shortcutDeleteRequestSchema = z
   })
   .strict();
 
+export const shortcutSuggestionDismissRequestSchema = z
+  .object({
+    folderPath,
+    suggestionId: shortcutIdSchema,
+  })
+  .strict();
+
 export type ShortcutDraftWire = z.infer<typeof shortcutDraftSchema>;
 
 export type ShortcutWire = z.infer<typeof shortcutSchema>;

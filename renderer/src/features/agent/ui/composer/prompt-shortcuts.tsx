@@ -9,7 +9,7 @@
  */
 
 import { Popover } from '@base-ui/react/popover';
-import { Bookmark, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Bookmark, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -51,27 +51,67 @@ interface Props {
  *  labels light and balanced above the composer across narrow and wide panes. */
 export function ShortcutGrid({ port, folder, generation, disabled, insert }: Props) {
   const shape = useShape();
-  const { query } = usePromptShortcuts(port, folder, generation, true);
+  const { query, dismissSuggestion } = usePromptShortcuts(port, folder, generation, true);
   const items = emptyChatShortcutItems(query.data);
   if (query.error || !items.length) return null;
   return (
     <div className="mx-auto mt-2 flex w-full max-w-[36rem] [flex-wrap:balance] flex-wrap justify-center gap-2">
-      {items.map((item) => (
-        <button
-          type="button"
-          key={item.id}
-          disabled={disabled}
-          className={focusRing(
-            cn(
+      {items.map((item) =>
+        item.dismissible ? (
+          <div
+            key={item.id}
+            className={cn(
               shape.item,
-              'max-w-full min-w-0 border border-border px-3.5 py-1.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast outline-none hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
-            ),
-          )}
-          onClick={() => insert(item.prompt)}
-        >
-          {item.label}
-        </button>
-      ))}
+              'inline-flex max-w-full min-w-0 items-center border border-border transition-colors duration-fast hover:bg-hover',
+              disabled && 'opacity-50',
+            )}
+          >
+            <button
+              type="button"
+              disabled={disabled}
+              className={focusRing(
+                cn(
+                  shape.item,
+                  'min-w-0 py-1.5 pr-1.5 pl-3.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast outline-none hover:text-foreground enabled:cursor-pointer',
+                ),
+              )}
+              onClick={() => insert(item.prompt)}
+            >
+              {item.label}
+            </button>
+            <button
+              type="button"
+              aria-label={`Dismiss ${item.label}`}
+              title="Dismiss"
+              disabled={disabled}
+              className={focusRing(
+                cn(
+                  shape.item,
+                  'mr-1.5 inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground/75 transition-colors duration-fast outline-none hover:bg-hover hover:text-foreground enabled:cursor-pointer',
+                ),
+              )}
+              onClick={() => void dismissSuggestion(item.id)}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            key={item.id}
+            disabled={disabled}
+            className={focusRing(
+              cn(
+                shape.item,
+                'max-w-full min-w-0 border border-border px-3.5 py-1.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast outline-none hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
+              ),
+            )}
+            onClick={() => insert(item.prompt)}
+          >
+            {item.label}
+          </button>
+        ),
+      )}
     </div>
   );
 }

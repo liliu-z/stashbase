@@ -7,7 +7,13 @@ import test from 'node:test';
 import { listFilesAndFoldersAsync } from './file-listing.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
-import { changeShortcut, parseShortcutsFile, readProjectShortcuts } from './prompt-shortcuts.ts';
+import {
+  changeShortcut,
+  clearDismissedShortcutSuggestions,
+  dismissShortcutSuggestion,
+  parseShortcutsFile,
+  readProjectShortcuts,
+} from './prompt-shortcuts.ts';
 
 test('reserve explicit IDs and isolate entry errors', () => {
   const { shortcuts } = parseShortcutsFile(
@@ -178,4 +184,26 @@ test('surfaces a built-in project memory suggestion only when both .shortcuts.js
   // An explicit `.shortcuts.json` — even an empty list — opts out of the built-in suggestion.
   await fs.writeFile(path.join(root, '.shortcuts.json'), JSON.stringify({ shortcuts: [] }));
   assert.deepEqual((await readProjectShortcuts(root)).suggestions, []);
+});
+
+test('dismissing a built-in suggestion persists per project in app data without touching the folder', async (t) => {
+  const projectA = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-a-'));
+  const projectB = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-b-'));
+  t.after(async () => {
+    clearDismissedShortcutSuggestions(projectA);
+    clearDismissedShortcutSuggestions(projectB);
+    await fs.rm(projectA, { recursive: true, force: true });
+    await fs.rm(projectB, { recursive: true, force: true });
+  });
+
+  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
+  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
+
+  dismissShortcutSuggestion(projectA, 'set-up-project-memory');
+  assert.deepEqual((await readProjectShortcuts(projectA)).suggestions, []);
+  assert.deepEqual(await fs.readdir(projectA), []);
+  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
+
+  clearDismissedShortcutSuggestions(projectA);
+  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
 });

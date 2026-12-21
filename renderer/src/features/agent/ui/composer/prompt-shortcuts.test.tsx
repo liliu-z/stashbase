@@ -31,6 +31,12 @@ function setup() {
     ),
     save: vi.fn(),
     remove: vi.fn(),
+    dismissSuggestion: vi.fn(async () => ({
+      version: null,
+      problem: null,
+      shortcuts: [],
+      suggestions: [],
+    })),
   };
   return { port, generation: 1, folder: 'First', disabled: false, insert: vi.fn() };
 }
@@ -42,6 +48,7 @@ it('isolates the grid by project and inserts only on click', async () => {
   });
   fireEvent.click(await screen.findByRole('button', { name: 'First' }));
   expect(props.insert).toHaveBeenCalledWith('Write');
+  expect(screen.queryByRole('button', { name: 'Dismiss First' })).toBeNull();
   rerender(<ShortcutGrid {...props} folder="Second" />);
   expect(screen.queryByText('First')).toBeNull();
   await screen.findByText('Second');
@@ -314,4 +321,17 @@ it('renders built-in suggestions in the empty-chat grid without mixing them into
   await user.click(screen.getByRole('button', { name: 'Shortcuts' }));
   expect(await screen.findByText('No shortcuts in this project yet.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Edit Set up project memory' })).toBeNull();
+
+  await user.keyboard('{Escape}');
+  props.insert.mockClear();
+  await user.click(screen.getByRole('button', { name: 'Dismiss Set up project memory' }));
+  expect(props.insert).not.toHaveBeenCalled();
+  expect(props.port.dismissSuggestion).toHaveBeenCalledWith(
+    'First',
+    'set-up-project-memory',
+    expect.any(AbortSignal),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Set up project memory' })).toBeNull(),
+  );
 });
