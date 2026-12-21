@@ -7,9 +7,6 @@ Let Claude and other agents search and work with the files on your computer.
 [![Latest release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=Release&color=0969da)](https://github.com/liliu-z/stashbase/releases/latest)
 [![License: Apache 2.0](assets/readme/badge-license.svg)](LICENSE)
 [![Discord](assets/readme/badge-discord.svg)](https://discord.gg/zsRZH4PTq9)
-[![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
-[![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
-[![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
 StashBase is a free, open-source desktop app that turns any local folder into a
 shared workspace for your AI agents:
@@ -62,6 +59,9 @@ Download StashBase for macOS, Windows, or Linux at
    Click **Review** on any edited Markdown file to **Keep** or **Undo** each
    change inside the prose.
 
+Wondering how StashBase compares with Claude Code CLI, Cursor, NotebookLM, or
+Obsidian? See [Compare tools](https://stashbase.ai/compare/).
+
 ## Architecture
 
 <picture>
@@ -69,6 +69,15 @@ Download StashBase for macOS, Windows, or Linux at
   <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
   <img alt="StashBase runtime architecture diagram showing Electron desktop app, local Node server, local extractors, agent runtimes, local storage, and external model services" src="assets/readme/architecture-light.svg" />
 </picture>
+
+- **Shared local Node server:** One host process serves all open Electron
+  windows over local HTTP and WebSocket, manages native agent runtimes, and
+  exposes project-scoped MCP over HTTP and stdio.
+- **Clean project folders:** Extracted PDF/DOCX text and runtime state stay in
+  app data cache, keeping your folder free of hidden files and original
+  documents read-only.
+- **Direct local search:** Keyword search runs directly over project files and
+  prepared text with no indexing step, background index daemon, or cloud sync.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership, module
 boundaries, and cross-module invariants.
@@ -124,6 +133,10 @@ See [Contributing](CONTRIBUTING.md) for OCR setup, testing, and release guidance
 
 ## Contributing
 
+[![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
+[![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
+[![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
+
 StashBase is also an experiment in human-directed, AI-first development.
 Humans own product direction and trust decisions; AI helps connect design,
 implementation, review, and verification.
@@ -136,10 +149,10 @@ and direction can be discussed first.
 - [Testing](TESTING.md): validation gates, focused suites, and acceptance checks.
 - [Code review](REVIEW.md): review methodology and output contract.
 
-## Feedback
+## Support & Feedback
 
-[Report an issue](https://github.com/liliu-z/stashbase/issues) or
-[join the Discord community](https://discord.gg/zsRZH4PTq9) for support and discussion.
+- **Questions and discussion:** [Join the Discord community](https://discord.gg/zsRZH4PTq9)
+- **Bugs and feature requests:** [Open a GitHub issue](https://github.com/liliu-z/stashbase/issues)
 
 ## About
 
