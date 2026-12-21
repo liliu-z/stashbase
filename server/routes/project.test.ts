@@ -226,7 +226,7 @@ test('project routes return authoritative membership and open the selected folde
 
   // Adding a template module requires a registered project and rejects duplicates.
   const addUnregistered = await fetch(`${baseUrl}/api/projects/add-module`, {
-    body: JSON.stringify({ folderPath: testHome, moduleId: 'linkedin-posts' }),
+    body: JSON.stringify({ folderPath: testHome, moduleId: 'linkedin-ghostwriter' }),
     headers,
     method: 'POST',
   });
@@ -241,18 +241,18 @@ test('project routes return authoritative membership and open the selected folde
   process.env.STASHBASE_LOCAL_MODULES_DIR = path.resolve('modules');
   try {
     const added = await fetch(`${baseUrl}/api/projects/add-module`, {
-      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-posts' }),
+      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-ghostwriter' }),
       headers,
       method: 'POST',
     });
     assert.equal(added.status, 200);
     const addedPayload = (await added.json()) as { dir: string; moduleId: string; updatedFiles: string[] };
-    assert.equal(addedPayload.dir, 'linkedin-posts');
-    assert.equal(addedPayload.moduleId, 'linkedin-posts');
-    assert.ok(fs.statSync(path.join(selectedFolder, 'linkedin-posts', 'AGENTS.md')).isFile());
+    assert.equal(addedPayload.dir, 'linkedin-ghostwriter');
+    assert.equal(addedPayload.moduleId, 'linkedin-ghostwriter');
+    assert.ok(fs.statSync(path.join(selectedFolder, 'linkedin-ghostwriter', 'AGENTS.md')).isFile());
 
     const duplicate = await fetch(`${baseUrl}/api/projects/add-module`, {
-      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-posts' }),
+      body: JSON.stringify({ folderPath: selectedFolder, moduleId: 'linkedin-ghostwriter' }),
       headers,
       method: 'POST',
     });

@@ -45,8 +45,8 @@ Download StashBase for macOS, Windows, or Linux at
    ├── AGENTS.md        # How your agent works
    ├── context/         # About your work, notes, and reference files
    ├── workflows/       # Reusable workflows
-   ├── client-ops/      # Optional template module
-   └── reports/         # Optional template module
+   ├── client-coordinator/ # Optional template module
+   └── report-drafter/     # Optional template module
    ```
 
 2. **Choose an agent.** Connect **Claude** (Claude Code), **Codex**, or

@@ -5,12 +5,12 @@ import type { OnboardingTemplate } from './types';
 
 const CATALOG: readonly OnboardingTemplate[] = [
   {
-    id: 'linkedin-posts',
+    id: 'linkedin-ghostwriter',
     name: 'LinkedIn Ghostwriter',
     category: 'writing',
     description: 'Turn work notes and rough ideas into LinkedIn posts in your own voice.',
     about: null,
-    dir: 'linkedin-posts',
+    dir: 'linkedin-ghostwriter',
     screenshot: null,
   },
   {
@@ -19,7 +19,7 @@ const CATALOG: readonly OnboardingTemplate[] = [
     category: 'clients',
     description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
     about: null,
-    dir: 'client-ops',
+    dir: 'client-coordinator',
     screenshot: null,
   },
   {
@@ -28,7 +28,7 @@ const CATALOG: readonly OnboardingTemplate[] = [
     category: 'documents',
     description: 'Draft and verify consistent reports from your templates and raw project files.',
     about: null,
-    dir: 'reports',
+    dir: 'report-drafter',
     screenshot: null,
   },
   {
@@ -37,7 +37,7 @@ const CATALOG: readonly OnboardingTemplate[] = [
     category: 'research',
     description: 'Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.',
     about: null,
-    dir: 'research',
+    dir: 'research-analyst',
     screenshot: null,
   },
 ];
@@ -51,7 +51,7 @@ describe('recommendTemplates', () => {
   it('ranks primary matches ahead of secondary matches deterministically', () => {
     const recs = recommendTemplates(['building-in-public', 'reports-proposals'], CATALOG);
     expect(recs.map((item) => item.template.id)).toEqual([
-      'linkedin-posts',
+      'linkedin-ghostwriter',
       'report-drafter',
       'client-coordinator',
     ]);
@@ -81,10 +81,10 @@ describe('recommendTemplates', () => {
     expect(orderedTemplates.map((item) => item.id)).toEqual([
       'research-analyst',
       'report-drafter',
-      'linkedin-posts',
+      'linkedin-ghostwriter',
       'client-coordinator',
     ]);
     expect(recommendedById.has('research-analyst')).toBe(true);
-    expect(recommendedById.has('linkedin-posts')).toBe(false);
+    expect(recommendedById.has('linkedin-ghostwriter')).toBe(false);
   });
 });

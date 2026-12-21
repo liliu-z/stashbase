@@ -12,12 +12,12 @@ import { OnboardingDialog } from './onboarding-dialog';
 
 const TEMPLATES: readonly OnboardingTemplate[] = [
   {
-    id: 'linkedin-posts',
+    id: 'linkedin-ghostwriter',
     name: 'LinkedIn Ghostwriter',
     category: 'writing',
     description: 'Turn work notes and rough ideas into LinkedIn posts in your own voice.',
     about: null,
-    dir: 'linkedin-posts',
+    dir: 'linkedin-ghostwriter',
     screenshot: null,
   },
   {
@@ -26,7 +26,7 @@ const TEMPLATES: readonly OnboardingTemplate[] = [
     category: 'clients',
     description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
     about: null,
-    dir: 'client-ops',
+    dir: 'client-coordinator',
     screenshot: null,
   },
   {
@@ -35,7 +35,7 @@ const TEMPLATES: readonly OnboardingTemplate[] = [
     category: 'documents',
     description: 'Draft and verify consistent reports from your templates and raw project files.',
     about: null,
-    dir: 'reports',
+    dir: 'report-drafter',
     screenshot: null,
   },
 ];
@@ -139,10 +139,10 @@ describe('OnboardingDialog', () => {
       'Launch Hub',
       '/projects',
       expect.any(AbortSignal),
-      ['linkedin-posts'],
+      ['linkedin-ghostwriter'],
       { focusAreas: ['building-in-public'], note: 'Q3 launch' },
     );
-    expect(onProjectCreated).toHaveBeenCalledWith('/projects/Launch Hub', ['linkedin-posts']);
+    expect(onProjectCreated).toHaveBeenCalledWith('/projects/Launch Hub', ['linkedin-ghostwriter']);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 

@@ -16,7 +16,7 @@ my-project/
 ├── context/            # Shared across all modules (me.md + any reference notes)
 ├── workflows/
 │   └── setup.md        # Shared setup, then chains each module's setup
-└── linkedin-posts/     # Example module laid out directly at root
+└── linkedin-ghostwriter/ # Example module laid out directly at root
     ├── AGENTS.md
     ├── context/        # Module-specific context
     ├── workflows/      # Module-specific workflows
@@ -60,17 +60,16 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
 
 ```json
 {
-  "id": "linkedin-posts",
-  "name": "LinkedIn Posts",
+  "id": "linkedin-ghostwriter",
+  "name": "LinkedIn Ghostwriter",
   "category": "writing",
   "description": "Turn work notes and ideas into LinkedIn posts that sound like you.",
   "about": "Plain text introduction. Blank lines separate paragraphs and numbered steps.",
-  "dir": "linkedin-posts",
+  "dir": "linkedin-ghostwriter",
   "author": "Your Name",
   "authorUrl": "https://github.com/your-handle",
   "setup": "workflows/setup.md",
   "quickPrompts": [
-    "I have an idea: …",
     "What should I post?",
     "Write a LinkedIn post about …"
   ],

@@ -67,9 +67,9 @@ test('templates index serves local modules and local covers when STASHBASE_LOCAL
   const response = await fetch(`http://127.0.0.1:${proxy.port}/api/templates/index`);
   assert.equal(response.status, 200);
   const body = await response.json() as { modules: Array<{ id: string; screenshot?: string }> };
-  const linkedin = body.modules.find((mod) => mod.id === 'linkedin-posts');
+  const linkedin = body.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin);
-  assert.equal(linkedin.screenshot, '/api/templates/local-cover/linkedin-posts');
+  assert.equal(linkedin.screenshot, '/api/templates/local-cover/linkedin-ghostwriter');
 
   const coverRes = await fetch(`http://127.0.0.1:${proxy.port}${linkedin.screenshot}`);
   assert.equal(coverRes.status, 200);

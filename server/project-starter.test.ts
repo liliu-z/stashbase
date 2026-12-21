@@ -117,7 +117,7 @@ test('createStarterProject scaffolds a minimal universal project with README.md 
   });
 });
 
-test('createStarterProject assembles linkedin-posts at root with unified README.md and @-linked AGENTS.md', async () => {
+test('createStarterProject assembles linkedin-ghostwriter at root with unified README.md and @-linked AGENTS.md', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const repoModules = path.resolve('modules');
@@ -131,15 +131,14 @@ test('createStarterProject assembles linkedin-posts at root with unified README.
     });
 
     const result = await createStarterProject(
-      { name: 'Creator Workspace', modules: ['linkedin-posts', 'linkedin-posts'] },
+      { name: 'Creator Workspace', modules: ['linkedin-ghostwriter', 'linkedin-ghostwriter'] },
       recorded.deps,
     );
 
-    assert.deepEqual(result.modules, ['linkedin-posts']);
+    assert.deepEqual(result.modules, ['linkedin-ghostwriter']);
     const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
     assert.deepEqual(shortcuts.shortcuts, [
       { id: 'set-me-up', label: 'Set me up' },
-      { id: 'capture-idea', label: 'Capture idea', prompt: 'I have an idea: ' },
       { id: 'post-ideas', label: 'Post ideas', prompt: 'What should I post?' },
       {
         id: 'draft-post',
@@ -154,32 +153,32 @@ test('createStarterProject assembles linkedin-posts at root with unified README.
       'CLAUDE.md',
       'README.md',
       'context',
-      'linkedin-posts',
+      'linkedin-ghostwriter',
       'workflows',
     ]);
 
     // Packaging-only files never leak into the user's project.
-    const moduleEntries = (await fs.readdir(path.join(result.path, 'linkedin-posts'))).sort();
+    const moduleEntries = (await fs.readdir(path.join(result.path, 'linkedin-ghostwriter'))).sort();
     assert.equal(moduleEntries.includes('module.json'), false);
     assert.equal(moduleEntries.some((name) => /^cover\./i.test(name)), false);
     assert.equal(moduleEntries.includes('index.html'), false);
     assert.equal(moduleEntries.includes('AGENTS.md'), true);
 
-    // Root AGENTS.md links @linkedin-posts/AGENTS.md cleanly.
+    // Root AGENTS.md links @linkedin-ghostwriter/AGENTS.md cleanly.
     const agentsMd = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
     assert.match(agentsMd, /## Modules/);
-    assert.match(agentsMd, /@linkedin-posts\/AGENTS\.md/);
+    assert.match(agentsMd, /@linkedin-ghostwriter\/AGENTS\.md/);
 
-    // Root setup.md chains linkedin-posts/workflows/setup.md.
+    // Root setup.md chains linkedin-ghostwriter/workflows/setup.md.
     const setupMd = await fs.readFile(path.join(result.path, 'workflows', 'setup.md'), 'utf8');
     assert.match(setupMd, /## Set up installed modules/);
-    assert.match(setupMd, /\.\.\/linkedin-posts\/workflows\/setup\.md/);
+    assert.match(setupMd, /\.\.\/linkedin-ghostwriter\/workflows\/setup\.md/);
 
     // Unified Project Guide lives at root README.md and lists the module.
     const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
     assert.match(readmeMd, /^# Creator Workspace/m);
     assert.match(readmeMd, /## Modules in this project/);
-    assert.match(readmeMd, /\[linkedin-posts\/AGENTS\.md\]\(linkedin-posts\/AGENTS\.md\)/);
+    assert.match(readmeMd, /\[linkedin-ghostwriter\/AGENTS\.md\]\(linkedin-ghostwriter\/AGENTS\.md\)/);
     assert.match(readmeMd, /What should I post\?/);
   });
 });
@@ -309,7 +308,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     });
 
     const result = await createStarterProject(
-      { name: 'Remote Base Project', modules: ['linkedin-posts'] },
+      { name: 'Remote Base Project', modules: ['linkedin-ghostwriter'] },
       recorded.deps,
     );
     const rootEntries = (await fs.readdir(result.path)).sort();
@@ -319,7 +318,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
       'CLAUDE.md',
       'README.md',
       'context',
-      'linkedin-posts',
+      'linkedin-ghostwriter',
       'workflows',
     ]);
     assert.equal(rootEntries.includes('base.json'), false);
@@ -327,7 +326,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
 
     const agents = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
     assert.match(agents, /\*\*Remote Base Project\*\*/);
-    assert.match(agents, /@linkedin-posts\/AGENTS\.md/);
+    assert.match(agents, /@linkedin-ghostwriter\/AGENTS\.md/);
     assert.doesNotMatch(agents, /\{\{/);
 
     const readme = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
@@ -344,7 +343,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     const seeded = await createStarterProject(
       {
         name: 'Seeded Base Project',
-        modules: ['linkedin-posts'],
+        modules: ['linkedin-ghostwriter'],
         seed: {
           focusAreas: ['building-in-public', 'reports-proposals'],
           note: 'local-first tools\nweekly updates',
@@ -648,11 +647,11 @@ test('addModuleToProject adds templates sequentially into a starter project and 
     };
 
     const first = await addModuleToProject(
-      { folderPath: created.path, moduleId: 'linkedin-posts' },
+      { folderPath: created.path, moduleId: 'linkedin-ghostwriter' },
       addDeps,
     );
-    assert.equal(first.dir, 'linkedin-posts');
-    assert.equal(first.moduleId, 'linkedin-posts');
+    assert.equal(first.dir, 'linkedin-ghostwriter');
+    assert.equal(first.moduleId, 'linkedin-ghostwriter');
     assert.ok(first.updatedFiles.includes('AGENTS.md'));
     assert.ok(first.updatedFiles.includes('README.md'));
     assert.ok(first.updatedFiles.includes('workflows/setup.md'));
@@ -662,40 +661,40 @@ test('addModuleToProject adds templates sequentially into a starter project and 
 
     // Module files are copied without packaging-only artifacts.
     assert.equal(
-      await fs.access(path.join(created.path, 'linkedin-posts', 'AGENTS.md')).then(() => true, () => false),
+      await fs.access(path.join(created.path, 'linkedin-ghostwriter', 'AGENTS.md')).then(() => true, () => false),
       true,
     );
     assert.equal(
-      await fs.access(path.join(created.path, 'linkedin-posts', 'module.json')).then(() => true, () => false),
+      await fs.access(path.join(created.path, 'linkedin-ghostwriter', 'module.json')).then(() => true, () => false),
       false,
     );
 
     const agentsAfterFirst = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
-    assert.match(agentsAfterFirst, /## Modules[\s\S]*@linkedin-posts\/AGENTS\.md[\s\S]*## My standing instructions/);
+    assert.match(agentsAfterFirst, /## Modules[\s\S]*@linkedin-ghostwriter\/AGENTS\.md[\s\S]*## My standing instructions/);
     const readmeAfterFirst = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
-    assert.match(readmeAfterFirst, /## Modules in this project[\s\S]*linkedin-posts\/AGENTS\.md[\s\S]*## Files in this project/);
+    assert.match(readmeAfterFirst, /## Modules in this project[\s\S]*linkedin-ghostwriter\/AGENTS\.md[\s\S]*## Files in this project/);
     const setupAfterFirst = await fs.readFile(path.join(created.path, 'workflows/setup.md'), 'utf8');
-    assert.match(setupAfterFirst, /## Set up installed modules[\s\S]*linkedin-posts\/workflows\/setup\.md[\s\S]*## Wrap up/);
+    assert.match(setupAfterFirst, /## Set up installed modules[\s\S]*linkedin-ghostwriter\/workflows\/setup\.md[\s\S]*## Wrap up/);
     const shortcutsAfterFirst = JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'));
     assert.equal(shortcutsAfterFirst.shortcuts[0]?.id, 'set-me-up');
-    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'capture-idea'));
+    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'post-ideas'));
 
     // Adding a second module appends under the existing sections without duplicating headings.
     const second = await addModuleToProject(
       { folderPath: created.path, moduleId: 'client-coordinator' },
       addDeps,
     );
-    assert.equal(second.dir, 'client-ops');
+    assert.equal(second.dir, 'client-coordinator');
     const agentsAfterSecond = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
     assert.equal(agentsAfterSecond.match(/^## Modules$/gm)?.length, 1);
-    assert.match(agentsAfterSecond, /@linkedin-posts\/AGENTS\.md\n\* \*\*Client Coordinator\*\* .*@client-ops\/AGENTS\.md/);
+    assert.match(agentsAfterSecond, /@linkedin-ghostwriter\/AGENTS\.md\n\* \*\*Client Coordinator\*\* .*@client-coordinator\/AGENTS\.md/);
     const readmeAfterSecond = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
     assert.equal(readmeAfterSecond.match(/^## Modules in this project$/gm)?.length, 1);
-    assert.match(readmeAfterSecond, /client-ops\/AGENTS\.md/);
+    assert.match(readmeAfterSecond, /client-coordinator\/AGENTS\.md/);
 
     // Re-adding an already installed module fails closed with MODULE_ALREADY_EXISTS.
     await assert.rejects(
-      () => addModuleToProject({ folderPath: created.path, moduleId: 'linkedin-posts' }, addDeps),
+      () => addModuleToProject({ folderPath: created.path, moduleId: 'linkedin-ghostwriter' }, addDeps),
       (err: unknown) => err instanceof AddProjectModuleError && err.code === 'MODULE_ALREADY_EXISTS' && err.status === 409,
     );
   });

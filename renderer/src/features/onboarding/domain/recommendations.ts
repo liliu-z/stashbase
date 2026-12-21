@@ -24,13 +24,13 @@ interface FocusRule {
 
 const FOCUS_RULES: Readonly<Record<OnboardingFocusId, FocusRule | null>> = {
   'building-in-public': {
-    primaryIds: ['linkedin-posts'],
+    primaryIds: ['linkedin-ghostwriter', 'linkedin-posts'],
     secondaryIds: ['research-analyst'],
     categories: ['writing', 'social', 'content'],
     keywords: ['linkedin', 'post', 'posts', 'public', 'ghostwriter'],
   },
   'personal-brand': {
-    primaryIds: ['linkedin-posts'],
+    primaryIds: ['linkedin-ghostwriter', 'linkedin-posts'],
     secondaryIds: ['research-analyst'],
     categories: ['writing', 'content'],
     keywords: ['linkedin', 'voice', 'brand', 'post', 'writing'],

@@ -1,19 +1,19 @@
-# Research Analyst (`research/`)
+# Research Analyst (`research-analyst/`)
 
 This module searches, verifies, compares, and distills local files (PDFs, spreadsheets, Word docs, photos, and notes) with exact source citations.
 
 ## Files
 
 * **Source files**: read source documents wherever they live in this project. Never edit or overwrite raw source files.
-* **Saved notes**: write summaries or comparison tables to `research/notes/` only when asked to save (create when needed). Keep quick Q&A lookups directly in chat.
+* **Saved notes**: write summaries or comparison tables to `research-analyst/notes/` only when asked to save (create when needed). Keep quick Q&A lookups directly in chat.
 
 ## Workflows
 
 | I say | Follow | What to do |
 | --- | --- | --- |
-| Ask a question about files in this project | [research/workflows/answer.md](research/workflows/answer.md) | Search and read relevant files read-only and answer with exact file, page, or sheet citations |
-| "Compare these documents side by side" | [research/workflows/compare.md](research/workflows/compare.md) | Build a comparison table across multiple files, flagging differences and conflicts |
-| "Summarize the key findings into research notes" | [research/workflows/digest.md](research/workflows/digest.md) | Distill source files into cited Markdown notes under `research/notes/` |
+| Ask a question about files in this project | [research-analyst/workflows/answer.md](research-analyst/workflows/answer.md) | Search and read relevant files read-only and answer with exact file, page, or sheet citations |
+| "Compare these documents side by side" | [research-analyst/workflows/compare.md](research-analyst/workflows/compare.md) | Build a comparison table across multiple files, flagging differences and conflicts |
+| "Summarize the key findings into research notes" | [research-analyst/workflows/digest.md](research-analyst/workflows/digest.md) | Distill source files into cited Markdown notes under `research-analyst/notes/` |
 
 ## Rules
 

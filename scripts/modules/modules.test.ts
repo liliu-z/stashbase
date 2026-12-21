@@ -27,7 +27,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.ok(checked.base, '_base starter template should be validated');
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
-    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
+    ['linkedin-ghostwriter', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
   );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));
@@ -68,17 +68,17 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.equal(baseEntries.includes('README.md'), true);
   assert.deepEqual(await fs.readdir(path.join(stagedBase.stagedDir, 'context')), ['me.md']);
 
-  const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-posts');
+  const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin?.archive);
   assert.ok(linkedin?.screenshot);
 
   const staged = await stageModuleFromArchiveUrl(
     linkedin.archive,
     linkedin.id,
-    path.join(stageDir, 'linkedin-posts'),
+    path.join(stageDir, 'linkedin-ghostwriter'),
     new AbortController().signal,
   );
-  assert.equal(staged.manifest.dir, 'linkedin-posts');
+  assert.equal(staged.manifest.dir, 'linkedin-ghostwriter');
   const entries = (await fs.readdir(staged.stagedDir)).sort();
   assert.equal(entries.includes('module.json'), false, 'module.json must be stripped after validation');
   assert.equal(entries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');

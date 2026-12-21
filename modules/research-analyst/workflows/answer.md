@@ -7,4 +7,4 @@ Use when I ask a question about files in this project.
    * Attach an exact citation (`[filename, page/section/sheet]`) to every number, rule, fee, or factual claim.
    * Show both values with citations if two files conflict.
    * If the answer is not in the files, say what you checked and what is missing.
-3. Keep this read-only unless I ask to save the answer to `research/notes/`.
+3. Keep this read-only unless I ask to save the answer to `research-analyst/notes/`.

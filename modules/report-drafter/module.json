@@ -3,19 +3,14 @@
   "name": "Report Drafter",
   "category": "documents",
   "description": "Draft and verify consistent reports from your templates and raw project files.",
-  "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into reports/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft one pilot report for …\" to build a single report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: say \"Run the batch and check for gaps\" to generate the remaining reports under reports/output/ with a check-summary.md listing sources and items to review.",
-  "dir": "reports",
+  "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into report-drafter/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft a report for …\" to build a single pilot report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: once approved, ask to run the rest of the batch—or say \"Audit these draft reports against the source files\"—to save verified reports and a check-summary.md under report-drafter/output/.",
+  "dir": "report-drafter",
   "order": 3,
   "shortcuts": [
     {
-      "id": "pilot-report",
-      "label": "Draft pilot report",
-      "prompt": "Draft one pilot report for "
-    },
-    {
-      "id": "batch-check",
-      "label": "Run batch check",
-      "prompt": "Run the batch and check for gaps"
+      "id": "draft-report",
+      "label": "Draft a report",
+      "prompt": "Draft a report for "
     },
     {
       "id": "audit-drafts",
@@ -24,8 +19,7 @@
     }
   ],
   "quickPrompts": [
-    "Draft one pilot report for …",
-    "Run the batch and check for gaps",
+    "Draft a report for …",
     "Audit these draft reports against the source files"
   ]
 }
