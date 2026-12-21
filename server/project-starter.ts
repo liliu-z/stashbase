@@ -17,6 +17,10 @@ import {
   type ModuleManifest,
 } from '../shared/module-manifest.ts';
 import type { ProjectCreateErrorCode } from '../shared/protocols/http/project.ts';
+import {
+  ONBOARDING_FOCUS_LABELS,
+  type ProjectCreateSeedWire,
+} from '../shared/protocols/http/onboarding.ts';
 import { rememberCopyLocation } from './app-config.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import {
@@ -146,6 +150,41 @@ ${setupModules
 `;
 }
 
+function buildSeedBackgroundLines(seed?: ProjectCreateSeedWire): string[] {
+  if (!seed) return [];
+  const seen = new Set<string>();
+  const focusLabels: string[] = [];
+  for (const id of seed.focusAreas) {
+    const label = ONBOARDING_FOCUS_LABELS[id];
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      focusLabels.push(label);
+    }
+  }
+  const note = seed.note.replace(/\s+/g, ' ').trim();
+
+  const lines: string[] = [];
+  if (focusLabels.length > 0) lines.push(`- Focus: ${focusLabels.join(', ')}`);
+  if (note) lines.push(`- Notes: ${note}`);
+  return lines;
+}
+
+function seedMeMarkdown(raw: string, seed?: ProjectCreateSeedWire): string {
+  const lines = buildSeedBackgroundLines(seed);
+  if (lines.length === 0) return raw;
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const block = `${lines.join(eol)}${eol}`;
+  const match = /^## Background\r?\n/m.exec(raw);
+  if (!match) {
+    const trimmed = raw.trimEnd();
+    return `${trimmed}${eol}${eol}## Background${eol}${eol}${block}`;
+  }
+  const insertAt = match.index + match[0].length;
+  const after = raw.slice(insertAt);
+  const trailingBlank = after.startsWith('\n') || after.startsWith('\r\n') ? '' : eol;
+  return `${raw.slice(0, insertAt)}${eol}${block}${trailingBlank}${after}`;
+}
+
 function isStandaloneWelcomeCard(modules: readonly ModuleManifest[]): boolean {
   return modules.length === 1 && modules[0]?.placement === 'welcome-card';
 }
@@ -172,8 +211,12 @@ function renderBaseTemplateText(
   raw: string,
   projectName: string,
   modules: readonly ModuleManifest[],
+  seed?: ProjectCreateSeedWire,
 ): string {
   const normalized = relativePath.replace(/\\/g, '/');
+  if (normalized === 'context/me.md') {
+    return seedMeMarkdown(raw, seed);
+  }
   if (normalized === 'README.md' && isStandaloneWelcomeCard(modules)) {
     return renderFeaturedReadmeMd(projectName, modules[0]!);
   }
@@ -421,6 +464,7 @@ async function writeStagedBaseTemplate(
   dirMap: Map<string, PublishedEntry>,
   projectName: string,
   manifests: readonly ModuleManifest[],
+  seed: ProjectCreateSeedWire | undefined,
   signal: AbortSignal,
   rel = '',
 ): Promise<void> {
@@ -438,7 +482,7 @@ async function writeStagedBaseTemplate(
     const src = path.join(current, entry.name);
     if (entry.isDirectory()) {
       await ensurePublishedDirectoryPath(root, entryRel, dirMap, [], onReplaced);
-      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, signal, entryRel);
+      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, seed, signal, entryRel);
     } else if (entry.isFile()) {
       const parent = rel
         ? await ensurePublishedDirectoryPath(root, rel, dirMap, [], onReplaced)
@@ -447,7 +491,7 @@ async function writeStagedBaseTemplate(
       const chain = ancestorChain(root, rel, dirMap);
       if (TEMPLATE_TEXT_EXTS.has(path.extname(entry.name).toLowerCase())) {
         const raw = await fs.promises.readFile(src, 'utf8');
-        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests);
+        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests, seed);
         await writePublishedFile(dst, rendered, parent, chain, onReplaced);
       } else {
         await copyPublishedFile(src, dst, parent, chain, onReplaced);
@@ -466,6 +510,7 @@ export async function createStarterProject(
     location?: string | undefined;
     modules?: readonly string[] | undefined;
     name: string;
+    seed?: ProjectCreateSeedWire | undefined;
     signal?: AbortSignal | undefined;
   },
   deps: StarterProjectDeps = productionDeps,
@@ -616,14 +661,20 @@ export async function createStarterProject(
       const manifests = stagedModules.map((mod) => mod.manifest);
 
       if (stagedBase) {
-        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, signal);
+        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, input.seed, signal);
       } else {
         const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
         const contextDir = await ensurePublishedDirectoryPath(root, 'context', dirMap, [], onReplaced);
         await writePublishedFile(path.join(root.path, 'AGENTS.md'), starterAgentsMd(trimmed, manifests), root, [root], onReplaced);
         await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
         await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
-        await writePublishedFile(path.join(contextDir.path, 'me.md'), STARTER_ME_MD, contextDir, [root, contextDir], onReplaced);
+        await writePublishedFile(
+          path.join(contextDir.path, 'me.md'),
+          seedMeMarkdown(STARTER_ME_MD, input.seed),
+          contextDir,
+          [root, contextDir],
+          onReplaced,
+        );
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 

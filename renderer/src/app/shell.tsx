@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
@@ -55,6 +55,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -72,9 +73,33 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
   return (
     <DependencyProvider dependencies={dependencies}>
       <ShellBoundary>
-        <WorkspaceWindow />
+        <WorkspaceAccountProvider>
+          <WorkspaceWindow />
+        </WorkspaceAccountProvider>
       </ShellBoundary>
     </DependencyProvider>
+  );
+}
+
+function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
+  const dependencies = useDependencies();
+  return (
+    // One account for the window: the sidebar's footer row, the composer's
+    // runtime picker, Settings, and onboarding all read the same open sign-in
+    // rather than each starting one of their own.
+    <AccountProvider
+      onSignInPrompt={(signInEntry, outcome) =>
+        dependencies.recordUsage({
+          event: 'account_sign_in_prompt',
+          entry: signInEntry,
+          outcome,
+        })
+      }
+      openExternal={dependencies.documents.openExternal}
+      port={dependencies.settings.accountApi}
+    >
+      {children}
+    </AccountProvider>
   );
 }
 
@@ -271,6 +296,14 @@ function WorkspaceWindow() {
   );
   allTemplateModules.current = templates.allModules;
   const featuredTemplate = templates.welcomeCard;
+  const onboarding = useOnboardingExperience({
+    entry,
+    templates: templates.modules,
+    isRestoringSession: session.status.kind === 'restoring',
+    onCloseSettings: chrome.settings.close,
+    onProjectCreated: handleProjectCreated,
+    project: project ?? null,
+  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -296,20 +329,7 @@ function WorkspaceWindow() {
     openFilesPanel(() => workspace?.requestCreate('interactive-note'));
 
   return (
-    // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, and Settings all read the same open sign-in rather than
-    // each starting one of their own.
-    <AccountProvider
-      onSignInPrompt={(signInEntry, outcome) =>
-        dependencies.recordUsage({
-          event: 'account_sign_in_prompt',
-          entry: signInEntry,
-          outcome,
-        })
-      }
-      openExternal={dependencies.documents.openExternal}
-      port={dependencies.settings.accountApi}
-    >
+    <>
       <VoiceReleaseBarrier
         runtime={runtime}
         subscribe={docs.adapters.windowLifecycle.onPrepareContextRelease}
@@ -319,6 +339,7 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {templates.surfaces}
+            {onboarding.modalSurface}
             <CreateProjectDialog
               modules={templates.modules}
               onClose={entry.createDialog.close}
@@ -342,6 +363,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onOpenSetupGuide={onboarding.openSetupGuide}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -467,6 +489,6 @@ function WorkspaceWindow() {
           />
         }
       />
-    </AccountProvider>
+    </>
   );
 }

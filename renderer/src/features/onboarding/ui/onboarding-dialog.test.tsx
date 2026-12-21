@@ -1,0 +1,193 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+
+import type {
+  OnboardingFolderPickerPort,
+  OnboardingProjectCreatorPort,
+} from '@/features/onboarding/application/ports';
+import type { OnboardingTemplate } from '@/features/onboarding/domain/types';
+
+import { OnboardingDialog } from './onboarding-dialog';
+
+const TEMPLATES: readonly OnboardingTemplate[] = [
+  {
+    id: 'linkedin-posts',
+    name: 'LinkedIn Ghostwriter',
+    category: 'writing',
+    description: 'Turn work notes and rough ideas into LinkedIn posts in your own voice.',
+    about: null,
+    dir: 'linkedin-posts',
+    screenshot: null,
+  },
+  {
+    id: 'client-coordinator',
+    name: 'Client Coordinator',
+    category: 'clients',
+    description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
+    about: null,
+    dir: 'client-ops',
+    screenshot: null,
+  },
+  {
+    id: 'report-drafter',
+    name: 'Report Drafter',
+    category: 'documents',
+    description: 'Draft and verify consistent reports from your templates and raw project files.',
+    about: null,
+    dir: 'reports',
+    screenshot: null,
+  },
+];
+
+function createPorts(overrides: Partial<OnboardingProjectCreatorPort> = {}) {
+  const creator: OnboardingProjectCreatorPort = {
+    location: vi.fn(async () => '/projects'),
+    folderNameIssue: (name) => (name.includes('/') ? 'Name cannot contain slashes.' : null),
+    create: vi.fn(async (name, location) => `${location}/${name}`),
+    ...overrides,
+  };
+  const folderPicker: OnboardingFolderPickerPort = {
+    chooseFolder: vi.fn(async () => ({ status: 'selected' as const, folderPath: '/custom-dir' })),
+  };
+  return { creator, folderPicker };
+}
+
+afterEach(cleanup);
+
+describe('OnboardingDialog', () => {
+  it('shows Create a new project before Open an existing folder on Step 1 and delegates open', async () => {
+    const user = userEvent.setup();
+    const { creator, folderPicker } = createPorts();
+    const onOpenExistingFolder = vi.fn();
+    const onDismiss = vi.fn();
+
+    render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={onDismiss}
+        onEnterFolder={vi.fn(async () => undefined)}
+        onOpenExistingFolder={onOpenExistingFolder}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+
+    const createButton = screen.getByRole('button', { name: /Create a new project/i });
+    const openButton = screen.getByRole('button', { name: /Open an existing folder/i });
+    expect(
+      Boolean(createButton.compareDocumentPosition(openButton) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
+    await user.click(openButton);
+    expect(onOpenExistingFolder).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('walks through focus selection -> recommended templates -> create & open with seed', async () => {
+    const user = userEvent.setup();
+    const { creator, folderPicker } = createPorts();
+    const onComplete = vi.fn();
+    const onEnterFolder = vi.fn(async () => undefined);
+    const onProjectCreated = vi.fn();
+
+    render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={onComplete}
+        onDismiss={vi.fn()}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        onProjectCreated={onProjectCreated}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.click(screen.getByRole('button', { name: 'Building in public' }));
+    await user.type(screen.getByPlaceholderText(/Q3 launch/i), 'Q3 launch');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;
+    await waitFor(() => {
+      expect(locationInput.value).toBe('/projects');
+    });
+    const linkedinCheckbox = screen.getByRole('checkbox', {
+      name: /LinkedIn Ghostwriter/i,
+    }) as HTMLInputElement;
+    expect(linkedinCheckbox.checked).toBe(true);
+
+    const nameInput = screen.getByPlaceholderText('My project');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Launch Hub');
+    await user.click(screen.getByRole('button', { name: 'Create & open' }));
+
+    await waitFor(() => {
+      expect(onEnterFolder).toHaveBeenCalledWith('/projects/Launch Hub', expect.any(AbortSignal));
+    });
+    expect(creator.create).toHaveBeenCalledWith(
+      'Launch Hub',
+      '/projects',
+      expect.any(AbortSignal),
+      ['linkedin-posts'],
+      { focusAreas: ['building-in-public'], note: 'Q3 launch' },
+    );
+    expect(onProjectCreated).toHaveBeenCalledWith('/projects/Launch Hub', ['linkedin-posts']);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports skipping focus to create a clean empty project without seed', async () => {
+    const user = userEvent.setup();
+    const { creator, folderPicker } = createPorts();
+    const onEnterFolder = vi.fn(async () => undefined);
+
+    render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={vi.fn()}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+
+    const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;
+    await waitFor(() => {
+      expect(locationInput.value).toBe('/projects');
+    });
+    const linkedinCheckbox = screen.getByRole('checkbox', {
+      name: /LinkedIn Ghostwriter/i,
+    }) as HTMLInputElement;
+    expect(linkedinCheckbox.checked).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Create & open' }));
+    await waitFor(() => {
+      expect(onEnterFolder).toHaveBeenCalledWith('/projects/My Project', expect.any(AbortSignal));
+    });
+    expect(creator.create).toHaveBeenCalledWith(
+      'My Project',
+      '/projects',
+      expect.any(AbortSignal),
+      undefined,
+      undefined,
+    );
+  });
+});

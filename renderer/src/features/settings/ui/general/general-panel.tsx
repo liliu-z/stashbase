@@ -17,11 +17,13 @@ export interface GeneralPanelProps {
   voiceModelApi?: VoiceModelPort | undefined;
   telemetryApi?: TelemetryPort | undefined;
   onOpenExternal?: ((href: string) => void) | undefined;
+  onOpenSetupGuide?: (() => void) | undefined;
   /** Null where the build has no updater, and then the group is not shown. */
   softwareUpdate: SoftwareUpdateRow | null;
 }
 
 export function GeneralPanel({
+  onOpenSetupGuide,
   softwareUpdate,
   telemetryApi,
   onOpenExternal,
@@ -29,6 +31,21 @@ export function GeneralPanel({
 }: GeneralPanelProps) {
   return (
     <SettingsPane title="General">
+      {onOpenSetupGuide && (
+        <SettingsGroup title="Setup guide">
+          <SettingsList>
+            <SettingsRow
+              detail="Walk through opening an existing folder or creating a starter project."
+              title="Welcome guide"
+              trail={
+                <Button onClick={onOpenSetupGuide} size="compact" variant="tertiary">
+                  Open setup guide
+                </Button>
+              }
+            />
+          </SettingsList>
+        </SettingsGroup>
+      )}
       {voiceModelApi && <VoiceTypingGroup port={voiceModelApi} />}
       {softwareUpdate && (
         <SettingsGroup
