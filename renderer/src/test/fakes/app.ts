@@ -26,48 +26,13 @@ export function onboardingPort(overrides: Partial<OnboardingPort> = {}): Onboard
     load: vi.fn(async () => ({
       completed: true,
       skipped: false,
-      step: 'welcome' as const,
-      interests: [],
-      otherInterest: '',
-      goals: [],
-      selectedTemplateIds: [],
-      workspaceName: 'My Workspace',
       updatedAt: null,
     })),
     save: vi.fn(async (update) => ({
       completed: update.completed ?? true,
       skipped: update.skipped ?? false,
-      step: update.step ?? ('welcome' as const),
-      interests: update.interests ?? [],
-      otherInterest: update.otherInterest ?? '',
-      goals: update.goals ?? [],
-      selectedTemplateIds: update.selectedTemplateIds ?? [],
-      workspaceName: update.workspaceName ?? 'My Workspace',
-      updatedAt: '2026-12-09T00:00:00.000Z',
+      updatedAt: '2026-12-21T00:00:00.000Z',
     })),
-    location: vi.fn(async () => '/home/person/Documents/StashBase'),
-    folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
-    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => {
-      const copiedTemplates = input.templates.map((template) => ({
-        id: template.id,
-        name: template.name,
-        relativePath: template.dir ?? template.id,
-      }));
-      return {
-        path: `${input.location}/${input.workspaceName}`,
-        workspaceName: input.workspaceName,
-        copiedTemplates,
-        rootFiles: [
-          '.shortcuts.json',
-          'AGENTS.md',
-          'CLAUDE.md',
-          'README.md',
-          'context',
-          'workflows',
-          ...copiedTemplates.map((template) => template.relativePath),
-        ],
-      };
-    }),
     ...overrides,
   };
 }

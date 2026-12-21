@@ -343,17 +343,15 @@ test('createStarterProject uses modules/_base when available and strips base.jso
         name: 'Seeded Base Project',
         modules: ['linkedin-posts'],
         seed: {
-          interests: ['building-in-public'],
-          goals: ['write-linkedin-posts'],
-          otherInterest: 'local-first tools',
+          focusAreas: ['building-in-public', 'reports-proposals'],
+          note: 'local-first tools\nweekly updates',
         },
       },
       recorded.deps,
     );
     const seededMe = await fs.readFile(path.join(seeded.path, 'context', 'me.md'), 'utf8');
-    assert.match(seededMe, /## Background\r?\n\r?\n- Interested in: Building in Public/);
-    assert.match(seededMe, /- Goals: Write LinkedIn posts/);
-    assert.match(seededMe, /- Focus note: local-first tools/);
+    assert.match(seededMe, /## Background\r?\n\r?\n- Focus: Building in public, Reports & proposals/);
+    assert.match(seededMe, /- Notes: local-first tools weekly updates/);
     assert.match(seededMe, /## Preferences/);
     assert.match(seededMe, /## Avoid/);
   });

@@ -29,8 +29,8 @@ export type SettingsTarget = SettingsSectionId | 'mcp';
 
 export interface SettingsProps {
   voiceModelApi?: VoiceModelPort | undefined;
-  /** Optional app-composed onboarding personalization section in General. */
-  onboardingSection?: ReactNode;
+  /** Optional app-composed action to reopen the onboarding setup guide. */
+  onOpenSetupGuide?: (() => void) | undefined;
   /** Optional app-composed development surfaces; absent in production. */
   revisionPreview?: ReactNode;
   telemetryApi?: TelemetryPort;

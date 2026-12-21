@@ -6,8 +6,9 @@ import {
   normalizeOnboardingPreferences,
   onboardingPreferencesRequestSchema,
   onboardingPreferencesSchema,
-  onboardingWorkspaceCreateRequestSchema,
+  projectCreateSeedSchema,
 } from './onboarding.ts';
+import { projectCreateRequestSchema } from './project.ts';
 
 test('normalizeOnboardingPreferences recovers safely from missing or malformed data', () => {
   assert.deepEqual(normalizeOnboardingPreferences(undefined), DEFAULT_ONBOARDING_PREFERENCES);
@@ -16,38 +17,31 @@ test('normalizeOnboardingPreferences recovers safely from missing or malformed d
     normalizeOnboardingPreferences({
       completed: 'yes',
       skipped: 1,
-      step: 'unknown-step',
-      interests: ['developer', 'not-real', 'freelancer-agency', 'freelancer-agency'],
-      otherInterest: 123,
-      goals: ['write-linkedin-posts', 'bogus'],
-      selectedTemplateIds: [
-        'client-coordinator',
-        'bad id!',
-        'software-architect',
-        'seo-article-writer',
-        'client-coordinator',
-      ],
-      workspaceName: '   ',
+      updatedAt: '   ',
+      legacyField: ['ignored'],
+    }),
+    DEFAULT_ONBOARDING_PREFERENCES,
+  );
+  assert.deepEqual(
+    normalizeOnboardingPreferences({
+      completed: true,
+      skipped: false,
+      updatedAt: '2026-12-21T00:00:00.000Z',
     }),
     {
-      completed: false,
+      completed: true,
       skipped: false,
-      step: 'welcome',
-      interests: ['freelancer-agency'],
-      otherInterest: '',
-      goals: ['write-linkedin-posts'],
-      selectedTemplateIds: ['client-coordinator'],
-      workspaceName: 'My Workspace',
-      promptedAccounts: [],
-      updatedAt: null,
+      updatedAt: '2026-12-21T00:00:00.000Z',
     },
   );
 
   const parsed = onboardingPreferencesSchema.parse({
-    ...DEFAULT_ONBOARDING_PREFERENCES,
-    selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
+    completed: false,
+    skipped: true,
+    updatedAt: null,
+    extra: 'stripped',
   });
-  assert.deepEqual(parsed.selectedTemplateIds, ['linkedin-posts']);
+  assert.deepEqual(parsed, { completed: false, skipped: true, updatedAt: null });
 });
 
 test('onboardingPreferencesRequestSchema rejects unknown keys and empty bodies', () => {
@@ -56,80 +50,51 @@ test('onboardingPreferencesRequestSchema rejects unknown keys and empty bodies',
     onboardingPreferencesRequestSchema.safeParse({ completed: true, unexpected: 1 }).success,
     false,
   );
-  assert.equal(
-    onboardingPreferencesRequestSchema.safeParse({
-      interests: ['building-in-public', 'freelancer-agency'],
-      completed: false,
-    }).success,
-    true,
-  );
+  assert.equal(onboardingPreferencesRequestSchema.safeParse({ completed: true }).success, true);
+  assert.equal(onboardingPreferencesRequestSchema.safeParse({ skipped: true }).success, true);
 });
 
-test('onboardingWorkspaceCreateRequestSchema validates template repositories and workspace names', () => {
+test('projectCreateSeedSchema and projectCreateRequestSchema validate optional onboarding seeds', () => {
   assert.equal(
-    onboardingWorkspaceCreateRequestSchema.safeParse({
-      workspaceName: 'My Workspace',
-      templates: [
-        {
-          id: 'client-coordinator',
-          name: 'Client Coordinator',
-          dir: 'client-ops',
-          sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/client-coordinator',
-        },
-      ],
+    projectCreateSeedSchema.safeParse({
+      focusAreas: ['building-in-public', 'reports-proposals'],
+      note: 'Q3 product launch',
     }).success,
     true,
   );
-
   assert.equal(
-    onboardingWorkspaceCreateRequestSchema.safeParse({
-      workspaceName: 'My Workspace',
-      templates: [],
-      seed: {
-        interests: ['building-in-public'],
-        goals: ['write-linkedin-posts'],
-        otherInterest: 'developer tools',
-      },
-    }).success,
-    true,
-  );
-
-  assert.equal(
-    onboardingWorkspaceCreateRequestSchema.safeParse({
-      workspaceName: 'My Workspace',
-      templates: [],
-      seed: {
-        interests: ['building-in-public'],
-        goals: [],
-        otherInterest: 'x'.repeat(301),
-      },
+    projectCreateSeedSchema.safeParse({
+      focusAreas: ['unknown-focus'],
+      note: '',
     }).success,
     false,
   );
-
   assert.equal(
-    onboardingWorkspaceCreateRequestSchema.safeParse({
-      workspaceName: 'My Workspace',
-      templates: [],
+    projectCreateSeedSchema.safeParse({
+      focusAreas: [],
+      note: 'x'.repeat(301),
+    }).success,
+    false,
+  );
+  assert.equal(
+    projectCreateRequestSchema.safeParse({
+      name: 'My Project',
+      modules: ['linkedin-posts'],
       seed: {
-        interests: [],
-        goals: [],
-        otherInterest: '',
+        focusAreas: ['building-in-public'],
+        note: 'Weekly updates',
+      },
+    }).success,
+    true,
+  );
+  assert.equal(
+    projectCreateRequestSchema.safeParse({
+      name: 'My Project',
+      seed: {
+        focusAreas: [],
+        note: '',
         extra: true,
       },
-    }).success,
-    false,
-  );
-
-  assert.equal(
-    onboardingWorkspaceCreateRequestSchema.safeParse({
-      workspaceName: 'My Workspace',
-      templates: [
-        {
-          id: 'bad id!',
-          name: 'Bad',
-        },
-      ],
     }).success,
     false,
   );

@@ -18,9 +18,8 @@ import {
 } from '../shared/module-manifest.ts';
 import type { ProjectCreateErrorCode } from '../shared/protocols/http/project.ts';
 import {
-  ONBOARDING_GOAL_LABELS,
-  ONBOARDING_INTEREST_LABELS,
-  type OnboardingWorkspaceSeedWire,
+  ONBOARDING_FOCUS_LABELS,
+  type ProjectCreateSeedWire,
 } from '../shared/protocols/http/onboarding.ts';
 import { rememberCopyLocation } from './app-config.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -151,23 +150,26 @@ ${setupModules
 `;
 }
 
-function buildSeedBackgroundLines(seed?: OnboardingWorkspaceSeedWire): string[] {
+function buildSeedBackgroundLines(seed?: ProjectCreateSeedWire): string[] {
   if (!seed) return [];
-  const interestLabels = seed.interests
-    .filter((id) => id !== 'other')
-    .map((id) => ONBOARDING_INTEREST_LABELS[id])
-    .filter(Boolean);
-  const goalLabels = seed.goals.map((id) => ONBOARDING_GOAL_LABELS[id]).filter(Boolean);
-  const note = seed.otherInterest.trim();
+  const seen = new Set<string>();
+  const focusLabels: string[] = [];
+  for (const id of seed.focusAreas) {
+    const label = ONBOARDING_FOCUS_LABELS[id];
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      focusLabels.push(label);
+    }
+  }
+  const note = seed.note.replace(/\s+/g, ' ').trim();
 
   const lines: string[] = [];
-  if (interestLabels.length > 0) lines.push(`- Interested in: ${interestLabels.join(', ')}`);
-  if (goalLabels.length > 0) lines.push(`- Goals: ${goalLabels.join(', ')}`);
-  if (note) lines.push(`- Focus note: ${note}`);
+  if (focusLabels.length > 0) lines.push(`- Focus: ${focusLabels.join(', ')}`);
+  if (note) lines.push(`- Notes: ${note}`);
   return lines;
 }
 
-function seedMeMarkdown(raw: string, seed?: OnboardingWorkspaceSeedWire): string {
+function seedMeMarkdown(raw: string, seed?: ProjectCreateSeedWire): string {
   const lines = buildSeedBackgroundLines(seed);
   if (lines.length === 0) return raw;
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
@@ -209,7 +211,7 @@ function renderBaseTemplateText(
   raw: string,
   projectName: string,
   modules: readonly ModuleManifest[],
-  seed?: OnboardingWorkspaceSeedWire,
+  seed?: ProjectCreateSeedWire,
 ): string {
   const normalized = relativePath.replace(/\\/g, '/');
   if (normalized === 'context/me.md') {
@@ -462,7 +464,7 @@ async function writeStagedBaseTemplate(
   dirMap: Map<string, PublishedEntry>,
   projectName: string,
   manifests: readonly ModuleManifest[],
-  seed: OnboardingWorkspaceSeedWire | undefined,
+  seed: ProjectCreateSeedWire | undefined,
   signal: AbortSignal,
   rel = '',
 ): Promise<void> {
@@ -503,26 +505,16 @@ async function writeStagedBaseTemplate(
   }
 }
 
-export interface StarterProjectInstalledModule {
-  readonly id: string;
-  readonly name: string;
-  readonly dir: string;
-}
-
 export async function createStarterProject(
   input: {
     location?: string | undefined;
     modules?: readonly string[] | undefined;
     name: string;
-    seed?: OnboardingWorkspaceSeedWire | undefined;
+    seed?: ProjectCreateSeedWire | undefined;
     signal?: AbortSignal | undefined;
   },
   deps: StarterProjectDeps = productionDeps,
-): Promise<{
-  path: string;
-  modules: readonly string[];
-  installedModules: readonly StarterProjectInstalledModule[];
-}> {
+): Promise<{ path: string; modules: readonly string[] }> {
   const signal = input.signal ?? new AbortController().signal;
   const trimmed = input.name.trim();
   const nameIssue = validateFolderName(trimmed);
@@ -742,13 +734,5 @@ export async function createStarterProject(
     .then(() => deps.syncFolder(target))
     .catch((err: unknown) => log.warn(`createStarterProject: background sync failed for ${target}:`, err));
 
-  return {
-    path: target,
-    modules: moduleIds,
-    installedModules: stagedModules.map((mod) => ({
-      id: mod.manifest.id,
-      name: mod.manifest.name,
-      dir: mod.manifest.dir,
-    })),
-  };
+  return { path: target, modules: moduleIds };
 }

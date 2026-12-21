@@ -1,228 +1,112 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { Server as HttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import test from 'node:test';
 
-import express from 'express';
+const isolatedEnvNames = [
+  'HOME',
+  'USERPROFILE',
+  'LOCALAPPDATA',
+  'XDG_DATA_HOME',
+  'STASHBASE_LOCAL_DATA_ROOT',
+  'STASHBASE_FOLDER_HOME',
+] as const;
 
-import { mount } from './onboarding.ts';
+test('onboarding routes persist and normalize local completion and skip state', async (t) => {
+  const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-onboarding-route-'));
+  const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
+  let server: HttpServer | undefined;
 
-async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
+  t.after(async () => {
+    if (server?.listening) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+    for (const [name, value] of originalEnv) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(testHome, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  process.env.HOME = testHome;
+  process.env.USERPROFILE = testHome;
+  process.env.LOCALAPPDATA = path.join(testHome, 'LocalAppData');
+  process.env.XDG_DATA_HOME = path.join(testHome, 'xdg-data');
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'stashbase-data');
+  process.env.STASHBASE_FOLDER_HOME = path.join(testHome, 'default-home');
+
+  const [{ default: express }, { withWindowContext }, onboardingRoutes] = await Promise.all([
+    import('express'),
+    import('../http.ts'),
+    import('./onboarding.ts'),
+  ]);
+
   const app = express();
   app.use(express.json());
-  mount(app);
-  const server = app.listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const addr = server.address();
-  const port = typeof addr === 'object' && addr ? addr.port : 0;
-  try {
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    server.close();
-  }
-}
+  app.use(withWindowContext);
+  onboardingRoutes.mount(app);
 
-test('onboarding routes persist preferences in config.json and reject invalid updates', async () => {
-  const configPath = path.join(os.homedir(), '.stashbase', 'config.json');
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, JSON.stringify({ appearance: { theme: 'dark' } }), 'utf8');
-
-  await withServer(async (baseUrl) => {
-    const initial = await fetch(`${baseUrl}/api/onboarding`);
-    assert.equal(initial.status, 200);
-    const initialBody = (await initial.json()) as {
-      completed: boolean;
-      skipped: boolean;
-      interests: string[];
-    };
-    assert.equal(initialBody.completed, false);
-    assert.equal(initialBody.skipped, false);
-    assert.deepEqual(initialBody.interests, []);
-
-    const badEmpty = await fetch(`${baseUrl}/api/onboarding`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    assert.equal(badEmpty.status, 400);
-
-    const badUnknown = await fetch(`${baseUrl}/api/onboarding`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ completed: true, rogue: 'value' }),
-    });
-    assert.equal(badUnknown.status, 400);
-
-    const saved = await fetch(`${baseUrl}/api/onboarding`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        completed: true,
-        skipped: false,
-        interests: ['building-in-public', 'freelancer-agency'],
-        goals: ['manage-clients', 'write-linkedin-posts'],
-        workspaceName: 'Client Studio',
-      }),
-    });
-    assert.equal(saved.status, 200);
-    const savedBody = (await saved.json()) as {
-      completed: boolean;
-      interests: string[];
-      workspaceName: string;
-    };
-    assert.equal(savedBody.completed, true);
-    assert.deepEqual(savedBody.interests, ['building-in-public', 'freelancer-agency']);
-    assert.equal(savedBody.workspaceName, 'Client Studio');
-
-    const persisted = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    assert.equal(persisted.appearance.theme, 'dark');
-    assert.equal(persisted.onboarding.completed, true);
-
-    // Stale removed template IDs stored on disk or sent via PUT are ignored cleanly.
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify({
-        onboarding: {
-          ...persisted.onboarding,
-          selectedTemplateIds: ['linkedin-posts', 'software-architect', 'seo-article-writer'],
-        },
-      }),
-      'utf8',
-    );
-    const reloaded = await fetch(`${baseUrl}/api/onboarding`);
-    assert.equal(reloaded.status, 200);
-    const reloadedBody = (await reloaded.json()) as { selectedTemplateIds: string[] };
-    assert.deepEqual(reloadedBody.selectedTemplateIds, ['linkedin-posts']);
+  server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve, reject) => {
+    server?.once('listening', resolve);
+    server?.once('error', reject);
   });
-});
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const headers = {
+    'content-type': 'application/json',
+    'x-stashbase-window-id': 'onboarding-window',
+  };
 
-test('POST /api/onboarding/workspace creates an empty workspace and refuses duplicate names', async () => {
-  const folderHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-onboard-route-'));
-  try {
-    await withServer(async (baseUrl) => {
-      const created = await fetch(`${baseUrl}/api/onboarding/workspace`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          workspaceName: 'My Workspace',
-          location: folderHome,
-          templates: [
-            { id: 'software-architect', name: 'Software Architect' },
-            { id: 'seo-article-writer', name: 'SEO Article Writer' },
-          ],
-        }),
-      });
-      assert.equal(created.status, 200);
-      const createdBody = (await created.json()) as {
-        workspaceName: string;
-        path: string;
-        copiedTemplates: unknown[];
-      };
-      assert.equal(createdBody.workspaceName, 'My Workspace');
-      assert.deepEqual(createdBody.copiedTemplates, []);
-      assert.equal(fs.statSync(createdBody.path).isDirectory(), true);
+  const initial = await fetch(`${baseUrl}/api/onboarding`, { headers });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(await initial.json(), {
+    completed: false,
+    skipped: false,
+    updatedAt: null,
+  });
 
-      const duplicate = await fetch(`${baseUrl}/api/onboarding/workspace`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          workspaceName: 'My Workspace',
-          location: folderHome,
-          templates: [],
-        }),
-      });
-      assert.equal(duplicate.status, 409);
-      const duplicateBody = (await duplicate.json()) as { code?: string };
-      assert.equal(duplicateBody.code, 'DESTINATION_EXISTS');
-    });
-  } finally {
-    fs.rmSync(folderHome, { recursive: true, force: true });
-  }
-});
+  const invalid = await fetch(`${baseUrl}/api/onboarding`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({}),
+  });
+  assert.equal(invalid.status, 400);
 
-test('onboarding workspace route handles seed, receipt polling, unknown receipts, invalid payloads, and cancellation', async () => {
-  const folderHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-onboard-receipt-'));
-  try {
-    await withServer(async (baseUrl) => {
-      const invalid = await fetch(`${baseUrl}/api/onboarding/workspace`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          workspaceName: 'Bad Seed',
-          location: folderHome,
-          templates: [],
-          seed: { interests: ['not-a-real-interest'] },
-        }),
-      });
-      assert.equal(invalid.status, 400);
+  const skipped = await fetch(`${baseUrl}/api/onboarding`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ skipped: true }),
+  });
+  assert.equal(skipped.status, 200);
+  const skippedBody = (await skipped.json()) as {
+    completed: boolean;
+    skipped: boolean;
+    updatedAt: string | null;
+  };
+  assert.equal(skippedBody.completed, false);
+  assert.equal(skippedBody.skipped, true);
+  assert.ok(typeof skippedBody.updatedAt === 'string' && skippedBody.updatedAt.length > 0);
 
-      const unknownReceipt = await fetch(
-        `${baseUrl}/api/onboarding/workspace/11111111-1111-4111-8111-111111111111`,
-      );
-      assert.equal(unknownReceipt.status, 404);
-      const unknownBody = (await unknownReceipt.json()) as { code?: string };
-      assert.equal(unknownBody.code, 'OUTCOME_UNKNOWN');
+  const completed = await fetch(`${baseUrl}/api/onboarding`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ completed: true }),
+  });
+  assert.equal(completed.status, 200);
+  const completedBody = (await completed.json()) as {
+    completed: boolean;
+    skipped: boolean;
+    updatedAt: string | null;
+  };
+  assert.equal(completedBody.completed, true);
+  assert.equal(completedBody.skipped, true);
 
-      const operationId = '22222222-2222-4222-8222-222222222222';
-      const created = await fetch(`${baseUrl}/api/onboarding/workspace`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operationId,
-          workspaceName: 'Seeded Studio',
-          location: folderHome,
-          templates: [],
-          seed: {
-            interests: ['building-in-public'],
-            goals: ['write-linkedin-posts'],
-            otherInterest: 'developer notes',
-          },
-        }),
-      });
-      assert.equal(created.status, 200);
-      const createdBody = (await created.json()) as {
-        path: string;
-        workspaceName: string;
-        copiedTemplates: unknown[];
-        rootFiles: string[];
-      };
-      assert.deepEqual(createdBody.copiedTemplates, []);
-      assert.ok(createdBody.rootFiles.includes('AGENTS.md'));
-      assert.ok(createdBody.rootFiles.includes('README.md'));
-      assert.ok(createdBody.rootFiles.includes('CLAUDE.md'));
-      assert.match(
-        fs.readFileSync(path.join(createdBody.path, 'context', 'me.md'), 'utf8'),
-        /Interested in: Building in Public/,
-      );
-
-      // Receipt replay returns the same outcome without recreating or failing.
-      const replayed = await fetch(`${baseUrl}/api/onboarding/workspace/${operationId}`);
-      assert.equal(replayed.status, 200);
-      const replayedBody = (await replayed.json()) as { path: string };
-      assert.equal(replayedBody.path, createdBody.path);
-
-      // Receipt conflict with different payload fails with 409.
-      const mismatch = await fetch(`${baseUrl}/api/onboarding/workspace`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          operationId,
-          workspaceName: 'Different Name',
-          location: folderHome,
-          templates: [],
-        }),
-      });
-      assert.equal(mismatch.status, 409);
-
-      // Cancelling an operationId records cancellation.
-      const cancelledOp = '33333333-3333-4333-8333-333333333333';
-      const cancelRes = await fetch(`${baseUrl}/api/onboarding/workspace/${cancelledOp}`, {
-        method: 'DELETE',
-      });
-      assert.equal(cancelRes.status, 200);
-    });
-  } finally {
-    fs.rmSync(folderHome, { recursive: true, force: true });
-  }
+  const reloaded = await fetch(`${baseUrl}/api/onboarding`, { headers });
+  assert.equal(reloaded.status, 200);
+  assert.deepEqual(await reloaded.json(), completedBody);
 });

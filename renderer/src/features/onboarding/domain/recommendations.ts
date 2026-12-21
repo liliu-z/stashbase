@@ -1,72 +1,60 @@
 /**
- * Deterministic scoring recommender mapping onboarding interests and goals to
- * the four existing built-in modules (`client-coordinator`, `report-drafter`,
- * `linkedin-posts`, `research-analyst`). Never fabricates or returns removed modules.
+ * Catalog-driven recommender mapping onboarding focus selections and optional
+ * notes to available template modules. Never hardcodes an allowlist of IDs so
+ * newly added catalog modules appear and match automatically.
  */
 import {
-  USER_GOALS,
-  USER_INTERESTS,
-  type OnboardingGoalId,
-  type OnboardingInterestId,
+  ONBOARDING_FOCUS_OPTIONS,
+  type OnboardingFocusId,
   type OnboardingRecommendation,
   type OnboardingTemplate,
 } from './types';
 
-export const EXISTING_ONBOARDING_MODULE_IDS = [
-  'linkedin-posts',
-  'client-coordinator',
-  'report-drafter',
-  'research-analyst',
-] as const;
-
-type ExistingOnboardingModuleId = (typeof EXISTING_ONBOARDING_MODULE_IDS)[number];
-
-const EXISTING_MODULE_ID_SET = new Set<string>(EXISTING_ONBOARDING_MODULE_IDS);
-
 const PRIMARY_POINTS = 3;
 const SECONDARY_POINTS = 1;
+const NOTE_MATCH_POINTS = 2;
 const MAX_RECOMMENDATIONS = 3;
 
-interface WeightedRule {
-  readonly primary: ExistingOnboardingModuleId;
-  readonly secondary: ExistingOnboardingModuleId;
+interface FocusRule {
+  readonly primaryIds: readonly string[];
+  readonly secondaryIds: readonly string[];
+  readonly categories: readonly string[];
+  readonly keywords: readonly string[];
 }
 
-const INTEREST_RULES: Readonly<Record<OnboardingInterestId, WeightedRule | null>> = {
-  'building-in-public': { primary: 'linkedin-posts', secondary: 'research-analyst' },
-  'personal-brand': { primary: 'linkedin-posts', secondary: 'research-analyst' },
-  'content-creator': { primary: 'linkedin-posts', secondary: 'research-analyst' },
-  'freelancer-agency': { primary: 'client-coordinator', secondary: 'report-drafter' },
-  'reporting-proposals': { primary: 'report-drafter', secondary: 'client-coordinator' },
-  'research-analysis': { primary: 'research-analyst', secondary: 'report-drafter' },
-  other: null,
-};
-
-const GOAL_RULES: Readonly<Record<OnboardingGoalId, WeightedRule>> = {
-  'write-linkedin-posts': { primary: 'linkedin-posts', secondary: 'research-analyst' },
-  'share-building-in-public': { primary: 'linkedin-posts', secondary: 'research-analyst' },
-  'manage-clients': { primary: 'client-coordinator', secondary: 'report-drafter' },
-  'prep-client-calls': { primary: 'client-coordinator', secondary: 'report-drafter' },
-  'write-reports': { primary: 'report-drafter', secondary: 'client-coordinator' },
-  'draft-proposals-updates': { primary: 'report-drafter', secondary: 'client-coordinator' },
-  'analyze-market-competitors': { primary: 'research-analyst', secondary: 'report-drafter' },
-  'distill-research-docs': { primary: 'research-analyst', secondary: 'report-drafter' },
-};
-
-const MODULE_OTHER_KEYWORDS: Readonly<Record<ExistingOnboardingModuleId, readonly string[]>> = {
-  'linkedin-posts': ['linkedin', 'post', 'posts', 'ghostwriter', 'public', 'brand', 'content'],
-  'client-coordinator': ['client', 'clients', 'freelancer', 'agency', 'meeting', 'call', 'brief'],
-  'report-drafter': ['report', 'reports', 'proposal', 'proposals', 'update', 'updates', 'batch'],
-  'research-analyst': [
-    'research',
-    'market',
-    'competitor',
-    'analysis',
-    'papers',
-    'pdf',
-    'spreadsheet',
-    'citations',
-  ],
+const FOCUS_RULES: Readonly<Record<OnboardingFocusId, FocusRule | null>> = {
+  'building-in-public': {
+    primaryIds: ['linkedin-posts'],
+    secondaryIds: ['research-analyst'],
+    categories: ['writing', 'social', 'content'],
+    keywords: ['linkedin', 'post', 'posts', 'public', 'ghostwriter'],
+  },
+  'personal-brand': {
+    primaryIds: ['linkedin-posts'],
+    secondaryIds: ['research-analyst'],
+    categories: ['writing', 'content'],
+    keywords: ['linkedin', 'voice', 'brand', 'post', 'writing'],
+  },
+  'client-work': {
+    primaryIds: ['client-coordinator'],
+    secondaryIds: ['report-drafter'],
+    categories: ['clients', 'operations'],
+    keywords: ['client', 'clients', 'meeting', 'call', 'brief', 'agency'],
+  },
+  'reports-proposals': {
+    primaryIds: ['report-drafter'],
+    secondaryIds: ['client-coordinator'],
+    categories: ['documents', 'reports'],
+    keywords: ['report', 'reports', 'proposal', 'proposals', 'batch', 'update'],
+  },
+  'research-analysis': {
+    primaryIds: ['research-analyst'],
+    secondaryIds: ['report-drafter'],
+    categories: ['research', 'analysis'],
+    keywords: ['research', 'pdf', 'spreadsheet', 'citations', 'compare', 'market'],
+  },
+  // Clean flexible workspace: do not force-recommend a specialized module.
+  'general-writing': null,
 };
 
 const STOP_WORDS = new Set([
@@ -94,171 +82,136 @@ const STOP_WORDS = new Set([
   'notes',
 ]);
 
-function isExistingModuleId(id: string): id is ExistingOnboardingModuleId {
-  return EXISTING_MODULE_ID_SET.has(id);
+function focusLabel(id: OnboardingFocusId): string {
+  return ONBOARDING_FOCUS_OPTIONS.find((item) => item.id === id)?.label ?? id;
 }
 
-function templateSearchText(template: OnboardingTemplate): string {
+function templateHaystack(template: OnboardingTemplate): string {
   return [template.id, template.name, template.category, template.description]
     .join(' ')
     .toLowerCase();
 }
 
-function matchesKeyword(haystack: string, keyword: string): boolean {
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+function matchesWord(haystack: string, word: string): boolean {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   return new RegExp(`\\b${escaped}\\b`, 'iu').test(haystack);
 }
 
-function extractCustomTokens(otherInterest: string): string[] {
-  const rawTokens = otherInterest
+function extractNoteTokens(note: string): string[] {
+  const tokens = note
     .toLowerCase()
     .split(/[^a-z0-9-]+/u)
     .map((token) => token.trim())
     .filter((token) => token.length >= 3 && !STOP_WORDS.has(token));
-  return [...new Set(rawTokens)].slice(0, 12);
+  return [...new Set(tokens)].slice(0, 12);
 }
 
-function interestLabel(id: OnboardingInterestId): string {
-  return USER_INTERESTS.find((item) => item.id === id)?.label ?? id;
-}
-
-function goalLabel(id: OnboardingGoalId): string {
-  return USER_GOALS.find((item) => item.id === id)?.label ?? id;
-}
-
-function formatRecommendationReason(reasons: readonly string[]): string {
-  if (reasons.length === 0) return 'Available in the StashBase Gallery.';
-  if (reasons.length === 1) return `Recommended because ${reasons[0]}.`;
-  if (reasons.length === 2) return `Recommended because ${reasons[0]} and ${reasons[1]}.`;
-  return `Recommended because ${reasons[0]}, ${reasons[1]}, and ${reasons.length - 2} more.`;
+function formatReason(reasons: readonly string[]): string {
+  if (reasons.length === 0) return 'Available in Templates.';
+  if (reasons.length === 1) return `Matches ${reasons[0]}.`;
+  return `Matches ${reasons[0]} and ${reasons[1]}.`;
 }
 
 /**
- * Score selected onboarding answers (primary = 3, secondary = 1) and return the
- * top 2-3 existing modules sorted descending by score with stable ordering on
- * ties. Returns [] when nothing is selected.
+ * Score catalog templates against selected focus areas and an optional note,
+ * returning up to 3 top matches in descending score order (ties preserve
+ * catalog order). Returns `[]` when nothing matches.
  */
-export function recommend(
-  interests: readonly OnboardingInterestId[],
-  goals: readonly OnboardingGoalId[],
+export function recommendTemplates(
+  focusAreas: readonly OnboardingFocusId[],
   availableTemplates: readonly OnboardingTemplate[],
-  otherInterest = '',
+  note = '',
 ): OnboardingRecommendation[] {
   if (availableTemplates.length === 0) return [];
 
-  const uniqueInterests = [...new Set(interests)];
-  const uniqueGoals = [...new Set(goals)];
-  const customTokens = uniqueInterests.includes('other') ? extractCustomTokens(otherInterest) : [];
+  const uniqueFocus = [...new Set(focusAreas)];
+  const noteTokens = extractNoteTokens(note);
+  if (uniqueFocus.length === 0 && noteTokens.length === 0) return [];
 
-  const candidates = new Map<
-    ExistingOnboardingModuleId,
-    { template: OnboardingTemplate; index: number; score: number; reasons: string[] }
-  >();
+  const seen = new Set<string>();
+  const scored: {
+    template: OnboardingTemplate;
+    index: number;
+    score: number;
+    reasons: string[];
+  }[] = [];
 
   for (const [index, template] of availableTemplates.entries()) {
-    if (!isExistingModuleId(template.id) || candidates.has(template.id)) continue;
+    if (seen.has(template.id)) continue;
+    seen.add(template.id);
 
+    const haystack = templateHaystack(template);
+    const category = template.category.toLowerCase();
     let score = 0;
     const reasons: string[] = [];
-    const addScore = (points: number, clause: string) => {
+
+    const add = (points: number, reason: string) => {
       score += points;
-      if (!reasons.includes(clause)) reasons.push(clause);
+      if (!reasons.includes(reason)) reasons.push(reason);
     };
 
-    for (const interest of uniqueInterests) {
-      const rule = INTEREST_RULES[interest];
+    for (const focusId of uniqueFocus) {
+      const rule = FOCUS_RULES[focusId];
       if (!rule) continue;
-      if (rule.primary === template.id) {
-        addScore(PRIMARY_POINTS, `you selected ${interestLabel(interest)}`);
-      } else if (rule.secondary === template.id) {
-        addScore(SECONDARY_POINTS, `you selected ${interestLabel(interest)}`);
+      if (rule.primaryIds.includes(template.id)) {
+        add(PRIMARY_POINTS, focusLabel(focusId));
+      } else if (rule.secondaryIds.includes(template.id)) {
+        add(SECONDARY_POINTS, focusLabel(focusId));
+      } else if (
+        rule.categories.includes(category) ||
+        rule.keywords.some((keyword) => matchesWord(haystack, keyword))
+      ) {
+        add(PRIMARY_POINTS - 1, focusLabel(focusId));
       }
     }
 
-    if (customTokens.length > 0) {
-      const haystack = `${templateSearchText(template)} ${MODULE_OTHER_KEYWORDS[template.id].join(' ')}`;
-      const matchedToken = customTokens.find((token) => matchesKeyword(haystack, token));
-      if (matchedToken) {
-        addScore(PRIMARY_POINTS, `your workflow mentions "${matchedToken}"`);
-      }
-    }
-
-    for (const goal of uniqueGoals) {
-      const rule = GOAL_RULES[goal];
-      if (!rule) continue;
-      if (rule.primary === template.id) {
-        addScore(PRIMARY_POINTS, `you want to ${goalLabel(goal).toLowerCase()}`);
-      } else if (rule.secondary === template.id) {
-        addScore(SECONDARY_POINTS, `you want to ${goalLabel(goal).toLowerCase()}`);
-      }
+    if (noteTokens.length > 0) {
+      const matched = noteTokens.find((token) => matchesWord(haystack, token));
+      if (matched) add(NOTE_MATCH_POINTS, `"${matched}"`);
     }
 
     if (score > 0) {
-      candidates.set(template.id, { template, index, score, reasons });
+      scored.push({ template, index, score, reasons });
     }
   }
 
-  return [...candidates.values()]
-    .toSorted((left, right) => {
-      if (right.score !== left.score) return right.score - left.score;
-      return left.index - right.index;
-    })
+  return scored
+    .toSorted((left, right) => right.score - left.score || left.index - right.index)
     .slice(0, MAX_RECOMMENDATIONS)
     .map((item) => ({
       template: item.template,
-      reasons: item.reasons,
-      reason: formatRecommendationReason(item.reasons),
+      reason: formatReason(item.reasons),
       score: item.score,
     }));
 }
 
 /**
- * Intersect candidate module IDs with the 4 valid onboarding modules (and, when
- * provided, the currently available template entries), deduplicating cleanly.
+ * Order all catalog templates with recommended templates first, keeping every
+ * remaining catalog template available right below.
  */
-export function filterValidOnboardingModuleIds(
-  ids: readonly string[] | undefined,
-  availableTemplates?: readonly OnboardingTemplate[],
-): string[] {
-  if (!ids || ids.length === 0) return [];
-  const allowedIds = availableTemplates
-    ? new Set(
-        availableTemplates.map((template) => template.id).filter((id) => isExistingModuleId(id)),
-      )
-    : EXISTING_MODULE_ID_SET;
-  const seen = new Set<string>();
-  for (const id of ids) {
-    if (allowedIds.has(id)) seen.add(id);
-  }
-  return [...seen];
-}
-
-/**
- * Return the 4 existing modules ordered with top recommendations first,
- * followed by remaining available modules in catalog order.
- */
-export function orderOnboardingModules(
+export function orderOnboardingTemplates(
   recommendations: readonly OnboardingRecommendation[],
   availableTemplates: readonly OnboardingTemplate[],
 ): {
-  displayedTemplates: OnboardingTemplate[];
-  recommendedIds: Set<string>;
+  readonly orderedTemplates: readonly OnboardingTemplate[];
+  readonly recommendedById: ReadonlyMap<string, OnboardingRecommendation>;
 } {
-  const existingTemplates = availableTemplates.filter((template) =>
-    isExistingModuleId(template.id),
-  );
-  const byId = new Map(existingTemplates.map((template) => [template.id, template]));
-  const recommendedTemplates = recommendations
-    .map((item) => byId.get(item.template.id) ?? item.template)
-    .filter(
-      (template, index, list) => list.findIndex((entry) => entry.id === template.id) === index,
-    );
-  const recommendedIds = new Set(recommendedTemplates.map((template) => template.id));
-  const remainingTemplates = existingTemplates.filter(
-    (template) => !recommendedIds.has(template.id),
-  );
-  return {
-    displayedTemplates: [...recommendedTemplates, ...remainingTemplates],
-    recommendedIds,
-  };
+  const recommendedById = new Map(recommendations.map((item) => [item.template.id, item]));
+  const seen = new Set<string>();
+  const ordered: OnboardingTemplate[] = [];
+
+  for (const item of recommendations) {
+    if (!seen.has(item.template.id)) {
+      seen.add(item.template.id);
+      ordered.push(item.template);
+    }
+  }
+  for (const template of availableTemplates) {
+    if (!seen.has(template.id)) {
+      seen.add(template.id);
+      ordered.push(template);
+    }
+  }
+
+  return { orderedTemplates: ordered, recommendedById };
 }

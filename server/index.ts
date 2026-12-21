@@ -57,7 +57,6 @@ import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountTemplatesRoutes } from './routes/templates.ts';
 import { mount as mountOnboardingRoutes } from './routes/onboarding.ts';
-import { cancelAllOnboardingWorkspaceCreates } from './workspace-onboarding.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
@@ -271,7 +270,7 @@ mountExternalFileRoutes(app, { registrationToken: internalMainToken });
 mountDocumentExportRoutes(app, { internalToken: internalMainToken });
 // Templates browsing works before any folder is open too.
 mountTemplatesRoutes(app);
-// Onboarding preferences and workspace creation also run before any folder is open.
+// Onboarding completion/skip preferences also run before any folder is open.
 mountOnboardingRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
@@ -567,7 +566,6 @@ async function shutdown(reason: string): Promise<void> {
   try { stopAgentRuntime('codex'); } catch { /* swallow */ }
   try { stopAgentRuntime('antigravity'); } catch { /* swallow */ }
   try { stopAgentRuntime('stashbase'); } catch { /* swallow */ }
-  try { await cancelAllOnboardingWorkspaceCreates(); } catch { /* swallow */ }
   // Hard ceiling: conversion cancellation may spend up to 2.5 s waiting for
   // extractor process groups to exit. Exit anyway if a step wedges.
   const exitTimer = setTimeout(() => process.exit(0), 6500);

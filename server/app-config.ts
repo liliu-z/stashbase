@@ -120,7 +120,7 @@ export interface AppConfigFile {
    * next one starts. A memory rather than a preference: losing it only
    * returns the next copy to the folder home. */
   lastCopyLocation?: string;
-  /** First-time onboarding selections and completion status. */
+  /** First-run onboarding completion/skip status. */
   onboarding?: Partial<OnboardingPreferences>;
 }
 

@@ -1,141 +1,49 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { OnboardingWorkspaceError } from '@/features/onboarding/application/ports';
-import { createOnboardingAdapter } from '@/features/onboarding/infrastructure/onboarding-api';
 import type { HttpClient } from '@/platform/http/client';
 
+import { createOnboardingAdapter } from './onboarding-api';
+
 describe('createOnboardingAdapter', () => {
-  it('posts seed + templates and parses rootFiles and <dir> module results', async () => {
-    const request = vi.fn<HttpClient['request']>(async () => ({
-      status: 200,
-      headers: {},
-      body: {
-        path: '/tmp/Launch HQ',
-        workspaceName: 'Launch HQ',
-        copiedTemplates: [
-          {
-            id: 'client-coordinator',
-            name: 'Client Coordinator',
-            relativePath: 'client-ops',
-          },
-        ],
-        rootFiles: [
-          '.shortcuts.json',
-          'AGENTS.md',
-          'CLAUDE.md',
-          'README.md',
-          'client-ops',
-          'context',
-          'workflows',
-        ],
-      },
-    }));
+  it('loads and saves onboarding state through /api/onboarding', async () => {
+    const request = vi.fn<HttpClient['request']>();
+    request
+      .mockResolvedValueOnce({
+        status: 200,
+        body: { completed: false, skipped: false, updatedAt: null },
+        headers: {},
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        body: { completed: true, skipped: false, updatedAt: '2026-12-21T00:00:00.000Z' },
+        headers: {},
+      });
+
     const adapter = createOnboardingAdapter({ request });
+    const signal = new AbortController().signal;
 
-    const result = await adapter.createWorkspace(
-      {
-        workspaceName: 'Launch HQ',
-        location: '/tmp',
-        templates: [
-          {
-            id: 'client-coordinator',
-            name: 'Client Coordinator',
-            dir: 'client-ops',
-            sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/client-coordinator',
-          },
-        ],
-        seed: {
-          interests: ['building-in-public'],
-          goals: ['manage-clients'],
-          otherInterest: 'local tools',
-        },
-      },
-      new AbortController().signal,
-    );
+    const initial = await adapter.load(signal);
+    expect(initial).toEqual({ completed: false, skipped: false, updatedAt: null });
 
-    expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({
-        path: '/api/onboarding/workspace',
-        method: 'POST',
-        body: expect.objectContaining({
-          workspaceName: 'Launch HQ',
-          seed: {
-            interests: ['building-in-public'],
-            goals: ['manage-clients'],
-            otherInterest: 'local tools',
-          },
-        }),
-      }),
-    );
-    expect(result.rootFiles).toContain('README.md');
-    expect(result.copiedTemplates[0]?.relativePath).toBe('client-ops');
+    const saved = await adapter.save({ completed: true }, signal);
+    expect(saved.completed).toBe(true);
+    expect(request).toHaveBeenNthCalledWith(2, {
+      body: { completed: true },
+      method: 'PUT',
+      path: '/api/onboarding',
+      signal,
+    });
   });
 
-  it('recovers from a lost POST response via the operationId receipt and cancels on abort', async () => {
-    const requests: Array<{ path: string; method?: string | undefined }> = [];
-    let call = 0;
-    const request = vi.fn<HttpClient['request']>(async (options) => {
-      requests.push({ path: options.path, method: options.method });
-      call += 1;
-      if (call === 1) throw new Error('socket hangup');
-      return {
-        status: 200,
-        headers: {},
-        body: {
-          path: '/tmp/Recovered',
-          workspaceName: 'Recovered',
-          copiedTemplates: [],
-          rootFiles: ['AGENTS.md'],
-        },
-      };
+  it('rejects malformed responses', async () => {
+    const request = vi.fn<HttpClient['request']>().mockResolvedValue({
+      status: 200,
+      body: { current: null, homeDir: '/project', recent: [] },
+      headers: {},
     });
     const adapter = createOnboardingAdapter({ request });
-    const recovered = await adapter.createWorkspace(
-      { workspaceName: 'Recovered', location: '/tmp', templates: [] },
-      new AbortController().signal,
+    await expect(adapter.load(new AbortController().signal)).rejects.toThrow(
+      'Could not load onboarding preferences.',
     );
-    expect(recovered.workspaceName).toBe('Recovered');
-    expect(requests[0]).toEqual({ path: '/api/onboarding/workspace', method: 'POST' });
-    expect(requests[1]?.path).toMatch(/^\/api\/onboarding\/workspace\/[0-9a-f-]+$/u);
-
-    const aborted = new AbortController();
-    aborted.abort();
-    await expect(
-      adapter.createWorkspace(
-        { workspaceName: 'Cancelled', location: '/tmp', templates: [] },
-        aborted.signal,
-      ),
-    ).rejects.toMatchObject({ outcome: 'unknown' });
-    expect(requests.at(-1)?.method).toBe('DELETE');
-  });
-
-  it('maps server refusal codes to OnboardingWorkspaceError outcomes', async () => {
-    const codes = [
-      ['DESTINATION_EXISTS', 'conflict'],
-      ['UNKNOWN_MODULE', 'refused'],
-      ['MODULE_DOWNLOAD_FAILED', 'refused'],
-      ['INVALID_ARCHIVE', 'refused'],
-      ['MODULE_CONFLICT', 'refused'],
-    ] as const;
-
-    for (const [code, outcome] of codes) {
-      const request = vi.fn<HttpClient['request']>(async () => ({
-        status: code === 'DESTINATION_EXISTS' ? 409 : 400,
-        headers: {},
-        body: { code, error: 'Failed' },
-      }));
-      const adapter = createOnboardingAdapter({ request });
-      let caught: unknown;
-      try {
-        await adapter.createWorkspace(
-          { workspaceName: 'Fail', location: '/tmp', templates: [] },
-          new AbortController().signal,
-        );
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(OnboardingWorkspaceError);
-      expect((caught as OnboardingWorkspaceError).outcome).toBe(outcome);
-    }
   });
 });

@@ -94,6 +94,11 @@ export interface WorkspacePreferencesPort {
   setShowHiddenFiles(next: boolean, signal: AbortSignal): Promise<boolean>;
 }
 
+interface ProjectCreationSeed {
+  readonly focusAreas: readonly string[];
+  readonly note: string;
+}
+
 /** Create a starter project folder (with 0, 1, or more template modules). The
  *  server owns isolated staging, atomic publication, and registration; this
  *  maps refusal codes to reader-facing copy. */
@@ -106,13 +111,14 @@ export interface CreateProjectPort {
    *  the same rule the request will meet. */
   folderNameIssue(name: string): string | null;
   /** Creates a brand-new starter project folder inside `location` (optionally
-   *  assembled with pluggable modules) and returns its path. Refuses existing
-   *  destinations without overwriting them. */
+   *  assembled with pluggable modules and onboarding seed facts) and returns
+   *  its path. Refuses existing destinations without overwriting them. */
   create(
     folderName: string,
     location: string,
     signal: AbortSignal,
     modules?: readonly string[],
+    seed?: ProjectCreationSeed,
   ): Promise<string>;
 }
 

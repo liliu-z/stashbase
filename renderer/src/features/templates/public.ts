@@ -12,4 +12,3 @@ export { createTemplatesIndexAdapter } from './infrastructure/templates-api';
 export { useTemplates } from './hooks/use-templates';
 export { TemplatesOverlay } from './ui/overlay';
 export { TemplatesShop } from './ui/shop';
-export { TemplateEntryPage } from './ui/detail';

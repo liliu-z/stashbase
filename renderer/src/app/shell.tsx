@@ -25,6 +25,7 @@ import {
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
+  ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
@@ -297,10 +298,10 @@ function WorkspaceWindow() {
   const featuredTemplate = templates.welcomeCard;
   const onboarding = useOnboardingExperience({
     entry,
-    featuredTemplate,
-    templatesBand: templates.band,
+    templates: templates.modules,
     isRestoringSession: session.status.kind === 'restoring',
     onCloseSettings: chrome.settings.close,
+    onProjectCreated: handleProjectCreated,
     project: project ?? null,
   });
   const updateNotice = useUpdateNotice(dependencies.updates);
@@ -362,7 +363,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
-              onboardingSection={onboarding.settingsSection}
+              onOpenSetupGuide={onboarding.openSetupGuide}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -472,7 +473,21 @@ function WorkspaceWindow() {
             welcomeUpdate={session.status.kind === 'restoring' ? undefined : notices.titlebarUpdate}
           />
         }
-        welcome={onboarding.welcomeSurface}
+        welcome={
+          <ProjectWelcome
+            {...dependencies.project}
+            templates={templates.band}
+            entry={entry}
+            featuredTemplate={featuredTemplate}
+            isRestoringSession={session.status.kind === 'restoring'}
+            onOpenFeaturedTemplate={
+              featuredTemplate
+                ? () => entry.createWithModules([featuredTemplate.id], featuredTemplate.name)
+                : undefined
+            }
+            revealLabel={dependencies.workspace.revealLabel}
+          />
+        }
       />
     </>
   );

@@ -1,61 +1,48 @@
 /**
- * Ports owned by the Onboarding feature: local preferences persistence and
- * multi-template workspace creation.
+ * Feature ports owned by onboarding. Adapters live in infrastructure or are
+ * wired by app composition from existing workspace ports.
  */
-import type {
-  CreatedOnboardingWorkspace,
-  OnboardingGoalId,
-  OnboardingInterestId,
-  OnboardingPreferences,
-  OnboardingStepId,
-  OnboardingTemplate,
-  OnboardingWorkspaceSeed,
-} from '@/features/onboarding/domain/types';
-import { featureErrorClass, type FeatureError } from '@/shared/domain/feature-error';
+import type { OnboardingProjectSeed, OnboardingState } from '@/features/onboarding/domain/types';
 
-export type OnboardingPreferencesUpdate = Partial<{
-  completed: boolean;
-  skipped: boolean;
-  step: OnboardingStepId;
-  interests: OnboardingInterestId[];
-  otherInterest: string;
-  goals: OnboardingGoalId[];
-  selectedTemplateIds: string[];
-  workspaceName: string;
-  promptedAccounts: string[];
-}>;
-
-interface OnboardingPreferencesPort {
-  /** Returns null when the host does not serve onboarding state (e.g. an
-   *  isolated smoke fixture), so callers fail open to the welcome screen. */
-  load(signal: AbortSignal): Promise<OnboardingPreferences | null>;
-  save(update: OnboardingPreferencesUpdate, signal: AbortSignal): Promise<OnboardingPreferences>;
+export interface OnboardingStateUpdate {
+  readonly completed?: boolean | undefined;
+  readonly skipped?: boolean | undefined;
 }
 
-interface OnboardingWorkspacePort {
-  location(signal: AbortSignal): Promise<string>;
-  folderNameIssue(name: string): string | null;
-  createWorkspace(
-    input: {
-      workspaceName: string;
-      location: string;
-      templates: readonly Pick<OnboardingTemplate, 'id' | 'name' | 'dir' | 'sourceUrl'>[];
-      seed?: OnboardingWorkspaceSeed;
-    },
+export interface OnboardingPort {
+  load(signal: AbortSignal): Promise<OnboardingState>;
+  save(update: OnboardingStateUpdate, signal: AbortSignal): Promise<OnboardingState>;
+}
+
+/** Structurally compatible with `CreateProjectPort` from Workspace so app
+ *  composition passes the shared starter project transport without duplicating it. */
+export interface OnboardingProjectCreatorPort {
+  create(
+    name: string,
+    parentDirectory: string,
     signal: AbortSignal,
-  ): Promise<CreatedOnboardingWorkspace>;
+    moduleIds?: readonly string[],
+    seed?: OnboardingProjectSeed,
+  ): Promise<string>;
+  folderNameIssue(candidate: string): string | null;
+  location(signal: AbortSignal): Promise<string>;
 }
 
-export type OnboardingPort = OnboardingPreferencesPort & OnboardingWorkspacePort;
+type OnboardingFolderPickResult =
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'failed'; readonly failure: { readonly message: string } }
+  | { readonly status: 'selected'; readonly folderPath: string };
 
-export type OnboardingError = FeatureError<'rejected'>;
-export const OnboardingError = featureErrorClass<'rejected'>('OnboardingError');
+/** Structurally compatible with `ProjectFolderPickerPort`. */
+export interface OnboardingFolderPickerPort {
+  chooseFolder(options?: { defaultPath?: string }): Promise<OnboardingFolderPickResult>;
+}
 
-export class OnboardingWorkspaceError extends OnboardingError {
-  readonly outcome: 'conflict' | 'retained' | 'unknown' | 'refused';
-
-  constructor(message: string, outcome: 'conflict' | 'retained' | 'unknown' | 'refused') {
-    super('rejected', message);
-    this.outcome = outcome;
-  }
+/** Structural shape of `ProjectImportError` for conflict / retained recovery
+ *  without importing sibling feature classes. */
+export interface OnboardingCreateFailureLike {
+  readonly message: string;
+  readonly outcome?: 'conflict' | 'retained' | 'unknown' | 'refused' | undefined;
+  readonly destination?: { readonly path: string; readonly directory: boolean } | null | undefined;
+  readonly retainedPath?: string | null | undefined;
 }
