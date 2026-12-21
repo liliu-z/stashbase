@@ -335,3 +335,35 @@ it('renders built-in suggestions in the empty-chat grid without mixing them into
     expect(screen.queryByRole('button', { name: 'Set up project memory' })).toBeNull(),
   );
 });
+
+it('collapses large shortcut grids behind an inline toggle and resets when the project changes', async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  const nine = Array.from({ length: 9 }, (_, index) => ({
+    id: `s-${index + 1}`,
+    label: `Shortcut ${index + 1}`,
+    prompt: `Prompt ${index + 1}`,
+    usesLabel: false,
+    problem: null,
+  }));
+  props.port.read.mockResolvedValue({ version: 'many', problem: null, shortcuts: nine });
+  const { rerender } = render(<ShortcutGrid {...props} />, {
+    wrapper: queryWrapper(createTestQueryClient()),
+  });
+
+  await screen.findByRole('button', { name: 'Shortcut 1' });
+  expect(screen.getByRole('button', { name: 'Shortcut 6' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Shortcut 7' })).toBeNull();
+
+  const expand = screen.getByRole('button', { name: '+3 more' });
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  await user.click(expand);
+
+  expect(screen.getByRole('button', { name: 'Shortcut 9' })).toBeTruthy();
+  const collapse = screen.getByRole('button', { name: 'Show less' });
+  expect(collapse.getAttribute('aria-expanded')).toBe('true');
+
+  rerender(<ShortcutGrid {...props} folder="Second" />);
+  await screen.findByRole('button', { name: '+3 more' });
+  expect(screen.queryByRole('button', { name: 'Shortcut 7' })).toBeNull();
+});

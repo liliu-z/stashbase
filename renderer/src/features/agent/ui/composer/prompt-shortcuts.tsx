@@ -47,16 +47,25 @@ interface Props {
   insert(text: string): void;
 }
 
+const INITIAL_VISIBLE_SHORTCUTS = 6;
+
 /** Centered suggestion pills beneath the empty-chat greeting. Keeps short
  *  labels light and balanced above the composer across narrow and wide panes. */
 export function ShortcutGrid({ port, folder, generation, disabled, insert }: Props) {
   const shape = useShape();
+  const scopeKey = `${folder}\0${generation}`;
+  const [expandedScope, setExpandedScope] = useState<string | null>(null);
   const { query, dismissSuggestion } = usePromptShortcuts(port, folder, generation, true);
   const items = emptyChatShortcutItems(query.data);
   if (query.error || !items.length) return null;
+  const overflow = items.length - INITIAL_VISIBLE_SHORTCUTS;
+  const collapsible = overflow >= 2;
+  const expanded = expandedScope === scopeKey;
+  const visibleItems =
+    collapsible && !expanded ? items.slice(0, INITIAL_VISIBLE_SHORTCUTS) : items;
   return (
     <div className="mx-auto mt-2 flex w-full max-w-[36rem] [flex-wrap:balance] flex-wrap justify-center gap-2">
-      {items.map((item) =>
+      {visibleItems.map((item) =>
         item.dismissible ? (
           <div
             key={item.id}
@@ -111,6 +120,22 @@ export function ShortcutGrid({ port, folder, generation, disabled, insert }: Pro
             {item.label}
           </button>
         ),
+      )}
+      {collapsible && (
+        <button
+          type="button"
+          disabled={disabled}
+          aria-expanded={expanded}
+          className={focusRing(
+            cn(
+              shape.item,
+              'max-w-full min-w-0 border border-dashed border-border px-3 py-1.5 text-caption text-muted-foreground transition-colors duration-fast outline-none hover:border-foreground/25 hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
+            ),
+          )}
+          onClick={() => setExpandedScope(expanded ? null : scopeKey)}
+        >
+          {expanded ? 'Show less' : `+${overflow} more`}
+        </button>
       )}
     </div>
   );
