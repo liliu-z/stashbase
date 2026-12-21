@@ -700,11 +700,22 @@ export function startOnDemandTranscription(
   if (!spec) return null;
   const sourcePath = filesystemPath.absolute(sourceAbs);
   if (isConversionPending(sourcePath)) {
+    if (stoppedConversion(sourcePath)?.status === 'cancelled') {
+      throw Object.assign(
+        new Error('Transcription is still stopping. Try again once it has stopped.'),
+        { status: 409, code: 'TRANSCRIPTION_CANCELLING' },
+      );
+    }
     promoteConversion(sourcePath, 'interactive');
     return getConversionCompletion(sourcePath);
   }
   clearRecord(sourcePath);
-  return maybeConvert(sourceAbs, spec, { urgency: 'interactive', retryFailed: true });
+  (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(sourceAbs);
+  return maybeConvert(sourceAbs, spec, {
+    urgency: 'interactive',
+    retryFailed: true,
+    bypassBlobCache: true,
+  });
 }
 
 function findAutoSpec(candidate: string): ConversionSpec | null {

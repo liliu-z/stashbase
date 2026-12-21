@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 
@@ -17,15 +17,30 @@ const resource = {
 
 const projectWav = { folderPath: '/project/notes', path: 'calls/interview.wav' };
 
+function readyModelStatus(
+  overrides: Partial<NonNullable<MediaTranscriptState['modelStatus']>> = {},
+) {
+  return {
+    phase: 'ready' as const,
+    downloadedBytes: 100,
+    totalBytes: 100,
+    error: null,
+    ...overrides,
+  };
+}
+
 function fakeTranscriptApi(
   initial: MediaTranscriptState,
   overrides: Partial<MediaTranscriptPort> = {},
 ): MediaTranscriptPort {
   return {
     load: vi.fn(async (): Promise<MediaTranscriptState> => initial),
-    start: vi.fn(async (): Promise<MediaTranscriptState> => ({ status: 'queued', modelPhase: 'ready' })),
+    start: vi.fn(async (): Promise<MediaTranscriptState> => ({
+      status: 'queued',
+      modelStatus: readyModelStatus(),
+    })),
     cancel: vi.fn(async () => undefined),
-    downloadModel: vi.fn(async () => 'ready' as const),
+    downloadModel: vi.fn(async () => readyModelStatus()),
     ...overrides,
   };
 }
@@ -66,9 +81,9 @@ it('uses an audio player for audio sources', () => {
   expect(screen.getByLabelText('voice.wav playback').tagName).toBe('AUDIO');
 });
 
-it('keeps transcription hidden for external file grants', () => {
-  const transcriptApi = fakeTranscriptApi({ status: 'none', modelPhase: 'ready' });
-  render(
+it('keeps transcription hidden for external file grants and non-transcribable compressed media', () => {
+  const transcriptApi = fakeTranscriptApi({ status: 'none', modelStatus: readyModelStatus() });
+  const externalView = render(
     <MediaDocument
       active
       isExternal
@@ -81,22 +96,47 @@ it('keeps transcription hidden for external file grants', () => {
   );
   expect(transcriptApi.load).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Transcript')).toBeNull();
+  externalView.unmount();
+
+  render(
+    <MediaDocument
+      active
+      name="recording.mp3"
+      path="calls/recording.mp3"
+      resource={resource}
+      source={{ folderPath: '/project/notes', path: 'calls/recording.mp3' }}
+      transcriptApi={transcriptApi}
+    />,
+  );
+  expect(transcriptApi.load).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Transcript')).toBeNull();
+  expect(screen.queryByText(/WAV/i)).toBeNull();
 });
 
-it('prompts to download a missing voice model and starts download on click', async () => {
+it('prompts to download a missing voice model, renders download byte progress and errors, and enables Transcribe once ready', async () => {
   const user = userEvent.setup();
-  let modelPhase: MediaTranscriptState['modelPhase'] = 'missing';
+  let modelStatus: NonNullable<MediaTranscriptState['modelStatus']> = {
+    phase: 'missing',
+    downloadedBytes: 0,
+    totalBytes: 766_000_000,
+    error: null,
+  };
   const transcriptApi = fakeTranscriptApi(
-    { status: 'none', modelPhase: 'missing' },
+    { status: 'none', modelStatus },
     {
-      load: vi.fn(async () => ({ status: 'none' as const, modelPhase })),
+      load: vi.fn(async () => ({ status: 'none' as const, modelStatus })),
       downloadModel: vi.fn(async () => {
-        modelPhase = 'ready';
-        return 'ready' as const;
+        modelStatus = {
+          phase: 'downloading',
+          downloadedBytes: 383_000_000,
+          totalBytes: 766_000_000,
+          error: null,
+        };
+        return modelStatus;
       }),
     },
   );
-  render(
+  const view = render(
     <MediaDocument
       active
       name="interview.wav"
@@ -109,26 +149,32 @@ it('prompts to download a missing voice model and starts download on click', asy
   const button = await screen.findByRole('button', { name: 'Download voice model' });
   await user.click(button);
   expect(transcriptApi.downloadModel).toHaveBeenCalledTimes(1);
-  expect(await screen.findByRole('button', { name: 'Transcribe' })).toBeTruthy();
-});
+  expect(await screen.findByText(/365\s*MB\s*\/\s*731\s*MB/i)).toBeTruthy();
 
-it('triggers transcription, displays yielded/progress states, and cancels cleanly', async () => {
-  const user = userEvent.setup();
-  let current: MediaTranscriptState = { status: 'none', modelPhase: 'ready' };
-  const transcriptApi = fakeTranscriptApi(current, {
-    load: vi.fn(async () => current),
-    start: vi.fn(async () => {
-      current = {
-        status: 'transcribing',
-        progress: { phase: 'transcribing', decodedMs: 15_000, durationMs: 60_000 },
-        modelPhase: 'ready',
-      };
-      return current;
-    }),
-    cancel: vi.fn(async () => {
-      current = { status: 'cancelled', modelPhase: 'ready' };
-    }),
-  });
+  // Model download error surfaces actual message and Download button for retry.
+  modelStatus = {
+    phase: 'failed',
+    downloadedBytes: 383_000_000,
+    totalBytes: 766_000_000,
+    error: 'Checksum mismatch',
+  };
+  view.unmount();
+  const errorView = render(
+    <MediaDocument
+      active
+      name="interview.wav"
+      path={projectWav.path}
+      resource={resource}
+      source={projectWav}
+      transcriptApi={transcriptApi}
+    />,
+  );
+  expect(await screen.findByText('Checksum mismatch')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Retry model download' })).toBeTruthy();
+  errorView.unmount();
+
+  // Ready model unlocks Transcribe button.
+  modelStatus = readyModelStatus();
   render(
     <MediaDocument
       active
@@ -139,21 +185,70 @@ it('triggers transcription, displays yielded/progress states, and cancels cleanl
       transcriptApi={transcriptApi}
     />,
   );
-
-  await user.click(await screen.findByRole('button', { name: 'Transcribe' }));
-  expect(transcriptApi.start).toHaveBeenCalledWith(projectWav, expect.any(AbortSignal));
-  expect(await screen.findByText(/Transcribing locally \(00:15 \/ 01:00\)/)).toBeTruthy();
-
-  await user.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(transcriptApi.cancel).toHaveBeenCalledWith(projectWav, expect.any(AbortSignal));
   expect(await screen.findByRole('button', { name: 'Transcribe' })).toBeTruthy();
+});
+
+it('triggers transcription, displays yielded/progress states, polls without duplicate timers, and cancels cleanly', async () => {
+  vi.useFakeTimers();
+  try {
+    let current: MediaTranscriptState = { status: 'none', modelStatus: readyModelStatus() };
+    const loadMock = vi.fn(async () => current);
+    const transcriptApi = fakeTranscriptApi(current, {
+      load: loadMock,
+      start: vi.fn(async () => {
+        current = {
+          status: 'transcribing',
+          progress: { phase: 'transcribing', decodedMs: 15_000, durationMs: 60_000 },
+          modelStatus: readyModelStatus(),
+        };
+        return current;
+      }),
+      cancel: vi.fn(async () => {
+        current = { status: 'cancelled', modelStatus: readyModelStatus() };
+      }),
+    });
+    render(
+      <MediaDocument
+        active
+        name="interview.wav"
+        path={projectWav.path}
+        resource={resource}
+        source={projectWav}
+        transcriptApi={transcriptApi}
+      />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Transcribe' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(transcriptApi.start).toHaveBeenCalledWith(projectWav, expect.any(AbortSignal));
+    expect(screen.getByText(/Transcribing locally \(00:15 \/ 01:00\)/)).toBeTruthy();
+    const loadsBeforePoll = loadMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    });
+    expect(loadMock.mock.calls.length).toBe(loadsBeforePoll + 1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(transcriptApi.cancel).toHaveBeenCalledWith(projectWav, expect.any(AbortSignal));
+    expect(screen.getByRole('button', { name: 'Transcribe' })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('surfaces failures with Retry and paused status when Voice typing yields', async () => {
   const apiYielded = fakeTranscriptApi({
     status: 'yielded',
     progress: { phase: 'yielded' },
-    modelPhase: 'ready',
+    modelStatus: readyModelStatus(),
   });
   const view = render(
     <MediaDocument
@@ -171,7 +266,7 @@ it('surfaces failures with Retry and paused status when Voice typing yields', as
   const apiFailed = fakeTranscriptApi({
     status: 'failed',
     error: 'Unsupported WAV codec',
-    modelPhase: 'ready',
+    modelStatus: readyModelStatus(),
   });
   render(
     <MediaDocument
@@ -195,7 +290,7 @@ it('renders clickable timestamps, seeks immediately or after loadedmetadata, and
       { startMs: 0, endMs: 12_000, text: 'First point' },
       { startMs: 12_000, endMs: 25_000, text: 'Second point' },
     ],
-    modelPhase: 'ready',
+    modelStatus: readyModelStatus(),
   });
   render(
     <MediaDocument
@@ -239,7 +334,7 @@ it('navigates search hits with timestampMs into the media player after transcrip
       { startMs: 0, endMs: 15_000, text: 'Opening intro' },
       { startMs: 45_000, endMs: 62_000, text: 'Crucial budget decision' },
     ],
-    modelPhase: 'ready',
+    modelStatus: readyModelStatus(),
   });
   navigation.requestSearch('tab-1', {
     caseSensitive: false,

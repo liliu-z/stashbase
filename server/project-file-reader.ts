@@ -610,6 +610,7 @@ async function waitForPreparationBounded(
   try {
     return await new Promise<'completed' | 'timed-out'>((resolve, reject) => {
       timer = setTimeout(() => resolve('timed-out'), timeoutMs);
+      timer.unref?.();
       if (signal) {
         onAbort = () => reject(signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
         signal.addEventListener('abort', onAbort, { once: true });

@@ -127,6 +127,11 @@ test('FILE_FORMAT_REGISTRY is the single source of truth across server and rende
   assert.equal(isTranscribableMediaPath('recordings/interview.mp3'), false);
   assert.equal(hasOnDemandDerivedSupport('recordings/interview.wav'), true);
   assert.equal(hasOnDemandDerivedSupport('recordings/interview.mp3'), false);
+  assert.equal(fileCapabilitiesForPath('recordings/interview.wav')?.id, 'transcribable-audio');
   assert.equal(fileCapabilitiesForPath('recordings/interview.wav')?.preparation, 'on-demand');
+  assert.equal(fileCapabilitiesForPath('recordings/interview.wav')?.searchKind, 'on-demand');
+  assert.equal(fileCapabilitiesForPath('recordings/interview.mp3')?.id, 'audio-video');
+  assert.equal(fileCapabilitiesForPath('recordings/interview.mp3')?.preparation, 'none');
+  assert.equal(fileCapabilitiesForPath('recordings/interview.mp3')?.searchKind, 'none');
   assert.equal(isConvertibleSource('recordings/interview.wav'), false);
 });

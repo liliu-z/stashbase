@@ -1,3 +1,7 @@
+/**
+ * Transcript status, model-download progress, and clickable timestamped cue list
+ * rendered beneath the media player for transcribable project recordings.
+ */
 import type { RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -6,8 +10,10 @@ import {
   formatTranscriptTime,
   type MediaTranscriptState,
 } from '@/features/documents/domain/transcript';
+import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { ProgressBar } from '@/shared/ui/progress-bar';
+import { formatBytes } from '@/shared/utils/format-bytes';
 
 export interface TranscriptPanelProps {
   busy: 'starting' | 'cancelling' | 'downloading' | null;
@@ -34,11 +40,17 @@ export function TranscriptPanel({
   scrollerRef,
   state,
 }: TranscriptPanelProps) {
+  const shape = useShape();
   if (!state && !error) return null;
 
   if (state?.status === 'unsupported') {
     return (
-      <div className="w-full max-w-2xl rounded-lg border border-border/60 bg-surface-1/60 px-4 py-3 text-caption text-muted-foreground">
+      <div
+        className={cn(
+          'w-full max-w-2xl border border-border/60 bg-surface-1/60 px-4 py-3 text-caption text-muted-foreground',
+          shape.container,
+        )}
+      >
         {state.error ?? 'Local transcription is not supported for this file.'}
       </div>
     );
@@ -50,7 +62,10 @@ export function TranscriptPanel({
     return (
       <section
         aria-label="Transcript"
-        className="flex min-h-0 w-full max-w-2xl flex-1 flex-col rounded-lg border border-border/70 bg-surface-1"
+        className={cn(
+          'flex min-h-0 w-full max-w-2xl flex-1 flex-col border border-border/70 bg-surface-1',
+          shape.container,
+        )}
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
           <div className="flex items-center gap-2">
@@ -70,7 +85,10 @@ export function TranscriptPanel({
           </Button>
         </div>
         {error && (
-          <p className="border-b border-border/60 px-4 py-2 text-caption text-destructive" role="alert">
+          <p
+            className="border-b border-border/60 px-4 py-2 text-caption break-words text-destructive"
+            role="alert"
+          >
             {error}
           </p>
         )}
@@ -89,7 +107,8 @@ export function TranscriptPanel({
                       aria-current={isActive ? 'true' : undefined}
                       data-segment-start-ms={segment.startMs}
                       className={cn(
-                        'flex w-full items-start gap-3 rounded-md px-2.5 py-1.5 text-left text-body transition-colors',
+                        'flex w-full items-start gap-3 px-2.5 py-1.5 text-left text-body transition-colors',
+                        shape.chip,
                         isActive
                           ? 'bg-accent text-foreground'
                           : 'text-foreground/90 hover:bg-accent/50',
@@ -97,10 +116,12 @@ export function TranscriptPanel({
                       onClick={() => onSeek(segment.startMs)}
                       type="button"
                     >
-                      <span className="shrink-0 pt-0.5 font-mono text-caption tabular-nums text-muted-foreground">
+                      <span className="shrink-0 pt-0.5 font-mono text-caption text-muted-foreground tabular-nums">
                         {formatTranscriptTime(segment.startMs)}
                       </span>
-                      <span className="min-w-0 flex-1 leading-relaxed">{segment.text}</span>
+                      <span className="min-w-0 flex-1 leading-relaxed break-words">
+                        {segment.text}
+                      </span>
                     </button>
                   </li>
                 );
@@ -112,11 +133,16 @@ export function TranscriptPanel({
     );
   }
 
-  const modelPhase = state?.modelPhase;
+  const modelStatus = state?.modelStatus;
+  const modelPhase = modelStatus?.phase;
+  const modelTotalBytes = modelStatus?.totalBytes ?? 0;
+  const modelDownloadedBytes = modelStatus?.downloadedBytes ?? 0;
+  const modelPercent =
+    modelTotalBytes > 0
+      ? Math.min(100, Math.round((modelDownloadedBytes / modelTotalBytes) * 100))
+      : 0;
   const inProgress =
-    state?.status === 'queued' ||
-    state?.status === 'transcribing' ||
-    state?.status === 'yielded';
+    state?.status === 'queued' || state?.status === 'transcribing' || state?.status === 'yielded';
   const durationMs = state?.progress?.durationMs ?? 0;
   const decodedMs = state?.progress?.decodedMs ?? 0;
   const percent = durationMs > 0 ? Math.min(100, Math.round((decodedMs / durationMs) * 100)) : 0;
@@ -124,7 +150,10 @@ export function TranscriptPanel({
   return (
     <section
       aria-label="Transcript"
-      className="w-full max-w-2xl rounded-lg border border-border/70 bg-surface-1 px-4 py-3"
+      className={cn(
+        'w-full max-w-2xl border border-border/70 bg-surface-1 px-4 py-3',
+        shape.container,
+      )}
     >
       {inProgress ? (
         <div className="flex flex-col gap-2">
@@ -148,27 +177,38 @@ export function TranscriptPanel({
               Cancel
             </Button>
           </div>
-          {durationMs > 0 && (
-            <ProgressBar label="Transcription progress" live value={percent} />
-          )}
+          {durationMs > 0 && <ProgressBar label="Transcription progress" live value={percent} />}
         </div>
       ) : modelPhase === 'downloading' || modelPhase === 'verifying' ? (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col gap-2">
           <span className="text-body text-muted-foreground" role="status">
             {modelPhase === 'verifying'
               ? 'Verifying local voice model…'
-              : 'Downloading local voice model (731 MB)…'}
+              : modelTotalBytes > 0
+                ? `Downloading local voice model (${formatBytes(modelDownloadedBytes)} / ${formatBytes(modelTotalBytes)})…`
+                : 'Downloading local voice model…'}
           </span>
+          {modelPhase === 'downloading' && modelTotalBytes > 0 && (
+            <ProgressBar label="Voice model download" live value={modelPercent} />
+          )}
         </div>
       ) : modelPhase && modelPhase !== 'ready' ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-body text-muted-foreground">
-            {modelPhase === 'unsupported'
-              ? 'Local voice model is unavailable on this operating system or processor.'
-              : modelPhase === 'failed'
-                ? 'The local voice model could not be prepared.'
-                : 'Download the local voice model (731 MB) to transcribe recordings offline.'}
-          </p>
+          <div className="min-w-0 flex-1">
+            {modelPhase === 'failed' ? (
+              <p className="text-body break-words text-destructive" role="alert">
+                {modelStatus.error ?? 'The local voice model could not be prepared.'}
+              </p>
+            ) : (
+              <p className="text-body break-words text-muted-foreground">
+                {modelPhase === 'unsupported'
+                  ? 'Local voice model is unavailable on this operating system or processor.'
+                  : modelTotalBytes > 0
+                    ? `Download the local voice model (${formatBytes(modelTotalBytes)}) to transcribe recordings offline.`
+                    : 'Download the local voice model to transcribe recordings offline.'}
+              </p>
+            )}
+          </div>
           {modelPhase !== 'unsupported' && (
             <Button
               disabled={busy !== null}
@@ -185,11 +225,11 @@ export function TranscriptPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             {error ? (
-              <p className="text-body text-destructive" role="alert">
+              <p className="text-body break-words text-destructive" role="alert">
                 {error}
               </p>
             ) : state?.status === 'failed' ? (
-              <p className="text-body text-destructive" role="alert">
+              <p className="text-body break-words text-destructive" role="alert">
                 {state.error || 'Local transcription failed.'}
               </p>
             ) : (
@@ -210,7 +250,7 @@ export function TranscriptPanel({
         </div>
       )}
       {error && (inProgress || (modelPhase && modelPhase !== 'ready')) && (
-        <p className="mt-2 text-caption text-destructive" role="alert">
+        <p className="mt-2 text-caption break-words text-destructive" role="alert">
           {error}
         </p>
       )}

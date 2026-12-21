@@ -669,4 +669,24 @@ test('audio files stay out of automatic discovery and run only via explicit star
   await task;
   assert.equal(getAudioTranscriptionProgress(wav), undefined);
   assert.equal(readAll()[filesystemPath.absolute(wav)]?.status, 'failed');
+
+  // Re-transcribe on an already-ready WAV with a fresh derived note must clear the derived note
+  // and bypass the blob cache rather than returning null (which caused HTTP 415 on re-transcribe).
+  const { registerDerivedSource, derivedNoteFor } = await import('./derived-store.ts');
+  const { currentPreparedTextPathAsync } = await import('./conversion-dispatch.ts');
+  const { AUDIO_COMPLETE_MARKER } = await import('./audio-transcription.ts');
+  const { markDone } = await import('./conversion-status.ts');
+  registerDerivedSource(wav);
+  const existingNote = derivedNoteFor(wav);
+  fs.mkdirSync(path.dirname(existingNote), { recursive: true });
+  fs.writeFileSync(existingNote, `[00:00] Old transcript\n\n${AUDIO_COMPLETE_MARKER}\n`);
+  const futureSec = (Date.now() + 60_000) / 1000;
+  fs.utimesSync(existingNote, futureSec, futureSec);
+  markDone(wav);
+  assert.ok(await currentPreparedTextPathAsync(wav, 'interview.wav'));
+
+  const reprocessTask = startOnDemandTranscription(wav);
+  assert.ok(reprocessTask, 're-transcribing a ready recording must enqueue work rather than returning null');
+  assert.equal(await currentPreparedTextPathAsync(wav, 'interview.wav'), null, 're-transcribe clears prior derived note before conversion');
+  await reprocessTask;
 });

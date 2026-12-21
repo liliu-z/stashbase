@@ -308,9 +308,10 @@ export async function nativeDerivedReadRedirect(
     : sourceFormat === 'audio'
       ? 'a timestamped transcript'
       : 'extracted Markdown';
+  const sourceLabel = sourceFormat === 'audio' ? 'recording' : sourceFormat.toUpperCase();
   return {
     behavior: 'deny',
-    message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,
+    message: `StashBase has ${textKind} ready for this ${sourceLabel}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,
   };
 }
 

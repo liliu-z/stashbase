@@ -52,6 +52,14 @@ export function createSpeechService(options: {
   let idle: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   const cancelled = new Map<string, string>();
+  const unregisterIdleRelease = options.coordinator?.registerIdleDictationRelease(async () => {
+    clearTimeout(idle);
+    await retiring;
+    if (recording || closed) return;
+    const release = engine.close().catch(() => {});
+    retiring = release;
+    await release;
+  });
   const directory = (job: Recording) => path.join(options.root, job.id);
   const audioFile = (job: Recording, sequence: number) => path.join(directory(job), `${sequence}.pcm`);
   const current = (job: Recording) => recording === job && job.phase !== 'cancelled' && !closed;
@@ -293,18 +301,23 @@ export function createSpeechService(options: {
         // this flight also prevents a second retry from closing its replacement.
         ensureOwner();
         await options.coordinator?.beginDictation(job.id);
-        ensureOwner();
-        job.cursor = job.segmentStart;
-        job.segmentSamples = 0;
-        job.nativeStarted = false;
-        job.cpu = true;
-        job.error = null;
-        job.forcedError = null;
-        job.mutation = Promise.resolve();
-        job.stopRequested = false;
-        job.phase = 'recording';
-        pump(job);
-        return snapshot(job);
+        try {
+          ensureOwner();
+          job.cursor = job.segmentStart;
+          job.segmentSamples = 0;
+          job.nativeStarted = false;
+          job.cpu = true;
+          job.error = null;
+          job.forcedError = null;
+          job.mutation = Promise.resolve();
+          job.stopRequested = false;
+          job.phase = 'recording';
+          pump(job);
+          return snapshot(job);
+        } catch (error) {
+          options.coordinator?.endDictation(job.id);
+          throw error;
+        }
       })().finally(() => { job.retrying = null; });
       return job.retrying;
     },
@@ -327,6 +340,7 @@ export function createSpeechService(options: {
     },
     async close() {
       closed = true;
+      unregisterIdleRelease?.();
       clearTimeout(idle);
       if (recording) { retiring = cancel(recording); await retiring; }
       await engine.close();

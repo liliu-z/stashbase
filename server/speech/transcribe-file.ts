@@ -66,6 +66,10 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
     preempted = true;
     await engine.close();
   });
+  const onAbort = () => {
+    void engine.close().catch(() => {});
+  };
+  options.signal?.addEventListener('abort', onAbort, { once: true });
 
   const partialPath = `${options.notePath}.partial`;
   await fs.mkdir(path.dirname(options.notePath), { recursive: true });
@@ -97,6 +101,8 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
 
   async function ensureStartedAndReplay(): Promise<void> {
     if (nativeStarted) return;
+    await coordinator?.releaseIdleDictation();
+    options.signal?.throwIfAborted();
     await engine.load(options.modelPath, cpu);
     options.signal?.throwIfAborted();
     await engine.begin();
@@ -231,6 +237,7 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
     published = true;
     return { notePath: options.notePath, durationMs: decoded.durationMs, segmentCount };
   } finally {
+    options.signal?.removeEventListener('abort', onAbort);
     unregister?.();
     await engine.close().catch(() => {});
     await partialHandle?.close().catch(() => {});

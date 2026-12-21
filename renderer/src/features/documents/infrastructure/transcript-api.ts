@@ -105,13 +105,7 @@ export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscrip
       });
     },
     async downloadModel(signal) {
-      const status = await callSpeechModelWire(
-        client,
-        { error: MediaTranscriptError },
-        signal,
-        'resume',
-      );
-      return status.phase;
+      return callSpeechModelWire(client, { error: MediaTranscriptError }, signal, 'resume');
     },
   };
 }

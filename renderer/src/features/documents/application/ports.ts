@@ -18,7 +18,10 @@ import type {
 } from '@/features/documents/domain/generic-preview';
 import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
 import type { DelimitedTablePage } from '@/features/documents/domain/table';
-import type { MediaTranscriptState, SpeechModelPhase } from '@/features/documents/domain/transcript';
+import type {
+  MediaTranscriptState,
+  SpeechModelStatus,
+} from '@/features/documents/domain/transcript';
 import {
   featureErrorClass,
   FeatureError,
@@ -172,7 +175,7 @@ export interface MediaTranscriptPort {
   load(source: SourceReference, signal: AbortSignal): Promise<MediaTranscriptState>;
   start(source: SourceReference, signal: AbortSignal): Promise<MediaTranscriptState>;
   cancel(source: SourceReference, signal: AbortSignal): Promise<void>;
-  downloadModel(signal: AbortSignal): Promise<SpeechModelPhase>;
+  downloadModel(signal: AbortSignal): Promise<SpeechModelStatus>;
 }
 
 export interface DocumentQueryScope {
@@ -259,9 +262,8 @@ type MediaTranscriptFailureKind = FeatureFailureKind<
 >;
 
 export type MediaTranscriptError = FeatureError<MediaTranscriptFailureKind>;
-export const MediaTranscriptError = featureErrorClass<MediaTranscriptFailureKind>(
-  'MediaTranscriptError',
-);
+export const MediaTranscriptError =
+  featureErrorClass<MediaTranscriptFailureKind>('MediaTranscriptError');
 
 export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 

@@ -40,18 +40,25 @@ export function attachmentImageContentType(path: string): string | null {
 }
 export const DOCX_EXTENSIONS = ['docx'] as const;
 export const PPTX_EXTENSIONS = ['pptx'] as const;
+/** Media extensions supported for explicit on-demand local transcription. */
+export const TRANSCRIBABLE_MEDIA_EXTENSIONS = ['wav'] as const;
+const NON_TRANSCRIBABLE_AUDIO_EXTENSIONS = [
+  'mp3', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
+] as const;
 export const AUDIO_ONLY_SOURCE_EXTENSIONS = [
   'mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
 ] as const;
 export const VIDEO_SOURCE_EXTENSIONS = [
   'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi',
 ] as const;
+const NON_TRANSCRIBABLE_MEDIA_EXTENSIONS = [
+  ...NON_TRANSCRIBABLE_AUDIO_EXTENSIONS,
+  ...VIDEO_SOURCE_EXTENSIONS,
+] as const;
 export const AUDIO_SOURCE_EXTENSIONS = [
   ...AUDIO_ONLY_SOURCE_EXTENSIONS,
   ...VIDEO_SOURCE_EXTENSIONS,
 ] as const;
-/** Media extensions supported for explicit on-demand local transcription. */
-export const TRANSCRIBABLE_MEDIA_EXTENSIONS = ['wav'] as const;
 
 export const CONVERTIBLE_SOURCE_EXTENSIONS = [
   ...PDF_EXTENSIONS,
@@ -153,6 +160,7 @@ export interface FileFormatCapability {
     | 'image'
     | 'docx'
     | 'pptx'
+    | 'transcribable-audio'
     | 'audio-video';
   readonly extensions: readonly string[];
   readonly viewerFormat: ViewerFormat;
@@ -327,15 +335,28 @@ export const FILE_FORMAT_REGISTRY = [
     externalPreview: true,
   },
   {
+    id: 'transcribable-audio',
+    extensions: TRANSCRIBABLE_MEDIA_EXTENSIONS,
+    viewerFormat: 'audio',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'on-demand',
+    searchCategory: null,
+    preparation: 'on-demand',
+    excludeOfficeLocks: false,
+    externalPreview: false,
+  },
+  {
     id: 'audio-video',
-    extensions: AUDIO_SOURCE_EXTENSIONS,
+    extensions: NON_TRANSCRIBABLE_MEDIA_EXTENSIONS,
     viewerFormat: 'audio',
     directTextFormat: null,
     editableInDocuments: false,
     isNote: false,
     searchKind: 'none',
     searchCategory: null,
-    preparation: 'on-demand',
+    preparation: 'none',
     excludeOfficeLocks: false,
     externalPreview: false,
   },
@@ -393,8 +414,7 @@ export function isTranscribableMediaPath(filePath: string): boolean {
 /** True when `filePath` supports explicit on-demand derived Markdown
  *  transcription (never automatic background preparation). */
 export function hasOnDemandDerivedSupport(filePath: string): boolean {
-  return fileCapabilitiesForPath(filePath)?.preparation === 'on-demand'
-    && isTranscribableMediaPath(filePath);
+  return fileCapabilitiesForPath(filePath)?.preparation === 'on-demand';
 }
 
 /** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office
@@ -416,7 +436,6 @@ export function isSearchableProjectFile(
   filePath: string,
   format: ViewerFormat = viewerFormatOfPath(filePath),
 ): boolean {
-  if (hasOnDemandDerivedSupport(filePath)) return true;
   const capability = fileCapabilitiesForPath(filePath);
   if (capability) return capability.searchKind !== 'none';
   return isRetrievableViewerFormat(format);

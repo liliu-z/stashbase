@@ -1,3 +1,7 @@
+/**
+ * Media playback document view with optional on-demand local transcript panel
+ * and timestamped search/cue seek synchronization.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
@@ -12,6 +16,7 @@ import type {
 } from '@/features/documents/application/ports';
 import type { DocumentSearchTarget } from '@/features/documents/domain/location';
 import { mediaKind } from '@/features/documents/domain/media';
+import { canTranscribeMediaPath } from '@/features/documents/domain/transcript';
 import type { MediaTranscriptState } from '@/features/documents/domain/transcript';
 import { createMarkdownFindController } from '@/features/documents/ui/markdown/find-controller';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -56,7 +61,9 @@ export function MediaDocument({
   const [transcript, setTranscript] = useState<MediaTranscriptState | null>(null);
   const [busy, setBusy] = useState<'starting' | 'cancelling' | 'downloading' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const canTranscribe = Boolean(source && transcriptApi && !isExternal);
+  const canTranscribe = Boolean(
+    source && transcriptApi && !isExternal && canTranscribeMediaPath(path),
+  );
 
   const assignMedia = useCallback(
     (element: HTMLMediaElement | null) => {
@@ -83,68 +90,64 @@ export function MediaDocument({
     (transcript?.status === 'queued' ||
       transcript?.status === 'transcribing' ||
       transcript?.status === 'yielded' ||
-      transcript?.modelPhase === 'downloading' ||
-      transcript?.modelPhase === 'verifying');
+      transcript?.modelStatus?.phase === 'downloading' ||
+      transcript?.modelStatus?.phase === 'verifying');
 
   useEffect(() => {
-    if (!source || !transcriptApi || isExternal || !active) return;
+    if (!canTranscribe || !source || !transcriptApi || !active) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const fetchOnce = async () => {
-      try {
-        const next = await transcriptApi.load(source, controller.signal);
+    void transcriptApi
+      .load(source, controller.signal)
+      .then((next) => {
         if (controller.signal.aborted) return;
         setTranscript(next);
         setError(null);
-        const keepPolling =
-          next.status === 'queued' ||
-          next.status === 'transcribing' ||
-          next.status === 'yielded' ||
-          next.modelPhase === 'downloading' ||
-          next.modelPhase === 'verifying';
-        if (keepPolling) {
-          timer = setTimeout(() => {
-            void fetchOnce();
-          }, TRANSCRIPT_POLL_MS);
-        }
-      } catch (err) {
+      })
+      .catch((err) => {
         if (controller.signal.aborted) return;
         setError(errorText(err, 'Could not load transcript status.'));
-      }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [active, canTranscribe, source, transcriptApi]);
+
+  useEffect(() => {
+    if (!shouldPoll || !canTranscribe || !source || !transcriptApi) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const schedulePoll = () => {
+      timer = setTimeout(() => {
+        void transcriptApi
+          .load(source, controller.signal)
+          .then((next) => {
+            if (controller.signal.aborted) return;
+            setTranscript(next);
+            setError(null);
+            const keepPolling =
+              next.status === 'queued' ||
+              next.status === 'transcribing' ||
+              next.status === 'yielded' ||
+              next.modelStatus?.phase === 'downloading' ||
+              next.modelStatus?.phase === 'verifying';
+            if (keepPolling) schedulePoll();
+          })
+          .catch((err) => {
+            if (controller.signal.aborted) return;
+            setError(errorText(err, 'Could not load transcript status.'));
+          });
+      }, TRANSCRIPT_POLL_MS);
     };
 
-    void fetchOnce();
+    schedulePoll();
     return () => {
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [active, isExternal, source, transcriptApi]);
-
-  // Trigger extra poll cycles if an imperative action transitions state to active without remounting.
-  useEffect(() => {
-    if (!shouldPoll || !source || !transcriptApi) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void transcriptApi
-        .load(source, controller.signal)
-        .then((next) => {
-          if (!controller.signal.aborted) {
-            setTranscript(next);
-            setError(null);
-          }
-        })
-        .catch((err) => {
-          if (!controller.signal.aborted) {
-            setError(errorText(err, 'Could not load transcript status.'));
-          }
-        });
-    }, TRANSCRIPT_POLL_MS);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [shouldPoll, source, transcript, transcriptApi]);
+  }, [canTranscribe, shouldPoll, source, transcriptApi]);
 
   const actionControllerRef = useRef<AbortController | null>(null);
   useEffect(
@@ -155,7 +158,10 @@ export function MediaDocument({
   );
 
   const runAction = useCallback(
-    async (kind: 'starting' | 'cancelling' | 'downloading', fn: (signal: AbortSignal) => Promise<void>) => {
+    async (
+      kind: 'starting' | 'cancelling' | 'downloading',
+      fn: (signal: AbortSignal) => Promise<void>,
+    ) => {
       actionControllerRef.current?.abort();
       const controller = new AbortController();
       actionControllerRef.current = controller;
@@ -243,7 +249,11 @@ export function MediaDocument({
       next: () => (base ? base.next() : emptyMatch()),
       previous: () => (base ? base.previous() : emptyMatch()),
       restoreQuery: (query: string, options: FindOptions) =>
-        base?.restoreQuery ? base.restoreQuery(query, options) : base ? base.setQuery(query, options) : emptyMatch(),
+        base?.restoreQuery
+          ? base.restoreQuery(query, options)
+          : base
+            ? base.setQuery(query, options)
+            : emptyMatch(),
       setQuery: (query: string, options: FindOptions) =>
         base ? base.setQuery(query, options) : emptyMatch(),
       locateTarget: (target: DocumentSearchTarget) => {

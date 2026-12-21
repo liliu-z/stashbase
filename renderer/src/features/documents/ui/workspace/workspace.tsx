@@ -57,7 +57,12 @@ const fallbackMediaTranscriptApi: MediaTranscriptPort = {
   load: async () => ({ status: 'unsupported' }),
   start: async () => ({ status: 'unsupported' }),
   cancel: async () => undefined,
-  downloadModel: async () => 'unsupported',
+  downloadModel: async () => ({
+    phase: 'unsupported',
+    downloadedBytes: 0,
+    totalBytes: 0,
+    error: null,
+  }),
 };
 
 export interface DocumentWorkspaceProps {

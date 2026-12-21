@@ -156,7 +156,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
       }
 
       await model.initialize();
-      const modelPhase = model.status().phase;
+      const modelStatus = model.status();
       const sourcePath = filesystemPath.absolute(abs);
 
       if (isPending(sourcePath)) {
@@ -169,7 +169,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
             phase,
             ...(progress ? { decodedMs: progress.decodedMs, durationMs: progress.durationMs } : {}),
           },
-          modelPhase,
+          modelStatus,
         }));
         return;
       }
@@ -181,7 +181,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
         res.json(mediaTranscriptResponseSchema.parse({
           status: 'ready',
           segments,
-          modelPhase,
+          modelStatus,
         }));
         return;
       }
@@ -191,21 +191,21 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
         res.json(mediaTranscriptResponseSchema.parse({
           status: 'failed',
           error: (stopped.lastError || 'Transcription failed.').slice(0, 1000),
-          modelPhase,
+          modelStatus,
         }));
         return;
       }
       if (stopped?.status === 'cancelled') {
         res.json(mediaTranscriptResponseSchema.parse({
           status: 'cancelled',
-          modelPhase,
+          modelStatus,
         }));
         return;
       }
 
       res.json(mediaTranscriptResponseSchema.parse({
         status: 'none',
-        modelPhase,
+        modelStatus,
       }));
     } catch (err: unknown) {
       sendError(res, err);
@@ -233,8 +233,8 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
       }
 
       await model.initialize();
-      const modelPhase = model.status().phase;
-      if (modelPhase !== 'ready') {
+      const modelStatus = model.status();
+      if (modelStatus.phase !== 'ready') {
         throw routeError('Download the local voice model before transcribing recordings.', 409, 'SPEECH_MODEL_NOT_READY');
       }
 
@@ -254,7 +254,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
           phase,
           ...(progress ? { decodedMs: progress.decodedMs, durationMs: progress.durationMs } : {}),
         },
-        modelPhase,
+        modelStatus,
       }));
     } catch (err: unknown) {
       sendError(res, err);

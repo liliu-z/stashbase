@@ -27,7 +27,7 @@ test('media transcript protocol validates segments, status payloads, and request
     mediaTranscriptResponseSchema.parse({
       status: 'ready',
       segments: [{ startMs: 0, endMs: 2400, text: 'Welcome.' }],
-      modelPhase: 'ready',
+      modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
     }).segments?.[0]?.text,
     'Welcome.',
   );
@@ -35,8 +35,8 @@ test('media transcript protocol validates segments, status payloads, and request
     mediaTranscriptResponseSchema.parse({
       status: 'transcribing',
       progress: { phase: 'transcribing', decodedMs: 15_000, durationMs: 60_000 },
-      modelPhase: 'ready',
-    }).progress?.decodedMs,
-    15_000,
+      modelStatus: { phase: 'downloading', downloadedBytes: 50, totalBytes: 100, error: null },
+    }).modelStatus?.downloadedBytes,
+    50,
   );
 });

@@ -269,6 +269,12 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
         read_hint: 'Use read_file on this PPTX path (with optional offset/limit) to read extracted slide Markdown and speaker notes.',
       };
     }
+    if (viewerFormat === 'audio') {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this recording path to read its timestamped transcript (with optional offset/limit). Match timestamps are reported in timestampMs (milliseconds).',
+      };
+    }
     if (isSpreadsheetPath(fileName)) {
       return {
         ...obj,
@@ -311,7 +317,7 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). PPTX presentations return extracted slide Markdown and speaker notes on demand. XLSX and ODS workbooks preview visible worksheets as ' +
+        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). PPTX presentations return extracted slide Markdown and speaker notes on demand. Transcribed WAV recordings return timestamped Markdown transcripts when transcribed on demand (otherwise refusing until transcribed in Documents or read with native tools if supported). XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
         'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. In built-in Chat sessions, live files ' +
@@ -433,7 +439,7 @@ const BUILTIN_TOOLS = [
     {
       name: 'search_project',
       description:
-        'Search one registered project by filename and content, including current prepared Markdown for PDFs and DOCX, plus spreadsheets. ' +
+        'Search one registered project by filename and content, including current prepared Markdown for PDFs, DOCX, PPTX, transcribed WAV recordings, and spreadsheets. ' +
         'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
         'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
         'appear in `file_matches` even when file contents do not contain the query. ' +
@@ -444,7 +450,7 @@ const BUILTIN_TOOLS = [
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
         'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
         'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
-        'the matching content, and optional heading and source line range. PDF and DOCX hits include a `read_hint`; use `read_file` on that path to get ' +
+        'the matching content, and optional heading and source line range. PDF, DOCX, PPTX, and transcribed recording hits include a `read_hint` (and `timestampMs` in milliseconds for transcripts); use `read_file` on that path to get ' +
         'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
         type: 'object',

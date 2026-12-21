@@ -296,3 +296,78 @@ test('Voice typing preempts active file transcription via SpeechCoordinator and 
   assert.equal(coordinator.isDictationActive(), false);
   assert.equal(idleResolved, true);
 });
+
+test('coordinator.releaseIdleDictation closes a warm idle Voice typing worker without interrupting active dictation', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-idle-release-'));
+  const coordinator = createSpeechCoordinator();
+  let closeCount = 0;
+  const engine = fakeEngine({
+    async close() {
+      closeCount += 1;
+    },
+  });
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  t.after(async () => {
+    await service.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const job = await service.start('one', '/project', 'chat');
+  await service.push('one', job.id, 0, frame);
+
+  // While dictation is active, releaseIdleDictation must not close the active worker.
+  await coordinator.releaseIdleDictation();
+  assert.equal(closeCount, 0);
+
+  await service.finish('one', job.id, 1);
+  await until(() => service.status('one', job.id).phase === 'ready');
+  await service.cancel('one', job.id);
+  assert.equal(closeCount, 0, 'worker stays warm after finished dictation session ends');
+
+  // Once idle, file transcription starting releases the warm dictation worker.
+  await coordinator.releaseIdleDictation();
+  assert.equal(closeCount, 1);
+});
+
+test('retry releases dictation ownership if recording is cancelled while beginDictation awaits preemption', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-retry-cancel-race-'));
+  const coordinator = createSpeechCoordinator();
+  let releasePreempt!: () => void;
+  const preemptGate = new Promise<void>((resolve) => { releasePreempt = resolve; });
+  let firstAttempt = true;
+  let blockSecondBegin = false;
+  const unregister = coordinator.registerFileTranscription(async () => {
+    if (blockSecondBegin) {
+      await preemptGate;
+    }
+  });
+  const engine = fakeEngine({
+    async feed() {
+      if (firstAttempt) {
+        firstAttempt = false;
+        throw new Error('transient failure');
+      }
+    },
+  });
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  t.after(async () => {
+    unregister();
+    releasePreempt();
+    await service.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const job = await service.start('one', '/project', 'chat');
+  await service.push('one', job.id, 0, frame);
+  await until(() => service.status('one', job.id).phase === 'failed');
+  assert.equal(coordinator.isDictationActive(), false);
+
+  blockSecondBegin = true;
+  const retryPromise = service.retry('one', job.id);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await service.cancel('one', job.id);
+  releasePreempt();
+
+  await assert.rejects(retryPromise, /cancelled/u);
+  assert.equal(coordinator.isDictationActive(), false, 'dictation ownership must not leak when retry fails ensureOwner after beginDictation');
+});

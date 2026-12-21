@@ -1,4 +1,6 @@
-export type SpeechModelPhase =
+import { hasOnDemandDerivedSupport } from '@/contracts/file-formats';
+
+type SpeechModelPhase =
   | 'unsupported'
   | 'missing'
   | 'paused'
@@ -6,6 +8,13 @@ export type SpeechModelPhase =
   | 'verifying'
   | 'ready'
   | 'failed';
+
+export interface SpeechModelStatus {
+  readonly phase: SpeechModelPhase;
+  readonly downloadedBytes: number;
+  readonly totalBytes: number;
+  readonly error: string | null;
+}
 
 type MediaTranscriptStatus =
   | 'none'
@@ -34,7 +43,7 @@ export interface MediaTranscriptState {
   readonly segments?: readonly TranscriptSegment[] | undefined;
   readonly progress?: MediaTranscriptProgress | undefined;
   readonly error?: string | undefined;
-  readonly modelPhase?: SpeechModelPhase | undefined;
+  readonly modelStatus?: SpeechModelStatus | undefined;
 }
 
 /** Formats milliseconds into `MM:SS` or `HH:MM:SS` for transcript cues. */
@@ -62,4 +71,9 @@ export function activeTranscriptSegmentIndex(
     else break;
   }
   return match;
+}
+
+/** Returns true when `path` is eligible for on-demand local transcription. */
+export function canTranscribeMediaPath(path: string): boolean {
+  return hasOnDemandDerivedSupport(path);
 }

@@ -49,7 +49,12 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   }
   await openProjectFolder(root);
 
-  let modelPhase: 'missing' | 'ready' | 'downloading' = 'missing';
+  let modelStatus: {
+    phase: 'missing' | 'ready' | 'downloading' | 'failed';
+    downloadedBytes: number;
+    totalBytes: number;
+    error: string | null;
+  } = { phase: 'missing', downloadedBytes: 0, totalBytes: 100, error: null };
   let supported = true;
   let pending = false;
   let taskPhase: 'queued' | 'running' | 'yielded' | null = null;
@@ -61,12 +66,7 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   const deps: MediaTranscriptRouteDeps = {
     model: {
       initialize: async () => undefined,
-      status: () => ({
-        phase: modelPhase,
-        downloadedBytes: modelPhase === 'ready' ? 100 : 0,
-        totalBytes: 100,
-        error: null,
-      }),
+      status: () => ({ ...modelStatus }),
     },
     platformSupported: () => supported,
     isPending: () => pending,
@@ -97,7 +97,7 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
 
   const readJson = async (res: Response) => (await res.json()) as {
     status: string;
-    modelPhase?: string;
+    modelStatus?: { phase: string; downloadedBytes: number; totalBytes: number; error: string | null };
     progress?: unknown;
     segments?: unknown[];
     error?: string;
@@ -116,16 +116,28 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   assert.equal((await readJson(await getTranscript(hiddenRel))).status, 'unsupported');
   assert.equal((await getTranscript('missing.wav')).status, 404);
 
-  // Missing speech model reports none + modelPhase='missing' and refuses POST with 409.
+  // Missing speech model reports none + full modelStatus and refuses POST with 409.
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
     status: 'none',
-    modelPhase: 'missing',
+    modelStatus: { phase: 'missing', downloadedBytes: 0, totalBytes: 100, error: null },
   });
   const missingModelPost = await postTranscribe(wavRel);
   assert.equal(missingModelPost.status, 409);
 
+  // Downloading progress and errors surface via full modelStatus.
+  modelStatus = { phase: 'downloading', downloadedBytes: 42, totalBytes: 100, error: null };
+  assert.deepEqual(await readJson(await getTranscript(wavRel)), {
+    status: 'none',
+    modelStatus: { phase: 'downloading', downloadedBytes: 42, totalBytes: 100, error: null },
+  });
+  modelStatus = { phase: 'failed', downloadedBytes: 42, totalBytes: 100, error: 'Network reset' };
+  assert.deepEqual(await readJson(await getTranscript(wavRel)), {
+    status: 'none',
+    modelStatus: { phase: 'failed', downloadedBytes: 42, totalBytes: 100, error: 'Network reset' },
+  });
+
   // Ready model admits POST /api/files/transcribe and reflects active/yielded progress.
-  modelPhase = 'ready';
+  modelStatus = { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null };
   const startedRes = await postTranscribe(wavRel);
   assert.equal(startedRes.status, 202);
   assert.equal(startedCalls.length, 1);
@@ -136,7 +148,7 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
     status: 'transcribing',
     progress: { phase: 'transcribing', decodedMs: 12_000, durationMs: 60_000 },
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 
   taskPhase = 'yielded';
@@ -150,13 +162,13 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
     status: 'failed',
     error: 'Corrupt WAV header',
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 
   stopped = { status: 'cancelled' };
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
     status: 'cancelled',
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 
   // Ready transcript returns parsed timestamped segments.
@@ -169,7 +181,7 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
       { startMs: 0, endMs: 14_000, text: 'Hello team' },
       { startMs: 14_000, endMs: 14_000, text: "Let's review" },
     ],
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 
   // Unsupported platform & format refusals on POST.
@@ -233,13 +245,13 @@ test('persisted .wav transcripts and stopped states survive simulated restart', 
   assert.deepEqual(await readyRes.json(), {
     status: 'ready',
     segments: [{ startMs: 3_000, endMs: 3_000, text: 'Persisted quote' }],
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 
   const cancelledRes = await fetch(`${server.origin}/api/files/transcript?${new URLSearchParams({ folder: root, path: cancelledWavRel })}`);
   assert.equal(cancelledRes.status, 200);
   assert.deepEqual(await cancelledRes.json(), {
     status: 'cancelled',
-    modelPhase: 'ready',
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
 });

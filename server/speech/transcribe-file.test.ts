@@ -207,3 +207,53 @@ test('transcribeAudioFile cleans up partial output on cancellation and empty spe
   assert.equal(await fs.access(notePath).then(() => true, () => false), false);
   assert.equal(await fs.access(`${notePath}.partial`).then(() => true, () => false), false);
 });
+
+test('transcribeAudioFile aborts in-flight finishTimed immediately when signal aborts', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'transcribe-instant-abort-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const wavPath = path.join(dir, 'clip.wav');
+  const notePath = path.join(dir, 'clip.md');
+  await fs.writeFile(wavPath, writeMono16kWav(new Int16Array(2 * 16_000)));
+
+  const controller = new AbortController();
+  let closeCalls = 0;
+  let markEnteredFinish!: () => void;
+  const enteredFinish = new Promise<void>((resolve) => { markEnteredFinish = resolve; });
+  let rejectFinish!: (err: Error) => void;
+  const finishPromise = new Promise<{ text: string; segments: Array<{ startMs: number; endMs: number; text: string }> }>((_, reject) => {
+    rejectFinish = reject;
+  });
+
+  const engine: SpeechEngine = {
+    async load() {},
+    async begin() {},
+    async feed() {},
+    async finish() { return ''; },
+    async finishTimed() {
+      markEnteredFinish();
+      return await finishPromise;
+    },
+    async close() {
+      closeCalls += 1;
+      await enteredFinish;
+      rejectFinish(new Error('engine closed'));
+    },
+  };
+
+  const task = transcribeAudioFile({
+    absPath: wavPath,
+    notePath,
+    modelPath: '/model.gguf',
+    engine,
+    cpu: true,
+    signal: controller.signal,
+  });
+
+  await enteredFinish;
+  controller.abort(new Error('cancelled while transcribing'));
+
+  await assert.rejects(task, /cancelled while transcribing|engine closed/u);
+  assert.ok(closeCalls >= 1, 'abort listener must close the engine during finishTimed without waiting for inference');
+  assert.equal(await fs.access(`${notePath}.partial`).then(() => true, () => false), false);
+});

@@ -83,14 +83,21 @@ export function genericPreviewApi(
   };
 }
 
+const READY_MODEL_STATUS = {
+  phase: 'ready' as const,
+  downloadedBytes: 100,
+  totalBytes: 100,
+  error: null,
+};
+
 export function mediaTranscriptApi(
   overrides: Partial<MediaTranscriptPort> = {},
 ): MediaTranscriptPort {
   return {
-    load: vi.fn(async () => ({ status: 'none' as const, modelPhase: 'ready' as const })),
-    start: vi.fn(async () => ({ status: 'queued' as const, modelPhase: 'ready' as const })),
+    load: vi.fn(async () => ({ status: 'none' as const, modelStatus: READY_MODEL_STATUS })),
+    start: vi.fn(async () => ({ status: 'queued' as const, modelStatus: READY_MODEL_STATUS })),
     cancel: vi.fn(async () => undefined),
-    downloadModel: vi.fn(async () => 'ready' as const),
+    downloadModel: vi.fn(async () => READY_MODEL_STATUS),
     ...overrides,
   };
 }

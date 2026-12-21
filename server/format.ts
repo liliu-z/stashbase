@@ -100,7 +100,6 @@ export function isPptxFile(name: string): boolean {
  *  (direct text, convertible PDF/DOCX, CSV/TSV, XLSX/ODS), derived directly
  *  from `FILE_FORMAT_REGISTRY`. */
 export function isSearchableCandidateName(name: string): boolean {
-  if (hasOnDemandDerivedSupport(name)) return true;
   const capability = fileCapabilitiesForPath(name);
   return capability !== null && capability.searchKind !== 'none';
 }

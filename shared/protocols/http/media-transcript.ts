@@ -37,5 +37,5 @@ export const mediaTranscriptResponseSchema = z.object({
   segments: z.array(transcriptSegmentSchema).max(100_000).optional(),
   progress: mediaTranscriptProgressSchema.optional(),
   error: z.string().max(1000).optional(),
-  modelPhase: speechModelStatusSchema.shape.phase.optional(),
+  modelStatus: speechModelStatusSchema.optional(),
 }).strict();

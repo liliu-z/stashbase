@@ -8,9 +8,8 @@ import test from 'node:test';
 import * as XLSX from 'xlsx';
 import { AUDIO_COMPLETE_MARKER } from './audio-transcription.ts';
 import { nativeDerivedReadRedirect } from './claude-session-helpers.ts';
-import { cancelAllConversions } from './conversion.ts';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
-import { maybeConvert } from './conversion.ts';
+import { cancelAllConversions, cancelConversionsUnderAndWait, maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
 import { DOCX_COMPLETE_MARKER } from './docx.ts';
 import { registerProjectFolderAsync } from './folder.ts';
@@ -135,10 +134,11 @@ test('prepared reads expose only source identity and require current complete ou
         code: /CONVERSION_(?:NOT_READY|FAILED)/,
         message: /read the original file directly/,
       });
-      await cancelAllConversions();
+      await cancelConversionsUnderAndWait(root);
       clearRecord(source);
       let finish!: () => void;
       const paused = new Promise<void>((resolve) => { finish = resolve; });
+      const keepAlive = setInterval(() => {}, 1_000);
       const preparation = maybeConvert(source, {
         kind: 'read-preparation-fixture',
         lane: 'light',
@@ -151,6 +151,7 @@ test('prepared reads expose only source identity and require current complete ou
       try {
         await unavailable('CONVERSION_NOT_READY', /still being prepared/);
       } finally {
+        clearInterval(keepAlive);
         finish();
         await preparation;
       }

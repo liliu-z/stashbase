@@ -12,12 +12,17 @@ export interface SpeechCoordinator {
   beginDictation(id: string): Promise<void>;
   endDictation(id: string): void;
   registerFileTranscription(preempt: () => Promise<void>): () => void;
+  /** Release any warm idle Voice typing worker so file transcription never
+   *  loads a second Parakeet model alongside an idle dictation worker. */
+  releaseIdleDictation(): Promise<void>;
+  registerIdleDictationRelease(release: () => Promise<void>): () => void;
 }
 
 export function createSpeechCoordinator(): SpeechCoordinator {
   const dictationOwners = new Set<string>();
   const idleWaiters = new Set<() => void>();
   const filePreemptions = new Map<symbol, () => Promise<void>>();
+  const idleReleases = new Map<symbol, () => Promise<void>>();
 
   const notifyIdle = () => {
     if (dictationOwners.size > 0) return;
@@ -51,6 +56,20 @@ export function createSpeechCoordinator(): SpeechCoordinator {
       filePreemptions.set(token, preempt);
       return () => {
         filePreemptions.delete(token);
+      };
+    },
+    async releaseIdleDictation(): Promise<void> {
+      if (dictationOwners.size > 0) return;
+      const hooks = [...idleReleases.values()];
+      if (hooks.length > 0) {
+        await Promise.allSettled(hooks.map((release) => release()));
+      }
+    },
+    registerIdleDictationRelease(release: () => Promise<void>): () => void {
+      const token = Symbol('idle-dictation');
+      idleReleases.set(token, release);
+      return () => {
+        idleReleases.delete(token);
       };
     },
   };
