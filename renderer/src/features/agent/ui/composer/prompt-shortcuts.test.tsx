@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, it, expect, vi } from 'vite-plus/test';
 
 import { ShortcutsError } from '@/features/agent/application/ports';
+import type { ProjectShortcuts } from '@/features/agent/domain/prompt-shortcuts';
 import { withQueryClient, queryWrapper, createTestQueryClient } from '@/test/query';
 
 import { ShortcutButton, ShortcutGrid } from './prompt-shortcuts';
@@ -21,11 +22,13 @@ async function tick(ms: number) {
 
 function setup() {
   const port = {
-    read: vi.fn(async (folder: string) => ({
-      version: 'initial',
-      problem: null,
-      shortcuts: [{ id: 'one', label: folder, prompt: 'Write', usesLabel: false, problem: null }],
-    })),
+    read: vi.fn(
+      async (folder: string): Promise<ProjectShortcuts> => ({
+        version: 'initial',
+        problem: null,
+        shortcuts: [{ id: 'one', label: folder, prompt: 'Write', usesLabel: false, problem: null }],
+      }),
+    ),
     save: vi.fn(),
     remove: vi.fn(),
   };
@@ -280,4 +283,35 @@ it('explains empty and full collections and advances arrow navigation from edit 
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 30' }));
   await user.keyboard('{Home}');
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 1' }));
+});
+
+it('renders built-in suggestions in the empty-chat grid without mixing them into the shortcuts popover', async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  props.port.read.mockResolvedValue({
+    version: null,
+    problem: null,
+    shortcuts: [],
+    suggestions: [
+      {
+        id: 'set-up-project-memory',
+        label: 'Set up project memory',
+        prompt: 'Draft AGENTS.md for this folder.',
+      },
+    ],
+  });
+  withQueryClient(
+    <>
+      <ShortcutGrid {...props} />
+      <ShortcutButton {...props} />
+    </>,
+  );
+
+  const pill = await screen.findByRole('button', { name: 'Set up project memory' });
+  await user.click(pill);
+  expect(props.insert).toHaveBeenCalledWith('Draft AGENTS.md for this folder.');
+
+  await user.click(screen.getByRole('button', { name: 'Shortcuts' }));
+  expect(await screen.findByText('No shortcuts in this project yet.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Edit Set up project memory' })).toBeNull();
 });

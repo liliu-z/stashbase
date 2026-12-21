@@ -27,6 +27,7 @@ import { InputField, InputGroup } from '@/components/ui/input-group';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ShortcutsError, type ShortcutsPort } from '@/features/agent/application/ports';
 import {
+  emptyChatShortcutItems,
   SHORTCUT_LIMITS,
   type Shortcut,
   type ShortcutDraft,
@@ -51,8 +52,8 @@ interface Props {
 export function ShortcutGrid({ port, folder, generation, disabled, insert }: Props) {
   const shape = useShape();
   const { query } = usePromptShortcuts(port, folder, generation, true);
-  const items = query.data?.shortcuts.filter((item) => !item.problem);
-  if (query.error || !items?.length) return null;
+  const items = emptyChatShortcutItems(query.data);
+  if (query.error || !items.length) return null;
   return (
     <div className="mx-auto mt-2 flex w-full max-w-[36rem] [flex-wrap:balance] flex-wrap justify-center gap-2">
       {items.map((item) => (

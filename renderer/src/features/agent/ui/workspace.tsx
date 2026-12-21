@@ -20,6 +20,7 @@ import {
   undescribedAgent,
 } from '@/features/agent/domain/agent-catalog';
 import { fileContextItem } from '@/features/agent/domain/draft-context';
+import { emptyChatShortcutItems } from '@/features/agent/domain/prompt-shortcuts';
 import {
   agentCanChangeAgent,
   agentSkills,
@@ -210,7 +211,7 @@ function ChatWorkspace({
   const hasEmptyShortcuts = Boolean(
     showEmptyShortcuts &&
     !emptyShortcutsQuery.error &&
-    emptyShortcutsQuery.data?.shortcuts.some((item) => !item.problem),
+    emptyChatShortcutItems(emptyShortcutsQuery.data).length > 0,
   );
   const promptPlaceholder =
     empty && armedSkill === undefined && !hasEmptyShortcuts ? EMPTY_CHAT_PROMPT : null;
