@@ -59,6 +59,17 @@ export function TranscriptPanel({
   if (state?.status === 'ready') {
     const segments = state.segments ?? [];
     const activeIndex = activeTranscriptSegmentIndex(segments, currentTimeMs);
+    const seenKeys = new Map<string, number>();
+    const keyedSegments = segments.map((segment, index) => {
+      const baseKey = `${segment.startMs}-${segment.endMs}-${segment.text}`;
+      const occurrence = seenKeys.get(baseKey) ?? 0;
+      seenKeys.set(baseKey, occurrence + 1);
+      return {
+        isActive: index === activeIndex,
+        key: occurrence === 0 ? baseKey : `${baseKey}#${occurrence}`,
+        segment,
+      };
+    });
     return (
       <section
         aria-label="Transcript"
@@ -99,33 +110,30 @@ export function TranscriptPanel({
             </p>
           ) : (
             <ul className="space-y-1" ref={listRef}>
-              {segments.map((segment) => {
-                const isActive = activeIndex >= 0 && segments[activeIndex] === segment;
-                return (
-                  <li key={`${segment.startMs}-${segment.endMs}-${segment.text}`}>
-                    <button
-                      aria-current={isActive ? 'true' : undefined}
-                      data-segment-start-ms={segment.startMs}
-                      className={cn(
-                        'flex w-full items-start gap-3 px-2.5 py-1.5 text-left text-body transition-colors',
-                        shape.chip,
-                        isActive
-                          ? 'bg-accent text-foreground'
-                          : 'text-foreground/90 hover:bg-accent/50',
-                      )}
-                      onClick={() => onSeek(segment.startMs)}
-                      type="button"
-                    >
-                      <span className="shrink-0 pt-0.5 font-mono text-caption text-muted-foreground tabular-nums">
-                        {formatTranscriptTime(segment.startMs)}
-                      </span>
-                      <span className="min-w-0 flex-1 leading-relaxed break-words">
-                        {segment.text}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
+              {keyedSegments.map(({ isActive, key, segment }) => (
+                <li key={key}>
+                  <button
+                    aria-current={isActive ? 'true' : undefined}
+                    data-segment-start-ms={segment.startMs}
+                    className={cn(
+                      'flex w-full items-start gap-3 px-2.5 py-1.5 text-left text-body transition-colors',
+                      shape.chip,
+                      isActive
+                        ? 'bg-accent text-foreground'
+                        : 'text-foreground/90 hover:bg-accent/50',
+                    )}
+                    onClick={() => onSeek(segment.startMs)}
+                    type="button"
+                  >
+                    <span className="shrink-0 pt-0.5 font-mono text-caption text-muted-foreground tabular-nums">
+                      {formatTranscriptTime(segment.startMs)}
+                    </span>{' '}
+                    <span className="min-w-0 flex-1 leading-relaxed break-words">
+                      {segment.text}
+                    </span>
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
         </div>

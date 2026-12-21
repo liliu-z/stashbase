@@ -94,6 +94,12 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
   let nativeStarted = false;
   let segmentCount = 0;
 
+  function throwIfPreempted(): void {
+    if (preempted || coordinator?.isDictationActive()) {
+      throw new Error('File transcription preempted by active Voice typing.');
+    }
+  }
+
   async function waitIfDictationActive(): Promise<void> {
     while (preempted || coordinator?.isDictationActive()) {
       preempted = false;
@@ -112,13 +118,19 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
     if (nativeStarted) return;
     await coordinator?.releaseIdleDictation();
     options.signal?.throwIfAborted();
+    throwIfPreempted();
     await engine.load(options.modelPath, cpu);
     options.signal?.throwIfAborted();
+    throwIfPreempted();
     await engine.begin();
+    options.signal?.throwIfAborted();
+    throwIfPreempted();
     for (const retained of windowChunks) {
       options.signal?.throwIfAborted();
+      throwIfPreempted();
       await engine.feed(retained);
     }
+    throwIfPreempted();
     nativeStarted = true;
   }
 
@@ -208,9 +220,6 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
     options.onProgress?.(progress);
 
     await runWithRecovery(async () => {
-      if (!nativeStarted) {
-        await ensureStartedAndReplay();
-      }
       await engine.feed(pcm16);
     });
 

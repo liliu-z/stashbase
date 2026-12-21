@@ -67,7 +67,7 @@ export function conversionProgressForFolder(
   const out: Record<string, ConversionProgress> = {};
   for (const task of snapshot.tasks) {
     const rel = filesystemPath.relative(root, task.key);
-    if (rel == null) continue;
+    if (rel == null || isOnDemandDerivedSource(rel)) continue;
     if (task.state === 'queued' || task.state === 'yielded') {
       out[rel] = { phase: task.state, lane: task.lane, tasksAhead: task.tasksAhead ?? 0 };
       continue;
@@ -86,7 +86,7 @@ export function conversionVersionsForFolder(
   const out: Record<string, number> = {};
   for (const [sourcePath, version] of Object.entries(snapshot.versions)) {
     const rel = filesystemPath.relative(root, sourcePath);
-    if (rel != null) out[rel] = version;
+    if (rel != null && !isOnDemandDerivedSource(rel)) out[rel] = version;
   }
   return out;
 }

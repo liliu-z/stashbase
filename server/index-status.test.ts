@@ -69,7 +69,7 @@ test('index status conversion maps are scoped and folder-relative', () => {
     revision: 7,
     tasks: [
       { key: inside, state: 'queued', lane: 'heavy', tasksAhead: 2 },
-      { key: path.join(root, 'recordings', 'meeting.wav'), state: 'yielded', lane: 'heavy', tasksAhead: 1 },
+      { key: path.join(root, 'docs', 'scan.pdf'), state: 'yielded', lane: 'heavy', tasksAhead: 1 },
       { key: outside, state: 'queued', lane: 'heavy', tasksAhead: 0 },
     ],
     versions: {
@@ -80,7 +80,7 @@ test('index status conversion maps are scoped and folder-relative', () => {
 
   assert.deepEqual(conversionProgressForFolder(root, snapshot as any), {
     'docs/paper.pdf': { phase: 'queued', lane: 'heavy', tasksAhead: 2 },
-    'recordings/meeting.wav': { phase: 'yielded', lane: 'heavy', tasksAhead: 1 },
+    'docs/scan.pdf': { phase: 'yielded', lane: 'heavy', tasksAhead: 1 },
   });
   assert.deepEqual(conversionVersionsForFolder(root, snapshot as any), {
     'docs/paper.pdf': 11,
@@ -111,4 +111,39 @@ test('on-demand audio failures and cancellations never surface in global folder 
     ['paper.pdf'],
   );
   assert.deepEqual(status.pendingConversions, []);
+
+  // Queued/yielded on-demand audio tasks must also stay out of conversionProgress and conversionVersions.
+  const syntheticSnapshot = {
+    revision: 3,
+    tasks: [
+      {
+        key: path.join(root, 'paper.pdf'),
+        lane: 'heavy' as const,
+        state: 'queued' as const,
+        urgency: 'active-folder' as const,
+        cost: 10,
+        queuedAt: 1,
+        tasksAhead: 0,
+      },
+      {
+        key: wavFailed,
+        lane: 'heavy' as const,
+        state: 'yielded' as const,
+        urgency: 'interactive' as const,
+        cost: 1,
+        queuedAt: 2,
+        tasksAhead: 1,
+      },
+    ],
+    versions: {
+      [path.join(root, 'paper.pdf')]: 2,
+      [wavFailed]: 5,
+    },
+  };
+  assert.deepEqual(conversionProgressForFolder(root, syntheticSnapshot), {
+    'paper.pdf': { phase: 'queued', lane: 'heavy', tasksAhead: 0 },
+  });
+  assert.deepEqual(conversionVersionsForFolder(root, syntheticSnapshot), {
+    'paper.pdf': 2,
+  });
 });

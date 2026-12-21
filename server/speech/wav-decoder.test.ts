@@ -168,4 +168,43 @@ test('rejects unsupported WAV codecs, corrupt headers, empty audio, and mid-stre
     decodeWavToPcm16Stream(jfk, () => { controller.abort(new Error('cancelled')); }, controller.signal),
     /cancelled/u,
   );
+
+  // Truncated fmt chunk (declares 16 bytes, EOF after 10) must reject cleanly instead of throwing RangeError.
+  const truncFmt = path.join(dir, 'truncated-fmt.wav');
+  const truncBuf = Buffer.alloc(12 + 8 + 10);
+  truncBuf.write('RIFF', 0, 'ascii');
+  truncBuf.writeUInt32LE(22, 4);
+  truncBuf.write('WAVE', 8, 'ascii');
+  truncBuf.write('fmt ', 12, 'ascii');
+  truncBuf.writeUInt32LE(16, 16);
+  await fs.writeFile(truncFmt, truncBuf);
+  await assert.rejects(collectChunks(truncFmt), /truncated or corrupt/u);
+
+  // Padded 16 kHz mono 16-bit PCM (blockAlign > 2) must not bypass frame-aligned decoding.
+  const padded = path.join(dir, 'padded-block-align.wav');
+  const paddedBuf = Buffer.alloc(44 + 8);
+  paddedBuf.write('RIFF', 0, 'ascii');
+  paddedBuf.writeUInt32LE(36 + 8, 4);
+  paddedBuf.write('WAVE', 8, 'ascii');
+  paddedBuf.write('fmt ', 12, 'ascii');
+  paddedBuf.writeUInt32LE(16, 16);
+  paddedBuf.writeUInt16LE(1, 20);
+  paddedBuf.writeUInt16LE(1, 22);
+  paddedBuf.writeUInt32LE(16_000, 24);
+  paddedBuf.writeUInt32LE(64_000, 28);
+  paddedBuf.writeUInt16LE(4, 32);
+  paddedBuf.writeUInt16LE(16, 34);
+  paddedBuf.write('data', 36, 'ascii');
+  paddedBuf.writeUInt32LE(8, 40);
+  paddedBuf.writeInt16LE(1000, 44);
+  paddedBuf.writeInt16LE(9999, 46);
+  paddedBuf.writeInt16LE(2000, 48);
+  paddedBuf.writeInt16LE(9999, 50);
+  await fs.writeFile(padded, paddedBuf);
+  const paddedResult = await collectChunks(padded);
+  assert.equal(paddedResult.pcm.length, 4);
+  assert.deepEqual(
+    [paddedResult.pcm.readInt16LE(0), paddedResult.pcm.readInt16LE(2)],
+    [1000, 2000],
+  );
 });

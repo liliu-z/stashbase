@@ -176,14 +176,19 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
 
       const derivedAbs = await readyTranscriptPath(abs, rel);
       if (derivedAbs) {
-        const raw = await fs.promises.readFile(derivedAbs, 'utf8');
-        const segments = parseTranscriptMarkdown(raw);
-        res.json(mediaTranscriptResponseSchema.parse({
-          status: 'ready',
-          segments,
-          modelStatus,
-        }));
-        return;
+        try {
+          const raw = await fs.promises.readFile(derivedAbs, 'utf8');
+          const segments = parseTranscriptMarkdown(raw);
+          res.json(mediaTranscriptResponseSchema.parse({
+            status: 'ready',
+            segments,
+            modelStatus,
+          }));
+          return;
+        } catch (err: unknown) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+        }
       }
 
       const stopped = stoppedRecord(sourcePath);

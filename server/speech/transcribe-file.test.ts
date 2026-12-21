@@ -320,3 +320,75 @@ test('transcribeAudioFile routes decoding through an injected AudioDecoder seam'
   assert.ok(md.includes('[00:00] Decoded via seam.'));
   assert.ok(md.includes(AUDIO_COMPLETE_MARKER));
 });
+
+test('transcribeAudioFile does not load a competing worker if Voice typing begins during idle-worker release', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'transcribe-race-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const wavPath = path.join(dir, 'clip.wav');
+  const notePath = path.join(dir, 'clip.md');
+  await fs.writeFile(wavPath, writeMono16kWav(new Int16Array(16_000)));
+
+  const coordinator = createSpeechCoordinator();
+  let enteredRelease!: () => void;
+  const releaseEntered = new Promise<void>((resolve) => { enteredRelease = resolve; });
+  let finishRelease!: () => void;
+  const releaseGate = new Promise<void>((resolve) => { finishRelease = resolve; });
+  const unregisterIdle = coordinator.registerIdleDictationRelease(async () => {
+    enteredRelease();
+    await releaseGate;
+  });
+  t.after(() => {
+    unregisterIdle();
+    finishRelease();
+    coordinator.endDictation('live-mic');
+  });
+
+  let loadedWhileDictationActive = false;
+  let fedWhileDictationActive = false;
+  let yieldCount = 0;
+  const engine: SpeechEngine = {
+    async load() {
+      if (coordinator.isDictationActive()) loadedWhileDictationActive = true;
+    },
+    async begin() {},
+    async feed() {
+      if (coordinator.isDictationActive()) fedWhileDictationActive = true;
+    },
+    async finish() { return ''; },
+    async finishTimed() {
+      return {
+        text: 'Resumed safely.',
+        segments: [{ startMs: 0, endMs: 900, text: 'Resumed safely.' }],
+      };
+    },
+    async close() {},
+  };
+
+  const task = transcribeAudioFile({
+    absPath: wavPath,
+    notePath,
+    modelPath: '/model.gguf',
+    coordinator,
+    engine,
+    cpu: true,
+    yieldLane: async (until) => {
+      yieldCount += 1;
+      await until;
+    },
+  });
+
+  await releaseEntered;
+  await coordinator.beginDictation('live-mic');
+  finishRelease();
+  await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(loadedWhileDictationActive, false);
+  assert.equal(fedWhileDictationActive, false);
+
+  coordinator.endDictation('live-mic');
+  const result = await task;
+  assert.equal(yieldCount, 1);
+  assert.equal(result.segmentCount, 1);
+  assert.match(await fs.readFile(notePath, 'utf8'), /Resumed safely\./u);
+});

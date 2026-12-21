@@ -372,3 +372,98 @@ it('navigates search hits with timestampMs into the media player after transcrip
   });
   navigation.dispose();
 });
+
+it('matches whole-word search on the first word of a transcript segment and recovers from transient poll failures', async () => {
+  const navigation = createDocumentNavigationRuntime('tab-word');
+  const readyApi = fakeTranscriptApi({
+    status: 'ready',
+    segments: [{ startMs: 42_000, endMs: 50_000, text: 'Crucial budget note' }],
+    modelStatus: readyModelStatus(),
+  });
+  navigation.requestSearch('tab-word', {
+    caseSensitive: false,
+    line: 1,
+    occurrenceIndex: 0,
+    query: 'Crucial',
+    timestampMs: 42_000,
+    wholeWord: true,
+  });
+
+  const wordView = render(
+    <MediaDocument
+      active
+      name="interview.wav"
+      navigation={navigation}
+      path={projectWav.path}
+      resource={resource}
+      source={projectWav}
+      tabId="tab-word"
+      transcriptApi={readyApi}
+    />,
+  );
+  await waitFor(() =>
+    expect(navigation.store.getState().find).toMatchObject({
+      available: true,
+      total: 1,
+      current: 1,
+    }),
+  );
+  wordView.unmount();
+  navigation.dispose();
+
+  vi.useFakeTimers();
+  try {
+    let calls = 0;
+    const recoveringApi = fakeTranscriptApi(
+      {
+        status: 'transcribing',
+        progress: { phase: 'transcribing', decodedMs: 5_000, durationMs: 30_000 },
+        modelStatus: readyModelStatus(),
+      },
+      {
+        load: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) {
+            return {
+              status: 'transcribing' as const,
+              progress: { phase: 'transcribing' as const, decodedMs: 5_000, durationMs: 30_000 },
+              modelStatus: readyModelStatus(),
+            };
+          }
+          if (calls === 2) {
+            throw new Error('Temporary network hiccup');
+          }
+          return {
+            status: 'ready' as const,
+            segments: [{ startMs: 0, endMs: 3_000, text: 'Recovered transcript' }],
+            modelStatus: readyModelStatus(),
+          };
+        }),
+      },
+    );
+    render(
+      <MediaDocument
+        active
+        name="interview.wav"
+        path={projectWav.path}
+        resource={resource}
+        source={projectWav}
+        transcriptApi={recoveringApi}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Temporary network hiccup');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(screen.getByText('Recovered transcript')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

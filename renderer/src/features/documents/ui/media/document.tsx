@@ -24,6 +24,7 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 import { TranscriptPanel } from './transcript-panel';
 
 const TRANSCRIPT_POLL_MS = 750;
+const TRANSCRIPT_POLL_ERROR_MS = 2_000;
 
 function errorText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -119,7 +120,7 @@ export function MediaDocument({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const schedulePoll = () => {
+    const schedulePoll = (delayMs = TRANSCRIPT_POLL_MS) => {
       timer = setTimeout(() => {
         void transcriptApi
           .load(source, controller.signal)
@@ -133,13 +134,14 @@ export function MediaDocument({
               next.status === 'yielded' ||
               next.modelStatus?.phase === 'downloading' ||
               next.modelStatus?.phase === 'verifying';
-            if (keepPolling) schedulePoll();
+            if (keepPolling) schedulePoll(TRANSCRIPT_POLL_MS);
           })
           .catch((err) => {
             if (controller.signal.aborted) return;
             setError(errorText(err, 'Could not load transcript status.'));
+            schedulePoll(TRANSCRIPT_POLL_ERROR_MS);
           });
-      }, TRANSCRIPT_POLL_MS);
+      }, delayMs);
     };
 
     schedulePoll();

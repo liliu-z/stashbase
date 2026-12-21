@@ -185,6 +185,12 @@ export function mount(app: express.Express): void {
             }
             try { deleteDerivedUnderFolder(oldSourcePrefix); }
             catch (err: unknown) { log.warn(`rename_folder: old derived cleanup failed for ${oldPath}:`, err); }
+            try {
+              clearRecordsUnder(oldSourcePrefix);
+              clearRecordsUnder(newSourcePrefix);
+            } catch (err: unknown) {
+              log.warn(`rename_folder: preparation status cleanup failed for ${oldPath}:`, err);
+            }
             if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
             noteTreeChanged();
             return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };

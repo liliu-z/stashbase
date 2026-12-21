@@ -307,9 +307,13 @@ test("a folder moves with everything inside it, never into itself, and its links
     assert.equal(((await back.json()) as { path: string }).path, "drafts");
     assert.equal(fs.readFileSync(path.join(root, "index.md"), "utf8"), "See [one](drafts/chapter/one.md).\n");
 
-    // On-demand audio transcripts under a renamed folder are migrated rather than destroyed.
+    // On-demand audio transcripts under a renamed folder are migrated rather than destroyed,
+    // and stale failed/cancelled records under the old folder prefix are cleared.
     const wavOld = path.join(root, "drafts", "chapter", "call.wav");
+    const wavFailedOld = path.join(root, "drafts", "chapter", "failed.wav");
     fs.writeFileSync(wavOld, "RIFFwav");
+    fs.writeFileSync(wavFailedOld, "RIFFbad");
+    markFailed(wavFailedOld, "Old corrupt audio");
     registerDerivedSource(wavOld);
     const oldNote = derivedNoteFor(wavOld);
     fs.mkdirSync(path.dirname(oldNote), { recursive: true });
@@ -319,6 +323,7 @@ test("a folder moves with everything inside it, never into itself, and its links
     const wavNew = path.join(root, "book", "drafts", "chapter", "call.wav");
     assert.equal(fs.existsSync(oldNote), false);
     assert.match(fs.readFileSync(derivedNoteFor(wavNew), "utf8"), /Folder rename beacon/);
+    assert.equal(hasFailed(wavFailedOld), false);
     deleteDerivedForSource(wavNew);
   } finally {
     await server.close();

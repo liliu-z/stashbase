@@ -55,7 +55,9 @@ async function readExact(
 }
 
 function parseFmtChunk(buf: Buffer, size: number): WavFormat {
+  const available = Math.min(size, buf.length);
   if (size < 16) throw new Error('This WAV file has an invalid format header.');
+  if (available < 16) throw new Error('This WAV file is truncated or corrupt.');
   const rawTag = buf.readUInt16LE(0);
   const channels = buf.readUInt16LE(2);
   const sampleRate = buf.readUInt32LE(4);
@@ -64,6 +66,9 @@ function parseFmtChunk(buf: Buffer, size: number): WavFormat {
 
   let effectiveTag = rawTag;
   if (rawTag === 0xfffe) {
+    if (size >= 40 && available < 40) {
+      throw new Error('This WAV file is truncated or corrupt.');
+    }
     if (size < 40 || !buf.subarray(26, 40).equals(EXTENSIBLE_GUID_SUFFIX)) {
       throw new Error('This WAV encoding is not supported for local transcription (PCM and IEEE Float WAV only).');
     }
@@ -161,9 +166,12 @@ export async function decodeWavToPcm16Stream(
       }
 
       if (id === 'fmt ') {
-        const toRead = Math.min(size, 64, stat.size - payloadStart);
-        const fmtBuf = Buffer.allocUnsafe(toRead);
-        if (await readExact(handle, fmtBuf, toRead, payloadStart, signal) < toRead) {
+        const expected = Math.min(size, 64);
+        if (stat.size - payloadStart < expected) {
+          throw new Error('This WAV file is truncated or corrupt.');
+        }
+        const fmtBuf = Buffer.allocUnsafe(expected);
+        if (await readExact(handle, fmtBuf, expected, payloadStart, signal) < expected) {
           throw new Error('This WAV file is truncated or corrupt.');
         }
         format = parseFmtChunk(fmtBuf, size);
@@ -211,6 +219,7 @@ export async function decodeWavToPcm16Stream(
       format.encoding === 'pcm'
       && format.bitsPerSample === 16
       && format.channels === 1
+      && format.blockAlign === 2
       && format.sampleRate === SPEECH_SAMPLE_RATE;
 
     if (isPassthrough) {
