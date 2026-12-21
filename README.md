@@ -62,25 +62,6 @@ Download StashBase for macOS, Windows, or Linux at
    Click **Review** on any edited Markdown file to **Keep** or **Undo** each
    change inside the prose.
 
-## Templates & Documentation
-
-- **[Templates](https://stashbase.ai/templates/):** Modular starter folders you
-  can add to any project:
-  - [Client Coordinator](https://stashbase.ai/templates/client-coordinator/): Track client decisions, open actions, meeting briefs, and weekly updates.
-  - [Report Drafter](https://stashbase.ai/templates/report-drafter/): Draft and verify consistent reports from templates and raw project files.
-  - [Research Analyst](https://stashbase.ai/templates/research-analyst/): Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.
-  - [LinkedIn Ghostwriter](https://stashbase.ai/templates/linkedin-posts/): Turn work notes and rough ideas into LinkedIn posts in your own voice.
-- **[Docs](https://stashbase.ai/docs/):** Guides on
-  [Workspaces & Wiki Pages](https://stashbase.ai/docs/workspaces/),
-  [Search & Supported Files](https://stashbase.ai/docs/search/),
-  [Agents](https://stashbase.ai/docs/agents/), and
-  [Local-First Privacy](https://stashbase.ai/docs/local-first/).
-- **[Tutorials](https://stashbase.ai/tutorials/):** Step-by-step workflow
-  walkthroughs.
-- **[Compare tools](https://stashbase.ai/compare/):** How StashBase fits
-  alongside ChatGPT/Claude Projects, NotebookLM, Cursor, Claude Cowork,
-  Obsidian, and Notion.
-
 ## Architecture
 
 <picture>
