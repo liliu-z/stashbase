@@ -1,9 +1,7 @@
 # StashBase
 
 **Stop re-explaining your work to AI.**
-A local-first desktop workspace for working with real project folders—PDFs,
-Word docs, spreadsheets, slides, and Markdown—using Claude, Codex, Antigravity,
-or the built-in StashBase Agent.
+Let Claude and other agents search and work with the files on your computer.
 
 [![Website](assets/readme/badge-website.svg)](https://stashbase.ai)
 [![Latest release](assets/readme/badge-release.svg)](https://github.com/liliu-z/stashbase/releases/latest)
@@ -17,7 +15,8 @@ or the built-in StashBase Agent.
 Coding agents excel on plain-text repos, but hit a wall on folders full of
 non-searchable documents—while web chats trap files and context inside one
 vendor's uploads and hidden memory. StashBase is a free, open-source desktop
-host that sits over any ordinary local folder:
+host that lets **Claude**, **Codex**, **Antigravity**, or the built-in
+**StashBase Agent** work over any ordinary local folder:
 
 - **Local preparation for non-searchable formats.** Extracts text on demand from
   PDFs (with local OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx`
