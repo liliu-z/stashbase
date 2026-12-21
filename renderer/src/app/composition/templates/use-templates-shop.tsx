@@ -1,3 +1,10 @@
+/**
+ * Composes the Templates shelf and overlay across Welcome and open projects.
+ *
+ * On Welcome it delegates to new-project creation; inside an open project it
+ * installs the selected template directly into the active folder with abort
+ * and project-switch guards.
+ */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -7,6 +14,7 @@ import {
   type TemplateEntry,
   type TemplatesPort,
 } from '@/features/templates/public';
+import { projectAddModuleFailure } from '@/features/workspace/public';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 export interface TemplatesShopCommand {
@@ -29,7 +37,9 @@ export interface TemplatesShopOptions {
   /** Lowercase top-level folder names already present in the open project. */
   readonly addedDirs?: ReadonlySet<string> | undefined;
   /** Installs one template into the currently open project folder. */
-  readonly onAddToProject?: ((entry: TemplateEntry, signal: AbortSignal) => Promise<void>) | undefined;
+  readonly onAddToProject?:
+    | ((entry: TemplateEntry, signal: AbortSignal) => Promise<void>)
+    | undefined;
   /** Called right when the user opens the Templates overlay. */
   readonly onBeforeBrowse?: (() => void) | undefined;
   /** Opens contributor links externally. */
@@ -130,11 +140,7 @@ export function useTemplatesShop(
               !signal.aborted &&
               activePathRef.current === targetPath
             ) {
-              setAddFailure(
-                error instanceof Error
-                  ? error.message
-                  : 'This template could not be added to the project.',
-              );
+              setAddFailure(projectAddModuleFailure(error));
             }
           } finally {
             if (addingSignalRef.current === signal) {

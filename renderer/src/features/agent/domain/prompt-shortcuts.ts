@@ -18,7 +18,7 @@ export interface Shortcut {
   problem: string | null;
 }
 
-export interface ShortcutSuggestion {
+interface ShortcutSuggestion {
   id: string;
   label: string;
   prompt: string;

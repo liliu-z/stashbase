@@ -22,13 +22,11 @@ async function tick(ms: number) {
 
 function setup() {
   const port = {
-    read: vi.fn(
-      async (folder: string): Promise<ProjectShortcuts> => ({
-        version: 'initial',
-        problem: null,
-        shortcuts: [{ id: 'one', label: folder, prompt: 'Write', usesLabel: false, problem: null }],
-      }),
-    ),
+    read: vi.fn(async (folder: string): Promise<ProjectShortcuts> => ({
+      version: 'initial',
+      problem: null,
+      shortcuts: [{ id: 'one', label: folder, prompt: 'Write', usesLabel: false, problem: null }],
+    })),
     save: vi.fn(),
     remove: vi.fn(),
     dismissSuggestion: vi.fn(async () => ({

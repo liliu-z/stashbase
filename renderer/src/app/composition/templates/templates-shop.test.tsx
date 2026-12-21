@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { Providers } from '@/app/providers';
 import { App } from '@/app/shell';
 import type { TemplateEntry } from '@/features/templates/public';
+import { ProjectImportError } from '@/features/workspace/test-support';
 import { appDependencies, templatesPort } from '@/test/fakes/app';
 import {
   createProjectApi,
@@ -178,7 +179,14 @@ describe('Templates shop and Create project', () => {
 
   it('keeps the Templates detail open and shows an error when adding to the current project fails', async () => {
     const { addModule } = harness({ folderOpen: true });
-    addModule.mockRejectedValueOnce(new Error('A folder for this template already exists in this project.'));
+    addModule
+      .mockRejectedValueOnce(
+        new ProjectImportError(
+          'A folder for this template already exists in this project.',
+          'conflict',
+        ),
+      )
+      .mockRejectedValueOnce(new Error('raw transport stack'));
     const user = userEvent.setup();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
@@ -190,6 +198,11 @@ describe('Templates shop and Create project', () => {
       await within(page).findByText('A folder for this template already exists in this project.'),
     ).not.toBeNull();
     expect(screen.getByRole('dialog', { name: 'Templates' })).not.toBeNull();
+
+    await user.click(within(page).getByRole('button', { name: 'Add to this project' }));
+    expect(
+      await within(page).findByText('This template could not be added to the project.'),
+    ).not.toBeNull();
   });
 
   it('shows only Project name and Location in Create a project without a templates picker', async () => {

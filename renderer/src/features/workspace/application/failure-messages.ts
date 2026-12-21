@@ -148,3 +148,13 @@ export function fileImportFailure(error: unknown): FailureView {
     tone: 'capability',
   };
 }
+
+/** Copy for adding a template into an open project. Protocol-mapped import
+ *  errors carry authored sentences from `create-project-api.ts`; unrelated
+ *  exceptions fall back to a generic sentence rather than surfacing raw prose. */
+export function projectAddModuleFailure(error: unknown): string {
+  if (error instanceof ProjectImportError) {
+    return error.retainedPath ? `${error.message} ${error.retainedPath}` : error.message;
+  }
+  return 'This template could not be added to the project.';
+}

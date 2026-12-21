@@ -82,7 +82,9 @@ describe('project starter adapter', () => {
         },
       });
     const port = adapter({ request });
-    await expect(port.addModule('/home/me/Client Notes', 'linkedin-posts', signal())).resolves.toEqual({
+    await expect(
+      port.addModule('/home/me/Client Notes', 'linkedin-posts', signal()),
+    ).resolves.toEqual({
       dir: 'linkedin-posts',
       moduleId: 'linkedin-posts',
       updatedFiles: ['AGENTS.md', '.shortcuts.json'],

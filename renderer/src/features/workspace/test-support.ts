@@ -7,6 +7,7 @@
  * stops describing the feature. They live here instead, behind a dependency
  * rule that admits only a `*.test.*` file.
  */
+export { ProjectImportError } from './application/ports';
 export { workspaceQueryKeys } from './application/queries';
 export { createWorkspaceRuntime } from './application/runtime';
 export { createWorkspaceSessionRuntime } from './application/session-runtime';

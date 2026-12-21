@@ -61,8 +61,7 @@ export function ShortcutGrid({ port, folder, generation, disabled, insert }: Pro
   const overflow = items.length - INITIAL_VISIBLE_SHORTCUTS;
   const collapsible = overflow >= 2;
   const expanded = expandedScope === scopeKey;
-  const visibleItems =
-    collapsible && !expanded ? items.slice(0, INITIAL_VISIBLE_SHORTCUTS) : items;
+  const visibleItems = collapsible && !expanded ? items.slice(0, INITIAL_VISIBLE_SHORTCUTS) : items;
   return (
     <div className="mx-auto mt-2 flex w-full max-w-[36rem] [flex-wrap:balance] flex-wrap justify-center gap-2">
       {visibleItems.map((item) =>
