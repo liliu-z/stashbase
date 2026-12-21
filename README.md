@@ -4,10 +4,9 @@
 Let Claude and other agents search and work with the files on your computer.
 
 [![Website](assets/readme/badge-website.svg)](https://stashbase.ai)
-[![Latest release](assets/readme/badge-release.svg)](https://github.com/liliu-z/stashbase/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=Release&color=0969da)](https://github.com/liliu-z/stashbase/releases/latest)
 [![License: Apache 2.0](assets/readme/badge-license.svg)](LICENSE)
 [![Discord](assets/readme/badge-discord.svg)](https://discord.gg/zsRZH4PTq9)
-
 [![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
 [![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
