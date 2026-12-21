@@ -67,7 +67,9 @@ export function activeTranscriptSegmentIndex(
   if (segments.length === 0 || !Number.isFinite(currentTimeMs) || currentTimeMs < 0) return -1;
   let match = -1;
   for (let i = 0; i < segments.length; i += 1) {
-    if (segments[i]!.startMs <= currentTimeMs) match = i;
+    const segment = segments[i];
+    if (!segment) continue;
+    if (segment.startMs <= currentTimeMs) match = i;
     else break;
   }
   return match;

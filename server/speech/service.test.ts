@@ -271,7 +271,7 @@ test('Voice typing preempts active file transcription via SpeechCoordinator and 
     await preemptGate;
   });
   const engine = fakeEngine();
-  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator, cpu: true });
   t.after(async () => {
     unregister();
     releasePreempt();
@@ -306,7 +306,7 @@ test('coordinator.releaseIdleDictation closes a warm idle Voice typing worker wi
       closeCount += 1;
     },
   });
-  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator, cpu: true });
   t.after(async () => {
     await service.close();
     await fs.rm(root, { recursive: true, force: true });
@@ -349,7 +349,7 @@ test('retry releases dictation ownership if recording is cancelled while beginDi
       }
     },
   });
-  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator });
+  const service = createSpeechService({ root, modelPath: () => '/verified.gguf', engine: engine.backend, coordinator, cpu: true });
   t.after(async () => {
     unregister();
     releasePreempt();

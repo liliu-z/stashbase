@@ -22,11 +22,19 @@ export interface TranscribeAudioProgress {
   durationMs: number;
 }
 
+/** Streams an audio file as 16 kHz mono 16-bit LE PCM chunks to `onChunk`. */
+type AudioDecoder = (
+  filePath: string,
+  onChunk: (pcm16: Buffer, progress: TranscribeAudioProgress) => Promise<void> | void,
+  signal?: AbortSignal,
+) => Promise<{ durationMs: number }>;
+
 export interface TranscribeAudioOptions {
   absPath: string;
   notePath: string;
   modelPath: string;
   coordinator?: SpeechCoordinator;
+  decodeAudio?: AudioDecoder;
   engine?: SpeechEngine;
   cpu?: boolean;
   signal?: AbortSignal;
@@ -53,6 +61,7 @@ export function formatTranscriptTimestamp(ms: number): string {
 
 export async function transcribeAudioFile(options: TranscribeAudioOptions): Promise<TranscribeAudioResult> {
   options.signal?.throwIfAborted();
+  const decodeAudio = options.decodeAudio ?? decodeWavToPcm16Stream;
   const engine = options.engine ?? createSpeechEngine();
   if (!engine.finishTimed) {
     throw new Error('Speech engine does not support timestamped transcription.');
@@ -221,7 +230,7 @@ export async function transcribeAudioFile(options: TranscribeAudioOptions): Prom
 
   try {
     partialHandle = await fs.open(partialPath, 'w', 0o600);
-    const decoded = await decodeWavToPcm16Stream(options.absPath, processChunk, options.signal);
+    const decoded = await decodeAudio(options.absPath, processChunk, options.signal);
     await commitWindow(true);
 
     if (segmentCount === 0) {

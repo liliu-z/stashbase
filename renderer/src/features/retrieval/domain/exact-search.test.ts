@@ -122,9 +122,9 @@ describe('exact search domain', () => {
       totalMatches: 1,
     };
     const [first] = exactSearchOccurrences(mediaFile);
-    expect(first).toBeDefined();
+    if (!first) throw new Error('Expected exact search occurrence');
     expect(
-      exactSearchNavigationIntent(first!, {
+      exactSearchNavigationIntent(first, {
         caseSensitive: false,
         folderPath: '/project/research',
         query: 'needle',

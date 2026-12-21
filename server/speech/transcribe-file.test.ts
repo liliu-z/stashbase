@@ -257,3 +257,66 @@ test('transcribeAudioFile aborts in-flight finishTimed immediately when signal a
   assert.ok(closeCalls >= 1, 'abort listener must close the engine during finishTimed without waiting for inference');
   assert.equal(await fs.access(`${notePath}.partial`).then(() => true, () => false), false);
 });
+
+test('transcribeAudioFile routes decoding through an injected AudioDecoder seam', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'transcribe-decoder-seam-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const sourcePath = path.join(dir, 'recording.bin');
+  const notePath = path.join(dir, 'recording.md');
+  await fs.writeFile(sourcePath, 'not-a-wav-header');
+
+  const controller = new AbortController();
+  const decodedCalls: Array<{ filePath: string; signal: AbortSignal | undefined }> = [];
+  const fedBytes: number[] = [];
+  const progressUpdates: Array<{ decodedMs: number; durationMs: number }> = [];
+
+  const decodeAudio = async (
+    filePath: string,
+    onChunk: (pcm16: Buffer, progress: { decodedMs: number; durationMs: number }) => Promise<void> | void,
+    signal?: AbortSignal,
+  ) => {
+    decodedCalls.push({ filePath, signal });
+    const chunk = Buffer.alloc(32_000, 1);
+    await onChunk(chunk, { decodedMs: 1_000, durationMs: 2_000 });
+    await onChunk(chunk, { decodedMs: 2_000, durationMs: 2_000 });
+    return { durationMs: 2_000 };
+  };
+
+  const engine: SpeechEngine = {
+    async load() {},
+    async begin() {},
+    async feed(pcm) { fedBytes.push(pcm.length); },
+    async finish() { return ''; },
+    async finishTimed() {
+      return {
+        text: 'Decoded via seam.',
+        segments: [{ startMs: 0, endMs: 1_800, text: 'Decoded via seam.' }],
+      };
+    },
+    async close() {},
+  };
+
+  const result = await transcribeAudioFile({
+    absPath: sourcePath,
+    notePath,
+    modelPath: '/model.gguf',
+    decodeAudio,
+    engine,
+    cpu: true,
+    signal: controller.signal,
+    onProgress: (p) => progressUpdates.push(p),
+  });
+
+  assert.deepEqual(decodedCalls, [{ filePath: sourcePath, signal: controller.signal }]);
+  assert.deepEqual(fedBytes, [32_000, 32_000]);
+  assert.deepEqual(progressUpdates, [
+    { decodedMs: 1_000, durationMs: 2_000 },
+    { decodedMs: 2_000, durationMs: 2_000 },
+  ]);
+  assert.equal(result.durationMs, 2_000);
+  assert.equal(result.segmentCount, 1);
+  const md = await fs.readFile(notePath, 'utf8');
+  assert.ok(md.includes('[00:00] Decoded via seam.'));
+  assert.ok(md.includes(AUDIO_COMPLETE_MARKER));
+});

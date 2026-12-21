@@ -99,10 +99,10 @@ export function TranscriptPanel({
             </p>
           ) : (
             <ul className="space-y-1" ref={listRef}>
-              {segments.map((segment, index) => {
-                const isActive = index === activeIndex;
+              {segments.map((segment) => {
+                const isActive = activeIndex >= 0 && segments[activeIndex] === segment;
                 return (
-                  <li key={`${segment.startMs}-${index}`}>
+                  <li key={`${segment.startMs}-${segment.endMs}-${segment.text}`}>
                     <button
                       aria-current={isActive ? 'true' : undefined}
                       data-segment-start-ms={segment.startMs}
