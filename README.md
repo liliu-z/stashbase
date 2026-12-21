@@ -14,9 +14,9 @@ Let Claude and other agents search and work with the files on your computer.
 StashBase is a free, open-source desktop app that turns any local folder into a
 shared workspace for your AI agents:
 
-- **Let agents read and search your documents.** Locally extracts text from PDFs
-  (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
-  Markdown cache while leaving the original files untouched.
+- **Let agents read and search your documents.** Locally extracts and parses
+  PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` so
+  agents can read and search them while leaving the original files untouched.
 - **Bring your own agents.** Connect your existing **Claude**, **Codex**, or
   **Antigravity** accounts to the same folder and switch between them anytime,
   or use the built-in **StashBase Agent**.
@@ -30,41 +30,7 @@ shared workspace for your AI agents:
   <img alt="StashBase desktop workspace showing a local project folder, AGENTS.md instructions, and multiple AI agents" src="assets/readme/product-preview.png" />
 </picture>
 
-## Architecture
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
-  <img alt="StashBase runtime architecture diagram showing Electron desktop app, local Node server, local extractors, agent runtimes, local storage, and external model services" src="assets/readme/architecture-light.svg" />
-</picture>
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership and module
-boundaries, or [Compare tools →](https://stashbase.ai/compare/) for how
-StashBase fits alongside ChatGPT/Claude Projects, NotebookLM, Cursor, and
-Obsidian.
-
-## How to Start
-
-Start either way, with no migration required:
-
-- **Create a new project:** StashBase creates a clean local folder with agent
-  rules, context, and workflows, which you can customize in chat or extend with
-  optional templates:
-
-  ```text
-  my-project/
-  ├── AGENTS.md        # How your agent works
-  ├── context/         # About your work, notes, and reference files
-  ├── workflows/       # Reusable workflows
-  ├── client-ops/      # Optional template module
-  └── reports/         # Optional template module
-  ```
-
-- **Open an existing folder:** Already have a client folder, research library,
-  or Obsidian vault on your computer? Open it directly without moving or
-  converting files.
-
-### Install
+## Get Started
 
 **macOS 12+ (Apple Silicon and Intel)** and **Windows 10+ (x64)** are the
 primary platforms. **Linux x86_64** (Debian 12+ / Ubuntu 22.04+) is
@@ -85,12 +51,24 @@ Or download from [stashbase.ai/download](https://stashbase.ai/download/) / [GitH
 | macOS Apple Silicon | `StashBase-*-mac-arm64.dmg` |
 | macOS Intel | `StashBase-*-mac-x64.dmg` |
 | Windows x64 | [Microsoft Store](https://apps.microsoft.com/detail/9n1z6tb2h2p5) (Recommended, signed MSIX) or `StashBase-*-win-x64.exe` |
-| Linux x86_64 | `StashBase-*-linux-amd64.deb` or `.AppImage` |
+| Linux x86_64 | `StashBase-*-linux-amd64.deb` or `StashBase-*-linux-x86_64.AppImage` |
 
-### First Run
+### Start a Project
 
-1. **Create a project or open a folder.** Start fresh, open an existing local
-   folder, or add one or more modular [Templates](https://stashbase.ai/templates/).
+1. **Create a new project or open an existing folder.** Open any existing local
+   folder (such as a client folder, research library, or Obsidian vault) with
+   zero migration, or create a new project with a ready-made layout you can
+   customize in chat or extend with modular [Templates](https://stashbase.ai/templates/):
+
+   ```text
+   my-project/
+   ├── AGENTS.md        # How your agent works
+   ├── context/         # About your work, notes, and reference files
+   ├── workflows/       # Reusable workflows
+   ├── client-ops/      # Optional template module
+   └── reports/         # Optional template module
+   ```
+
 2. **Choose an agent.** Connect **Claude** (Claude Code), **Codex**, or
    **Antigravity** using your existing provider account. No agent set up yet?
    Sign in to use the built-in **StashBase Agent** with free monthly credits
@@ -116,15 +94,39 @@ Or download from [stashbase.ai/download](https://stashbase.ai/download/) / [GitH
   [Local-First Privacy](https://stashbase.ai/docs/local-first/).
 - **[Tutorials](https://stashbase.ai/tutorials/):** Step-by-step workflow
   walkthroughs.
+- **[Compare tools](https://stashbase.ai/compare/):** How StashBase fits
+  alongside ChatGPT/Claude Projects, NotebookLM, Cursor, Claude Cowork,
+  Obsidian, and Notion.
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
+  <img alt="StashBase runtime architecture diagram showing Electron desktop app, local Node server, local extractors, agent runtimes, local storage, and external model services" src="assets/readme/architecture-light.svg" />
+</picture>
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership, module
+boundaries, and cross-module invariants.
+
+## Connect External Agents (MCP)
+
+Agents in the built-in Chat connect to StashBase's tools automatically.
+
+To use an external MCP client (such as Claude Desktop), keep StashBase running
+and copy the connection configuration from
+`Settings → Advanced → External apps (MCP)` into that client. It can read,
+search, and edit supported files in the project you explicitly authorize.
+([Claude Desktop MCP setup →](https://stashbase.ai/docs/claude-desktop/))
 
 ## Your Files and Your Data
 
 Your documents stay in local project folders. Removing a project from StashBase
 doesn't delete its files. Browsing, editing, previews, and local keyword search
-work without an account or API key. PDF/DOCX extraction, OCR, and spreadsheet/slide
-parsing run locally, with optional PDF/OCR components downloaded on first use.
-Source PDFs, Word documents (`.docx`), spreadsheets (`.xlsx`, `.ods`), and
-presentations (`.pptx`) remain read-only.
+work without an account or API key. PDF/DOCX extraction, OCR, and
+spreadsheet/slide parsing run locally, with optional PDF/OCR components
+downloaded on first use. Source PDFs, Word documents (`.docx`), spreadsheets
+(`.xlsx`, `.ods`), and presentations (`.pptx`) remain read-only.
 
 Agent conversations send your prompts and relevant context to model services.
 Claude, Codex, and Antigravity use your provider accounts; StashBase Agent
@@ -136,16 +138,6 @@ Packaged builds and source runs share usage statistics and error diagnostics by
 default, excluding document and conversation content. You can turn this off in
 `Settings → General → Privacy`. See [Usage statistics](docs/usage-statistics.md)
 for details.
-
-## Connect External Agents (MCP)
-
-Agents in the built-in Chat connect to StashBase's tools automatically.
-
-To use an external MCP client (such as Claude Desktop), keep StashBase running
-and copy the connection configuration from
-`Settings → Advanced → External apps (MCP)` into that client. It can read,
-search, and edit supported files in the project you explicitly authorize.
-([Claude Desktop MCP setup →](https://stashbase.ai/docs/claude-desktop/))
 
 ## Build From Source
 
