@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="610" viewBox="0 0 1110 610" role="img" aria-labelledby="arch-title-dark">
+  <title id="arch-title-dark">StashBase System Architecture</title>
+  <defs>
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5 z" fill="#9ca3af"/>
+    </marker>
+    <marker id="arrow-muted-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5 z" fill="#6e7681"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  </style>
+
+  <!-- Outer frame -->
+  <rect x="0.5" y="0.5" width="1109" height="609" rx="14" fill="#0d1117" stroke="#2b3038" stroke-width="1"/>
+
+  <!-- Header & boundary legend -->
+  <text x="26" y="28" font-size="11" font-weight="600" letter-spacing="0.06em" fill="#8b949e">RUNTIME ARCHITECTURE</text>
+  <rect x="180" y="15" width="96" height="18" rx="9" fill="#182920"/>
+  <text x="228" y="27.5" text-anchor="middle" font-size="10" font-weight="600" fill="#7ec49a">Zero cloud sync</text>
+
+  <!-- Legend top-right -->
+  <rect x="868" y="18" width="16" height="10" rx="3" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="890" y="27" font-size="10.5" fill="#8b949e">Runs locally</text>
+  <rect x="976" y="18" width="16" height="10" rx="3" fill="#13171e" stroke="#3b434d" stroke-width="1" stroke-dasharray="3 2"/>
+  <text x="998" y="27" font-size="10.5" fill="#8b949e">External boundary</text>
+
+  <!-- ==================== ROW 1: CLIENTS (y=42..142) ==================== -->
+  <rect x="24" y="42" width="772" height="100" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="40" y="61" font-size="11" font-weight="600" letter-spacing="0.04em" fill="#8b949e">DESKTOP APP (ELECTRON)</text>
+
+  
+      <rect x="40" y="70" width="410" height="60" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="54" y="94" font-size="13" font-weight="600" fill="#f0f3f6">Renderer UI</text>
+      
+      <text x="54" y="114" font-size="11.5" fill="#9ca3af">File tree · Document preview &amp; Markdown editor · Agent chat</text>
+    
+
+  
+      <rect x="526" y="70" width="254" height="60" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="540" y="94" font-size="13" font-weight="600" fill="#f0f3f6">Electron Main</text>
+      
+      <text x="540" y="114" font-size="11.5" fill="#9ca3af">Windows · Lifecycle · Updates · Auth relay</text>
+    
+
+  <rect x="810" y="42" width="276" height="100" rx="12" fill="#13171e" stroke="#3b434d" stroke-width="1" stroke-dasharray="5 4"/>
+  <text x="826" y="61" font-size="11" font-weight="600" letter-spacing="0.04em" fill="#8b949e">EXTERNAL CLIENTS</text>
+  
+      <rect x="823" y="70" width="247" height="60" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="837" y="94" font-size="13" font-weight="600" fill="#f0f3f6">External MCP Clients</text>
+      
+      <text x="837" y="114" font-size="11.5" fill="#9ca3af">Claude Desktop &amp; other MCP tools</text>
+    
+
+  <!-- ==================== ROW 2: LOCAL NODE SERVER (y=190..314) ==================== -->
+  <rect x="24" y="190" width="1062" height="124" rx="12" fill="#161b22" stroke="#37506e" stroke-width="1.25"/>
+  <text x="40" y="210" font-size="11" font-weight="600" letter-spacing="0.04em" fill="#f0f3f6">LOCAL NODE SERVER</text>
+  <text x="180" y="210" font-size="11" fill="#8b949e">Single host process shared across windows</text>
+
+  
+      <rect x="40" y="220" width="247" height="80" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="54" y="244" font-size="13" font-weight="600" fill="#f0f3f6">Project &amp; File Layer</text>
+      
+      <text x="54" y="264" font-size="11.5" fill="#9ca3af">Versioned atomic writes</text>
+<text x="54" y="280" font-size="11.5" fill="#9ca3af">Realpath guards · Turn diff</text>
+    
+
+  
+      <rect x="301" y="220" width="247" height="80" rx="10" fill="#16241d" stroke="#325443" stroke-width="1"/>
+      <text x="315" y="244" font-size="13" font-weight="600" fill="#f0f3f6">Preparation &amp; Search</text>
+      
+      <text x="315" y="264" font-size="11.5" fill="#9ca3af">Extraction scheduler</text>
+<text x="315" y="280" font-size="11.5" fill="#9ca3af">Direct keyword grep across project</text>
+    
+
+  
+      <rect x="562" y="220" width="247" height="80" rx="10" fill="#182230" stroke="#37506e" stroke-width="1"/>
+      <text x="576" y="244" font-size="13" font-weight="600" fill="#f0f3f6">Agent Session Manager</text>
+      
+      <text x="576" y="264" font-size="11.5" fill="#9ca3af">Runtime adapters &amp; sockets</text>
+<text x="576" y="280" font-size="11.5" fill="#9ca3af">Prompt queues · Permissions</text>
+    
+
+  
+      <rect x="823" y="220" width="247" height="80" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="837" y="244" font-size="13" font-weight="600" fill="#f0f3f6">Project-Scoped MCP</text>
+      
+      <text x="837" y="264" font-size="11.5" fill="#9ca3af">search_project · read_file</text>
+<text x="837" y="280" font-size="11.5" fill="#9ca3af">Authorized per registered folder</text>
+    
+
+  <!-- ==================== ROW 3: WORKERS & RUNTIMES (y=362..436) ==================== -->
+  
+      <rect x="301" y="362" width="247" height="74" rx="10" fill="#16241d" stroke="#325443" stroke-width="1"/>
+      <text x="315" y="386" font-size="13" font-weight="600" fill="#f0f3f6">Local Extractors</text>
+      
+      <text x="315" y="406" font-size="11.5" fill="#9ca3af">PDF + OCR · DOCX</text>
+<text x="315" y="422" font-size="11.5" fill="#9ca3af">XLSX/ODS · PPTX workers</text>
+    
+
+  
+      <rect x="562" y="362" width="508" height="74" rx="10" fill="#182230" stroke="#37506e" stroke-width="1"/>
+      <text x="576" y="386" font-size="13" font-weight="600" fill="#f0f3f6">Agent Runtimes</text>
+      
+      <text x="576" y="406" font-size="11.5" fill="#9ca3af">Claude Code · Codex · Antigravity (ACP) · Built-in StashBase Agent</text>
+    
+
+  <!-- ==================== ROW 4: STORAGE & EXTERNAL (y=486..586) ==================== -->
+  <rect x="24" y="486" width="664" height="100" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="40" y="505" font-size="11" font-weight="600" letter-spacing="0.04em" fill="#8b949e">LOCAL STORAGE</text>
+
+  
+      <rect x="40" y="514" width="360" height="60" rx="10" fill="#241e16" stroke="#5e492e" stroke-width="1"/>
+      <text x="54" y="538" font-size="13" font-weight="600" fill="#f0f3f6">User Project Folder</text>
+      <rect x="296" y="525" width="92" height="18" rx="9" fill="#292116"/>
+         <text x="342" y="537.5" text-anchor="middle" font-size="10" font-weight="600" fill="#d9b072">Source of truth</text>
+      <text x="54" y="558" font-size="11.5" fill="#9ca3af">PDFs · DOCX · XLSX · PPTX · Markdown · AGENTS.md</text>
+    
+
+  
+      <rect x="414" y="514" width="260" height="60" rx="10" fill="#1d222b" stroke="#373e47" stroke-width="1"/>
+      <text x="428" y="538" font-size="13" font-weight="600" fill="#f0f3f6">App Data Cache</text>
+      
+      <text x="428" y="558" font-size="11.5" fill="#9ca3af">Prepared Markdown · SQLite state</text>
+    
+
+  <rect x="704" y="486" width="382" height="100" rx="12" fill="#13171e" stroke="#3b434d" stroke-width="1" stroke-dasharray="5 4"/>
+  <text x="720" y="505" font-size="11" font-weight="600" letter-spacing="0.04em" fill="#8b949e">EXTERNAL MODEL SERVICES</text>
+  <rect x="992" y="492" width="80" height="18" rx="9" fill="#292116"/>
+  <text x="1032" y="504.5" text-anchor="middle" font-size="10" font-weight="600" fill="#d9b072">Prompts only</text>
+
+  
+      <rect x="720" y="514" width="350" height="60" rx="10" fill="#1d222b" stroke="#3b434d" stroke-width="1"/>
+      <text x="734" y="538" font-size="13" font-weight="600" fill="#f0f3f6">Model Providers &amp; Hosted Gateway</text>
+      
+      <text x="734" y="558" font-size="11.5" fill="#9ca3af">Anthropic · OpenAI · Google · StashBase Gateway</text>
+    
+
+  <!-- ==================== CONNECTORS (rendered on top so no arrowhead is ever clipped) ==================== -->
+  <!-- IPC between Renderer UI and Electron Main -->
+  <line x1="454" y1="100" x2="522" y2="100" stroke="#9ca3af" stroke-width="1.25" marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="461" y="90.5" width="54" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="488" y="103.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">IPC</text>
+    
+
+  <!-- Renderer UI <-> Local Node Server -->
+  <line x1="245" y1="133" x2="245" y2="187" stroke="#9ca3af" stroke-width="1.25" marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="189" y="150.5" width="112" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="245" y="163.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Local HTTP / WS</text>
+    
+
+  <!-- Electron Main -> Local Node Server -->
+  <line x1="653" y1="130" x2="653" y2="187" stroke="#9ca3af" stroke-width="1.25" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="613" y="150.5" width="80" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="653" y="163.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Local HTTP</text>
+    
+
+  <!-- External MCP -> Project-Scoped MCP -->
+  <line x1="946.5" y1="130" x2="946.5" y2="217" stroke="#9ca3af" stroke-width="1.25" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="900.1" y="150.5" width="92.80000000000001" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="946.5" y="163.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">HTTP / stdio</text>
+    
+
+  <!-- Preparation & Search -> Local Extractors -->
+  <line x1="424.5" y1="300" x2="424.5" y2="359" stroke="#9ca3af" stroke-width="1.25" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="374.9" y="323.5" width="99.2" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="424.5" y="336.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Spawn workers</text>
+    
+
+  <!-- Agent Session Manager <-> Agent Runtimes -->
+  <line x1="685.5" y1="303" x2="685.5" y2="359" stroke="#9ca3af" stroke-width="1.25" marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="651.9" y="323.5" width="67.2" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="685.5" y="336.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Sessions</text>
+    
+
+  <!-- Agent Runtimes -> Project-Scoped MCP (dashed upward) -->
+  <line x1="946.5" y1="362" x2="946.5" y2="303" stroke="#6e7681" stroke-width="1.25" stroke-dasharray="4 3" marker-end="url(#arrow-muted-dark)"/>
+  
+      <rect x="909.7" y="323.5" width="73.6" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="946.5" y="336.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">MCP tools</text>
+    
+
+  <!-- Project & File Layer <-> User Project Folder -->
+  <line x1="163.5" y1="303" x2="163.5" y2="511" stroke="#9ca3af" stroke-width="1.25" marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="117.1" y="389.5" width="92.80000000000001" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="163.5" y="402.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Read / write</text>
+    
+
+  <!-- Local Extractors -> User Project Folder (read originals) -->
+  <line x1="362" y1="436" x2="362" y2="511" stroke="#6e7681" stroke-width="1.25" marker-end="url(#arrow-muted-dark)"/>
+  
+      <rect x="335" y="451.5" width="54" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="362" y="464.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Read</text>
+    
+
+  <!-- Local Extractors -> App Data Cache (write Markdown) -->
+  <line x1="488" y1="436" x2="488" y2="511" stroke="#9ca3af" stroke-width="1.25" marker-end="url(#arrow-dark)"/>
+  
+      <rect x="461" y="451.5" width="54" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="488" y="464.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">Cache</text>
+    
+
+  <!-- Agent Runtimes -> External Model Services (positioned cleanly right of label) -->
+  <line x1="930" y1="436" x2="930" y2="511" stroke="#6e7681" stroke-width="1.25" stroke-dasharray="4 3" marker-end="url(#arrow-muted-dark)"/>
+  
+      <rect x="842" y="451.5" width="176" height="19" rx="9.5" fill="#242933" stroke="#2b3038" stroke-width="0.75"/>
+      <text x="930" y="464.5" text-anchor="middle" font-size="10.5" font-family='ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' fill="#c2c8d1">HTTPS (prompts &amp; context)</text>
+    
+</svg>

@@ -136,7 +136,10 @@ describe('Chats mode', () => {
         <App
           dependencies={{
             ...dependencies,
-            agent: { ...dependencies.agent, shortcuts: { read, save: vi.fn(), remove: vi.fn() } },
+            agent: {
+              ...dependencies.agent,
+              shortcuts: { read, save: vi.fn(), remove: vi.fn(), dismissSuggestion: vi.fn() },
+            },
           }}
         />
       </Providers>,

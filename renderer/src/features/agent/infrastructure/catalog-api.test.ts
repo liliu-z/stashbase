@@ -105,6 +105,7 @@ describe('agent catalog adapter', () => {
           signedOut('antigravity', 'authentication-check-failed', 'login'),
           signedOut('antigravity', 'account-refused', 'bootstrap'),
           signedOut('claude', 'authentication-required', 'login', invalidCredential),
+          signedOut('claude', 'authentication-timed-out', 'login', 'Claude sign-in timed out.'),
         ],
       }),
     );
@@ -116,11 +117,18 @@ describe('agent catalog adapter', () => {
       true,
       false,
       true,
+      true,
     ]);
     expect(agents[5]?.setupFailure).toEqual({
       stage: 'authentication',
       message: invalidCredential,
       retryAction: 'login',
+    });
+    expect(agents[6]?.setupFailure).toEqual({
+      stage: 'authentication',
+      message: 'Claude sign-in timed out.',
+      retryAction: 'login',
+      timedOut: true,
     });
     const paths: string[] = [];
     for (const [id, index] of [

@@ -35,9 +35,13 @@ const ENTRIES: TemplateEntry[] = [
 ];
 
 function ShopPreview({
+  addedDirs,
+  mode = 'create-project',
   opened = false,
   unpublished = false,
 }: {
+  addedDirs?: ReadonlySet<string>;
+  mode?: 'create-project' | 'add-to-project';
   opened?: boolean;
   unpublished?: boolean;
 }) {
@@ -45,9 +49,11 @@ function ShopPreview({
   const [entry, setEntry] = useState<TemplateEntry | null>(opened ? first : null);
   return (
     <TemplatesOverlay
+      addedDirs={addedDirs}
       copying={false}
       entries={ENTRIES}
       entry={entry}
+      mode={mode}
       onBack={() => {
         setEntry(null);
       }}
@@ -73,6 +79,15 @@ export const Shelf: Story = {};
 
 /** One module's page: cover, description, introduction, and Use in new project. */
 export const EntryPage: Story = { args: { opened: true } };
+
+/** Inside an open project: adding a template into the current folder. */
+export const AddToProject: Story = {
+  args: {
+    addedDirs: new Set(['type-reference']),
+    mode: 'add-to-project',
+    opened: true,
+  },
+};
 
 /** The same page for a module with no published introduction or cover. */
 export const UnpublishedEntry: Story = { args: { opened: true, unpublished: true } };

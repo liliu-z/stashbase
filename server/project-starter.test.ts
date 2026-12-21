@@ -12,8 +12,11 @@ import {
   stageModuleFromLocalDir,
 } from './module-archive.ts';
 import {
+  AddProjectModuleError,
+  addModuleToProject,
   createStarterProject,
   StarterProjectError,
+  type AddProjectModuleDeps,
   type StarterProjectDeps,
 } from './project-starter.ts';
 
@@ -331,6 +334,29 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     assert.match(readme, /^# Remote Base Project/m);
     assert.match(readme, /## Modules in this project/);
     assert.doesNotMatch(readme, /\{\{/);
+
+    // Without seed, context/me.md stays byte-identical to _base/context/me.md.
+    const unseededMe = await fs.readFile(path.join(result.path, 'context', 'me.md'), 'utf8');
+    const baseMe = await fs.readFile(path.join(repoModules, '_base', 'context', 'me.md'), 'utf8');
+    assert.equal(unseededMe, baseMe);
+
+    // With seed, context/me.md places onboarding answers under ## Background.
+    const seeded = await createStarterProject(
+      {
+        name: 'Seeded Base Project',
+        modules: ['linkedin-posts'],
+        seed: {
+          focusAreas: ['building-in-public', 'reports-proposals'],
+          note: 'local-first tools\nweekly updates',
+        },
+      },
+      recorded.deps,
+    );
+    const seededMe = await fs.readFile(path.join(seeded.path, 'context', 'me.md'), 'utf8');
+    assert.match(seededMe, /## Background\r?\n\r?\n- Focus: Building in public, Reports & proposals/);
+    assert.match(seededMe, /- Notes: local-first tools weekly updates/);
+    assert.match(seededMe, /## Preferences/);
+    assert.match(seededMe, /## Avoid/);
   });
 });
 
@@ -598,5 +624,140 @@ test('createStarterProject keeps standalone welcome-card projects focused withou
     assert.match(readmeMd, /Make a Christmas card for/);
     assert.match(readmeMd, /Export card to video/);
     assert.doesNotMatch(readmeMd, /Set me up/);
+  });
+});
+
+test('addModuleToProject adds templates sequentially into a starter project and merges companion metadata', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const repoModules = path.resolve('modules');
+    const recorded = makeDeps(home);
+    const created = await createStarterProject({ name: 'My Workspace' }, recorded.deps);
+
+    const synced: string[] = [];
+    let treeChanges = 0;
+    const addDeps: AddProjectModuleDeps = {
+      acquireModules: async (ids, stagingRoot, signal) =>
+        Promise.all(
+          ids.map((id, i) =>
+            stageModuleFromLocalDir(path.join(repoModules, id), id, path.join(stagingRoot, `${i}-${id}`), signal),
+          ),
+        ),
+      noteTreeChanged: () => { treeChanges += 1; },
+      syncFolder: async (abs) => { synced.push(abs); },
+    };
+
+    const first = await addModuleToProject(
+      { folderPath: created.path, moduleId: 'linkedin-posts' },
+      addDeps,
+    );
+    assert.equal(first.dir, 'linkedin-posts');
+    assert.equal(first.moduleId, 'linkedin-posts');
+    assert.ok(first.updatedFiles.includes('AGENTS.md'));
+    assert.ok(first.updatedFiles.includes('README.md'));
+    assert.ok(first.updatedFiles.includes('workflows/setup.md'));
+    assert.ok(first.updatedFiles.includes('.shortcuts.json'));
+    assert.equal(treeChanges, 1);
+    assert.deepEqual(synced, [created.path]);
+
+    // Module files are copied without packaging-only artifacts.
+    assert.equal(
+      await fs.access(path.join(created.path, 'linkedin-posts', 'AGENTS.md')).then(() => true, () => false),
+      true,
+    );
+    assert.equal(
+      await fs.access(path.join(created.path, 'linkedin-posts', 'module.json')).then(() => true, () => false),
+      false,
+    );
+
+    const agentsAfterFirst = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
+    assert.match(agentsAfterFirst, /## Modules[\s\S]*@linkedin-posts\/AGENTS\.md[\s\S]*## My standing instructions/);
+    const readmeAfterFirst = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
+    assert.match(readmeAfterFirst, /## Modules in this project[\s\S]*linkedin-posts\/AGENTS\.md[\s\S]*## Files in this project/);
+    const setupAfterFirst = await fs.readFile(path.join(created.path, 'workflows/setup.md'), 'utf8');
+    assert.match(setupAfterFirst, /## Set up installed modules[\s\S]*linkedin-posts\/workflows\/setup\.md[\s\S]*## Wrap up/);
+    const shortcutsAfterFirst = JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'));
+    assert.equal(shortcutsAfterFirst.shortcuts[0]?.id, 'set-me-up');
+    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'capture-idea'));
+
+    // Adding a second module appends under the existing sections without duplicating headings.
+    const second = await addModuleToProject(
+      { folderPath: created.path, moduleId: 'client-coordinator' },
+      addDeps,
+    );
+    assert.equal(second.dir, 'client-ops');
+    const agentsAfterSecond = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
+    assert.equal(agentsAfterSecond.match(/^## Modules$/gm)?.length, 1);
+    assert.match(agentsAfterSecond, /@linkedin-posts\/AGENTS\.md\n\* \*\*Client Coordinator\*\* .*@client-ops\/AGENTS\.md/);
+    const readmeAfterSecond = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
+    assert.equal(readmeAfterSecond.match(/^## Modules in this project$/gm)?.length, 1);
+    assert.match(readmeAfterSecond, /client-ops\/AGENTS\.md/);
+
+    // Re-adding an already installed module fails closed with MODULE_ALREADY_EXISTS.
+    await assert.rejects(
+      () => addModuleToProject({ folderPath: created.path, moduleId: 'linkedin-posts' }, addDeps),
+      (err: unknown) => err instanceof AddProjectModuleError && err.code === 'MODULE_ALREADY_EXISTS' && err.status === 409,
+    );
+  });
+});
+
+test('addModuleToProject works on an arbitrary existing folder without clobbering custom README.md', async () => {
+  await withTempDir(async (root) => {
+    const projectDir = path.join(root, 'ExistingBook');
+    await fs.mkdir(projectDir, { recursive: true });
+    await fs.writeFile(path.join(projectDir, 'README.md'), '# My Novel\n\nChapter 1 draft.\n');
+
+    const moduleSrc = path.join(root, 'mod-src');
+    await fs.mkdir(moduleSrc, { recursive: true });
+    await fs.writeFile(
+      path.join(moduleSrc, 'module.json'),
+      JSON.stringify({
+        id: 'daily-brief',
+        name: 'Daily Brief',
+        category: 'writing',
+        description: 'Morning brief template.',
+        about: 'Builds a daily brief.',
+        dir: 'daily-brief',
+        dashboard: 'index.html',
+        shortcuts: [{ id: 'brief', label: 'Write brief', prompt: 'Write today’s brief' }],
+        schedules: [{ id: 'morning', name: 'Morning Brief', time: '08:30', prompt: 'Run brief', files: ['AGENTS.md'] }],
+      }),
+    );
+    await fs.writeFile(path.join(moduleSrc, 'AGENTS.md'), '# Daily Brief Agent\n');
+    await fs.writeFile(path.join(moduleSrc, 'index.html'), '<h1>Brief</h1>\n');
+
+    const result = await addModuleToProject(
+      { folderPath: projectDir, moduleId: 'daily-brief' },
+      {
+        acquireModules: async (ids, stagingRoot, signal) =>
+          Promise.all(
+            ids.map((id, i) => stageModuleFromLocalDir(moduleSrc, id, path.join(stagingRoot, `${i}-${id}`), signal)),
+          ),
+        noteTreeChanged: () => {},
+        syncFolder: async () => {},
+      },
+    );
+
+    assert.equal(result.dir, 'daily-brief');
+    assert.equal(result.dashboard, 'daily-brief/index.html');
+    // Minimal AGENTS.md and CLAUDE.md are created when absent.
+    const agents = await fs.readFile(path.join(projectDir, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /@daily-brief\/AGENTS\.md/);
+    assert.equal(await fs.readFile(path.join(projectDir, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
+    // Custom README.md stays untouched.
+    assert.equal(await fs.readFile(path.join(projectDir, 'README.md'), 'utf8'), '# My Novel\n\nChapter 1 draft.\n');
+    // Shortcuts and schedules are written.
+    const shortcuts = JSON.parse(await fs.readFile(path.join(projectDir, '.shortcuts.json'), 'utf8'));
+    assert.equal(shortcuts.shortcuts[0]?.id, 'brief');
+    const schedules = JSON.parse(await fs.readFile(path.join(projectDir, '.schedules.json'), 'utf8'));
+    assert.deepEqual(schedules.tasks, [
+      {
+        id: 'daily-brief-morning',
+        name: 'Morning Brief',
+        time: '08:30',
+        prompt: 'Run brief',
+        files: ['daily-brief/AGENTS.md'],
+      },
+    ]);
   });
 });

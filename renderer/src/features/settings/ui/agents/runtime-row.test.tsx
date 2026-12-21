@@ -113,7 +113,7 @@ describe('RuntimeRow', () => {
       );
       expect(screen.queryByText('codex login')).toBeNull();
       act(() => {
-        vi.advanceTimersByTime(10_000);
+        vi.advanceTimersByTime(45_000);
       });
       expect(screen.getByText('codex login')).not.toBeNull();
     } finally {

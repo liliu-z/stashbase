@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MODULE_ID_RE } from '../../module-manifest';
+import { projectCreateSeedSchema } from './onboarding';
 
 const folderPathSchema = z.string().min(1).max(4096)
   .refine((value) => value.trim().length > 0, 'Path must contain a visible character.');
@@ -86,6 +87,7 @@ export const projectCreateRequestSchema = z
     location: folderPathSchema.optional(),
     modules: z.array(z.string().trim().regex(MODULE_ID_RE)).max(20).optional(),
     name: z.string().trim().min(1).max(64),
+    seed: projectCreateSeedSchema.optional(),
   })
   .strict();
 
@@ -104,11 +106,48 @@ export const projectCreateFailureSchema = z
   })
   .strip();
 
+const projectAddModuleErrorCodeSchema = z.enum([
+  'INVALID_PROJECT',
+  'PROJECT_NOT_REGISTERED',
+  'UNKNOWN_MODULE',
+  'MODULE_ALREADY_EXISTS',
+  'MODULE_CONFLICT',
+  'MODULE_DOWNLOAD_FAILED',
+  'ADD_CANCELLED',
+  'ADD_INCOMPLETE',
+  'ADD_FAILED',
+]);
+
+export const projectAddModuleRequestSchema = z
+  .object({
+    folderPath: folderPathSchema,
+    moduleId: z.string().trim().regex(MODULE_ID_RE),
+  })
+  .strict();
+
+export const projectAddModuleResponseSchema = z
+  .object({
+    dashboard: z.string().min(1).optional(),
+    dir: z.string().min(1),
+    moduleId: z.string().min(1),
+    updatedFiles: z.array(z.string().min(1)),
+  })
+  .strip();
+
+export const projectAddModuleFailureSchema = z
+  .object({
+    code: projectAddModuleErrorCodeSchema.optional(),
+    error: z.string().trim().min(1).max(500),
+    retainedPath: z.string().min(1).optional(),
+  })
+  .strip();
+
 export const projectFailureSchema = z.object({
   code: z.string().trim().min(1).max(64).optional(),
   error: z.string().trim().min(1).max(500),
 });
 
+export type ProjectAddModuleErrorCode = z.infer<typeof projectAddModuleErrorCodeSchema>;
 export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
 export type ProjectFolderScopeWarning = z.infer<typeof projectInspectFolderWarningSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

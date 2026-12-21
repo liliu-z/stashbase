@@ -33,8 +33,10 @@ import { clearRecordsUnder } from '../conversion-status.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedUnderFolder } from '../derived-store.ts';
+import { clearDismissedShortcutSuggestions } from '../prompt-shortcuts.ts';
 import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
+  projectAddModuleRequestSchema,
   projectCreateRequestSchema,
   projectInspectFolderRequestSchema,
   projectOpenFolderRequestSchema,
@@ -42,7 +44,13 @@ import {
   projectRevealFolderRequestSchema,
 } from '../../shared/protocols/http/project.ts';
 import { inspectProjectFolderEntry } from '../project-folder-guard.ts';
-import { createStarterProject, StarterProjectError } from '../project-starter.ts';
+import {
+  AddProjectModuleError,
+  addModuleToProject,
+  createStarterProject,
+  StarterProjectError,
+} from '../project-starter.ts';
+import { projectRoot } from './project-root.ts';
 
 const log = logger('routes/folder');
 
@@ -68,6 +76,8 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   catch (err: unknown) { log.warn(`conversion-state cleanup failed for ${abs}:`, err); }
   cleanupDerivedForFolder(abs, retainedRoots);
   forgetFolderTurnChanges(abs, retainedRoots);
+  try { clearDismissedShortcutSuggestions(abs); }
+  catch (err: unknown) { log.warn(`shortcut-suggestion cleanup failed for ${abs}:`, err); }
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).
   try { await deleteFolderRuntimeState(abs); }
   catch (err: unknown) { log.warn(`runtime-state cleanup failed for ${abs}:`, err); }
@@ -135,6 +145,47 @@ export function mount(app: express.Express): void {
           code: err.code,
           error: err.message,
           ...(err.destination ? { destination: err.destination } : {}),
+          ...(err.retainedPath ? { retainedPath: err.retainedPath } : {}),
+        });
+        return;
+      }
+      sendFolderOperationError(res, err);
+    } finally {
+      res.removeListener('close', abort);
+    }
+  });
+
+  app.post('/api/projects/add-module', async (req, res) => {
+    const request = projectAddModuleRequestSchema.safeParse(req.body);
+    if (!request.success) {
+      res.status(400).json({ code: 'INVALID_PROJECT', error: 'Invalid add-template request.' });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', abort);
+    const record = telemetry.scoped();
+    try {
+      const root = await projectRoot(request.data.folderPath);
+      const added = await addModuleToProject({
+        folderPath: root,
+        moduleId: request.data.moduleId,
+        signal: controller.signal,
+      });
+      record({
+        event: 'template_download_completed',
+        template_id: added.moduleId,
+        operation_id: randomUUID(),
+      });
+      if (!res.destroyed) {
+        res.json(added);
+      }
+    } catch (err: unknown) {
+      if (res.destroyed) return;
+      if (err instanceof AddProjectModuleError) {
+        res.status(err.status).json({
+          code: err.code,
+          error: err.message,
           ...(err.retainedPath ? { retainedPath: err.retainedPath } : {}),
         });
         return;

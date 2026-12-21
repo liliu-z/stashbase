@@ -68,7 +68,7 @@ describe('SignInTerminalFallback', () => {
 
     expect(screen.queryByText('claude auth login')).toBeNull();
     act(() => {
-      vi.advanceTimersByTime(9_999);
+      vi.advanceTimersByTime(44_999);
     });
     expect(screen.queryByText('claude auth login')).toBeNull();
 

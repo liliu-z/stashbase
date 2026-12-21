@@ -93,6 +93,10 @@ const SETUP_FAILURE_MESSAGES: Readonly<Record<AgentSetupFailure['stage'], string
 /** The account signed in, and the provider still will not serve it. */
 const ACCOUNT_REFUSED = 'Account not accepted.';
 
+/** Browser sign-in ran out of time before the provider completed authorization. */
+const SIGN_IN_TIMED_OUT =
+  'Sign-in timed out before the browser finished. Complete every step in the browser (including any second sign-in or Authorize prompt), then retry.';
+
 /** What the gate says when nothing more specific reached it. */
 const NOT_CONNECTED = 'Could not connect.';
 
@@ -107,7 +111,11 @@ function accessFailureLines(error: unknown): readonly string[] {
     const setup = error.setup;
     if (!setup) return [NOT_CONNECTED];
     return [
-      setup.accountRefused ? ACCOUNT_REFUSED : SETUP_FAILURE_MESSAGES[setup.stage],
+      setup.accountRefused
+        ? ACCOUNT_REFUSED
+        : setup.timedOut
+          ? SIGN_IN_TIMED_OUT
+          : SETUP_FAILURE_MESSAGES[setup.stage],
       setup.message.trim(),
     ];
   }

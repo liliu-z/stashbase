@@ -7,7 +7,13 @@ import test from 'node:test';
 import { listFilesAndFoldersAsync } from './file-listing.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
-import { changeShortcut, parseShortcutsFile, readProjectShortcuts } from './prompt-shortcuts.ts';
+import {
+  changeShortcut,
+  clearDismissedShortcutSuggestions,
+  dismissShortcutSuggestion,
+  parseShortcutsFile,
+  readProjectShortcuts,
+} from './prompt-shortcuts.ts';
 
 test('reserve explicit IDs and isolate entry errors', () => {
   const { shortcuts } = parseShortcutsFile(
@@ -143,4 +149,62 @@ test('UTF-8 BOM shortcut files can be read and edited without losing their BOM',
   assert.deepEqual(JSON.parse(saved.slice(1)), { meta: 'keep', shortcuts: [{ id: 'draft', label: 'Revised' }] });
   assert.equal((await readProjectShortcuts(root)).shortcuts[0]?.label, 'Revised');
   await assert.rejects(changeShortcut(root, initial.version, 'draft'), { code: 'FILE_CHANGED' });
+});
+
+test('surfaces a built-in project memory suggestion only when both .shortcuts.json and root instructions are absent', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-suggestion-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  // Nested instruction files do not count as a root project instruction file.
+  await fs.mkdir(path.join(root, 'notes'));
+  await fs.writeFile(path.join(root, 'notes', 'AGENTS.md'), '# nested\n');
+
+  const initial = await readProjectShortcuts(root);
+  assert.deepEqual(initial.shortcuts, []);
+  assert.equal(initial.version, null);
+  assert.equal(initial.problem, null);
+  assert.equal(initial.suggestions?.length, 1);
+  assert.equal(initial.suggestions?.[0]?.id, 'set-up-project-memory');
+  assert.equal(initial.suggestions?.[0]?.label, 'Set up project memory');
+  assert.match(initial.suggestions?.[0]?.prompt ?? '', /AGENTS\.md/u);
+  assert.doesNotMatch(initial.suggestions?.[0]?.prompt ?? '', /CLAUDE\.md/u);
+  assert.match(initial.suggestions?.[0]?.prompt ?? '', /context\//u);
+  assert.match(initial.suggestions?.[0]?.prompt ?? '', /workflows\//u);
+  // Reading suggestions never creates `.shortcuts.json` or any other file.
+  assert.deepEqual(await fs.readdir(root), ['notes']);
+
+  // Any root instruction file (case-insensitive) suppresses the built-in suggestion.
+  for (const name of ['AGENTS.md', 'claude.md', 'CONTEXT.md']) {
+    const file = path.join(root, name);
+    await fs.writeFile(file, '# instructions\n');
+    assert.deepEqual((await readProjectShortcuts(root)).suggestions, []);
+    await fs.rm(file);
+  }
+  assert.equal((await readProjectShortcuts(root)).suggestions?.length, 1);
+
+  // An explicit `.shortcuts.json` — even an empty list — opts out of the built-in suggestion.
+  await fs.writeFile(path.join(root, '.shortcuts.json'), JSON.stringify({ shortcuts: [] }));
+  assert.deepEqual((await readProjectShortcuts(root)).suggestions, []);
+});
+
+test('dismissing a built-in suggestion persists per project in app data without touching the folder', async (t) => {
+  const projectA = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-a-'));
+  const projectB = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-b-'));
+  t.after(async () => {
+    clearDismissedShortcutSuggestions(projectA);
+    clearDismissedShortcutSuggestions(projectB);
+    await fs.rm(projectA, { recursive: true, force: true });
+    await fs.rm(projectB, { recursive: true, force: true });
+  });
+
+  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
+  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
+
+  dismissShortcutSuggestion(projectA, 'set-up-project-memory');
+  assert.deepEqual((await readProjectShortcuts(projectA)).suggestions, []);
+  assert.deepEqual(await fs.readdir(projectA), []);
+  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
+
+  clearDismissedShortcutSuggestions(projectA);
+  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
 });

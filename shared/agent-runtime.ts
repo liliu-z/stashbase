@@ -27,6 +27,8 @@ export type AgentBootstrapFailureCode =
   | 'account-required'
   | 'authentication-required'
   | 'authentication-check-failed'
+  /** Browser sign-in did not finish before the wait window expired. */
+  | 'authentication-timed-out'
   /** Signed in, but the provider refuses the account (region, eligibility). */
   | 'account-refused';
 

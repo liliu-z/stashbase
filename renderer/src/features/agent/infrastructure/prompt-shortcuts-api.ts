@@ -5,12 +5,13 @@ import { agentRuntimeFailureSchema } from '@/protocols/http/agent-runtime';
 import { projectShortcutsSchema } from '@/protocols/http/prompt-shortcuts';
 
 export function createShortcutsAdapter(client: HttpClient): ShortcutsPort {
-  const path = '/api/prompt-shortcuts';
+  const basePath = '/api/prompt-shortcuts';
   function call(
     folderPath: string,
     signal: AbortSignal,
-    method: 'GET' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     body?: object,
+    endpoint = basePath,
   ) {
     return request(client, {
       error: ShortcutsError,
@@ -31,7 +32,7 @@ export function createShortcutsAdapter(client: HttpClient): ShortcutsPort {
       schema: projectShortcutsSchema,
       method,
       signal,
-      path: body ? path : path + '?folder=' + encodeURIComponent(folderPath),
+      path: body ? endpoint : endpoint + '?folder=' + encodeURIComponent(folderPath),
       ...(body ? { body: { folderPath, ...body } } : {}),
     });
   }
@@ -41,5 +42,7 @@ export function createShortcutsAdapter(client: HttpClient): ShortcutsPort {
       call(folder, signal, 'PUT', { baseVersion, shortcut }),
     remove: (folder, baseVersion, shortcutId, signal) =>
       call(folder, signal, 'DELETE', { baseVersion, shortcutId }),
+    dismissSuggestion: (folder, suggestionId, signal) =>
+      call(folder, signal, 'POST', { suggestionId }, `${basePath}/dismiss-suggestion`),
   };
 }

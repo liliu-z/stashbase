@@ -5,7 +5,7 @@ import { shapeTokens } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { useClipboardCopy } from '@/shared/ui/clipboard';
 
-const TERMINAL_FALLBACK_DELAY_MS = 10_000;
+const TERMINAL_FALLBACK_DELAY_MS = 45_000;
 
 const INLINE_ACTION_CLASS = focusRing(
   cn(
@@ -41,7 +41,7 @@ export function SignInPageLink({
   const { copied, copy } = useClipboardCopy(url);
   return (
     <p className={cn('text-caption text-muted-foreground', className)}>
-      Browser did not open?{' '}
+      Need the sign-in page?{' '}
       <button className={INLINE_ACTION_CLASS} onClick={() => onOpen(url)} type="button">
         Open sign-in page
       </button>
@@ -79,8 +79,9 @@ export function SignInTerminalFallback({
   if (!visible) return null;
   return (
     <p className={cn('text-caption text-muted-foreground', className)}>
-      Still waiting? Run <code className="font-mono text-foreground">{command}</code> in your
-      terminal — StashBase will detect sign-in automatically.{' '}
+      Still waiting? Check your browser for an unfinished sign-in or Authorize prompt, or run{' '}
+      <code className="font-mono text-foreground">{command}</code> in your terminal — StashBase will
+      detect sign-in automatically.{' '}
       <button
         className={INLINE_ACTION_CLASS}
         onClick={() => {

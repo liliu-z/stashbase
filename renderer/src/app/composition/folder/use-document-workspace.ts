@@ -17,7 +17,10 @@ import {
   type WorkspaceRuntime,
   type WorkspaceSessionController,
 } from '@/features/workspace/public';
-import { SHORTCUTS_FILE_NAME } from '@/protocols/http/prompt-shortcuts';
+import {
+  isProjectInstructionFileName,
+  SHORTCUTS_FILE_NAME,
+} from '@/protocols/http/prompt-shortcuts';
 import { SCHEDULE_FILE_NAME } from '@/protocols/http/scheduled-tasks';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
@@ -66,7 +69,10 @@ export function useDocumentWorkspace(
             if (scope.source.path === SCHEDULE_FILE_NAME) {
               void refreshScheduledTasks(queryClient, scope.source.folderPath);
             }
-            if (scope.source.path === SHORTCUTS_FILE_NAME) {
+            if (
+              scope.source.path === SHORTCUTS_FILE_NAME ||
+              isProjectInstructionFileName(scope.source.path)
+            ) {
               void refreshPromptShortcuts(queryClient, scope.source.folderPath);
             }
           },

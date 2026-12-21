@@ -17,7 +17,14 @@ import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import type { AgentLoginOptions } from './agent-bootstrap-coordinator.ts';
 import { terminateExtractorTree, waitForExtractorTree } from './extractor-process.ts';
-import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError, AgentConfigurationError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
+import {
+  AgentAccountRefusedError,
+  AgentBrowserSignInUnsupportedError,
+  AgentConfigurationError,
+  AgentSignInTimeoutError,
+  loginOutputDetail,
+  redactLoginOutput,
+} from './agent-setup-diagnostic.ts';
 
 type ProbeResult = { status: number | null; stdout: string; stderr: string };
 
@@ -390,7 +397,7 @@ async function runAgyLoginSubcommand(
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     if (deadline.aborted) {
-      throw new Error(
+      throw new AgentSignInTimeoutError(
         watchExternalSignIn
           ? 'Antigravity sign-in timed out. Retry to open a new browser authorization, or run `agy login` in your terminal.'
           : 'Antigravity sign-in timed out. Retry to open a new browser authorization.',
@@ -586,7 +593,7 @@ export async function loginToAntigravity(
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     if (deadline.aborted) {
-      throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization.');
+      throw new AgentSignInTimeoutError('Antigravity sign-in timed out. Retry to open a new browser authorization.');
     }
     const cause = loginOutputDetail(error instanceof Error ? error.message : String(error));
     throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);

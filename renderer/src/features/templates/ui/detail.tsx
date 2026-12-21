@@ -1,11 +1,12 @@
 /** One Template entry's page, and the section frame its spec sheet is built
  *  from. The reasoning behind the order of the page sits on the component. */
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Check } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import type { TemplateEntry } from '@/features/templates/domain/entry';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 import { TemplateScreenshot } from './screenshots';
 
@@ -106,14 +107,20 @@ function Section({
 /** Details show one cover and the project introduction. Local acquisition
  * and window allocation belong to the shared project-entry flow. */
 export function TemplateEntryPage({
+  actionLabel = 'Use in new project',
+  added = false,
   copying,
   entry,
+  failure = null,
   onBack,
   onCopy,
   onOpenExternal,
 }: {
+  actionLabel?: string;
+  added?: boolean;
   copying: boolean;
   entry: TemplateEntry;
+  failure?: string | null;
   onBack(): void;
   onCopy(entry: TemplateEntry): void;
   onOpenExternal?: ((href: string) => void) | undefined;
@@ -206,6 +213,12 @@ export function TemplateEntryPage({
         </div>
       </div>
 
+      {failure && (
+        <FailureLine className="mt-3 shrink-0" tone="input">
+          {failure}
+        </FailureLine>
+      )}
+
       <div className="mt-4 flex shrink-0 items-center justify-between gap-4 border-t border-border pt-4">
         <div className="flex min-w-0 items-center gap-3">
           <Button
@@ -218,14 +231,20 @@ export function TemplateEntryPage({
             All templates
           </Button>
         </div>
-        <Button
-          className="shrink-0"
-          loading={copying}
-          onClick={() => onCopy(entry)}
-          variant="primary"
-        >
-          Use in new project
-        </Button>
+        {added ? (
+          <Button className="shrink-0" disabled leadingIcon={Check} variant="tertiary">
+            Added to project
+          </Button>
+        ) : (
+          <Button
+            className="shrink-0"
+            loading={copying}
+            onClick={() => onCopy(entry)}
+            variant="primary"
+          >
+            {actionLabel}
+          </Button>
+        )}
       </div>
     </div>
   );

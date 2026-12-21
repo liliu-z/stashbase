@@ -13,10 +13,12 @@ import { consumeAgentSetupFailure, type NativeAgentId } from './agent-runtime-pa
 import { ensureAgentMcp } from './agent-mcp.ts';
 import {
   agentCliEnv,
+  agentCliVersion,
   commandDir,
   resolveAgentCli,
   resolveAgentCliWithLoginShell,
 } from './agent-cli.ts';
+import { agentReleases } from './agent-runtime-releases.ts';
 import { NATIVE_AGENT_IDS, NATIVE_AGENTS, nativeAgentCliSpec } from './native-agents.ts';
 import {
   AgentBootstrapCoordinator,
@@ -49,6 +51,10 @@ export const agentBootstrapCoordinator = new AgentBootstrapCoordinator({
   installRuntime: installNativeRuntime,
   verifyExecutable: (id, executable, signal) =>
     verifyAgentExecutable(executable, agentLabel(id), agentCliEnv({}, [commandDir(executable)]), 20_000, signal),
+  onInstalled: async (id, executable) => {
+    const version = await agentCliVersion(executable);
+    if (version) agentReleases.noteInstalled(id, version);
+  },
   isAuthenticated: agentIsAuthenticated,
   login: (id, executable, signal, options) => loginToAgent(id, executable, signal, options),
   configureMcp: (id) => { ensureAgentMcp(id); },

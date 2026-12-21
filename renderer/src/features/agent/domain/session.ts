@@ -88,10 +88,11 @@ export function transitionAgentSession(
   switch (action.kind) {
     case 'connect': {
       const wasActive = agentTurnIsActive(state.connection);
+      const returned = returnSteers(state);
       return {
         ...state,
-        ...returnSteers(state),
-        queuePaused: state.queuePaused || wasActive,
+        ...returned,
+        queuePaused: (state.queuePaused || wasActive) && returned.queuedPrompts.length > 0,
         delivery: wasActive ? 'unknown' : state.delivery,
         connection: { attempt: action.attempt, kind: 'connecting' },
         transcript: wasActive
@@ -101,12 +102,13 @@ export function transitionAgentSession(
     }
     case 'schedule-reconnect': {
       const wasActive = agentTurnIsActive(state.connection);
+      const returned = returnSteers(state);
       return {
         ...state,
         preparingPrompt: null,
         ...restorePreparingDraft(state),
-        ...returnSteers(state),
-        queuePaused: true,
+        ...returned,
+        queuePaused: returned.queuedPrompts.length > 0,
         delivery: wasActive
           ? 'unknown'
           : state.delivery === 'preparing'
@@ -191,8 +193,14 @@ export function transitionAgentSession(
       return transitionComposer(state, action);
     case 'request-composer-focus':
       return { ...state, composerFocusRequested: action.requested };
-    case 'set-queue':
-      return { ...state, queuedPrompts: boundedQueue(state, action.queue) };
+    case 'set-queue': {
+      const queuedPrompts = boundedQueue(state, action.queue);
+      return {
+        ...state,
+        queuedPrompts,
+        queuePaused: queuedPrompts.length > 0 ? state.queuePaused : false,
+      };
+    }
     case 'steer-sent':
     case 'steer-taken':
     case 'steer-returned':
@@ -202,6 +210,7 @@ export function transitionAgentSession(
         ...state,
         preparingPrompt: null,
         preparingDraft: null,
+        queuePaused: false,
         connection: withTurn(state.connection, { promptBlockId: action.id }),
         delivery: 'idle',
         title: !state.titleEdited && action.titleHint ? action.titleHint : state.title,
@@ -304,6 +313,7 @@ export function transitionAgentSession(
         ),
       };
     case 'settle-turn': {
+      const returned = returnSteers(state);
       const delivery =
         state.delivery === 'stopping'
           ? 'stopped'
@@ -312,13 +322,14 @@ export function transitionAgentSession(
             : 'completed';
       return {
         ...state,
-        ...returnSteers(state),
+        ...returned,
         connection: withTurn(state.connection, null),
         delivery,
         preparingPrompt: null,
-        // Stop and failure pause the queue; once paused, the queue stays paused
-        // across unrelated prompts until the reader explicitly resumes it.
-        queuePaused: state.queuePaused || delivery === 'failed' || delivery === 'stopped',
+        // Stop and failure hold any remaining queue; a later completed turn
+        // releases the hold.
+        queuePaused:
+          returned.queuedPrompts.length > 0 && (delivery === 'failed' || delivery === 'stopped'),
         transcript: stampClosingReply(
           settlePendingTools(
             state.transcript,
@@ -338,13 +349,14 @@ export function transitionAgentSession(
           text: action.message,
         }),
       };
-    case 'turn-fail':
+    case 'turn-fail': {
+      const returned = returnSteers(state);
       return {
         ...state,
         preparingPrompt: null,
-        ...returnSteers(state),
+        ...returned,
         delivery: 'failed',
-        queuePaused: true,
+        queuePaused: returned.queuedPrompts.length > 0,
         connection: withTurn(state.connection, null),
         transcript: appendBlock(settlePendingTools(state.transcript, 'error'), {
           failure: action.failure,
@@ -354,6 +366,7 @@ export function transitionAgentSession(
           text: action.message,
         }),
       };
+    }
     case 'settle-error':
       return { ...state, transcript: settleErrorBlock(state.transcript, action.id) };
     case 'fail':
@@ -371,11 +384,12 @@ export function transitionAgentSession(
               message: action.message ?? (failure ? (previous?.message ?? null) : null),
               ...(failure ? { failure } : {}),
             };
+      const returned = returnSteers(state);
       return {
         ...state,
         ...restorePreparingDraft(state),
-        ...returnSteers(state),
-        queuePaused: true,
+        ...returned,
+        queuePaused: returned.queuedPrompts.length > 0,
         preparingPrompt: null,
         delivery:
           agentTurnIsActive(state.connection) || state.delivery === 'unknown'

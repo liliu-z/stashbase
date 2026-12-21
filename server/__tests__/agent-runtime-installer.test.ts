@@ -918,7 +918,7 @@ test('reauthentication after an expired login omits signInCommand while keeping 
   assert.ok(claudeStatus.signInAttempt?.id);
   assert.deepEqual(claudeStatus, {
     phase: 'authenticating',
-    message: 'Finish signing in to Claude in your browser. Switch to the browser if it stays in the background.',
+    message: 'Finish signing in to Claude in your browser — Claude may ask you to sign in again or click Authorize, and it can take a few minutes to connect.',
     signInUrl: 'https://claude.ai/oauth/authorize?state=2',
     signInAttempt: { id: claudeStatus.signInAttempt.id, clientOpensBrowser: true },
   });
@@ -2342,3 +2342,44 @@ test('non-zero login exit still succeeds when strict status confirms genuine sig
     assert.ok(cli.loginRan());
     assert.equal(await agentIsAuthenticated('codex', cli.executable), true);
   });
+
+test('onInstalled runs after successful bootstrap and update, not passive connect', async () => {
+  const notified: Array<{ id: string; executable: string }> = [];
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    onInstalled: (id, executable) => { notified.push({ id, executable }); },
+  }).dependencies);
+
+  assert.equal((await connect(coordinator, 'claude')).phase, 'idle');
+  assert.deepEqual(notified, []);
+
+  assert.equal((await prepare(coordinator, 'claude')).phase, 'ready');
+  assert.deepEqual(notified, [{ id: 'claude', executable: '/managed/codex' }]);
+
+  assert.equal((await connect(coordinator, 'claude')).phase, 'ready');
+  assert.equal(notified.length, 1);
+
+  coordinator.update('claude');
+  assert.equal((await coordinator.wait('claude')).phase, 'ready');
+  assert.deepEqual(notified, [
+    { id: 'claude', executable: '/managed/codex' },
+    { id: 'claude', executable: '/managed/codex' },
+  ]);
+});
+
+test('a timed out browser sign-in reports structured authentication-timed-out code', async () => {
+  const { AgentSignInTimeoutError } = await import('../agent-setup-diagnostic.ts');
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: () => '/managed/claude',
+    resolveNativeExecutable: () => '/managed/claude',
+    login: async () => {
+      throw new AgentSignInTimeoutError('Claude sign-in timed out after 10 minutes.');
+    },
+  }).dependencies);
+
+  coordinator.login('claude');
+  const failed = await coordinator.wait('claude');
+  assert.equal(failed.phase, 'failed');
+  assert.equal(failed.failure?.stage, 'authentication');
+  assert.equal(failed.failure?.code, 'authentication-timed-out');
+  assert.equal(failed.failure?.retryAction, 'login');
+});

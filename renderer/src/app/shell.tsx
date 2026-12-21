@@ -6,9 +6,14 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
+import {
+  askAbout,
+  refreshPromptShortcuts,
+  useAgentWorkspaceRuntime,
+  VoiceReleaseBarrier,
+} from '@/features/agent/public';
 import {
   RevisionPreview,
   useDocumentCommands,
@@ -26,6 +31,7 @@ import { AccountProvider, TitlebarAccountControls } from '@/features/settings/pu
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
   ProjectWelcome,
+  refreshFolderListing,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
@@ -40,6 +46,7 @@ import {
 import { usePreparationCommands } from './composition/commands/use-preparation-commands';
 import { useWorkspaceCommands } from './composition/commands/use-workspace-commands';
 import { DependencyProvider, useDependencies } from './composition/dependency-context';
+import { refreshFolder } from './composition/folder/refresh-folder';
 import { useAgentEnvironment } from './composition/folder/use-agent-environment';
 import { useDocumentSources } from './composition/folder/use-document-sources';
 import { useDocumentWorkspace } from './composition/folder/use-document-workspace';
@@ -55,6 +62,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -72,9 +80,33 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
   return (
     <DependencyProvider dependencies={dependencies}>
       <ShellBoundary>
-        <WorkspaceWindow />
+        <WorkspaceAccountProvider>
+          <WorkspaceWindow />
+        </WorkspaceAccountProvider>
       </ShellBoundary>
     </DependencyProvider>
+  );
+}
+
+function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
+  const dependencies = useDependencies();
+  return (
+    // One account for the window: the sidebar's footer row, the composer's
+    // runtime picker, Settings, and onboarding all read the same open sign-in
+    // rather than each starting one of their own.
+    <AccountProvider
+      onSignInPrompt={(signInEntry, outcome) =>
+        dependencies.recordUsage({
+          event: 'account_sign_in_prompt',
+          entry: signInEntry,
+          outcome,
+        })
+      }
+      openExternal={dependencies.documents.openExternal}
+      port={dependencies.settings.accountApi}
+    >
+      {children}
+    </AccountProvider>
   );
 }
 
@@ -262,15 +294,75 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     documents ? folderPath : null,
   );
+  const showDocuments = useCallback(() => {
+    chrome.navigator.selectMode('documents');
+  }, [chrome.navigator]);
+  const activeFolderRef = useRef(activeFolder);
+  activeFolderRef.current = activeFolder;
+  const installedModuleDirs = useMemo(() => {
+    if (!activeFolder || !listing) return undefined;
+    const dirs = new Set<string>();
+    for (const folderEntry of listing.folders) {
+      if (!folderEntry.path.includes('/')) dirs.add(folderEntry.path.toLowerCase());
+    }
+    return dirs;
+  }, [activeFolder, listing]);
+  const handleAddTemplate = useCallback(
+    async (mod: { readonly id: string }, signal: AbortSignal) => {
+      const targetFolderPath = activeFolderRef.current?.path;
+      if (!targetFolderPath) return;
+      const added = await workspaceDeps.adapters.createProject.addModule(
+        targetFolderPath,
+        mod.id,
+        signal,
+      );
+      if (signal.aborted || activeFolderRef.current?.path !== targetFolderPath) return;
+      refreshFolder(queryClient, targetFolderPath, {
+        documents: added.updatedFiles.map((filePath) => ({
+          folderPath: targetFolderPath,
+          path: filePath,
+        })),
+        listing: true,
+        scheduledTasks: true,
+        search: true,
+        status: true,
+      });
+      void refreshPromptShortcuts(queryClient, targetFolderPath);
+      if (added.dashboard) {
+        showDocuments();
+        sources.open({ folderPath: targetFolderPath, path: added.dashboard }, { keep: true });
+      } else {
+        workspace?.revealPath(added.dir);
+      }
+    },
+    [queryClient, showDocuments, sources, workspace, workspaceDeps.adapters.createProject],
+  );
+  const handleBeforeBrowseTemplates = useCallback(() => {
+    const targetFolderPath = activeFolderRef.current?.path;
+    if (targetFolderPath) void refreshFolderListing(queryClient, targetFolderPath);
+  }, [queryClient]);
   const templates = useTemplatesShop(
     dependencies.templates,
     (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
-    (href) => void dependencies.documents.openExternal(href),
+    {
+      addedDirs: installedModuleDirs,
+      onAddToProject: handleAddTemplate,
+      onBeforeBrowse: handleBeforeBrowseTemplates,
+      onOpenExternal: (href) => void dependencies.documents.openExternal(href),
+    },
   );
   allTemplateModules.current = templates.allModules;
   const featuredTemplate = templates.welcomeCard;
+  const onboarding = useOnboardingExperience({
+    entry,
+    templates: templates.modules,
+    isRestoringSession: session.status.kind === 'restoring',
+    onCloseSettings: chrome.settings.close,
+    onProjectCreated: handleProjectCreated,
+    project: project ?? null,
+  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -285,9 +377,6 @@ function WorkspaceWindow() {
     chrome.navigator.select('files');
     after();
   };
-  const showDocuments = useCallback(() => {
-    chrome.navigator.selectMode('documents');
-  }, [chrome.navigator]);
   const agentProp = useMemo(() => ({ runtime }), [runtime]);
   const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
   const revealFolder = (treeFolder: string) =>
@@ -296,20 +385,7 @@ function WorkspaceWindow() {
     openFilesPanel(() => workspace?.requestCreate('interactive-note'));
 
   return (
-    // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, and Settings all read the same open sign-in rather than
-    // each starting one of their own.
-    <AccountProvider
-      onSignInPrompt={(signInEntry, outcome) =>
-        dependencies.recordUsage({
-          event: 'account_sign_in_prompt',
-          entry: signInEntry,
-          outcome,
-        })
-      }
-      openExternal={dependencies.documents.openExternal}
-      port={dependencies.settings.accountApi}
-    >
+    <>
       <VoiceReleaseBarrier
         runtime={runtime}
         subscribe={docs.adapters.windowLifecycle.onPrepareContextRelease}
@@ -319,8 +395,8 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {templates.surfaces}
+            {onboarding.modalSurface}
             <CreateProjectDialog
-              modules={templates.modules}
               onClose={entry.createDialog.close}
               open={entry.createDialog.open}
               request={entry.createDialog.request}
@@ -342,6 +418,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onOpenSetupGuide={onboarding.openSetupGuide}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -467,6 +544,6 @@ function WorkspaceWindow() {
           />
         }
       />
-    </AccountProvider>
+    </>
   );
 }

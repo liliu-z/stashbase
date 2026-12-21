@@ -62,4 +62,41 @@ describe('project starter adapter', () => {
       retainedPath: '/home/me/Client Notes',
     });
   });
+
+  it('adds a module to an existing project and maps duplicate-folder conflicts cleanly', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        body: {
+          dir: 'linkedin-posts',
+          moduleId: 'linkedin-posts',
+          updatedFiles: ['AGENTS.md', '.shortcuts.json'],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 409,
+        body: {
+          code: 'MODULE_ALREADY_EXISTS',
+          error: 'already exists',
+        },
+      });
+    const port = adapter({ request });
+    await expect(port.addModule('/home/me/Client Notes', 'linkedin-posts', signal())).resolves.toEqual({
+      dir: 'linkedin-posts',
+      moduleId: 'linkedin-posts',
+      updatedFiles: ['AGENTS.md', '.shortcuts.json'],
+    });
+    expect(request.mock.calls[0]?.[0]).toMatchObject({
+      body: { folderPath: '/home/me/Client Notes', moduleId: 'linkedin-posts' },
+      method: 'POST',
+      path: '/api/projects/add-module',
+    });
+    await expect(
+      port.addModule('/home/me/Client Notes', 'linkedin-posts', signal()),
+    ).rejects.toMatchObject({
+      message: 'A folder for this template already exists in this project.',
+      outcome: 'conflict',
+    });
+  });
 });

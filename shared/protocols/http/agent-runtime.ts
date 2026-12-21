@@ -53,6 +53,7 @@ const agentBootstrapFailureCodeSchema = z.enum([
   'account-required',
   'authentication-required',
   'authentication-check-failed',
+  'authentication-timed-out',
   'account-refused',
 ]);
 

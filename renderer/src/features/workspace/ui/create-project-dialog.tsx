@@ -1,7 +1,6 @@
 /**
- * Confirmation dialog for creating a new local project (with 0, 1, or multiple
- * template modules), including inline name validation, conflict recovery, and
- * cancellation.
+ * Confirmation dialog for creating a new local project, including inline name
+ * validation, conflict recovery, and cancellation.
  */
 import { Button } from '@/components/ui/button';
 import {
@@ -13,39 +12,22 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { InputField, InputGroup } from '@/components/ui/input-group';
-import type { ProjectModuleOption } from '@/features/workspace/hooks/project-entry-types';
 import type { CreateProjectView } from '@/features/workspace/hooks/use-project-entry';
-import { FOCUS_RING } from '@/lib/focus-ring';
-import { useIcon } from '@/lib/icon-context';
-import { useShape } from '@/lib/shape-context';
-import { cn } from '@/lib/utils';
 import { FailureNotice } from '@/shared/ui/failure-notice';
-
-const NO_MODULES: readonly ProjectModuleOption[] = [];
 
 export interface CreateProjectDialogProps {
   request: CreateProjectView;
-  modules?: readonly ProjectModuleOption[];
   onClose(): void;
   open: boolean;
 }
 
-export function CreateProjectDialog({
-  request,
-  modules = NO_MODULES,
-  onClose,
-  open,
-}: CreateProjectDialogProps) {
-  const CheckIcon = useIcon('check');
-  const shape = useShape();
+export function CreateProjectDialog({ request, onClose, open }: CreateProjectDialogProps) {
   const close = () => {
     request.cancel();
     onClose();
   };
 
-  const selectedCount = request.selectedModules.length;
   const singleTemplate = Boolean(request.fromTemplate);
-  const showTemplates = !singleTemplate && modules.length > 0;
 
   return (
     <Dialog onOpenChange={(next) => !next && close()} open={open}>
@@ -55,7 +37,7 @@ export function CreateProjectDialog({
           <DialogDescription>
             {singleTemplate
               ? 'Copy this template into a local folder on your computer.'
-              : 'Create a local folder on your computer, with optional templates.'}
+              : 'Set up a new project folder on your computer.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -105,89 +87,6 @@ export function CreateProjectDialog({
               value={request.location ?? ''}
             />
           </InputGroup>
-          {showTemplates && (
-            <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-              <div className="flex items-baseline justify-between gap-2 px-2.5">
-                <legend className="p-0 text-body text-muted-foreground">Templates</legend>
-                <span
-                  className={cn(
-                    'text-caption tabular-nums',
-                    selectedCount > 0 ? 'font-medium text-foreground' : 'text-muted-foreground',
-                  )}
-                >
-                  {selectedCount === 0
-                    ? 'Optional'
-                    : selectedCount === 1
-                      ? '1 selected'
-                      : `${selectedCount} selected`}
-                </span>
-              </div>
-              <div
-                className={cn(
-                  'flex max-h-52 flex-col divide-y divide-border overflow-y-auto border border-border',
-                  shape.panel,
-                )}
-              >
-                {modules.map((mod) => {
-                  const checked = request.selectedModules.includes(mod.id);
-                  const inputId = `create-project-module-${mod.id}`;
-                  return (
-                    <label
-                      key={mod.id}
-                      aria-label={mod.name}
-                      className={cn(
-                        'group relative flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors duration-fast',
-                        'has-[:focus-visible]:bg-hover',
-                        checked ? 'bg-hover' : 'hover:bg-hover/60',
-                        request.inputLocked && 'pointer-events-none opacity-60',
-                      )}
-                      htmlFor={inputId}
-                    >
-                      <span className="relative mt-[2px] flex size-4 shrink-0 items-center justify-center">
-                        <input
-                          checked={checked}
-                          className={cn(
-                            'peer absolute inset-0 m-0 size-full cursor-pointer appearance-none border transition-colors duration-fast outline-none',
-                            shape.mark,
-                            checked
-                              ? 'border-foreground bg-foreground'
-                              : 'border-foreground/30 bg-transparent group-hover:border-foreground/50',
-                            FOCUS_RING,
-                          )}
-                          disabled={request.inputLocked}
-                          id={inputId}
-                          onChange={() => request.toggleModule(mod.id)}
-                          type="checkbox"
-                        />
-                        <CheckIcon
-                          aria-hidden="true"
-                          className={cn(
-                            'pointer-events-none relative text-background transition-opacity duration-fast',
-                            checked ? 'opacity-100' : 'opacity-0',
-                          )}
-                          size={11}
-                          strokeWidth={2.5}
-                        />
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-body font-medium text-foreground">
-                            {mod.name}
-                          </span>
-                          <span className="shrink-0 text-caption text-muted-foreground capitalize">
-                            {mod.category}
-                          </span>
-                        </span>
-                        <span className="text-caption leading-snug text-muted-foreground">
-                          {mod.description}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-          )}
           {request.retainedPath && (
             <p className="m-0 pl-2.5 text-caption text-muted-foreground">
               Local project: {request.retainedPath}

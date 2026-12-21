@@ -1,113 +1,115 @@
 # StashBase
 
 **Stop re-explaining your work to AI.**
+Let Claude and other agents search and work with the files on your computer.
 
 [![Website](assets/readme/badge-website.svg)](https://stashbase.ai)
-[![Latest release](assets/readme/badge-release.svg)](https://github.com/liliu-z/stashbase/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=Release&color=0969da)](https://github.com/liliu-z/stashbase/releases/latest)
 [![License: Apache 2.0](assets/readme/badge-license.svg)](LICENSE)
 [![Discord](assets/readme/badge-discord.svg)](https://discord.gg/zsRZH4PTq9)
 
-[![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
-[![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
-[![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
+StashBase is a free, open-source desktop app that turns any local folder into a
+shared workspace for your AI agents:
 
-StashBase is a free, open-source desktop workspace for recurring work. Keep your
-instructions, templates, and past work in local files, and reuse them with
-Claude, Codex, Antigravity, or StashBase Agent for LinkedIn posts, client
-updates, and more.
+- **Let agents read and search your documents.** Locally extracts and parses
+  PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` so
+  agents can read and search them while leaving the original files untouched.
+- **Bring your own agents.** Connect your existing **Claude**, **Codex**, or
+  **Antigravity** accounts to the same folder and switch between them anytime,
+  or use the built-in **StashBase Agent**.
+- **View files and edits beside chat.** Preview project files next to the
+  conversation, edit Markdown directly, and inspect what changed after each
+  turn.
 
-- **See and control your context.** Keep your instructions, templates, and past
-  work in ordinary local files you can review and edit, shared across Claude,
-  Codex, Antigravity, and StashBase Agent.
-- **Let your agent handle the upkeep.** Ask your agent to draft, update project
-  notes, and organize material directly in your folder. Open `Review` on any
-  edited Markdown document to `Keep` or `Undo` each change inline.
-- **Build up resources you can reuse.** Save reusable instructions, slide decks,
-  explainer videos, and project dashboards as templates so your agent builds on
-  the layout and style you already have instead of starting from scratch.
-
-## Product Preview
-
-https://github.com/user-attachments/assets/ca53d973-4c6f-422d-98af-5cb1da82537e
-
-Follow the step-by-step walkthrough: [How to Build in Public on LinkedIn](https://stashbase.ai/blog/build-in-public-on-linkedin/) · [All Tutorials →](https://stashbase.ai/tutorials/)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/product-preview.png" />
+  <img alt="StashBase desktop workspace showing a local project folder, AGENTS.md instructions, and multiple AI agents" src="assets/readme/product-preview.png" />
+</picture>
 
 ## Get Started
 
-**macOS 12+ (Apple Silicon and Intel)** and **Windows 10+ (x64)** are the primary
-platforms. Linux x86_64 Debian 12+ / Ubuntu 22.04+ is community-supported.
-On Intel Macs, local search and PDF/image text extraction require macOS 15+;
-older supported systems can still open projects and edit files. Agent runtime
-requirements may vary.
-
-On macOS, install with Homebrew:
-
-```bash
-brew install --cask liliu-z/stashbase/stashbase
-```
-
-Or [download the latest release](https://github.com/liliu-z/stashbase/releases/latest):
-
-| Platform | Download |
-|---|---|
-| macOS Apple Silicon | `StashBase-*-mac-arm64.dmg` |
-| macOS Intel | `StashBase-*-mac-x64.dmg` |
-| Windows x64 | `StashBase-*-win-x64.exe` |
-| Linux x86_64 | `StashBase-*-linux-amd64.deb` or `.AppImage` |
+Download StashBase for macOS, Windows, or Linux at
+**[stashbase.ai/download](https://stashbase.ai/download/)** (or from
+[GitHub Releases](https://github.com/liliu-z/stashbase/releases/latest)).
 
 ### Start a Project
 
-1. **Open a folder or copy a template.** Open an existing local folder, create
-   an empty project, or copy a template from [Templates](https://stashbase.ai/templates/).
-2. **Choose an agent.** Select Claude, Codex, or Antigravity and complete setup
-   with your existing provider account. If you can't use any of them, the
-   built-in **StashBase Agent** is available as a fallback. Sign in to StashBase
-   for free monthly credits; [Plus and Pro](https://stashbase.ai/pricing/) add more.
-3. **Work in Chat.** Ask your agent to draft a LinkedIn post, client update, or
-   other recurring piece from your project context, or update your notes when
-   details change.
-4. **Review edits inline.** Open `Review` on any edited Markdown document to
-   `Keep` or `Undo` each change.
+1. **Create a new project or open an existing folder.** Open any existing local
+   folder (such as a client folder, research library, or Obsidian vault) with
+   zero migration, or create a new project with a ready-made layout you can
+   customize in chat or extend with modular [Templates](https://stashbase.ai/templates/):
 
-Switch between `Chat` and `Documents` to browse your file tree and edit files
-directly. Both views share the same project and keep unfinished work when you
-switch.
+   ```text
+   my-project/
+   ├── AGENTS.md        # How your agent works
+   ├── context/         # About your work, notes, and reference files
+   ├── workflows/       # Reusable workflows
+   ├── client-ops/      # Optional template module
+   └── reports/         # Optional template module
+   ```
 
-## Tutorials & Templates
+2. **Choose an agent.** Connect **Claude** (Claude Code), **Codex**, or
+   **Antigravity** using your existing provider account, or sign in to use the
+   built-in **StashBase Agent** (free monthly credits; [Plus and Pro](https://stashbase.ai/pricing/)
+   plans available).
+3. **Work beside your files.** Ask your agent to search local documents, cite
+   passages, draft updates, or save reusable steps into `workflows/`.
+4. **Review edits inline.** After a turn, Chat shows **Changed in this turn**.
+   Click **Review** on any edited Markdown file to **Keep** or **Undo** each
+   change inside the prose.
 
-- **[Tutorials](https://stashbase.ai/tutorials/)** — Step-by-step walkthroughs
-  for real workflows in StashBase, starting with
-  [Build in Public on LinkedIn](https://stashbase.ai/blog/build-in-public-on-linkedin/).
-- **[Templates](https://stashbase.ai/templates/)** — Explore project templates you
-  can combine into StashBase, including
-  [LinkedIn Ghostwriter](https://stashbase.ai/templates/linkedin-posts/),
-  [Client Coordinator](https://stashbase.ai/templates/client-coordinator/),
-  [Report Drafter](https://stashbase.ai/templates/report-drafter/),
-  and [Research Analyst](https://stashbase.ai/templates/research-analyst/).
+Wondering how StashBase compares with Claude Code CLI, Cursor, NotebookLM, or
+Obsidian? See [Compare tools](https://stashbase.ai/compare/).
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
+  <img alt="StashBase runtime architecture diagram showing Electron desktop app, local Node server, local extractors, agent runtimes, local storage, and external model services" src="assets/readme/architecture-light.svg" />
+</picture>
+
+- **Shared local Node server:** One host process serves all open Electron
+  windows over local HTTP and WebSocket, manages native agent runtimes, and
+  exposes project-scoped MCP over HTTP and stdio.
+- **Clean project folders:** Extracted PDF/DOCX text and runtime state stay in
+  app data cache, keeping your folder free of hidden files and original
+  documents read-only.
+- **Direct local search:** Keyword search runs directly over project files and
+  prepared text with no indexing step, background index daemon, or cloud sync.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership, module
+boundaries, and cross-module invariants.
+
+## Connect External Agents (MCP)
+
+Agents in the built-in Chat connect to StashBase's tools automatically.
+
+To use an external MCP client (such as Claude Desktop), keep StashBase running
+and copy the connection configuration from
+`Settings → Advanced → External apps (MCP)` into that client. It can read,
+search, and edit supported files in the project you explicitly authorize.
+([Claude Desktop MCP setup →](https://stashbase.ai/docs/claude-desktop/))
 
 ## Your Files and Your Data
 
 Your documents stay in local project folders. Removing a project from StashBase
-doesn't delete its files. Browsing, editing, previews, and keyword search work
-without an account. PDF and Word text extraction and OCR run locally, with required
-components downloaded on first use.
+doesn't delete its files. Browsing, editing, previews, and local keyword search
+work without an account or API key. PDF/DOCX extraction, OCR, and
+spreadsheet/slide parsing run locally (optional PDF/OCR components download on
+first use), and original files stay read-only.
 
 Agent conversations send your prompts and relevant context to model services.
-Claude, Codex, and Antigravity use your provider accounts; the StashBase Agent connects
-through StashBase's hosted model gateway, which calls Anthropic directly for
-Claude models (default: Claude Haiku 5.5) and uses OpenRouter for other hosted models.
+Claude, Codex, and Antigravity use your provider accounts; StashBase Agent
+connects through StashBase's hosted model gateway, which calls Anthropic
+directly for Claude models (default: Claude Haiku 5.5) and uses OpenRouter for
+other hosted models.
 
-Packaged builds and source runs share usage statistics and error diagnostics by default, excluding document
-and conversation content. You can turn this off in
-`Settings → General → Privacy`. See [Usage statistics](docs/usage-statistics.md) for details.
-
-## Connect External Agents
-
-Agents in the built-in Chat connect to StashBase's tools automatically.
-
-To use an external MCP client, keep StashBase running and copy the connection
-configuration from `Settings → Advanced → External apps (MCP)` into that
-client. It can read, search, and edit supported files in the project you select.
+Packaged builds and source runs share usage statistics and error diagnostics by
+default, excluding document and conversation content. You can turn this off in
+`Settings → General → Privacy`. See [Usage statistics](docs/usage-statistics.md)
+for details.
 
 ## Build From Source
 
@@ -131,6 +133,10 @@ See [Contributing](CONTRIBUTING.md) for OCR setup, testing, and release guidance
 
 ## Contributing
 
+[![CI tests](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/liliu-z/stashbase/actions/workflows/ci.yml)
+[![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
+[![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
+
 StashBase is also an experiment in human-directed, AI-first development.
 Humans own product direction and trust decisions; AI helps connect design,
 implementation, review, and verification.
@@ -143,10 +149,10 @@ and direction can be discussed first.
 - [Testing](TESTING.md): validation gates, focused suites, and acceptance checks.
 - [Code review](REVIEW.md): review methodology and output contract.
 
-## Feedback
+## Support & Feedback
 
-[Report an issue](https://github.com/liliu-z/stashbase/issues) or
-[join the Discord community](https://discord.gg/zsRZH4PTq9) for support and discussion.
+- **Questions and discussion:** [Join the Discord community](https://discord.gg/zsRZH4PTq9)
+- **Bugs and feature requests:** [Open a GitHub issue](https://github.com/liliu-z/stashbase/issues)
 
 ## About
 

@@ -14,6 +14,9 @@ export class AgentConfigurationError extends Error {}
 /** The installed runtime has no browser sign-in interface StashBase can use. */
 export class AgentBrowserSignInUnsupportedError extends Error {}
 
+/** Browser sign-in ran out of time before the provider completed authorization. */
+export class AgentSignInTimeoutError extends Error {}
+
 /** Retain the reason for a native sign-in failure without its authorization URL parameters. */
 export function redactLoginOutput(output: string): string {
   return output

@@ -337,7 +337,7 @@ it('reveals the terminal sign-in command after waiting on browser sign-in', () =
     );
     expect(screen.queryByText('claude auth login')).toBeNull();
     act(() => {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(45_000);
     });
     expect(screen.getByText('claude auth login')).not.toBeNull();
   } finally {

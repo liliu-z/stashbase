@@ -17,7 +17,11 @@ export {
   type WorkspaceSessionController,
 } from './hooks/use-workspace-session';
 export { useReveal } from './hooks/use-reveal';
-export { folderListingScopeLost, refreshFolderListing } from './application/queries';
+export {
+  folderListingScopeLost,
+  refreshFolderListing,
+  workspaceQueryKeys,
+} from './application/queries';
 export type { WorkspaceRuntime } from './application/runtime';
 export { AGENT_PANE_WIDTH } from './domain/session';
 export {

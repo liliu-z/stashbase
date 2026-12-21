@@ -189,7 +189,6 @@ export function useProjectEntry(
   const request: CreateProjectView = {
     folderName,
     location,
-    selectedModules: draft.modules,
     fromTemplate: draft.fromTemplate,
     nameIssue,
     failure,
@@ -235,19 +234,6 @@ export function useProjectEntry(
         setFailure(null);
         setConflict(null);
         setRetainedFailure(false);
-      }
-    },
-    toggleModule: (id) => {
-      if (!operation.current && !draft.path) {
-        setDraft((current) => {
-          const exists = current.modules.includes(id);
-          const modules = exists
-            ? current.modules.filter((item) => item !== id)
-            : [...current.modules, id];
-          return { ...current, modules };
-        });
-        setFailure(null);
-        setConflict(null);
       }
     },
     submit: () => {

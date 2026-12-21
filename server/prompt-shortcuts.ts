@@ -1,17 +1,124 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   SHORTCUTS_FILE_NAME,
   SHORTCUT_LIMITS,
+  isProjectInstructionFileName,
   shortcutIdSchema,
   type ShortcutWire,
+  type ShortcutSuggestionWire,
   type ShortcutDraftWire,
   type ProjectShortcutsWire,
 } from '../shared/protocols/http/prompt-shortcuts.ts';
+import { writeFileAtomic } from './atomic-write.ts';
 import { saveFileContent } from './file-save.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
+import { appDataRoot } from './local-data.ts';
 import { errorCode, logger } from './log.ts';
 import { fileChanged, readTextSnapshotAsync } from './text-file-transaction.ts';
 
 const log = logger('prompt-shortcuts');
+
+const PROJECT_MEMORY_SUGGESTION: ShortcutSuggestionWire = {
+  id: 'set-up-project-memory',
+  label: 'Set up project memory',
+  prompt: [
+    'Look through this folder to understand what this project is for, then create a concise `AGENTS.md` tailored to it:',
+    '1. Briefly state what this project is about, your role and responsibilities here, and how we should work together.',
+    "2. Include clear rules so I don't have to repeat myself—save project background, facts, and preferences in `context/`, save repeatable workflows in `workflows/`, and record explicit ongoing rules in `AGENTS.md` (linking any files you update).",
+    '',
+    "Save `AGENTS.md` directly without modifying existing project files, and only create `context/` or `workflows/` when saving the first file there (don't leave empty folders behind). In chat, keep your reply brief with a clickable link to `AGENTS.md` so I can review it directly—don't paste the full file—and ask 1–2 short follow-up questions only if anything is unclear.",
+  ].join('\n'),
+};
+
+type DismissedSuggestionsMap = Record<string, string[]>;
+
+let dismissedCachePath: string | null = null;
+let dismissedCache: DismissedSuggestionsMap | null = null;
+
+function dismissedSuggestionsFilePath(): string {
+  return path.join(appDataRoot(), 'state', 'dismissed-shortcut-suggestions.json');
+}
+
+function folderSuggestionKey(folderPath: string): string {
+  return filesystemPath.identity(filesystemPath.absolute(folderPath));
+}
+
+function loadDismissedSuggestions(): DismissedSuggestionsMap {
+  const file = dismissedSuggestionsFilePath();
+  if (dismissedCache && dismissedCachePath === file) return dismissedCache;
+  const loaded: DismissedSuggestionsMap = {};
+  try {
+    if (fsSync.existsSync(file)) {
+      const parsed: unknown = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+      if (isRecord(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (!Array.isArray(value)) continue;
+          const ids = Array.from(
+            new Set(value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)),
+          );
+          if (ids.length > 0) loaded[key] = ids;
+        }
+      }
+    }
+  } catch (error) {
+    log.warn('failed to read dismissed shortcut suggestions store:', error);
+  }
+  dismissedCachePath = file;
+  dismissedCache = loaded;
+  return loaded;
+}
+
+function saveDismissedSuggestions(next: DismissedSuggestionsMap): void {
+  const file = dismissedSuggestionsFilePath();
+  try {
+    writeFileAtomic(file, JSON.stringify(next, null, 2));
+    dismissedCachePath = file;
+    dismissedCache = next;
+  } catch (error) {
+    log.warn('failed to save dismissed shortcut suggestions store:', error);
+  }
+}
+
+function isSuggestionDismissed(folderPath: string, suggestionId: string): boolean {
+  const ids = loadDismissedSuggestions()[folderSuggestionKey(folderPath)];
+  return Array.isArray(ids) && ids.includes(suggestionId);
+}
+
+export function dismissShortcutSuggestion(folderPath: string, suggestionId: string): void {
+  const key = folderSuggestionKey(folderPath);
+  const current = loadDismissedSuggestions();
+  const existing = current[key] ?? [];
+  if (existing.includes(suggestionId)) return;
+  saveDismissedSuggestions({
+    ...current,
+    [key]: [...existing, suggestionId],
+  });
+}
+
+export function clearDismissedShortcutSuggestions(folderPath: string): void {
+  const key = folderSuggestionKey(folderPath);
+  const current = loadDismissedSuggestions();
+  if (!(key in current)) return;
+  const next = { ...current };
+  delete next[key];
+  saveDismissedSuggestions(next);
+}
+
+async function hasRootInstructionFileAsync(folderPath: string): Promise<boolean> {
+  try {
+    const entries = await fs.readdir(folderPath, { withFileTypes: true });
+    return entries.some(
+      (entry) =>
+        (entry.isFile() || entry.isSymbolicLink()) && isProjectInstructionFileName(entry.name),
+    );
+  } catch {
+    // Unreadable or unavailable roots must not surface write-oriented suggestions.
+    return true;
+  }
+}
 
 export interface ParsedShortcuts {
   problem: string | null;
@@ -148,12 +255,25 @@ export async function readProjectShortcuts(folderPath: string): Promise<ProjectS
       readTextSnapshotAsync(SHORTCUTS_FILE_NAME),
     );
     const { shortcuts, problem } = parseShortcutsFile(snapshot?.content ?? null);
-    return { folderPath, shortcuts, problem, version: snapshot?.version ?? null };
+    const suggestions =
+      snapshot === null &&
+      problem === null &&
+      !isSuggestionDismissed(folderPath, PROJECT_MEMORY_SUGGESTION.id) &&
+      !(await hasRootInstructionFileAsync(folderPath))
+        ? [PROJECT_MEMORY_SUGGESTION]
+        : [];
+    return { folderPath, shortcuts, suggestions, problem, version: snapshot?.version ?? null };
   } catch (error) {
     if (errorCode(error) !== 'FOLDER_NOT_FOUND') {
       log.warn(`could not read ${SHORTCUTS_FILE_NAME} in ${folderPath}:`, error);
     }
-    return { folderPath, shortcuts: [], problem: 'Could not read .shortcuts.json.', version: null };
+    return {
+      folderPath,
+      shortcuts: [],
+      suggestions: [],
+      problem: 'Could not read .shortcuts.json.',
+      version: null,
+    };
   }
 }
 

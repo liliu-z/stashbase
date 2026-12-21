@@ -110,6 +110,9 @@ function toAgent(wire: AgentWire): Agent {
               ? { retryAction: wire.bootstrap.failure.retryAction }
               : {}),
             ...(wire.bootstrap.failure.code === 'account-refused' ? { accountRefused: true } : {}),
+            ...(wire.bootstrap.failure.code === 'authentication-timed-out'
+              ? { timedOut: true }
+              : {}),
           },
         }
       : {}),

@@ -94,9 +94,21 @@ export interface WorkspacePreferencesPort {
   setShowHiddenFiles(next: boolean, signal: AbortSignal): Promise<boolean>;
 }
 
-/** Create a starter project folder (with 0, 1, or more template modules). The
- *  server owns isolated staging, atomic publication, and registration; this
- *  maps refusal codes to reader-facing copy. */
+interface ProjectCreationSeed {
+  readonly focusAreas: readonly string[];
+  readonly note: string;
+}
+
+interface AddedProjectModule {
+  readonly dashboard?: string | undefined;
+  readonly dir: string;
+  readonly moduleId: string;
+  readonly updatedFiles: readonly string[];
+}
+
+/** Create a starter project folder (or add a template module to an existing
+ *  project). The server owns isolated staging, atomic publication, and
+ *  registration; this maps refusal codes to reader-facing copy. */
 export interface CreateProjectPort {
   /** Where a new project starts: the last used directory while it remains,
    *  otherwise the folder home. */
@@ -106,14 +118,18 @@ export interface CreateProjectPort {
    *  the same rule the request will meet. */
   folderNameIssue(name: string): string | null;
   /** Creates a brand-new starter project folder inside `location` (optionally
-   *  assembled with pluggable modules) and returns its path. Refuses existing
-   *  destinations without overwriting them. */
+   *  assembled with pluggable modules and onboarding seed facts) and returns
+   *  its path. Refuses existing destinations without overwriting them. */
   create(
     folderName: string,
     location: string,
     signal: AbortSignal,
     modules?: readonly string[],
+    seed?: ProjectCreationSeed,
   ): Promise<string>;
+  /** Adds a pluggable template module into an existing registered project
+   *  folder without overwriting existing files. */
+  addModule(folderPath: string, moduleId: string, signal: AbortSignal): Promise<AddedProjectModule>;
 }
 
 export interface FilesPort {

@@ -27,7 +27,7 @@ export const MODULE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const MODULE_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Where a template surfaces in the app:
- *  - `'shelf'` (default): in the Templates shelf and Create project picker.
+ *  - `'shelf'` (default): in the Templates shelf (Welcome and in-project sidebar).
  *  - `'welcome-card'`: featured directly in the Welcome screen's Start a project
  *    card for one-click single-template project creation, omitted from the shelf. */
 export const MODULE_PLACEMENTS = ['shelf', 'welcome-card'] as const;

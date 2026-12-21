@@ -153,7 +153,7 @@ export function ProjectWelcome({
                           New project
                         </Button>
                         <p className="mt-3 text-caption leading-relaxed text-muted-foreground">
-                          Create a structured folder in one click.
+                          Start with a clean setup, then add your files.
                         </p>
                       </div>
                       {featuredTemplate ? (
