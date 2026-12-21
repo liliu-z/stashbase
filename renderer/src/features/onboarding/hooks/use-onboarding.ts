@@ -12,7 +12,7 @@ import type {
 } from '@/features/onboarding/application/ports';
 import {
   filterValidOnboardingModuleIds,
-  getRecommendedTemplates,
+  recommend,
 } from '@/features/onboarding/domain/recommendations';
 import type {
   CreatedOnboardingWorkspace,
@@ -128,7 +128,7 @@ export function useOnboardingFlow({
   }, [port, signalFor]);
 
   const recommendations = useMemo(
-    () => getRecommendedTemplates(interests, goals, availableTemplates, otherInterest),
+    () => recommend(interests, goals, availableTemplates, otherInterest),
     [availableTemplates, goals, interests, otherInterest],
   );
 

@@ -73,7 +73,7 @@ const onboardingInterestIdSchema = z.enum(ONBOARDING_INTEREST_IDS);
 const onboardingGoalIdSchema = z.enum(ONBOARDING_GOAL_IDS);
 const onboardingStepIdSchema = z.enum(ONBOARDING_STEP_IDS);
 
-export const ONBOARDING_MODULE_IDS = [
+const ONBOARDING_MODULE_IDS = [
   'linkedin-posts',
   'client-coordinator',
   'report-drafter',
@@ -86,7 +86,7 @@ export function isValidOnboardingModuleId(id: string): boolean {
   return ONBOARDING_MODULE_ID_SET.has(id);
 }
 
-export function sanitizeOnboardingModuleIds(ids: readonly string[] | undefined): string[] {
+function sanitizeOnboardingModuleIds(ids: readonly string[] | undefined): string[] {
   if (!ids || ids.length === 0) return [];
   const seen = new Set<string>();
   for (const id of ids) {

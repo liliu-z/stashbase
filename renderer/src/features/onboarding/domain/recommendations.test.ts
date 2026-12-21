@@ -3,13 +3,12 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   EXISTING_ONBOARDING_MODULE_IDS,
   filterValidOnboardingModuleIds,
-  getRecommendedTemplates,
   recommend,
 } from '@/features/onboarding/domain/recommendations';
 import type { OnboardingTemplate } from '@/features/onboarding/domain/types';
 import { TEST_GALLERY_TEMPLATES } from '@/test/fakes/onboarding';
 
-describe('recommend / getRecommendedTemplates', () => {
+describe('recommend', () => {
   it('returns nothing when nothing is selected or only empty Other is checked', () => {
     expect(recommend([], [], TEST_GALLERY_TEMPLATES)).toEqual([]);
     expect(recommend(['other'], [], TEST_GALLERY_TEMPLATES, '   ')).toEqual([]);
@@ -92,9 +91,11 @@ describe('recommend / getRecommendedTemplates', () => {
     ]);
 
     expect(
-      recommend([], ['analyze-market-competitors', 'distill-research-docs'], TEST_GALLERY_TEMPLATES).map(
-        (r) => [r.template.id, r.score],
-      ),
+      recommend(
+        [],
+        ['analyze-market-competitors', 'distill-research-docs'],
+        TEST_GALLERY_TEMPLATES,
+      ).map((r) => [r.template.id, r.score]),
     ).toEqual([
       ['research-analyst', 6],
       ['report-drafter', 2],
@@ -102,7 +103,7 @@ describe('recommend / getRecommendedTemplates', () => {
   });
 
   it('caps results at top 3 modules by accumulated score when all 4 modules receive points', () => {
-    const results = getRecommendedTemplates(
+    const results = recommend(
       ['building-in-public', 'freelancer-agency', 'research-analysis'],
       ['write-reports'],
       TEST_GALLERY_TEMPLATES,
@@ -129,7 +130,7 @@ describe('recommend / getRecommendedTemplates', () => {
       'report-drafter',
     ]);
 
-    const reversedCatalog = [...TEST_GALLERY_TEMPLATES].reverse();
+    const reversedCatalog = TEST_GALLERY_TEMPLATES.toReversed();
     const reversed = recommend(['freelancer-agency', 'reporting-proposals'], [], reversedCatalog);
     expect(reversed.map((item) => item.template.id)).toEqual([
       'report-drafter',

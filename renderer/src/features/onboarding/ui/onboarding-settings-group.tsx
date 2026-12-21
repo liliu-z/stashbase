@@ -12,7 +12,7 @@ import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { OnboardingPort } from '@/features/onboarding/application/ports';
 import {
   filterValidOnboardingModuleIds,
-  getRecommendedTemplates,
+  recommend,
   orderOnboardingModules,
 } from '@/features/onboarding/domain/recommendations';
 import {
@@ -86,7 +86,7 @@ export function OnboardingSettingsGroup({
   const dirty = draft !== null;
 
   const recommendations = useMemo(
-    () => getRecommendedTemplates(interests, goals, availableTemplates, otherInterest),
+    () => recommend(interests, goals, availableTemplates, otherInterest),
     [availableTemplates, goals, interests, otherInterest],
   );
 

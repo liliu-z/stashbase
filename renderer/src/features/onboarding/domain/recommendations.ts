@@ -19,7 +19,7 @@ export const EXISTING_ONBOARDING_MODULE_IDS = [
   'research-analyst',
 ] as const;
 
-export type ExistingOnboardingModuleId = (typeof EXISTING_ONBOARDING_MODULE_IDS)[number];
+type ExistingOnboardingModuleId = (typeof EXISTING_ONBOARDING_MODULE_IDS)[number];
 
 const EXISTING_MODULE_ID_SET = new Set<string>(EXISTING_ONBOARDING_MODULE_IDS);
 
@@ -212,8 +212,6 @@ export function recommend(
     }));
 }
 
-export const getRecommendedTemplates = recommend;
-
 /**
  * Intersect candidate module IDs with the 4 valid onboarding modules (and, when
  * provided, the currently available template entries), deduplicating cleanly.
@@ -224,7 +222,9 @@ export function filterValidOnboardingModuleIds(
 ): string[] {
   if (!ids || ids.length === 0) return [];
   const allowedIds = availableTemplates
-    ? new Set(availableTemplates.map((template) => template.id).filter((id) => isExistingModuleId(id)))
+    ? new Set(
+        availableTemplates.map((template) => template.id).filter((id) => isExistingModuleId(id)),
+      )
     : EXISTING_MODULE_ID_SET;
   const seen = new Set<string>();
   for (const id of ids) {
@@ -244,11 +244,15 @@ export function orderOnboardingModules(
   displayedTemplates: OnboardingTemplate[];
   recommendedIds: Set<string>;
 } {
-  const existingTemplates = availableTemplates.filter((template) => isExistingModuleId(template.id));
+  const existingTemplates = availableTemplates.filter((template) =>
+    isExistingModuleId(template.id),
+  );
   const byId = new Map(existingTemplates.map((template) => [template.id, template]));
   const recommendedTemplates = recommendations
     .map((item) => byId.get(item.template.id) ?? item.template)
-    .filter((template, index, list) => list.findIndex((entry) => entry.id === template.id) === index);
+    .filter(
+      (template, index, list) => list.findIndex((entry) => entry.id === template.id) === index,
+    );
   const recommendedIds = new Set(recommendedTemplates.map((template) => template.id));
   const remainingTemplates = existingTemplates.filter(
     (template) => !recommendedIds.has(template.id),
