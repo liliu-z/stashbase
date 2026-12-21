@@ -30,18 +30,13 @@ shared workspace for your AI agents:
   <img alt="StashBase desktop workspace showing a local project folder, AGENTS.md instructions, and multiple AI agents" src="assets/readme/product-preview.png" />
 </picture>
 
-## Architecture at a Glance
+## Architecture
 
-```text
-Local folder (PDF, DOCX, XLSX, PPTX, Markdown, AGENTS.md)
-  │
-  ▼
-Electron UI ──► Local Node Server
-                  ├─ Local preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct keyword search
-                  ├─ Multi-agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
-                  ├─ Project-scoped MCP server (HTTP + stdio) & file safety guards
-                  └─ Side-by-side file preview, Markdown editor & chat
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
+  <img alt="StashBase runtime architecture diagram showing Electron desktop app, local Node server, local extractors, agent runtimes, local storage, and external model services" src="assets/readme/architecture-light.svg" />
+</picture>
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership and module
 boundaries, or [Compare tools →](https://stashbase.ai/compare/) for how
