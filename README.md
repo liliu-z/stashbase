@@ -12,25 +12,23 @@ Let Claude and other agents search and work with the files on your computer.
 [![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
-Coding agents excel on plain-text repos, but hit a wall on folders full of
-non-searchable documents, while web chats trap files and context inside one
-vendor's uploads and hidden memory. StashBase is a free, open-source desktop
-host that lets **Claude**, **Codex**, **Antigravity**, or the built-in
-**StashBase Agent** work over any ordinary local folder:
+StashBase is a free, open-source desktop app that turns any local folder into a
+shared workspace for **Claude**, **Codex**, **Antigravity**, or the built-in
+**StashBase Agent**, without uploading files or migrating into a proprietary
+database:
 
-- **Local preparation for non-searchable formats.** Extracts text on demand from
-  PDFs (with local OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx`
-  into a content-addressed Markdown cache, so agents can search and read them
-  via `search_project` and `read_file` without touching the originals or
-  re-running OCR after renames.
-- **Direct local search, no index daemon.** Runs bounded keyword grep across
-  source files and prepared text inside one project scope (with per-file match
-  quotas and PDF line-wrap tolerance). No embeddings, no index to rebuild, and
-  no account or API key required.
-- **Side-by-side workspace with inline review.** Keeps your folder, document
-  viewer/editor, and agent chat together, tracks per-turn Markdown changes so
-  you can `Keep` or `Undo` edits inline, and enforces realpath confinement
-  (blocking writes to `.git`/`.stashbase`) across runtimes and MCP.
+- **Local preparation for non-searchable formats.** Extracts text from PDFs
+  (with local OCR), `.docx`, `.xlsx`/`.ods`, and `.pptx` into a
+  content-addressed Markdown cache, so agents can search and read them via
+  `search_project` and `read_file` without touching originals or re-running OCR
+  after renames.
+- **Direct local search, no index daemon.** Runs keyword grep directly across
+  source files and prepared text within one project, with no embeddings, search
+  index, or account required.
+- **Side-by-side workspace with inline review.** Keeps your folder, editor, and
+  agent chat together, lets you `Keep` or `Undo` Markdown edits inline per turn,
+  and enforces realpath write confinement (`.git`/`.stashbase`) across runtimes
+  and MCP.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
@@ -45,7 +43,7 @@ Local folder (PDF, DOCX, XLSX, PPTX, Markdown, AGENTS.md)
   │
   ▼
 Electron UI ──► Local Node Server
-                  ├─ On-demand preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct grep
+                  ├─ Local preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct grep
                   ├─ Native agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
                   ├─ Project-scoped MCP server (HTTP + stdio) & realpath write guardrails
                   └─ Side-by-side document viewer, editor & inline Markdown diff review
