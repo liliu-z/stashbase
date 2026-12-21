@@ -1,7 +1,9 @@
 # StashBase
 
 **Stop re-explaining your work to AI.**
-Let Claude and other agents search and work with the files on your computer.
+A local-first desktop workspace that makes real project folders—PDFs, Office
+docs, spreadsheets, slides, and Markdown—directly searchable and editable by
+Claude, Codex, Antigravity, and other agents.
 
 [![Website](assets/readme/badge-website.svg)](https://stashbase.ai)
 [![Latest release](assets/readme/badge-release.svg)](https://github.com/liliu-z/stashbase/releases/latest)
@@ -12,18 +14,15 @@ Let Claude and other agents search and work with the files on your computer.
 [![Upstream compatibility audit](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/upstream-audit.yml)
 [![Templates CDN](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml/badge.svg?branch=main)](https://github.com/liliu-z/stashbase/actions/workflows/modules-publish.yml)
 
-StashBase is a free, open-source desktop AI workspace for your local folders.
-Work beside your files with **Claude**, **Codex**, **Antigravity**, or the
-built-in **StashBase Agent**—no uploading, no cloud migration.
+Coding agents work well on plain-text repos, but break down on everyday project
+folders full of PDFs, Word docs, spreadsheets, and slide decks that cannot be
+grepped directly—while web chat apps lock files and context inside one vendor's
+uploads and hidden memory.
 
-- **Work on your computer.** Search local PDFs, Word docs, spreadsheets, and
-  Markdown without uploading.
-- **Keep your voice.** Store rules and past work in plain files (`AGENTS.md`,
-  `context/`) instead of a provider's hidden memory.
-- **Reuse your workflows.** Save repeatable steps under `workflows/` and run
-  them every time.
-- **Edit across files.** Ask once to draft or update related files together,
-  then `Keep` or `Undo` each Markdown edit inline in `Review`.
+StashBase is a free, open-source desktop host that prepares non-searchable local
+files for agents, runs direct local keyword search across a project, and lets
+you work with **Claude**, **Codex**, **Antigravity**, or the built-in
+**StashBase Agent** side by side over the same ordinary folder.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/product-preview-dark.png" />
@@ -31,36 +30,37 @@ built-in **StashBase Agent**—no uploading, no cloud migration.
   <img alt="StashBase desktop workspace showing a local project folder, AGENTS.md instructions, and multiple AI agents" src="assets/readme/product-preview.png" />
 </picture>
 
-## A Workspace Built Around Your Files
+## What StashBase Solves
 
-Some work belongs in a quick chat thread. Ongoing projects belong in a workspace.
+- **Local preparation for non-searchable formats.** Extracts text on demand from
+  PDFs (with local OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx`
+  into a content-addressed local Markdown cache—so agents can search and read
+  them via `search_project` and `read_file` without modifying originals or
+  re-running OCR after renames.
+- **Direct local search, no index daemon.** Runs bounded keyword grep across
+  source files and prepared text inside one project scope (with per-file match
+  quotas and PDF line-wrap tolerance)—no embeddings, no index to rebuild, and
+  no account or API key required.
+- **Project-scoped safety and inline diff review.** Enforces SHA-256 versioned
+  atomic writes, realpath confinement (blocking writes to `.git`/`.stashbase`
+  across runtimes and MCP), and turn-level Markdown diff tracking so you can
+  `Keep` or `Undo` edits inline in `Review`.
 
-1. **Your context lives in open files.** Keep notes and instructions in plain
-   local files you own, shared across every agent you use. ([Agents guide →](https://stashbase.ai/docs/agents/))
-2. **Your folder stays open beside chat.** StashBase searches your folder
-   locally so your agent finds the right passages, cites exact sources, and
-   edits drafts right in front of you. ([Local search & supported files →](https://stashbase.ai/docs/search/))
-3. **Finished work becomes a template.** Proposals, client updates, and reports
-   stay in your folder instead of getting buried in old chats, so your agent
-   reuses your structure and style on the next run. ([Workspaces & workflows →](https://stashbase.ai/docs/workspaces/))
+```text
+Local folder (PDF, DOCX, XLSX, PPTX, Markdown, AGENTS.md)
+  │
+  ▼
+Electron UI ──► Local Node Server
+                  ├─ On-demand preparation (PDF/OCR, DOCX, spreadsheets, PPTX) + direct grep
+                  ├─ Native agent runtimes (Claude Code / Codex / Antigravity / StashBase Agent)
+                  ├─ Project-scoped MCP server (HTTP + stdio) & versioned file transactions
+                  └─ Side-by-side document viewer, editor & inline Markdown diff review
+```
 
-### Where It Fits in Practice
-
-- **Client folders** — Keep each client's notes, decisions, and briefs in one
-  folder so AI can draft status updates when scope changes.
-- **Design specs & product docs** — Ask why an earlier decision was made across
-  briefs and user notes, then update the spec in place.
-- **Writing in your own voice** — Keep past posts and style rules in your folder
-  so drafts sound like you rather than generic AI copy.
-- **Site & recurring reports** — Drop raw notes, checklists, and a prior report
-  into one folder to draft the next report in the same format.
-- **Dense local PDFs & tables** — Ask a question across hundreds of pages of
-  policy PDFs or fee tables and jump straight to the cited passage.
-- **Long-running lore & research** — Check new drafts or quests against dozens
-  of existing notes and character sheets for consistency.
-
-See how StashBase compares with ChatGPT/Claude Projects, NotebookLM, Cursor,
-Claude Cowork, Obsidian, and Notion in [Compare tools →](https://stashbase.ai/compare/).
+See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime ownership and module
+boundaries, or [Compare tools →](https://stashbase.ai/compare/) for how
+StashBase fits alongside ChatGPT/Claude Projects, NotebookLM, Cursor, and
+Obsidian.
 
 ## How to Start
 
@@ -140,10 +140,10 @@ Or download from [stashbase.ai/download](https://stashbase.ai/download/) / [GitH
 
 Your documents stay in local project folders. Removing a project from StashBase
 doesn't delete its files. Browsing, editing, previews, and local keyword search
-work without an account or API key. PDF and Word text extraction and OCR run
-locally, with required components downloaded on first use. Source PDFs, Word
-documents (`.docx`), images, and spreadsheets (`.xlsx`, `.ods`) remain
-read-only.
+work without an account or API key. PDF/DOCX extraction, OCR, and spreadsheet/slide
+parsing run locally, with optional PDF/OCR components downloaded on first use.
+Source PDFs, Word documents (`.docx`), spreadsheets (`.xlsx`, `.ods`), and
+presentations (`.pptx`) remain read-only.
 
 Agent conversations send your prompts and relevant context to model services.
 Claude, Codex, and Antigravity use your provider accounts; StashBase Agent
