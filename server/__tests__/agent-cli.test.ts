@@ -211,3 +211,83 @@ test('executables and POSIX commands start directly with their own arguments', (
     args: ['login'],
   });
 });
+
+test('async CLI discovery matches sync precedence without blocking on sync filesystem calls', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-async-cli-'));
+  const home = path.join(root, 'home');
+  const pathBin = path.join(root, 'path-bin');
+  fs.mkdirSync(pathBin, { recursive: true });
+  const name = 'claude';
+  const file = process.platform === 'win32' ? `${name}.exe` : name;
+  const nativeShim = path.join(home, '.local', 'bin', file);
+  const pathCopy = path.join(pathBin, file);
+  fs.mkdirSync(path.dirname(nativeShim), { recursive: true });
+  // Place an npm shim in `.local/bin` so native verification skips it and falls through to PATH.
+  fs.writeFileSync(nativeShim, '#!/bin/sh\nnode "$basedir/../node_modules/@anthropic-ai/claude-code/cli.js" "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(pathCopy, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  t.mock.method(os, 'homedir', () => home);
+  const keys = ['PATH', 'LOCALAPPDATA', 'STASHBASE_ISOLATED_AGENTS', 'STASHBASE_ASYNC_TEST_BIN'] as const;
+  const previous = keys.map((key) => [key, process.env[key]] as const);
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  process.env.PATH = pathBin;
+  process.env.LOCALAPPDATA = path.join(root, 'AppData', 'Local');
+  delete process.env.STASHBASE_ISOLATED_AGENTS;
+  delete process.env.STASHBASE_ASYNC_TEST_BIN;
+
+  const spec = { name, envNames: ['STASHBASE_ASYNC_TEST_BIN'], logLabel: 'Claude' };
+  const expected = resolveAgentCli(spec);
+  assert.equal(expected, nativeShim, 'PATH fallback finds the shim after native check rejects it as npm');
+
+  // Remove the shim so discovery actually walks PATH to `pathCopy`.
+  fs.rmSync(nativeShim);
+  const expectedPath = resolveAgentCli(spec);
+  assert.equal(expectedPath, pathCopy);
+
+  // Restore the npm shim and verify async discovery avoids sync fs calls completely.
+  fs.writeFileSync(nativeShim, '#!/bin/sh\nnode "$basedir/../node_modules/@anthropic-ai/claude-code/cli.js" "$@"\n', { mode: 0o755 });
+  const syncAccess = t.mock.method(fs, 'accessSync', () => { throw new Error('unexpected accessSync'); });
+  const syncStat = t.mock.method(fs, 'statSync', () => { throw new Error('unexpected statSync'); });
+  const syncRealpath = t.mock.method(fs, 'realpathSync', () => { throw new Error('unexpected realpathSync'); });
+  const syncReadFile = t.mock.method(fs, 'readFileSync', () => { throw new Error('unexpected readFileSync'); });
+
+  assert.equal(await resolveAgentCliWithLoginShell(spec), nativeShim);
+  process.env.STASHBASE_ASYNC_TEST_BIN = pathCopy;
+  assert.equal(await resolveAgentCliWithLoginShell(spec), pathCopy);
+  assert.equal(syncAccess.mock.callCount(), 0);
+  assert.equal(syncStat.mock.callCount(), 0);
+  assert.equal(syncRealpath.mock.callCount(), 0);
+  assert.equal(syncReadFile.mock.callCount(), 0);
+});
+
+test('async CLI discovery honors AbortSignal mid-search', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-async-abort-'));
+  t.mock.method(os, 'homedir', () => root);
+  const previousPath = process.env.PATH;
+  const previousIsolated = process.env.STASHBASE_ISOLATED_AGENTS;
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    if (previousIsolated === undefined) delete process.env.STASHBASE_ISOLATED_AGENTS;
+    else process.env.STASHBASE_ISOLATED_AGENTS = previousIsolated;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  process.env.PATH = [path.join(root, 'a'), path.join(root, 'b')].join(path.delimiter);
+  delete process.env.STASHBASE_ISOLATED_AGENTS;
+
+  const controller = new AbortController();
+  const originalAccess = fs.promises.access.bind(fs.promises);
+  t.mock.method(fs.promises, 'access', async (...args: Parameters<typeof fs.promises.access>) => {
+    controller.abort(new Error('probe cancelled'));
+    return originalAccess(...args);
+  });
+
+  await assert.rejects(
+    resolveAgentCliWithLoginShell({ name: `stashbase-missing-${process.pid}`, envNames: [], logLabel: 'Fixture' }, undefined, controller.signal),
+    /probe cancelled/,
+  );
+});

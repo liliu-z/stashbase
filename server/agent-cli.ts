@@ -18,10 +18,24 @@ export function isWindowsLaunchableAgentCliPath(file: string): boolean {
 }
 
 function isExecutable(file: string): boolean {
+  if (process.platform === 'win32' && !isWindowsLaunchableAgentCliPath(file)) {
+    return false;
+  }
   try {
     fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
-    return fs.statSync(file).isFile()
-      && (process.platform !== 'win32' || isWindowsLaunchableAgentCliPath(file));
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isExecutableAsync(file: string): Promise<boolean> {
+  if (process.platform === 'win32' && !isWindowsLaunchableAgentCliPath(file)) {
+    return false;
+  }
+  try {
+    await fs.promises.access(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+    return (await fs.promises.stat(file)).isFile();
   } catch {
     return false;
   }
@@ -111,18 +125,46 @@ function isNpmAgentCli(executable: string, name: string): boolean {
   }
 }
 
-/** Official per-user launchers. A leftover npm shim in the same directory must
- * not satisfy post-install verification of a standalone installation. */
-export function resolveNativeAgentCli(name: string): string | null {
+async function isNpmAgentCliAsync(executable: string, name: string): Promise<boolean> {
+  const packageName = nativeAgentForBin(name)?.npmPackage;
+  if (!packageName) return false;
+  try {
+    const target = (await fs.promises.realpath(executable)).replaceAll('\\', '/');
+    if (target.includes(`/node_modules/${packageName}/`)) return true;
+    if ((await fs.promises.stat(executable)).size > 8192) return false;
+    return (await fs.promises.readFile(executable, 'utf8')).replaceAll('\\', '/').includes(`/${packageName}/`);
+  } catch {
+    return false;
+  }
+}
+
+function nativeAgentCliDirs(name: string): string[] {
   const dirs = [path.join(os.homedir(), '.local', 'bin')];
   const localAppData = environmentValue(process.env, 'LOCALAPPDATA');
   const windowsBin = nativeAgentForBin(name)?.windowsLocalAppDataBin;
   if (process.platform === 'win32' && windowsBin && localAppData) {
     dirs.unshift(path.join(localAppData, ...windowsBin));
   }
-  for (const dir of dirs) {
+  return dirs;
+}
+
+/** Official per-user launchers. A leftover npm shim in the same directory must
+ * not satisfy post-install verification of a standalone installation. */
+export function resolveNativeAgentCli(name: string): string | null {
+  for (const dir of nativeAgentCliDirs(name)) {
     const candidate = path.join(dir, process.platform === 'win32' ? `${name}.exe` : name);
     if (isExecutable(candidate) && !isNpmAgentCli(candidate, name)) return candidate;
+  }
+  return null;
+}
+
+async function resolveNativeAgentCliAsync(name: string, signal?: AbortSignal): Promise<string | null> {
+  for (const dir of nativeAgentCliDirs(name)) {
+    signal?.throwIfAborted();
+    const candidate = path.join(dir, process.platform === 'win32' ? `${name}.exe` : name);
+    if (await isExecutableAsync(candidate) && !await isNpmAgentCliAsync(candidate, name)) {
+      return candidate;
+    }
   }
   return null;
 }
@@ -173,6 +215,47 @@ function resolveSystemAgentCli(
   return null;
 }
 
+async function resolveSystemAgentCliAsync(
+  spec: AgentCliSpec,
+  warn?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const explicit = spec.envNames
+    .map((name) => process.env[name])
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  for (const candidate of explicit) {
+    signal?.throwIfAborted();
+    const resolved = path.resolve(expandHome(candidate));
+    if (await isExecutableAsync(resolved)) return resolved;
+    warn?.(`${spec.logLabel} binary override is not executable: ${candidate}`);
+  }
+
+  const native = await resolveNativeAgentCliAsync(spec.name, signal);
+  if (native) return native;
+
+  // Validation homes must not rediscover the developer's CLIs through PATH
+  // or global install locations. Explicit fixture executables still work.
+  const searchDirs = process.env.STASHBASE_ISOLATED_AGENTS === '1'
+    ? [path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.npm-global', 'bin')]
+    : agentCliPath().split(path.delimiter);
+  for (const dir of searchDirs) {
+    for (const name of agentCliExecutableCandidates(spec.name)) {
+      signal?.throwIfAborted();
+      const candidate = path.join(dir, name);
+      if (await isExecutableAsync(candidate)) return candidate;
+    }
+  }
+
+  if (process.env.STASHBASE_ISOLATED_AGENTS === '1') return null;
+  const cached = loginShellCache.get(spec.name);
+  if (cached?.executable) {
+    signal?.throwIfAborted();
+    if (await isExecutableAsync(cached.executable)) return cached.executable;
+  }
+
+  return null;
+}
+
 export function resolveAgentCli(spec: AgentCliSpec, warn?: (message: string) => void): string | null {
   return resolveSystemAgentCli(spec, warn);
 }
@@ -196,11 +279,12 @@ export async function resolveAgentCliWithLoginShell(
   signal?: AbortSignal,
 ): Promise<string | null> {
   signal?.throwIfAborted();
-  const system = resolveSystemAgentCli(spec, warn);
-  if (process.env.STASHBASE_ISOLATED_AGENTS === '1') return system;
+  const system = await resolveSystemAgentCliAsync(spec, warn, signal);
+  signal?.throwIfAborted();
+  if (system || process.env.STASHBASE_ISOLATED_AGENTS === '1') return system;
   const cached = loginShellCache.get(spec.name);
   const recentMiss = cached?.executable === null && Date.now() - cached.checkedAt < LOGIN_SHELL_MISS_CACHE_MS;
-  if (!system && !recentMiss
+  if (!recentMiss
       && process.platform !== 'win32' && /^[A-Za-z0-9_-]+$/.test(spec.name)) {
     let executable: string | null = null;
     try {
@@ -212,7 +296,7 @@ export async function resolveAgentCliWithLoginShell(
         const candidate = result.stdout.trim().split(/\r?\n/).at(-1);
         if (candidate) {
           const resolved = path.resolve(expandHome(candidate));
-          if (isExecutable(resolved)) executable = resolved;
+          if (await isExecutableAsync(resolved)) executable = resolved;
         }
       }
     } catch {
@@ -220,8 +304,9 @@ export async function resolveAgentCliWithLoginShell(
       // A broken shell profile leaves normal runtime discovery available.
     }
     loginShellCache.set(spec.name, { checkedAt: Date.now(), executable });
+    return executable;
   }
-  return resolveAgentCli(spec, warn);
+  return null;
 }
 
 /** The version a CLI prints for `--version`, as a bare release number:

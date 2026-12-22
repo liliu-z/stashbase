@@ -222,6 +222,33 @@ for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
   );
 }
 
+let shuttingDown = false;
+let agentMcpStartupScheduled = false;
+let agentMcpStartupFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Defer startup CLI/MCP discovery until after the first `/api/health`
+ * response finishes (with a bounded fallback for standalone runs without
+ * Electron probing) so slow PATH entries or antivirus scans never delay
+ * readiness probes. */
+function scheduleStartupAgentMcpConnect(): void {
+  if (agentMcpStartupScheduled || shuttingDown) return;
+  agentMcpStartupScheduled = true;
+  if (agentMcpStartupFallbackTimer) {
+    clearTimeout(agentMcpStartupFallbackTimer);
+    agentMcpStartupFallbackTimer = null;
+  }
+  setImmediate(() => {
+    if (shuttingDown) return;
+    void connectInstalledAgentMcpOnStartup().then((results) => {
+      for (const { id, status, expectedSignOut } of results) {
+        if (status.phase === 'ready') log.info(`connected StashBase MCP for installed ${id} runtime`);
+        else if (expectedSignOut) log.info(`installed ${id} needs sign-in before connecting StashBase MCP`);
+        else if (status.phase === 'failed') log.warn(`could not connect StashBase MCP for ${id}: ${status.failure?.message ?? 'unknown error'}`);
+      }
+    }).catch((error) => log.warn(`Agent startup check failed:`, error));
+  });
+}
+
 // Cheap identity probe for Electron's startup arbiter. A random process
 // can be listening on :8090 and even answer `/api/folder`; the main
 // process should only reuse a server that explicitly identifies itself
@@ -235,7 +262,10 @@ app.get('/api/health', (_req, res) => {
     clearTimeout(startupSamplingDeadline);
     stopStartupSampling();
     log.info('startup first health request', startupHost);
-    res.once('finish', () => log.info('startup first health response finished', { elapsed_ms: Math.round(process.uptime() * 1000) }));
+    res.once('finish', () => {
+      log.info('startup first health response finished', { elapsed_ms: Math.round(process.uptime() * 1000) });
+      scheduleStartupAgentMcpConnect();
+    });
   }
   res.json({
     app: 'stashbase',
@@ -371,13 +401,13 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   void mcpHttpService.start().catch((err: unknown) => {
     log.warn(`MCP HTTP startup failed:`, err);
   });
-  void connectInstalledAgentMcpOnStartup().then((results) => {
-    for (const { id, status, expectedSignOut } of results) {
-      if (status.phase === 'ready') log.info(`connected StashBase MCP for installed ${id} runtime`);
-      else if (expectedSignOut) log.info(`installed ${id} needs sign-in before connecting StashBase MCP`);
-      else if (status.phase === 'failed') log.warn(`could not connect StashBase MCP for ${id}: ${status.failure?.message ?? 'unknown error'}`);
-    }
-  }).catch((error) => log.warn(`Agent startup check failed:`, error));
+  if (!agentMcpStartupScheduled && !shuttingDown) {
+    agentMcpStartupFallbackTimer = setTimeout(() => {
+      agentMcpStartupFallbackTimer = null;
+      scheduleStartupAgentMcpConnect();
+    }, 2_000);
+    agentMcpStartupFallbackTimer.unref();
+  }
   if (DEV_VITE) log.info(`dev-proxy → vite at http://localhost:${VITE_PORT}`);
   // Boot reconciles nothing: a folder reconciles when a window opens it, so a
   // long recent-folder list never queues every registered folder ahead of the
@@ -580,11 +610,14 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 // conversion exits can clear in-flight state. Run the close ladder once, with a
 // hard ceiling so a stuck close can't keep us pinned.
 
-let shuttingDown = false;
 const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle);
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (agentMcpStartupFallbackTimer) {
+    clearTimeout(agentMcpStartupFallbackTimer);
+    agentMcpStartupFallbackTimer = null;
+  }
   stopPowerWakeMonitor();
   flushAllPreparationWavesOnShutdown();
   telemetry.close(reason === 'app_update' ? 'app_update' : reason === 'app_shutdown' ? 'app_shutdown' : 'host_shutdown');
