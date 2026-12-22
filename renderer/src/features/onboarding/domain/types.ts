@@ -11,6 +11,41 @@ export type OnboardingFocusId =
 
 export type OnboardingStep = 'start' | 'focus' | 'setup';
 
+type OnboardingStepAction =
+  | 'shown'
+  | 'create_new'
+  | 'open_existing'
+  | 'continue'
+  | 'back'
+  | 'submit'
+  | 'completed'
+  | 'skipped'
+  | 'dismissed'
+  | 'cancelled'
+  | 'failed';
+
+export type OnboardingStepReason =
+  | 'folder_picker_cancelled'
+  | 'folder_warning_cancelled'
+  | 'folder_picker_failed'
+  | 'open_existing_failed'
+  | 'location_unavailable'
+  | 'conflict'
+  | 'retained'
+  | 'refused'
+  | 'create_failed'
+  | 'enter_failed';
+
+export interface OnboardingStepEvent {
+  readonly step: OnboardingStep;
+  readonly action: OnboardingStepAction;
+  readonly reason?: OnboardingStepReason | undefined;
+  readonly focusCount?: number | undefined;
+  readonly hasNote?: boolean | undefined;
+  readonly templateCount?: number | undefined;
+  readonly elapsedMs?: number | undefined;
+}
+
 export interface OnboardingState {
   readonly completed: boolean;
   readonly skipped: boolean;

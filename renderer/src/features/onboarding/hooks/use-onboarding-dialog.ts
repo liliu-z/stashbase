@@ -19,6 +19,8 @@ import type {
   OnboardingFocusId,
   OnboardingProjectSeed,
   OnboardingStep,
+  OnboardingStepEvent,
+  OnboardingStepReason,
   OnboardingTemplate,
 } from '@/features/onboarding/domain/types';
 import type { FailureView } from '@/shared/domain/feature-error';
@@ -39,30 +41,47 @@ function asCreateFailure(error: unknown): OnboardingCreateFailureLike | null {
     : null;
 }
 
+function createFailureReason(parsed: OnboardingCreateFailureLike | null): OnboardingStepReason {
+  if (parsed?.outcome === 'conflict') return 'conflict';
+  if (parsed?.outcome === 'retained') return 'retained';
+  if (parsed?.outcome === 'refused') return 'refused';
+  return 'create_failed';
+}
+
 export interface UseOnboardingDialogInput {
+  readonly open: boolean;
   readonly availableTemplates: readonly OnboardingTemplate[];
   readonly creator: OnboardingProjectCreatorPort;
   readonly folderPicker: OnboardingFolderPickerPort;
+  onOpenExistingFolder(): void;
   onComplete(): void;
   onDismiss(): void;
   onEnterFolder(folderPath: string, signal: AbortSignal): Promise<void>;
   readonly onProjectCreated?:
     | ((folderPath: string, moduleIds: readonly string[]) => void)
     | undefined;
+  readonly onStepEvent?: ((event: OnboardingStepEvent) => void) | undefined;
 }
 
 export function useOnboardingDialog({
+  open,
   availableTemplates,
   creator,
   folderPicker,
+  onOpenExistingFolder,
   onComplete,
   onDismiss,
   onEnterFolder,
   onProjectCreated,
+  onStepEvent,
 }: UseOnboardingDialogInput) {
   const signalFor = useRequestSignals<'location' | 'create'>();
   const mounted = useRef(true);
   const inFlight = useRef(false);
+  const shownInitialRef = useRef(false);
+  const stepShownAtRef = useRef<number>(performance.now());
+  const onStepEventRef = useRef(onStepEvent);
+  onStepEventRef.current = onStepEvent;
 
   const [step, setStep] = useState<OnboardingStep>('start');
   const [focusAreas, setFocusAreas] = useState<OnboardingFocusId[]>([]);
@@ -78,6 +97,15 @@ export function useOnboardingDialog({
   const [retainedPath, setRetainedPath] = useState<string | null>(null);
   const [retainedFailure, setRetainedFailure] = useState(false);
 
+  const stepElapsedMs = useCallback(
+    () => Math.round(Math.max(0, performance.now() - stepShownAtRef.current)),
+    [],
+  );
+
+  const emitStepEvent = useCallback((event: OnboardingStepEvent) => {
+    onStepEventRef.current?.(event);
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -85,6 +113,13 @@ export function useOnboardingDialog({
       inFlight.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!open || shownInitialRef.current) return;
+    shownInitialRef.current = true;
+    stepShownAtRef.current = performance.now();
+    emitStepEvent({ step, action: 'shown' });
+  }, [emitStepEvent, open, step]);
 
   useEffect(() => {
     if (step !== 'setup' || location !== null) return;
@@ -99,8 +134,14 @@ export function useOnboardingDialog({
       .catch(() => {
         if (!mounted.current || signal.aborted) return;
         setLocationLoaded(true);
+        emitStepEvent({
+          step: 'setup',
+          action: 'failed',
+          reason: 'location_unavailable',
+          elapsedMs: stepElapsedMs(),
+        });
       });
-  }, [creator, location, signalFor, step]);
+  }, [creator, emitStepEvent, location, signalFor, step, stepElapsedMs]);
 
   const recommendations = useMemo(
     () => recommendTemplates(focusAreas, availableTemplates, note),
@@ -136,13 +177,35 @@ export function useOnboardingDialog({
     setRetainedFailure(false);
   }, []);
 
-  const goToStep = useCallback(
+  const enterStep = useCallback(
     (next: OnboardingStep) => {
-      if (creating) return;
-      clearErrors();
+      stepShownAtRef.current = performance.now();
       setStep(next);
+      emitStepEvent({ step: next, action: 'shown' });
     },
-    [clearErrors, creating],
+    [emitStepEvent],
+  );
+
+  const startCreateNew = useCallback(() => {
+    if (creating) return;
+    emitStepEvent({ step: 'start', action: 'create_new', elapsedMs: stepElapsedMs() });
+    clearErrors();
+    enterStep('focus');
+  }, [clearErrors, creating, emitStepEvent, enterStep, stepElapsedMs]);
+
+  const openExistingFolder = useCallback(() => {
+    emitStepEvent({ step: 'start', action: 'open_existing', elapsedMs: stepElapsedMs() });
+    onOpenExistingFolder();
+  }, [emitStepEvent, onOpenExistingFolder, stepElapsedMs]);
+
+  const goBack = useCallback(
+    (from: 'focus' | 'setup', to: 'start' | 'focus') => {
+      if (creating) return;
+      emitStepEvent({ step: from, action: 'back', elapsedMs: stepElapsedMs() });
+      clearErrors();
+      enterStep(to);
+    },
+    [clearErrors, creating, emitStepEvent, enterStep, stepElapsedMs],
   );
 
   const toggleFocus = useCallback((id: OnboardingFocusId) => {
@@ -156,22 +219,39 @@ export function useOnboardingDialog({
   }, []);
 
   const continueFromFocus = useCallback(() => {
+    emitStepEvent({
+      step: 'focus',
+      action: 'continue',
+      focusCount: focusAreas.length,
+      hasNote: note.trim().length > 0,
+      elapsedMs: stepElapsedMs(),
+    });
     if (!templatesTouched) {
       setSelectedTemplateIds(recommendations.map((item) => item.template.id));
     }
     clearErrors();
-    setStep('setup');
-  }, [clearErrors, recommendations, templatesTouched]);
+    enterStep('setup');
+  }, [
+    clearErrors,
+    emitStepEvent,
+    enterStep,
+    focusAreas.length,
+    note,
+    recommendations,
+    stepElapsedMs,
+    templatesTouched,
+  ]);
 
   const skipFocus = useCallback(() => {
+    emitStepEvent({ step: 'focus', action: 'skipped', elapsedMs: stepElapsedMs() });
     setFocusAreas([]);
     setNote('');
     if (!templatesTouched) {
       setSelectedTemplateIds([]);
     }
     clearErrors();
-    setStep('setup');
-  }, [clearErrors, templatesTouched]);
+    enterStep('setup');
+  }, [clearErrors, emitStepEvent, enterStep, stepElapsedMs, templatesTouched]);
 
   const toggleTemplate = useCallback(
     (id: string) => {
@@ -199,6 +279,12 @@ export function useOnboardingDialog({
     const pick = await folderPicker.chooseFolder(location ? { defaultPath: location } : undefined);
     if (!mounted.current || pick.status === 'cancelled') return;
     if (pick.status !== 'selected') {
+      emitStepEvent({
+        step: 'setup',
+        action: 'failed',
+        reason: 'folder_picker_failed',
+        elapsedMs: stepElapsedMs(),
+      });
       setFailure({
         tone: 'capability',
         message: 'Could not open the folder picker; location unchanged.',
@@ -208,7 +294,7 @@ export function useOnboardingDialog({
     setLocation(pick.folderPath);
     setLocationLoaded(true);
     clearErrors();
-  }, [clearErrors, folderPicker, inputLocked, location]);
+  }, [clearErrors, emitStepEvent, folderPicker, inputLocked, location, stepElapsedMs]);
 
   const startAnotherProject = useCallback(() => {
     if (creating) return;
@@ -219,12 +305,22 @@ export function useOnboardingDialog({
   const runCreateOrEnter = useCallback(
     async (overridePath: string | null) => {
       if (inFlight.current) return;
+      const isOpeningExistingDestination = overridePath !== null;
+      let targetPath = overridePath ?? retainedPath;
+      if (!targetPath && (!trimmedName || nameIssue || !location)) return;
+
       const signal = signalFor('create');
+      const templateCount = isOpeningExistingDestination ? undefined : activeSelectedIds.length;
       inFlight.current = true;
       setCreating(true);
       clearErrors();
+      emitStepEvent({
+        step: 'setup',
+        action: isOpeningExistingDestination ? 'open_existing' : 'submit',
+        ...(templateCount !== undefined ? { templateCount } : {}),
+        elapsedMs: stepElapsedMs(),
+      });
 
-      let targetPath = overridePath ?? retainedPath;
       try {
         if (!targetPath) {
           if (!trimmedName || nameIssue || !location) return;
@@ -246,9 +342,25 @@ export function useOnboardingDialog({
         }
         onComplete();
         await onEnterFolder(targetPath, signal);
+        if (!mounted.current || signal.aborted) return;
+        emitStepEvent({
+          step: 'setup',
+          action: 'completed',
+          ...(templateCount !== undefined ? { templateCount } : {}),
+          elapsedMs: stepElapsedMs(),
+        });
       } catch (error) {
         if (!mounted.current || signal.aborted) return;
         const parsed = asCreateFailure(error);
+        const reason: OnboardingStepReason =
+          targetPath !== null ? 'enter_failed' : createFailureReason(parsed);
+        emitStepEvent({
+          step: 'setup',
+          action: 'failed',
+          reason,
+          ...(templateCount !== undefined ? { templateCount } : {}),
+          elapsedMs: stepElapsedMs(),
+        });
         if (parsed) {
           const retainedFolder = parsed.outcome === 'retained' ? parsed.retainedPath : null;
           setExistingPath(
@@ -277,6 +389,7 @@ export function useOnboardingDialog({
       activeSelectedIds,
       clearErrors,
       creator,
+      emitStepEvent,
       focusAreas,
       location,
       nameIssue,
@@ -286,6 +399,7 @@ export function useOnboardingDialog({
       onProjectCreated,
       retainedPath,
       signalFor,
+      stepElapsedMs,
       trimmedName,
     ],
   );
@@ -300,13 +414,17 @@ export function useOnboardingDialog({
     void runCreateOrEnter(existingPath);
   }, [existingPath, runCreateOrEnter]);
 
-  const dismiss = useCallback(() => {
-    signalFor('create');
-    signalFor('location');
-    inFlight.current = false;
-    setCreating(false);
-    onDismiss();
-  }, [onDismiss, signalFor]);
+  const dismiss = useCallback(
+    (action: 'skipped' | 'dismissed' = 'dismissed') => {
+      signalFor('create');
+      signalFor('location');
+      inFlight.current = false;
+      setCreating(false);
+      emitStepEvent({ step, action, elapsedMs: stepElapsedMs() });
+      onDismiss();
+    },
+    [emitStepEvent, onDismiss, signalFor, step, stepElapsedMs],
+  );
 
   return {
     step,
@@ -325,7 +443,9 @@ export function useOnboardingDialog({
     failure,
     existingPath,
     retainedPath,
-    goToStep,
+    startCreateNew,
+    openExistingFolder,
+    goBack,
     toggleFocus,
     updateNote,
     continueFromFocus,

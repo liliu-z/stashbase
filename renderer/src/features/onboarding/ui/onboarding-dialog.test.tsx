@@ -6,7 +6,7 @@ import type {
   OnboardingFolderPickerPort,
   OnboardingProjectCreatorPort,
 } from '@/features/onboarding/application/ports';
-import type { OnboardingTemplate } from '@/features/onboarding/domain/types';
+import type { OnboardingStepEvent, OnboardingTemplate } from '@/features/onboarding/domain/types';
 
 import { OnboardingDialog } from './onboarding-dialog';
 
@@ -96,6 +96,7 @@ describe('OnboardingDialog', () => {
     const onComplete = vi.fn();
     const onEnterFolder = vi.fn(async () => undefined);
     const onProjectCreated = vi.fn();
+    const stepEvents: OnboardingStepEvent[] = [];
 
     render(
       <OnboardingDialog
@@ -107,6 +108,7 @@ describe('OnboardingDialog', () => {
         onEnterFolder={onEnterFolder}
         onOpenExistingFolder={vi.fn()}
         onProjectCreated={onProjectCreated}
+        onStepEvent={(event) => stepEvents.push(event)}
         open
         openFailure={null}
         openingExisting={false}
@@ -144,12 +146,32 @@ describe('OnboardingDialog', () => {
     );
     expect(onProjectCreated).toHaveBeenCalledWith('/projects/Launch Hub', ['linkedin-ghostwriter']);
     expect(onComplete).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(stepEvents.map(({ step, action }) => `${step}:${action}`)).toEqual([
+        'start:shown',
+        'start:create_new',
+        'focus:shown',
+        'focus:continue',
+        'setup:shown',
+        'setup:submit',
+        'setup:completed',
+      ]);
+    });
+    expect(stepEvents[3]).toMatchObject({
+      step: 'focus',
+      action: 'continue',
+      focusCount: 1,
+      hasNote: true,
+    });
+    expect(stepEvents[5]).toMatchObject({ step: 'setup', action: 'submit', templateCount: 1 });
+    expect(stepEvents[6]).toMatchObject({ step: 'setup', action: 'completed', templateCount: 1 });
   });
 
   it('supports skipping focus to create a clean empty project without seed', async () => {
     const user = userEvent.setup();
     const { creator, folderPicker } = createPorts();
     const onEnterFolder = vi.fn(async () => undefined);
+    const stepEvents: OnboardingStepEvent[] = [];
 
     render(
       <OnboardingDialog
@@ -160,6 +182,7 @@ describe('OnboardingDialog', () => {
         onDismiss={vi.fn()}
         onEnterFolder={onEnterFolder}
         onOpenExistingFolder={vi.fn()}
+        onStepEvent={(event) => stepEvents.push(event)}
         open
         openFailure={null}
         openingExisting={false}
@@ -189,5 +212,177 @@ describe('OnboardingDialog', () => {
       undefined,
       undefined,
     );
+    await waitFor(() => {
+      expect(stepEvents.map(({ step, action }) => `${step}:${action}`)).toEqual([
+        'start:shown',
+        'start:create_new',
+        'focus:shown',
+        'focus:skipped',
+        'setup:shown',
+        'setup:submit',
+        'setup:completed',
+      ]);
+    });
+  });
+
+  it('emits zero events when closed and tracks back, dismiss, and setup failure reasons', async () => {
+    const user = userEvent.setup();
+    const { creator, folderPicker } = createPorts({
+      location: vi.fn(async () => '/projects'),
+      create: vi.fn(async () => {
+        throw {
+          message: 'A folder already exists there.',
+          outcome: 'conflict',
+          destination: { path: '/projects/My Project', directory: true },
+        };
+      }),
+    });
+    const onEnterFolder = vi.fn(async () => undefined);
+    const stepEvents: OnboardingStepEvent[] = [];
+
+    const closed = render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={vi.fn()}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        onStepEvent={(event) => stepEvents.push(event)}
+        open={false}
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+    expect(stepEvents).toEqual([]);
+    closed.unmount();
+
+    render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={vi.fn()}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        onStepEvent={(event) => stepEvents.push(event)}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+
+    const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;
+    await waitFor(() => expect(locationInput.value).toBe('/projects'));
+
+    await user.click(screen.getByRole('button', { name: 'Create & open' }));
+    expect(await screen.findByText('A folder already exists there.')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Open existing folder' }));
+    await waitFor(() =>
+      expect(onEnterFolder).toHaveBeenCalledWith('/projects/My Project', expect.any(AbortSignal)),
+    );
+
+    await waitFor(() => {
+      expect(
+        stepEvents.map(({ step, action, reason }) =>
+          reason ? `${step}:${action}:${reason}` : `${step}:${action}`,
+        ),
+      ).toEqual([
+        'start:shown',
+        'start:create_new',
+        'focus:shown',
+        'focus:back',
+        'start:shown',
+        'start:create_new',
+        'focus:shown',
+        'focus:skipped',
+        'setup:shown',
+        'setup:submit',
+        'setup:failed:conflict',
+        'setup:open_existing',
+        'setup:completed',
+      ]);
+    });
+  });
+
+  it('tracks Escape dismissal with the active step and reports enter_failed instead of completed', async () => {
+    const user = userEvent.setup();
+    const { creator, folderPicker } = createPorts();
+    const onEnterFolder = vi.fn(async () => {
+      throw new Error('window handoff failed');
+    });
+    const onDismiss = vi.fn();
+    const stepEvents: OnboardingStepEvent[] = [];
+
+    const first = render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={onDismiss}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        onStepEvent={(event) => stepEvents.push(event)}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.keyboard('{Escape}');
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(stepEvents.map(({ step, action }) => `${step}:${action}`)).toEqual([
+      'start:shown',
+      'start:create_new',
+      'focus:shown',
+      'focus:dismissed',
+    ]);
+    first.unmount();
+
+    const failEvents: OnboardingStepEvent[] = [];
+    render(
+      <OnboardingDialog
+        availableTemplates={TEMPLATES}
+        creator={creator}
+        folderPicker={folderPicker}
+        onComplete={vi.fn()}
+        onDismiss={vi.fn()}
+        onEnterFolder={onEnterFolder}
+        onOpenExistingFolder={vi.fn()}
+        onStepEvent={(event) => failEvents.push(event)}
+        open
+        openFailure={null}
+        openingExisting={false}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Create a new project/i }));
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;
+    await waitFor(() => expect(locationInput.value).toBe('/projects'));
+    await user.click(screen.getByRole('button', { name: 'Create & open' }));
+
+    await waitFor(() => {
+      expect(
+        failEvents.map(({ step, action, reason }) =>
+          reason ? `${step}:${action}:${reason}` : `${step}:${action}`,
+        ),
+      ).toEqual([
+        'start:shown',
+        'start:create_new',
+        'focus:shown',
+        'focus:skipped',
+        'setup:shown',
+        'setup:submit',
+        'setup:failed:enter_failed',
+      ]);
+    });
   });
 });

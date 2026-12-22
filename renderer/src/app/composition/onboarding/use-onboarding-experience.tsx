@@ -12,21 +12,35 @@ import {
   OnboardingDialog,
   useOnboardingPreferences,
   type OnboardingStateUpdate,
+  type OnboardingStep,
+  type OnboardingStepEvent,
 } from '@/features/onboarding/public';
 import { useAccountView } from '@/features/settings/public';
 import type { TemplateEntry } from '@/features/templates/public';
 import {
   workspaceQueryKeys,
   type ProjectEntry,
+  type ProjectOpenOutcome,
   type ProjectRegistrySnapshot,
 } from '@/features/workspace/public';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 const COPY_LOCATION_KEY = ['project', 'copy-location'] as const;
 
+interface OnboardingTelemetrySession {
+  readonly id: string;
+  readonly entry: 'auto' | 'settings';
+  step: OnboardingStep;
+  stepShownAt: number;
+  settled: boolean;
+  setupInFlight: boolean;
+  openExistingPending: boolean;
+}
+
 export interface OnboardingExperience {
   readonly modalSurface: ReactNode;
   readonly openSetupGuide: (() => void) | undefined;
+  readonly onOpenExistingOutcome: (outcome: ProjectOpenOutcome) => void;
 }
 
 export function useOnboardingExperience({
@@ -56,6 +70,9 @@ export function useOnboardingExperience({
   const [manualOpen, setManualOpen] = useState(false);
   const [dismissedInSession, setDismissedInSession] = useState(false);
   const [dialogSession, setDialogSession] = useState(0);
+  const manualOpenRef = useRef(manualOpen);
+  manualOpenRef.current = manualOpen;
+  const sessionRef = useRef<OnboardingTelemetrySession | null>(null);
 
   const activeFolderPath = project?.activeFolder?.path ?? null;
   const hasProjects = (project?.projects.length ?? 0) > 0;
@@ -74,6 +91,117 @@ export function useOnboardingExperience({
         });
     },
     [onboardingPort, queryClient, signalFor],
+  );
+
+  const recordStepEvent = useCallback(
+    (session: OnboardingTelemetrySession, event: OnboardingStepEvent) => {
+      dependencies.recordUsage({
+        event: 'onboarding_step',
+        onboarding_id: session.id,
+        entry: session.entry,
+        step: event.step,
+        action: event.action,
+        ...(event.reason !== undefined ? { reason: event.reason } : {}),
+        ...(event.focusCount !== undefined ? { focus_count: event.focusCount } : {}),
+        ...(event.hasNote !== undefined ? { has_note: event.hasNote } : {}),
+        ...(event.templateCount !== undefined ? { template_count: event.templateCount } : {}),
+        ...(event.elapsedMs !== undefined ? { elapsed_ms: event.elapsedMs } : {}),
+      });
+    },
+    [dependencies],
+  );
+
+  const handleStepEvent = useCallback(
+    (event: OnboardingStepEvent) => {
+      if (event.action === 'shown') {
+        let session = sessionRef.current;
+        if (!session || session.settled) {
+          session = {
+            id: crypto.randomUUID(),
+            entry: manualOpenRef.current ? 'settings' : 'auto',
+            step: event.step,
+            stepShownAt: performance.now(),
+            settled: false,
+            setupInFlight: false,
+            openExistingPending: false,
+          };
+          sessionRef.current = session;
+        } else {
+          session.step = event.step;
+          session.stepShownAt = performance.now();
+          session.openExistingPending = false;
+        }
+        recordStepEvent(session, event);
+        return;
+      }
+
+      const session = sessionRef.current;
+      if (!session || session.settled) return;
+      session.step = event.step;
+      if (event.step === 'start' && event.action === 'open_existing') {
+        session.openExistingPending = true;
+      } else if (
+        event.step === 'setup' &&
+        (event.action === 'submit' || event.action === 'open_existing')
+      ) {
+        session.setupInFlight = true;
+      } else if (event.step === 'setup' && event.action === 'failed') {
+        session.setupInFlight = false;
+      }
+
+      const isTerminal =
+        event.action === 'completed' ||
+        event.action === 'dismissed' ||
+        (event.step === 'start' && event.action === 'skipped');
+      if (isTerminal) {
+        session.settled = true;
+        session.setupInFlight = false;
+        session.openExistingPending = false;
+      }
+      recordStepEvent(session, event);
+    },
+    [recordStepEvent],
+  );
+
+  const onOpenExistingOutcome = useCallback(
+    (outcome: ProjectOpenOutcome) => {
+      const session = sessionRef.current;
+      if (!session || session.settled || !session.openExistingPending) return;
+      if (outcome === 'warning_shown') return;
+      session.openExistingPending = false;
+      const elapsedMs = Math.round(Math.max(0, performance.now() - session.stepShownAt));
+      if (outcome === 'completed') {
+        session.settled = true;
+        setManualOpen(false);
+        setDismissedInSession(true);
+        if (prefs && !prefs.completed) {
+          persistState({ completed: true });
+        }
+        recordStepEvent(session, { step: 'start', action: 'completed', elapsedMs });
+      } else if (outcome === 'picker_cancelled') {
+        recordStepEvent(session, {
+          step: 'start',
+          action: 'cancelled',
+          reason: 'folder_picker_cancelled',
+          elapsedMs,
+        });
+      } else if (outcome === 'warning_cancelled') {
+        recordStepEvent(session, {
+          step: 'start',
+          action: 'cancelled',
+          reason: 'folder_warning_cancelled',
+          elapsedMs,
+        });
+      } else {
+        recordStepEvent(session, {
+          step: 'start',
+          action: 'failed',
+          reason: 'open_existing_failed',
+          elapsedMs,
+        });
+      }
+    },
+    [persistState, prefs, recordStepEvent],
   );
 
   const autoEligible =
@@ -98,13 +226,23 @@ export function useOnboardingExperience({
     const previous = previousFolderRef.current;
     previousFolderRef.current = activeFolderPath;
     if (activeFolderPath !== null && activeFolderPath !== previous) {
+      const session = sessionRef.current;
+      if (session && !session.settled && !session.setupInFlight) {
+        session.settled = true;
+        session.openExistingPending = false;
+        recordStepEvent(session, {
+          step: session.step,
+          action: 'completed',
+          elapsedMs: Math.round(Math.max(0, performance.now() - session.stepShownAt)),
+        });
+      }
       setManualOpen(false);
       setDismissedInSession(true);
       if (prefs && !prefs.completed) {
         persistState({ completed: true });
       }
     }
-  }, [activeFolderPath, persistState, prefs]);
+  }, [activeFolderPath, persistState, prefs, recordStepEvent]);
 
   const handleComplete = useCallback(() => {
     setManualOpen(false);
@@ -141,6 +279,8 @@ export function useOnboardingExperience({
 
   const openSetupGuide = useCallback(() => {
     onCloseSettings();
+    sessionRef.current = null;
+    manualOpenRef.current = true;
     setDialogSession((count) => count + 1);
     setManualOpen(true);
   }, [onCloseSettings]);
@@ -156,6 +296,7 @@ export function useOnboardingExperience({
       onEnterFolder={handleEnterFolder}
       onOpenExistingFolder={entry.open}
       onProjectCreated={handleProjectCreated}
+      onStepEvent={handleStepEvent}
       open={dialogOpen}
       openFailure={entry.failure}
       openingExisting={entry.pendingRequest?.kind === 'open'}
@@ -165,5 +306,6 @@ export function useOnboardingExperience({
   return {
     modalSurface,
     openSetupGuide: onboardingPort ? openSetupGuide : undefined,
+    onOpenExistingOutcome,
   };
 }

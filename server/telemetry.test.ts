@@ -274,6 +274,17 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
     assert.deepEqual(await (await post('/events', dialogDecision)).json(), { status: 'accepted' });
     await f.service.flush();
     assert.equal(f.sent.at(-1)?.body.event, 'project_folder_scope');
+    const onboardingId = crypto.randomUUID();
+    assert.equal((await post('/events', envelope({ event: 'onboarding_step', onboarding_id: onboardingId, entry: 'auto', step: 'focus', action: 'continue', note: 'private' }))).status, 400);
+    const onboardingStep = envelope({ event: 'onboarding_step', onboarding_id: onboardingId, entry: 'auto', step: 'focus', action: 'continue', focus_count: 2, has_note: true, elapsed_ms: 420 });
+    assert.deepEqual(await (await post('/events', onboardingStep)).json(), { status: 'accepted' });
+    await f.service.flush();
+    assert.equal(f.sent.at(-1)?.body.event, 'onboarding_step');
+    assert.equal(f.sent.at(-1)?.body.properties.onboarding_id, onboardingId);
+    assert.equal(f.sent.at(-1)?.body.properties.step, 'focus');
+    assert.equal(f.sent.at(-1)?.body.properties.action, 'continue');
+    assert.equal(f.sent.at(-1)?.body.properties.focus_count, 2);
+    assert.equal(f.sent.at(-1)?.body.properties.has_note, true);
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);
     assert.equal(f.config().telemetry?.enabled, false);

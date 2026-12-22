@@ -37,7 +37,11 @@ export { FileTree, type FileTreeRowMarker } from './ui/file-tree';
 export { ProjectSidebar } from './ui/sidebar';
 export { ProjectWelcome } from './ui/welcome';
 
-export { useProjectEntry, type ProjectEntry } from './hooks/use-project-entry';
+export {
+  useProjectEntry,
+  type ProjectEntry,
+  type ProjectOpenOutcome,
+} from './hooks/use-project-entry';
 export { useProjectEntryReceiver } from './hooks/use-project-entry-receiver';
 export { FolderScopeDialog } from './ui/folder-scope-dialog';
 export { CreateProjectDialog } from './ui/create-project-dialog';

@@ -41,6 +41,7 @@ import {
   useProject,
   useWorkspace,
   useWorkspaceSession,
+  type ProjectOpenOutcome,
 } from '@/features/workspace/public';
 
 import { usePreparationCommands } from './composition/commands/use-preparation-commands';
@@ -281,6 +282,12 @@ function WorkspaceWindow() {
     },
     [],
   );
+  const onOpenExistingOutcomeRef = useRef<((outcome: ProjectOpenOutcome) => void) | undefined>(
+    undefined,
+  );
+  const handleOpenOutcome = useCallback((outcome: ProjectOpenOutcome) => {
+    onOpenExistingOutcomeRef.current?.(outcome);
+  }, []);
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
@@ -288,6 +295,7 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
     handleProjectCreated,
+    handleOpenOutcome,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -363,6 +371,7 @@ function WorkspaceWindow() {
     onProjectCreated: handleProjectCreated,
     project: project ?? null,
   });
+  onOpenExistingOutcomeRef.current = onboarding.onOpenExistingOutcome;
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
