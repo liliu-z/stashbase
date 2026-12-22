@@ -17,22 +17,26 @@ import {
   clearFolderPathAsync,
   beginProjectFolderRemovalAsync,
   configuredDescendantProjectRootsAsync,
+  configuredFolderRootsAsync,
   currentWindowId,
   exactConfiguredProjectRootAsync,
+  getActiveFolders,
   getFolderHome,
   getProjectRegistrySnapshot,
+  isProjectFolderRemovalInProgress,
   notifyFolderSwitch,
   removeRecentAsync,
   openProjectFolder,
 } from '../folder.ts';
-import { filesystemPath } from '../filesystem-path.ts';
+import { filesystemPath, type FilesystemPlatform } from '../filesystem-path.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
 import { errorMessage, logger } from '../log.ts';
 import { cancelFolderSyncsAndWait, deleteFolderRuntimeState } from '../state.ts';
-import { clearRecordsUnder } from '../conversion-status.ts';
+import { clearRecordsUnder, readAll as readAllConversionStatus } from '../conversion-status.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
-import { deleteDerivedUnderFolder } from '../derived-store.ts';
+import { deleteDerivedUnderFolder, flushDerivedManifestAsync } from '../derived-store.ts';
+import { clearFolderPreparationPolicy } from '../preparation-policy.ts';
 import { clearDismissedShortcutSuggestions } from '../prompt-shortcuts.ts';
 import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
@@ -40,6 +44,7 @@ import {
   projectCreateRequestSchema,
   projectInspectFolderRequestSchema,
   projectOpenFolderRequestSchema,
+  projectPruneMissingResponseSchema,
   projectRemoveFolderRequestSchema,
   projectRevealFolderRequestSchema,
 } from '../../shared/protocols/http/project.ts';
@@ -54,10 +59,19 @@ import { projectRoot } from './project-root.ts';
 
 const log = logger('routes/folder');
 
-/** Prepared text for sources on disk and for every source recorded in the
- *  derived manifest, so files already deleted from disk are cleaned too. */
-function cleanupDerivedForFolder(folderAbs: string, retainedRoots: readonly string[]): void {
-  const stats = deleteDerivedUnderFolder(folderAbs, retainedRoots);
+const MISSING_PROBE_TIMEOUT_MS = 1_500;
+let inFlightPrune: Promise<string[]> | null = null;
+
+/** Prepared text for sources on disk, every source recorded in the derived
+ *  manifest, and any extra sources known to conversion status, so files
+ *  already deleted from disk (including interrupted `.batches`/`.partial`
+ *  scratch files) are cleaned too. */
+function cleanupDerivedForFolder(
+  folderAbs: string,
+  retainedRoots: readonly string[],
+  extraSources: readonly string[] = [],
+): void {
+  const stats = deleteDerivedUnderFolder(folderAbs, retainedRoots, extraSources);
   if (stats.artifacts > 0) {
     log.info(`derived cleanup: removed ${stats.artifacts} artifact(s) for ${stats.sources} source(s) under ${folderAbs}`);
   }
@@ -72,15 +86,178 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   if (cancelled.length) {
     log.info(`folder remove: cancelled ${cancelled.length} queued/running conversion(s) under ${abs}`);
   }
+  let recordedSources: string[] = [];
+  try {
+    recordedSources = Object.keys(readAllConversionStatus()).filter(
+      (sourceAbs) => filesystemPath.contains(abs, sourceAbs)
+        && !retainedRoots.some((root) => filesystemPath.contains(root, sourceAbs)),
+    );
+  } catch (err: unknown) {
+    log.warn(`conversion-state scan failed for ${abs}:`, err);
+  }
   try { clearRecordsUnder(abs, retainedRoots); }
   catch (err: unknown) { log.warn(`conversion-state cleanup failed for ${abs}:`, err); }
-  cleanupDerivedForFolder(abs, retainedRoots);
+  cleanupDerivedForFolder(abs, retainedRoots, recordedSources);
+  try { await flushDerivedManifestAsync(); }
+  catch (err: unknown) { log.warn(`derived manifest flush failed for ${abs}:`, err); }
   forgetFolderTurnChanges(abs, retainedRoots);
   try { clearDismissedShortcutSuggestions(abs); }
   catch (err: unknown) { log.warn(`shortcut-suggestion cleanup failed for ${abs}:`, err); }
+  try { clearFolderPreparationPolicy(abs); }
+  catch (err: unknown) { log.warn(`preparation-policy cleanup failed for ${abs}:`, err); }
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).
   try { await deleteFolderRuntimeState(abs); }
   catch (err: unknown) { log.warn(`runtime-state cleanup failed for ${abs}:`, err); }
+}
+
+/** Return the volume/mount root when `absPath` sits on a removable or network
+ *  mount namespace so unmounted external drives are distinguished from deleted
+ *  local directories. Returns null for ordinary local filesystem paths. */
+export function externalVolumeRoot(
+  absPath: string,
+  platform: FilesystemPlatform = filesystemPath.platform,
+): string | null {
+  const normalized = absPath.replace(/\\/g, '/');
+  if (platform === 'darwin') {
+    const match = /^(\/Volumes\/[^/]+)(?:\/|$)/i.exec(normalized);
+    return match ? match[1]! : null;
+  }
+  if (platform === 'win32') {
+    const unc = /^(\/\/[^/]+\/[^/]+)(?:\/|$)/.exec(normalized);
+    if (unc) return unc[1]!;
+    const drive = /^([A-Za-z]:)\//.exec(normalized);
+    return drive ? `${drive[1]!}/` : null;
+  }
+  const mnt = /^(\/mnt\/[^/]+)(?:\/|$)/.exec(normalized);
+  if (mnt) return mnt[1]!;
+  const media = /^(\/(?:run\/)?media\/[^/]+\/[^/]+)(?:\/|$)/.exec(normalized);
+  return media ? media[1]! : null;
+}
+
+type BoundedStatResult =
+  | { status: 'ok'; stat: fs.Stats }
+  | { status: 'error'; code: string | undefined }
+  | { status: 'timeout' };
+
+async function statWithTimeoutAsync(
+  target: string,
+  timeoutMs: number,
+  statFn: (target: string) => Promise<fs.Stats> = (p) => fs.promises.stat(p),
+): Promise<BoundedStatResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const statPromise = statFn(target).then(
+      (stat) => ({ status: 'ok' as const, stat }),
+      (err: unknown) => ({
+        status: 'error' as const,
+        code: typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined,
+      }),
+    );
+    const timeoutPromise = new Promise<{ status: 'timeout' }>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'timeout' }), timeoutMs);
+      timer.unref?.();
+    });
+    return await Promise.race([statPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** True only when `absPath` is definitively gone as a directory on a mounted
+ *  filesystem (`ENOENT`/`ENOTDIR`, or replaced by a non-directory file).
+ *  Permission errors, transient I/O errors, slow/hung mounts, and unmounted
+ *  external volumes return false so we never discard reachable-later projects
+ *  or their extracted cache. */
+export async function isConfirmedMissingProjectDirectoryAsync(
+  absPath: string,
+  options: {
+    platform?: FilesystemPlatform;
+    statFn?: (target: string) => Promise<fs.Stats>;
+    timeoutMs?: number;
+  } = {},
+): Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? MISSING_PROBE_TIMEOUT_MS;
+  const statFn = options.statFn ?? ((p: string) => fs.promises.stat(p));
+  const probed = await statWithTimeoutAsync(absPath, timeoutMs, statFn);
+  if (probed.status === 'timeout') return false;
+  if (probed.status === 'ok') return !probed.stat.isDirectory();
+  if (probed.code !== 'ENOENT' && probed.code !== 'ENOTDIR') return false;
+
+  const volumeRoot = externalVolumeRoot(absPath, options.platform);
+  if (!volumeRoot) return true;
+  const volumeProbe = await statWithTimeoutAsync(volumeRoot, timeoutMs, statFn);
+  return volumeProbe.status === 'ok' && volumeProbe.stat.isDirectory();
+}
+
+async function isActiveInAnyWindowAsync(absPath: string): Promise<boolean> {
+  for (const active of getActiveFolders()) {
+    if (await filesystemPath.equalAsync(active.path, absPath)) return true;
+  }
+  return false;
+}
+
+async function runPruneMissingProjectFolders(): Promise<string[]> {
+  const configured = await configuredFolderRootsAsync();
+  if (configured.length === 0) return [];
+
+  const candidates: string[] = [];
+  for (const root of configured) {
+    if (isProjectFolderRemovalInProgress(root)) continue;
+    if (await isActiveInAnyWindowAsync(root)) continue;
+    candidates.push(root);
+  }
+  if (candidates.length === 0) return [];
+
+  const missingFlags = await Promise.all(
+    candidates.map((root) => isConfirmedMissingProjectDirectoryAsync(root)),
+  );
+  // Remove deepest paths first so missing nested projects leave membership
+  // before their missing parent runs `configuredDescendantProjectRootsAsync`.
+  const missing = candidates
+    .filter((_, index) => missingFlags[index])
+    .sort((left, right) => right.length - left.length);
+
+  const removed: string[] = [];
+  for (const candidate of missing) {
+    const abs = await exactConfiguredProjectRootAsync(candidate);
+    if (!abs) continue;
+    let finishRemoval: (() => void) | null = null;
+    try {
+      finishRemoval = await beginProjectFolderRemovalAsync(abs);
+    } catch (err: unknown) {
+      if ((err as { code?: unknown })?.code === 'FOLDER_REMOVING') continue;
+      log.warn(`prune-missing: could not lock ${abs}:`, err);
+      continue;
+    }
+    try {
+      // Re-verify after acquiring the removal lock so a concurrent open or
+      // directory recreation is never discarded.
+      if (await isActiveInAnyWindowAsync(abs)) continue;
+      if (!(await isConfirmedMissingProjectDirectoryAsync(abs))) continue;
+      if (!(await exactConfiguredProjectRootAsync(abs))) continue;
+      stopAgentRuntimesForFolder(abs);
+      await cleanupRemovedProjectFolder(abs);
+      await removeRecentAsync(abs);
+      removed.push(abs);
+      log.info(`prune-missing: removed missing project and cleaned app state for ${abs}`);
+    } catch (err: unknown) {
+      log.warn(`prune-missing: cleanup failed for ${abs}:`, err);
+    } finally {
+      finishRemoval();
+    }
+  }
+  if (removed.length > 0) noteTreeChanged();
+  return removed;
+}
+
+async function pruneMissingProjectFolders(): Promise<string[]> {
+  if (!inFlightPrune) {
+    const run = runPruneMissingProjectFolders().finally(() => {
+      if (inFlightPrune === run) inFlightPrune = null;
+    });
+    inFlightPrune = run;
+  }
+  return inFlightPrune;
 }
 
 async function removeProjectFolder(rawPath: string): Promise<void> {
@@ -271,6 +448,16 @@ export function mount(app: express.Express): void {
     try {
       await removeProjectFolder(request.data.path);
       res.json(await getProjectRegistrySnapshot());
+    } catch (err: unknown) {
+      sendFolderOperationError(res, err);
+    }
+  });
+
+  app.post('/api/projects/prune-missing', async (_req, res) => {
+    try {
+      const removed = await pruneMissingProjectFolders();
+      const snapshot = await getProjectRegistrySnapshot();
+      res.json(projectPruneMissingResponseSchema.parse({ removed, snapshot }));
     } catch (err: unknown) {
       sendFolderOperationError(res, err);
     }

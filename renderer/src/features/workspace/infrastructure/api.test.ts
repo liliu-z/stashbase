@@ -86,4 +86,36 @@ describe('project API', () => {
       signal,
     });
   });
+
+  it('posts prune-missing and maps removed paths alongside the snapshot', async () => {
+    const client: HttpClient = {
+      request: vi.fn(async () => ({
+        body: {
+          removed: ['/project/deleted'],
+          snapshot: {
+            current: null,
+            homeDir: '/project',
+            recent: [{ openedAt: '2026-08-31T12:00:00.000Z', path: '/project/kept' }],
+          },
+        },
+        status: 200,
+      })),
+    };
+    const signal = new AbortController().signal;
+
+    await expect(createProjectRegistryAdapter(client).pruneMissing(signal)).resolves.toEqual({
+      removed: ['/project/deleted'],
+      snapshot: {
+        activeFolder: null,
+        homeDirectory: '/project',
+        projects: [{ openedAt: '2026-08-31T12:00:00.000Z', path: '/project/kept' }],
+      },
+    });
+    expect(client.request).toHaveBeenCalledWith({
+      body: {},
+      method: 'POST',
+      path: '/api/projects/prune-missing',
+      signal,
+    });
+  });
 });

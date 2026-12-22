@@ -58,6 +58,11 @@ export const projectRemoveFolderRequestSchema = z
   })
   .strict();
 
+export const projectPruneMissingResponseSchema = z.object({
+  removed: z.array(folderPathSchema).max(1000),
+  snapshot: projectRegistrySnapshotSchema,
+});
+
 export const projectRevealFolderRequestSchema = z
   .object({
     path: folderPathSchema,
@@ -127,7 +132,6 @@ export const projectAddModuleRequestSchema = z
 
 export const projectAddModuleResponseSchema = z
   .object({
-    dashboard: z.string().min(1).optional(),
     dir: z.string().min(1),
     moduleId: z.string().min(1),
     updatedFiles: z.array(z.string().min(1)),
@@ -150,4 +154,5 @@ export const projectFailureSchema = z.object({
 export type ProjectAddModuleErrorCode = z.infer<typeof projectAddModuleErrorCodeSchema>;
 export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
 export type ProjectFolderScopeWarning = z.infer<typeof projectInspectFolderWarningSchema>;
+export type ProjectPruneMissingResponseWire = z.infer<typeof projectPruneMissingResponseSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

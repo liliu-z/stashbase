@@ -509,6 +509,7 @@ export function deleteDerivedForSource(
   const contentHash = loadManifestMap().get(key)?.contentHash;
   const removals = [
     rmDerivedArtifact(derivedNoteFor(sourceAbs)),
+    rmDerivedArtifact(`${derivedNoteFor(sourceAbs)}.partial`),
     rmDerivedArtifact(derivedBatchesFor(sourceAbs)),
     rmDerivedArtifact(`${derivedNoteFor(sourceAbs)}.batches`),
   ];
@@ -541,7 +542,11 @@ export function deleteDerivedForSource(
 
 /** Best-effort cleanup for every convertible source currently visible under
  *  a folder. Used when a folder leaves the project; user files stay untouched. */
-export function deleteDerivedUnderFolder(folderAbs: string, excludedRoots: readonly string[] = []): DerivedCleanupStats {
+export function deleteDerivedUnderFolder(
+  folderAbs: string,
+  excludedRoots: readonly string[] = [],
+  extraSources: readonly string[] = [],
+): DerivedCleanupStats {
   const root = filesystemPath.absolute(folderAbs);
   const seen = new Set<string>();
   const totals: DerivedCleanupStats = { sources: 0, artifacts: 0 };
@@ -549,6 +554,16 @@ export function deleteDerivedUnderFolder(folderAbs: string, excludedRoots: reado
   function add(stats: DerivedCleanupStats): void {
     totals.sources += stats.sources;
     totals.artifacts += stats.artifacts;
+  }
+
+  function cleanSource(rawSourceAbs: string): void {
+    const sourceAbs = filesystemPath.absolute(rawSourceAbs);
+    if (!filesystemPath.contains(root, sourceAbs)) return;
+    if (excludedRoots.some((excluded) => filesystemPath.contains(excluded, sourceAbs))) return;
+    const sourceKey = filesystemPath.identity(sourceAbs);
+    if (seen.has(sourceKey)) return;
+    seen.add(sourceKey);
+    add(deleteDerivedForSource(sourceAbs));
   }
 
   function visit(absDir: string): void {
@@ -568,22 +583,13 @@ export function deleteDerivedUnderFolder(folderAbs: string, excludedRoots: reado
         continue;
       }
       if (!ent.isFile() || !supportsDerivedNote(ent.name)) continue;
-      const sourceAbs = filesystemPath.absolute(abs);
-      const sourceKey = filesystemPath.identity(sourceAbs);
-      if (seen.has(sourceKey)) continue;
-      seen.add(sourceKey);
-      add(deleteDerivedForSource(sourceAbs));
+      cleanSource(abs);
     }
   }
 
   if (fs.existsSync(root)) visit(root);
-  for (const sourceAbs of knownDerivedSourcesUnderFolder(root)) {
-    if (excludedRoots.some((excluded) => filesystemPath.contains(excluded, sourceAbs))) continue;
-    const sourceKey = filesystemPath.identity(sourceAbs);
-    if (seen.has(sourceKey)) continue;
-    seen.add(sourceKey);
-    add(deleteDerivedForSource(sourceAbs));
-  }
+  for (const sourceAbs of knownDerivedSourcesUnderFolder(root)) cleanSource(sourceAbs);
+  for (const sourceAbs of extraSources) cleanSource(sourceAbs);
   return totals;
 }
 

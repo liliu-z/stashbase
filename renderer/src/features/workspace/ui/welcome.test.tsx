@@ -524,4 +524,78 @@ describe('project welcome', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Christmas Card/u })).toBeNull();
   });
+
+  it('automatically prunes missing recent projects when Welcome opens and notifies peer windows', async () => {
+    const initial = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [
+        { openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' },
+        { openedAt: '2026-12-19T00:00:00.000Z', path: '/home/person/Deleted' },
+      ],
+    });
+    const cleaned = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [{ openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' }],
+    });
+    const pruneMissing = vi.fn<ProjectRegistryPort['pruneMissing']>(async () => ({
+      removed: ['/home/person/Deleted'],
+      snapshot: cleaned,
+    }));
+    const notifyFolderRemoved = vi.fn(async () => undefined);
+
+    renderWelcome({
+      api: { load: vi.fn(async () => initial), pruneMissing },
+      lifecycle: projectLifecycle({ notifyFolderRemoved }),
+    });
+
+    await waitFor(() => expect(pruneMissing).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(recentList().queryByText('Deleted')).toBeNull());
+    expect(recentList().getByText('Kept')).not.toBeNull();
+    expect(notifyFolderRemoved).toHaveBeenCalledWith('/home/person/Deleted');
+  });
+
+  it('skips pruning while session restore is in progress or when recent projects is empty', async () => {
+    const pruneMissing = vi.fn<ProjectRegistryPort['pruneMissing']>(async () => ({
+      removed: [],
+      snapshot: emptyProject,
+    }));
+
+    const load = vi.fn(async () =>
+      projectRegistrySnapshot({
+        activeFolder: null,
+        projects: [{ openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' }],
+      }),
+    );
+    const { unmount } = renderWelcome({
+      api: { load, pruneMissing },
+      isRestoringSession: true,
+    });
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(pruneMissing).not.toHaveBeenCalled();
+    unmount();
+
+    renderWelcome({
+      api: { load: vi.fn(async () => emptyProject), pruneMissing },
+    });
+    expect(await screen.findByText('Projects you open will appear here.')).not.toBeNull();
+    expect(pruneMissing).not.toHaveBeenCalled();
+  });
+
+  it('keeps Welcome usable when background missing-project pruning fails', async () => {
+    const withRecent = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [{ openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' }],
+    });
+    const pruneMissing = vi
+      .fn<ProjectRegistryPort['pruneMissing']>()
+      .mockRejectedValueOnce(new ProjectError('unavailable', 'Server busy'));
+
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent), pruneMissing },
+    });
+
+    await waitFor(() => expect(pruneMissing).toHaveBeenCalledTimes(1));
+    expect(recentList().getByText('Kept')).not.toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });

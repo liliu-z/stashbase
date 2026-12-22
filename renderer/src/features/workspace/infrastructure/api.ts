@@ -7,6 +7,7 @@ import {
   projectInspectFolderRequestSchema,
   projectInspectFolderResponseSchema,
   projectOpenFolderRequestSchema,
+  projectPruneMissingResponseSchema,
   projectRemoveFolderRequestSchema,
   projectRegistrySnapshotSchema,
   projectRevealFolderRequestSchema,
@@ -76,6 +77,22 @@ export function createProjectRegistryAdapter(client: HttpClient): ProjectRegistr
     load: (signal) => snapshot('/api/projects', signal),
     openFolder: (path, signal) =>
       snapshot('/api/projects/open', signal, projectOpenFolderRequestSchema.parse({ path })),
+    async pruneMissing(signal) {
+      const wire = await request(client, {
+        body: {},
+        error: ProjectError,
+        failure: projectFailure,
+        failureSchema: projectFailureSchema,
+        method: 'POST',
+        path: '/api/projects/prune-missing',
+        schema: projectPruneMissingResponseSchema,
+        signal,
+      });
+      return {
+        removed: wire.removed,
+        snapshot: mapSnapshot(wire.snapshot),
+      };
+    },
     removeFolder: (path, signal) =>
       snapshot('/api/projects/remove', signal, projectRemoveFolderRequestSchema.parse({ path })),
     async revealFolder(path, signal) {

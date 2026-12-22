@@ -14,6 +14,7 @@ import { projectQuery } from '@/features/workspace/application/queries';
 import { folderName, isTemporaryFolderPath } from '@/features/workspace/domain/project';
 import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
+import { usePruneMissingProjects } from '@/features/workspace/hooks/use-prune-missing-projects';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { focusRing } from '@/lib/focus-ring';
@@ -83,6 +84,14 @@ export function ProjectWelcome({
       createDialog.open ||
       folders.folderWarningDialog.open,
     onDropFiles: folders.openDropped,
+  });
+  const welcomeVisible = !isRestoringSession && Boolean(project.data && !project.data.activeFolder);
+  usePruneMissingProjects({
+    api,
+    enabled: welcomeVisible,
+    hasRecentProjects: (project.data?.projects.length ?? 0) > 0,
+    lifecycle,
+    paused: folders.isPending || removal.target !== null || removal.isPending,
   });
 
   if (isRestoringSession) return null;

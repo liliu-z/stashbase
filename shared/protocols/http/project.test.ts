@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   projectFailureSchema,
   projectOpenFolderRequestSchema,
+  projectPruneMissingResponseSchema,
   projectRemoveFolderRequestSchema,
   projectRegistrySnapshotSchema,
 } from './project.ts';
@@ -102,4 +103,19 @@ test('project transport retains exact path spelling for open, remove, and snapsh
     false,
   );
   assert.equal(projectOpenFolderRequestSchema.safeParse({ path: '  ' }).success, false);
+});
+
+test('project prune-missing response validates removed paths and snapshot', () => {
+  const payload = {
+    removed: ['/home/person/Deleted'],
+    snapshot: { current: null, homeDir: '/home/person', recent: [] },
+  };
+  assert.deepEqual(projectPruneMissingResponseSchema.parse(payload), payload);
+  assert.equal(
+    projectPruneMissingResponseSchema.safeParse({
+      removed: [''],
+      snapshot: payload.snapshot,
+    }).success,
+    false,
+  );
 });

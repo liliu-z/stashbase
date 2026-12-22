@@ -44,11 +44,18 @@ export type FolderScopeWarning =
   | { entryThreshold?: number | undefined; kind: 'large-folder' }
   | { kind: 'slow-folder' };
 
+export interface ProjectPruneMissingResult {
+  readonly removed: readonly string[];
+  readonly snapshot: ProjectRegistrySnapshot;
+}
+
 export interface ProjectRegistryPort {
   /** Advisory pre-entry scope check for a newly chosen folder. */
   inspectFolder(path: string, signal: AbortSignal): Promise<{ warning: FolderScopeWarning | null }>;
   load(signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   openFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
+  /** Removes recent projects confirmed missing on disk and cleans their app state. */
+  pruneMissing(signal: AbortSignal): Promise<ProjectPruneMissingResult>;
   removeFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   /** Shows a registered project's folder in the system file manager. */
   revealFolder(path: string, signal: AbortSignal): Promise<void>;
@@ -100,7 +107,6 @@ interface ProjectCreationSeed {
 }
 
 interface AddedProjectModule {
-  readonly dashboard?: string | undefined;
   readonly dir: string;
   readonly moduleId: string;
   readonly updatedFiles: readonly string[];

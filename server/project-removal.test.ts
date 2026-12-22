@@ -6,13 +6,36 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { BUILT_IN_AGENT_ADAPTERS } from './agent-adapters.ts';
+import { readAppConfigStrict, writeAppConfigStrict } from './app-config.ts';
 import { registerAgentAdapter } from './agent-registry.ts';
 import { markFailed, readAll } from './conversion-status.ts';
-import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
-import { beginProjectFolderRemovalAsync, registerProjectFolderAsync } from './folder.ts';
+import {
+  derivedBatchesFor,
+  derivedDir,
+  derivedNoteFor,
+  flushDerivedManifestAsync,
+  publishDerivedBlobAsync,
+  registerDerivedSource,
+} from './derived-store.ts';
+import {
+  beginProjectFolderRemovalAsync,
+  clearCurrentFolder,
+  openProjectFolder,
+  registerProjectFolderAsync,
+  runWithWindowId,
+} from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import {
+  getFolderPreparationPolicy,
+  setFolderPreparationPolicy,
+} from './preparation-policy.ts';
+import { dismissShortcutSuggestion } from './prompt-shortcuts.ts';
 import { closeStateDb } from './state-db.ts';
-import { mount } from './routes/project.ts';
+import {
+  externalVolumeRoot,
+  isConfirmedMissingProjectDirectoryAsync,
+  mount,
+} from './routes/project.ts';
 
 test('removing a parent preserves nested project preparation, failures, and runtime scope', async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-remove-parent-'));
@@ -71,4 +94,221 @@ test('removing a parent preserves nested project preparation, failures, and runt
   }
   assert.equal(readAll()[filesystemPath.join(parent, 'paper.pdf')], undefined);
   assert.equal(fs.existsSync(filesystemPath.join(parent, 'paper.pdf')), true);
+});
+
+test('prune-missing removes deleted projects, cleans derived notes/blobs/partials/state, and protects active & healthy projects', async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-prune-missing-'));
+  const healthy = filesystemPath.absolute(path.join(scratch, 'Healthy'));
+  const missing = filesystemPath.absolute(path.join(scratch, 'Deleted'));
+  const missingNested = filesystemPath.absolute(path.join(missing, 'Nested'));
+  const activeMissing = filesystemPath.absolute(path.join(scratch, 'OpenElsewhere'));
+  fs.mkdirSync(healthy, { recursive: true });
+  fs.mkdirSync(missingNested, { recursive: true });
+  fs.mkdirSync(activeMissing, { recursive: true });
+
+  writeAppConfigStrict({
+    agentPreferences: [
+      { scope: healthy, agent: 'claude' },
+      { scope: missing, agent: 'codex' },
+      { scope: missingNested, agent: 'codex' },
+    ],
+    scheduledTasks: [
+      { scope: missing, tasks: {} },
+    ],
+  });
+  for (const folder of [healthy, missing, missingNested, activeMissing]) {
+    await registerProjectFolderAsync(folder);
+  }
+  await runWithWindowId('other-window', () => openProjectFolder(activeMissing));
+
+  // Shared PDF bytes across healthy + missing, plus unique PDF in missing,
+  // unique PDF in nested missing, and an interrupted WAV partial transcript.
+  const sharedBytes = Buffer.from('%PDF-1.4 shared document bytes');
+  const healthySharedPdf = filesystemPath.join(healthy, 'shared.pdf');
+  const missingSharedPdf = filesystemPath.join(missing, 'shared.pdf');
+  const missingUniquePdf = filesystemPath.join(missing, 'unique.pdf');
+  const nestedPdf = filesystemPath.join(missingNested, 'nested.pdf');
+  const missingAudio = filesystemPath.join(missing, 'voice.wav');
+  fs.writeFileSync(healthySharedPdf, sharedBytes);
+  fs.writeFileSync(missingSharedPdf, sharedBytes);
+  fs.writeFileSync(missingUniquePdf, Buffer.from('%PDF-1.4 unique missing bytes'));
+  fs.writeFileSync(nestedPdf, Buffer.from('%PDF-1.4 nested missing bytes'));
+  fs.writeFileSync(missingAudio, Buffer.from('RIFF....WAVE'));
+
+  for (const source of [healthySharedPdf, missingSharedPdf, missingUniquePdf, nestedPdf]) {
+    registerDerivedSource(source);
+    const note = derivedNoteFor(source);
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    fs.writeFileSync(note, `extracted ${path.basename(source)}\n<!-- stashbase-pdf-conversion: complete -->`);
+    await publishDerivedBlobAsync(source, note);
+  }
+  await flushDerivedManifestAsync();
+  const missingBatchDir = derivedBatchesFor(missingUniquePdf);
+  fs.mkdirSync(missingBatchDir, { recursive: true });
+  fs.writeFileSync(path.join(missingBatchDir, 'batch-1.md'), 'partial batch');
+  const audioPartial = `${derivedNoteFor(missingAudio)}.partial`;
+  fs.writeFileSync(audioPartial, '[00:01] partial transcript');
+  markFailed(missingAudio, 'interrupted');
+  markFailed(nestedPdf, 'nested failure');
+  setFolderPreparationPolicy(missing, 'approved');
+  setFolderPreparationPolicy(healthy, 'approved');
+  dismissShortcutSuggestion(missing, 'setup-instructions');
+
+  const manifestBefore = JSON.parse(fs.readFileSync(path.join(derivedDir(), 'manifest.json'), 'utf8')) as Record<string, { sourceAbs: string; contentHash?: string }>;
+  const blobFor = (src: string) => {
+    const entry = Object.values(manifestBefore).find((row) => filesystemPath.equal(row.sourceAbs, src));
+    assert.ok(entry?.contentHash, `expected contentHash for ${src}`);
+    return path.join(derivedDir(), 'blobs', `${entry.contentHash}.md`);
+  };
+  const sharedBlob = blobFor(healthySharedPdf);
+  const uniqueBlob = blobFor(missingUniquePdf);
+  const nestedBlob = blobFor(nestedPdf);
+  assert.equal(fs.existsSync(sharedBlob), true);
+  assert.equal(fs.existsSync(uniqueBlob), true);
+  assert.equal(fs.existsSync(nestedBlob), true);
+
+  // Delete `missing` (along with `missingNested`) and `activeMissing` from disk.
+  fs.rmSync(missing, { recursive: true, force: true });
+  fs.rmSync(activeMissing, { recursive: true, force: true });
+
+  const app = express();
+  app.use(express.json());
+  mount(app);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(async () => {
+    clearCurrentFolder('other-window');
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    closeStateDb();
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/projects/prune-missing`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json() as {
+    removed: string[];
+    snapshot: { recent: Array<{ path: string }> };
+  };
+  assert.deepEqual(payload.removed.sort(), [missing, missingNested].sort());
+  assert.deepEqual(payload.snapshot.recent.map((row) => row.path).sort(), [activeMissing, healthy].sort());
+
+  // Derived text, batches, partial transcript, and unreferenced blobs for
+  // missing + nested missing are gone; healthy note & shared blob remain.
+  assert.equal(fs.existsSync(derivedNoteFor(missingSharedPdf)), false);
+  assert.equal(fs.existsSync(derivedNoteFor(missingUniquePdf)), false);
+  assert.equal(fs.existsSync(derivedNoteFor(nestedPdf)), false);
+  assert.equal(fs.existsSync(missingBatchDir), false);
+  assert.equal(fs.existsSync(audioPartial), false);
+  assert.equal(fs.existsSync(uniqueBlob), false);
+  assert.equal(fs.existsSync(nestedBlob), false);
+  assert.equal(fs.existsSync(derivedNoteFor(healthySharedPdf)), true);
+  assert.equal(fs.existsSync(sharedBlob), true);
+
+  // Manifest on disk is flushed without dangling entries for removed projects.
+  const manifestAfter = JSON.parse(fs.readFileSync(path.join(derivedDir(), 'manifest.json'), 'utf8')) as Record<string, { sourceAbs: string }>;
+  assert.equal(
+    Object.values(manifestAfter).some((row) => filesystemPath.contains(missing, row.sourceAbs)),
+    false,
+  );
+  assert.equal(
+    Object.values(manifestAfter).some((row) => filesystemPath.equal(row.sourceAbs, healthySharedPdf)),
+    true,
+  );
+
+  // Per-folder conversion status, preparation policy, and config preferences are cleared.
+  assert.equal(readAll()[missingAudio], undefined);
+  assert.equal(readAll()[nestedPdf], undefined);
+  assert.equal(getFolderPreparationPolicy(missing), undefined);
+  assert.equal(getFolderPreparationPolicy(healthy), 'approved');
+  const configAfter = readAppConfigStrict();
+  assert.deepEqual(configAfter.agentPreferences?.map((row) => row.scope), [healthy]);
+  assert.deepEqual(configAfter.scheduledTasks ?? [], []);
+});
+
+test('missing-directory classifier keeps permission errors, slow mounts, and unmounted external volumes', async () => {
+  assert.equal(externalVolumeRoot('/Volumes/WorkSSD/Book', 'darwin'), '/Volumes/WorkSSD');
+  assert.equal(externalVolumeRoot('/Users/alice/Book', 'darwin'), null);
+  assert.equal(externalVolumeRoot('E:/Book', 'win32'), 'E:/');
+  assert.equal(externalVolumeRoot('//nas/share/Book', 'win32'), '//nas/share');
+  assert.equal(externalVolumeRoot('/media/alice/usb/Book', 'posix'), '/media/alice/usb');
+  assert.equal(externalVolumeRoot('/home/alice/Book', 'posix'), null);
+
+  const dirStat = { isDirectory: () => true } as fs.Stats;
+  const fileStat = { isDirectory: () => false } as fs.Stats;
+  const errWithCode = (code: string) => Object.assign(new Error(code), { code });
+
+  // Permission error is NOT confirmed missing.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Users/alice/Locked', {
+      platform: 'darwin',
+      statFn: async () => { throw errWithCode('EACCES'); },
+    }),
+    false,
+  );
+
+  // Slow/hung mount times out safely and is NOT confirmed missing.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Users/alice/Hung', {
+      platform: 'darwin',
+      timeoutMs: 25,
+      statFn: () => new Promise<fs.Stats>(() => undefined),
+    }),
+    false,
+  );
+
+  // Replaced by a regular file IS confirmed missing as a directory.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Users/alice/Replaced', {
+      platform: 'darwin',
+      statFn: async () => fileStat,
+    }),
+    true,
+  );
+
+  // Unmounted macOS external volume: /Volumes/WorkSSD itself is ENOENT -> keep.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Volumes/WorkSSD/Book', {
+      platform: 'darwin',
+      statFn: async () => { throw errWithCode('ENOENT'); },
+    }),
+    false,
+  );
+
+  // Mounted macOS external volume: /Volumes/WorkSSD exists, /Volumes/WorkSSD/Book is ENOENT -> prune.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Volumes/WorkSSD/Book', {
+      platform: 'darwin',
+      statFn: async (target) => {
+        if (target === '/Volumes/WorkSSD') return dirStat;
+        throw errWithCode('ENOENT');
+      },
+    }),
+    true,
+  );
+
+  // Disconnected Windows drive E:/ -> keep; mounted C:/ with deleted folder -> prune.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('E:/Notes', {
+      platform: 'win32',
+      statFn: async () => { throw errWithCode('ENOENT'); },
+    }),
+    false,
+  );
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('C:/Users/alice/Deleted', {
+      platform: 'win32',
+      statFn: async (target) => {
+        if (target === 'C:/') return dirStat;
+        throw errWithCode('ENOENT');
+      },
+    }),
+    true,
+  );
 });

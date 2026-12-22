@@ -100,6 +100,10 @@ export function projectApi(overrides: Partial<ProjectRegistryPort> = {}): Projec
     inspectFolder: vi.fn(async () => ({ warning: null })),
     load: vi.fn(async () => projectRegistrySnapshot()),
     openFolder: vi.fn(async () => projectRegistrySnapshot()),
+    pruneMissing: vi.fn(async () => ({
+      removed: [],
+      snapshot: projectRegistrySnapshot({ activeFolder: null, projects: [] }),
+    })),
     removeFolder: vi.fn(async () => projectRegistrySnapshot({ activeFolder: null, projects: [] })),
     revealFolder: vi.fn(async () => undefined),
     ...overrides,
