@@ -19,6 +19,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
 import { isolatedEnvironment } from '../scripts/testing/environment.ts';
 import { fileSymlink } from './__tests__/filesystem-links.ts';
+import { DOCX_COMPLETE_MARKER } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -222,6 +223,30 @@ function seedPreparedPdf(localDataRoot: string, pdfPath: string, derivedMarkdown
   const derivedTime = new Date('2026-01-02T00:00:00Z');
   fs.utimesSync(noteFile, derivedTime, derivedTime);
 }
+/** Seed a fresh, complete derived note for a DOCX source, shaped like real
+ * preparation output, so search assertions don't need to run Mammoth. */
+function seedPreparedDocx(localDataRoot: string, docxPath: string, derivedMarkdown: string): void {
+  fs.mkdirSync(path.dirname(docxPath), { recursive: true });
+  fs.writeFileSync(docxPath, 'PK\x03\x04');
+  const sourceTime = new Date('2026-01-01T00:00:00Z');
+  fs.utimesSync(docxPath, sourceTime, sourceTime);
+
+  const canonical = filesystemPath.absolute(docxPath);
+  const key = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
+  const derivedRoot = path.join(localDataRoot, 'derived.nosync');
+  fs.mkdirSync(derivedRoot, { recursive: true });
+  const manifestFile = path.join(derivedRoot, 'manifest.json');
+  const manifest: Record<string, string> = fs.existsSync(manifestFile)
+    ? JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+    : {};
+  manifest[key] = canonical;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+
+  const noteFile = path.join(derivedRoot, `${key}.md`);
+  fs.writeFileSync(noteFile, `${derivedMarkdown}\n\n${DOCX_COMPLETE_MARKER}\n`, 'utf8');
+  const derivedTime = new Date('2026-01-02T00:00:00Z');
+  fs.utimesSync(noteFile, derivedTime, derivedTime);
+}
 
 function seedPreparedAudio(localDataRoot: string, wavPath: string, derivedMarkdown: string): void {
   fs.mkdirSync(path.dirname(wavPath), { recursive: true });
@@ -405,6 +430,31 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
       'Findings mention pdf_page_two_beacon clearly.',
     ].join('\n'),
   );
+  
+  // Pre-prepared DOCX note shaped like real preparation output: current text
+  // first, then headers/footers, then a lightweight pending-revision notice.
+  seedPreparedDocx(
+    host.localDataRoot,
+    path.join(lab, 'proposals', 'quote.docx'),
+    [
+      'The price is NewQuote for all scope.',
+      '',
+      '## Headers and footers',
+      '',
+      '### Header (default), section 1',
+      '',
+      'docx_header_beacon',
+      '',
+      '### Footer (default), section 1',
+      '',
+      'docx_footer_beacon',
+      '',
+      '## Review notice',
+      '',
+      'This document has 2 pending tracked changes in Word (not yet accepted). The text above shows the current wording; review or accept changes in Word before treating it as final.',
+    ].join('\n'),
+  );
+
 
   // Pre-prepared WAV transcript with timestamp cues.
   seedPreparedAudio(
@@ -472,6 +522,10 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   assert.deepEqual(hitPaths(pdfRes), ['papers/brief.pdf']);
   assert.equal(pdfRes.files[0]!.matches[0]!.pdfPage, 2, 'PDF keyword hit must report page 2');
 
+  // DOCX header and footer lead back to the same .docx file; deleted old wording is not indexed.
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_header_beacon')), ['proposals/quote.docx']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_footer_beacon')), ['proposals/quote.docx']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_old_quote_beacon')), []);
   // Permission recovery on POSIX.
   if (canChmodDeny) {
     assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'locked_dir_recovery_beacon')), []);
@@ -619,6 +673,15 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   assert.equal(mcpPdf.hits.length, 1);
   assert.equal(mcpPdf.hits[0]?.path.replaceAll('\\', '/'), 'papers/brief.pdf');
   assert.equal(mcpPdf.hits[0]?.pdfPage, 2);
+
+  
+  // Same DOCX header text through the real search_project tool.
+  const mcpDocx = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'docx_header_beacon', folder: lab, mode: 'keyword' },
+  }));
+  assert.equal(mcpDocx.hits.length, 1);
+  assert.equal(mcpDocx.hits[0]?.path.replaceAll('\\', '/'), 'proposals/quote.docx');
 
   // Scoped path_prefix search over real MCP -> returns only files under data/.
   const mcpScoped = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
