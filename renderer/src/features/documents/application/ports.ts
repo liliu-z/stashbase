@@ -156,6 +156,7 @@ export type DocumentAsset = DocxDocumentAsset | MediaDocumentAsset | SourceDocum
 
 export interface DocumentAssetPort {
   load(source: SourceReference, signal: AbortSignal): Promise<DocumentAsset>;
+  loadImagePreview?(url: string, signal: AbortSignal): Promise<Blob>;
 }
 
 export interface DocxPreview {
@@ -247,6 +248,17 @@ export type DocumentAssetError = FeatureError<'missing' | 'unsupported-encoding'
 export const DocumentAssetError = featureErrorClass<'missing' | 'unsupported-encoding'>(
   'DocumentAssetError',
 );
+
+export type ImagePreviewFailureKind = FeatureFailureKind<
+  'corrupt' | 'missing' | 'missing-codec' | 'timeout' | 'too-large'
+>;
+
+export type ImagePreviewError = FeatureError<
+  'corrupt' | 'missing' | 'missing-codec' | 'timeout' | 'too-large'
+>;
+export const ImagePreviewError = featureErrorClass<
+  'corrupt' | 'missing' | 'missing-codec' | 'timeout' | 'too-large'
+>('ImagePreviewError');
 
 export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
 

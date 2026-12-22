@@ -1,5 +1,6 @@
 import {
   fileCapabilitiesForPath,
+  isHeicImagePath,
   viewerFormatOfPath,
   type ViewerFormat,
 } from '@/contracts/file-formats';
@@ -19,6 +20,13 @@ export function documentTextFormat(path: string): DocumentTextFormat | null {
 
 export function documentViewerFormat(path: string): DocumentViewerFormat {
   return viewerFormatOfPath(path);
+}
+
+/** True when an image requires bounded server-side decoding before the browser
+ *  can render it (`.heic`), so the viewer fetches bytes and reports structured
+ *  decoder failures instead of a generic broken `<img>`. */
+export function needsServerImagePreview(path: string): boolean {
+  return isHeicImagePath(path);
 }
 
 export function documentEncodingLabel(encoding: string): string {

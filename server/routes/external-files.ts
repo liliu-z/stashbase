@@ -9,6 +9,7 @@ import express from 'express';
 import { spreadsheetView } from '../spreadsheet-preview.ts';
 import path from 'node:path';
 
+import { isHeicImagePath } from '../../shared/file-formats.ts';
 import {
   EXTERNAL_FILE_REGISTRATION_TOKEN_HEADER,
   externalFileOpenRequestSchema,
@@ -37,6 +38,7 @@ import {
   saveExternalTextAsync,
   type ExternalFileGrant,
 } from '../external-files.ts';
+import { decodeHeicPreviewAsync } from '../heic-preview.ts';
 import { readPptxMediaAsync } from '../pptx-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
 import { currentWindowId } from '../folder.ts';
@@ -241,10 +243,23 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
     const token = tokenParam(req);
     const grant = token ? externalFileGrant(token, null) : null;
     if (!grant || (grant.format !== 'pdf' && grant.format !== 'image')) return res.status(404).end();
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
     try {
       const target = await resolveExternalFileAsync(grant);
       const version = target ? await externalFileVersionAsync(grant) : null;
       if (!target || !version) return res.status(404).end();
+      if (isHeicImagePath(target)) {
+        const preview = await decodeHeicPreviewAsync(target, { version, signal: controller.signal });
+        if (controller.signal.aborted || res.destroyed) return;
+        res.setHeader('Content-Type', preview.mime);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('ETag', JSON.stringify(version));
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(preview.bytes);
+        return;
+      }
       res.type(ASSET_MIME_TYPES[path.extname(target).toLowerCase()] ?? 'application/octet-stream');
       res.setHeader('ETag', JSON.stringify(version));
       res.setHeader('Cache-Control', 'no-cache');
@@ -254,9 +269,11 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
           (error) => error ? reject(error) : resolve());
       });
     } catch (err: unknown) {
-      if (res.destroyed) return;
+      if (controller.signal.aborted || res.destroyed) return;
       if (res.headersSent) { res.destroy(); return; }
       sendError(res, err);
+    } finally {
+      res.off('close', cancel);
     }
   });
 }

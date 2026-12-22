@@ -21,7 +21,13 @@ export const DIRECT_TEXT_EXTENSIONS = [
   ...PLAIN_TEXT_EXTENSIONS,
 ] as const;
 export const PDF_EXTENSIONS = ['pdf'] as const;
-export const IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+export const BROWSER_IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+/** Image formats that require bounded server-side decoding before browser preview. */
+export const HEIC_IMAGE_EXTENSIONS = ['heic'] as const;
+export const IMAGE_SOURCE_EXTENSIONS = [
+  ...BROWSER_IMAGE_SOURCE_EXTENSIONS,
+  ...HEIC_IMAGE_EXTENSIONS,
+] as const;
 
 /** Formats the chat attachment preview route can serve as an image. */
 export function attachmentImageContentType(path: string): string | null {
@@ -62,7 +68,7 @@ export const CONVERTIBLE_SOURCE_EXTENSIONS = [
  * user folder. */
 export const LEGACY_DERIVED_SOURCE_EXTENSIONS = [
   ...PDF_EXTENSIONS,
-  ...IMAGE_SOURCE_EXTENSIONS,
+  ...BROWSER_IMAGE_SOURCE_EXTENSIONS,
   ...DOCX_EXTENSIONS,
 ] as const;
 
@@ -400,6 +406,17 @@ export function hasOnDemandDerivedSupport(filePath: string): boolean {
  *  temporary lock files (`~$...`, `.~...`). */
 export function isSpreadsheetPath(filePath: string): boolean {
   return fileCapabilitiesForPath(filePath)?.id === 'spreadsheet';
+}
+
+const HEIC_IMAGE_SET = new Set<string>(HEIC_IMAGE_EXTENSIONS);
+
+/** True when `filePath` is an HEIC photo that Documents previews via bounded
+ *  on-demand server decoding without modifying the original file. */
+export function isHeicImagePath(filePath: string): boolean {
+  const name = basenameOfPath(filePath);
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  return HEIC_IMAGE_SET.has(name.slice(dot + 1).toLowerCase());
 }
 
 /** True for supported PowerPoint presentations (`.pptx`), excluding Office

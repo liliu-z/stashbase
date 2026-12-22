@@ -72,3 +72,34 @@ test('original media assets retain Range playback without conversion routes', as
   assert.equal(response.headers.get('content-type'), 'video/mp4');
   assert.equal(await response.text(), '234');
 });
+
+test('HEIC assets decode on demand without modifying disk and surface structured corrupt errors', async (t) => {
+  const { root, origin } = await harness(t);
+  const fixturePath = path.resolve(
+    import.meta.dirname,
+    '../../scripts/fixtures/manual-test/template/drop-files/whiteboard-photo.heic',
+  );
+  const original = fs.readFileSync(fixturePath);
+  const target = path.join(root, 'whiteboard-photo.heic');
+  fs.writeFileSync(target, original);
+
+  const response = await fetch(`${origin}/asset/whiteboard-photo.heic`);
+  if (process.platform === 'darwin') {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /^image\/(?:jpeg|png)$/u);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok((await response.arrayBuffer()).byteLength > 0);
+  } else {
+    assert.ok(response.status === 200 || response.status === 501);
+    if (response.status === 501) {
+      const body = (await response.json()) as { code?: string };
+      assert.equal(body.code, 'HEIC_CODEC_MISSING');
+    }
+  }
+  assert.deepEqual(fs.readFileSync(target), original);
+
+  fs.writeFileSync(path.join(root, 'corrupt.heic'), 'not a real heic');
+  const bad = await fetch(`${origin}/asset/corrupt.heic`);
+  assert.equal(bad.status, 422);
+  assert.equal(((await bad.json()) as { code?: string }).code, 'HEIC_CORRUPT');
+});

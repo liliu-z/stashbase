@@ -15,7 +15,14 @@ export default function ImageViewer({
 }: DocumentViewerProps<'assetApi'>) {
   return (
     <AssetSurface {...surface} api={assetApi} name={name}>
-      {({ asset }) => <ImageDocument key={asset.version} name={name} resource={asset} />}
+      {({ asset }) => (
+        <ImageDocument
+          key={asset.version}
+          loadPreview={assetApi.loadImagePreview}
+          name={name}
+          resource={asset}
+        />
+      )}
     </AssetSurface>
   );
 }

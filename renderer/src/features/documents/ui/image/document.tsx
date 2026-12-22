@@ -1,3 +1,4 @@
+/** Documents image viewer with zoom, fit, lightbox, and bounded HEIC decoding. */
 import { Expand, Maximize2, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -7,25 +8,70 @@ import {
   ViewerToolbarButton,
   ViewerToolbarValue,
 } from '@/components/ui/viewer-toolbar';
-import type { DocumentAsset } from '@/features/documents/application/ports';
+import {
+  documentFailure,
+  IMAGE_PREVIEW_MESSAGES,
+} from '@/features/documents/application/failure-messages';
+import type { DocumentAsset, DocumentAssetPort } from '@/features/documents/application/ports';
+import { needsServerImagePreview } from '@/features/documents/domain/document-format';
 import { AssetStatus } from '@/features/documents/ui/source/status';
 import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE } from '@/shared/utils/image-scale';
 
 import { useImageScale } from './use-image-scale';
 
-export function ImageDocument({ name, resource }: { name: string; resource: DocumentAsset }) {
+type ServerPreviewState =
+  | { key: string; status: 'ready'; url: string }
+  | { key: string; status: 'failed'; error: unknown };
+
+export function ImageDocument({
+  loadPreview,
+  name,
+  resource,
+}: {
+  loadPreview?: DocumentAssetPort['loadImagePreview'];
+  name: string;
+  resource: DocumentAsset;
+}) {
   const [prevVersion, setPrevVersion] = useState(resource.version);
   const [natural, setNatural] = useState<{ height: number; width: number } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [serverPreview, setServerPreview] = useState<ServerPreviewState | null>(null);
   if (prevVersion !== resource.version) {
     setPrevVersion(resource.version);
     setNatural(null);
     setLoadFailed(false);
     setLightboxOpen(false);
+    setAttempt(0);
+    setServerPreview(null);
   }
   const viewportRef = useRef<HTMLDivElement>(null);
   const image = useImageScale(viewportRef, natural, resource.version);
+
+  const serverDecoded = needsServerImagePreview(name) && loadPreview !== undefined;
+  const requestKey = `${resource.url}\0${resource.version}\0${attempt}`;
+
+  useEffect(() => {
+    if (!serverDecoded || !loadPreview) return;
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    void loadPreview(resource.url, controller.signal).then(
+      (blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setServerPreview({ key: requestKey, status: 'ready', url: objectUrl });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setServerPreview({ key: requestKey, status: 'failed', error });
+      },
+    );
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [loadPreview, requestKey, resource.url, serverDecoded]);
 
   const { zoomBy } = image;
   useEffect(() => {
@@ -43,6 +89,30 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
   const containerRef = useRef<HTMLDivElement>(null);
   const dpr = globalThis.devicePixelRatio || 1;
   const width = natural ? Math.round((natural.width / dpr) * image.scale) : undefined;
+
+  const activeServerPreview =
+    serverDecoded && serverPreview?.key === requestKey ? serverPreview : null;
+  const isDecoding = serverDecoded && activeServerPreview === null;
+  const imageUrl = serverDecoded
+    ? activeServerPreview?.status === 'ready'
+      ? activeServerPreview.url
+      : null
+    : resource.url;
+  const failedDetail =
+    activeServerPreview?.status === 'failed'
+      ? documentFailure(activeServerPreview.error, 'ImagePreviewError', IMAGE_PREVIEW_MESSAGES)
+          .message
+      : loadFailed
+        ? IMAGE_PREVIEW_MESSAGES.unavailable
+        : null;
+  const retry = () => {
+    setLoadFailed(false);
+    setNatural(null);
+    if (serverDecoded) {
+      setServerPreview(null);
+      setAttempt((current) => current + 1);
+    }
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={containerRef}>
@@ -77,12 +147,14 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
         </ViewerToolbarButton>
       </ViewerToolbar>
       <div className="min-h-0 flex-1 overflow-auto" data-document-scroller ref={viewportRef}>
-        {loadFailed ? (
+        {isDecoding ? (
+          <AssetStatus name={name} />
+        ) : failedDetail !== null || imageUrl === null ? (
           <AssetStatus
-            detail="The image may have moved, changed, or become unavailable."
+            detail={failedDetail ?? IMAGE_PREVIEW_MESSAGES.unavailable}
             failed
             name={name}
-            retry={() => setLoadFailed(false)}
+            retry={retry}
           />
         ) : (
           <div className="flex min-h-full w-max min-w-full items-center justify-center px-6 pt-16 pb-6">
@@ -97,18 +169,18 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
                   width: event.currentTarget.naturalWidth,
                 })
               }
-              src={resource.url}
+              src={imageUrl}
               style={width ? { width } : undefined}
             />
           </div>
         )}
       </div>
-      {!loadFailed && (
+      {failedDetail === null && imageUrl !== null && (
         <ImageLightbox
           alt={name}
           onOpenChange={setLightboxOpen}
           open={lightboxOpen}
-          src={resource.url}
+          src={imageUrl}
         />
       )}
     </div>

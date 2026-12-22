@@ -56,7 +56,7 @@ async function dictate(api, folder) {
   }
 }
 
-export async function acceptProject({ api, mcp, folder, checkAsset }) {
+export async function acceptProject({ api, mcp, folder, checkAsset, fetchAsset }) {
   const failures = [];
   async function check(label, run) {
     try {
@@ -217,6 +217,45 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
     await follow('October bridge worksheet', file, { slide: 2 });
   });
 
+  if (fetchAsset) {
+    await check('HEIC photo preview and bounded error handling', async () => {
+      const file = 'whiteboard-photo.heic';
+      const source = path.join(samples, 'drop-files', file);
+      const target = path.join(folder, file);
+      const original = fs.readFileSync(source);
+      fs.copyFileSync(source, target);
+
+      const response = await fetchAsset(file);
+      if (process.platform === 'darwin') {
+        assert.equal(response.statusCode, 200, `Expected decoded HEIC on macOS, got ${response.statusCode}`);
+      } else {
+        assert.ok(
+          response.statusCode === 200 || response.statusCode === 501,
+          `Expected 200 or 501 on ${process.platform}, got ${response.statusCode}`,
+        );
+      }
+      if (response.statusCode === 200) {
+        const contentType = String(response.headers['content-type'] ?? '');
+        assert.match(contentType, /^image\/(?:jpeg|png)\b/u);
+        assert.equal(response.headers['x-content-type-options'], 'nosniff');
+        const dims = contentType.startsWith('image/png')
+          ? { width: response.body.readUInt32BE(16), height: response.body.readUInt32BE(20) }
+          : jpegDimensions(response.body);
+        assert.deepEqual(dims, { width: 32, height: 64 }, 'Oriented HEIC must render upright');
+      } else {
+        const body = JSON.parse(response.body.toString('utf8'));
+        assert.equal(body.code, 'HEIC_CODEC_MISSING');
+      }
+      assert.deepEqual(fs.readFileSync(target), original, 'Original HEIC must remain untouched');
+
+      const corrupt = 'corrupt-photo.heic';
+      fs.writeFileSync(path.join(folder, corrupt), 'not a valid heic');
+      const bad = await fetchAsset(corrupt);
+      assert.equal(bad.statusCode, 422);
+      assert.equal(JSON.parse(bad.body.toString('utf8')).code, 'HEIC_CORRUPT');
+    });
+  }
+
   await check('legacy export and case-only rename', async () => {
     // The leaf fits. A temporary suffix or a synthesized _files directory would not.
     const original = 'Export-' + 'x'.repeat(244) + '.htm';
@@ -265,4 +304,18 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
   });
   // Still verify persistence when an unrelated format fails.
   return { folder, name, saved, failures };
+}
+
+function jpegDimensions(bytes) {
+  for (let offset = 2; offset + 8 < bytes.length; ) {
+    if (bytes[offset] !== 0xff) break;
+    const marker = bytes[offset + 1];
+    if (marker === 0xd9 || marker === 0xda) break;
+    const segmentLength = bytes.readUInt16BE(offset + 2);
+    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      return { width: bytes.readUInt16BE(offset + 7), height: bytes.readUInt16BE(offset + 5) };
+    }
+    offset += 2 + segmentLength;
+  }
+  throw new Error('Decoded HEIC JPEG did not contain SOF dimensions');
 }

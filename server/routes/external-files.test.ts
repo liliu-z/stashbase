@@ -457,3 +457,31 @@ test('only text files are saved through a grant', async () => {
     assert.equal(fs.readFileSync(pdf, 'utf8'), '%PDF-1.7\n');
   });
 });
+
+test('external HEIC photos open as image grants and decode on demand without modifying disk', async () => {
+  await withServer(async ({ base, outside, register }) => {
+    const fixturePath = path.resolve(
+      import.meta.dirname,
+      '../../scripts/fixtures/manual-test/template/drop-files/whiteboard-photo.heic',
+    );
+    const original = fs.readFileSync(fixturePath);
+    const photo = path.join(outside, 'whiteboard-photo.heic');
+    fs.writeFileSync(photo, original);
+
+    const result = await opened(await register('window-a', photo));
+    assert.equal(result.kind, 'external');
+    if (result.kind !== 'external') return;
+    assert.equal(result.format, 'image');
+
+    const response = await fetch(`${base}/asset/__external/${result.token}/whiteboard-photo.heic`);
+    if (process.platform === 'darwin') {
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /^image\/(?:jpeg|png)$/u);
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+      assert.ok((await response.arrayBuffer()).byteLength > 0);
+    } else {
+      assert.ok(response.status === 200 || response.status === 501);
+    }
+    assert.deepEqual(fs.readFileSync(photo), original);
+  });
+});

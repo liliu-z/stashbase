@@ -805,6 +805,9 @@ async function smoke(appPath, home) {
           assert.equal(asset.statusCode, 200, name);
           assert.deepEqual(asset.body, fs.readFileSync(path.join(smokeFolderRoot, name)));
         },
+        async fetchAsset(name) {
+          return await requestBytes(port, '/asset/__window/packaged-smoke/' + encodePath(name), 20_000);
+        },
       });
     } finally {
       await mcp.close();

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { DocumentAssetError } from '@/features/documents/application/ports';
+import { DocumentAssetError, ImagePreviewError } from '@/features/documents/application/ports';
 import type { HttpClient } from '@/platform/http/client';
 
 import { createDocumentAssetAdapter } from './asset-api';
@@ -105,5 +105,68 @@ describe('document asset API', () => {
     await expect(
       api.load({ folderPath: '/project', path: 'legacy.htm' }, new AbortController().signal),
     ).rejects.toMatchObject({ kind: 'unsupported-encoding' } satisfies Partial<DocumentAssetError>);
+  });
+
+  it('decodes HEIC preview blobs and classifies structured decoder errors', async () => {
+    const client: HttpClient = {
+      request: vi.fn(async () => ({ body: null, status: 204 })),
+    };
+
+    const okApi = createDocumentAssetAdapter(
+      client,
+      'http://127.0.0.1:8090',
+      async () =>
+        new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+          headers: { 'content-type': 'image/jpeg' },
+          status: 200,
+        }),
+    );
+    const blob = await okApi.loadImagePreview?.(
+      'http://127.0.0.1:8090/asset/photo.heic?v=1',
+      new AbortController().signal,
+    );
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob?.size).toBe(3);
+
+    const cases: Array<[number, string, ImagePreviewError['kind']]> = [
+      [501, 'HEIC_CODEC_MISSING', 'missing-codec'],
+      [422, 'HEIC_CORRUPT', 'corrupt'],
+      [413, 'HEIC_TOO_LARGE', 'too-large'],
+      [504, 'HEIC_DECODE_TIMEOUT', 'timeout'],
+      [404, 'NOT_FOUND', 'missing'],
+    ];
+    for (const [status, code, kind] of cases) {
+      const api = createDocumentAssetAdapter(
+        client,
+        'http://127.0.0.1:8090',
+        async () =>
+          new Response(JSON.stringify({ code, error: 'failed' }), {
+            headers: { 'content-type': 'application/json' },
+            status,
+          }),
+      );
+      await expect(
+        api.loadImagePreview?.(
+          'http://127.0.0.1:8090/asset/photo.heic?v=1',
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ kind } satisfies Partial<ImagePreviewError>);
+    }
+
+    const nonImageApi = createDocumentAssetAdapter(
+      client,
+      'http://127.0.0.1:8090',
+      async () =>
+        new Response('<html>oops</html>', {
+          headers: { 'content-type': 'text/html' },
+          status: 200,
+        }),
+    );
+    await expect(
+      nonImageApi.loadImagePreview?.(
+        'http://127.0.0.1:8090/asset/photo.heic?v=1',
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'invalid-response' } satisfies Partial<ImagePreviewError>);
   });
 });

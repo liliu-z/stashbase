@@ -1,10 +1,12 @@
 import express from 'express';
 import path from 'node:path';
+import { isHeicImagePath } from '../../shared/file-formats.ts';
 import { analyzeHtml } from '../html.ts';
 import { injectHtmlDataClient } from '../html-data.ts';
 import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from '../active-file-operations.ts';
 import { exactRegisteredFolderRootAsync, runWithFolderRoot } from '../folder.ts';
 import { isPptxFile } from '../format.ts';
+import { decodeHeicPreviewAsync } from '../heic-preview.ts';
 import { sendError } from '../http.ts';
 import { readPptxMediaAsync } from '../pptx-preview.ts';
 import { decodeReadableTextBytes } from '../text-decoding.ts';
@@ -80,11 +82,15 @@ export function mountFileAssetRoutes(app: express.Express): void {
     }
   });
 
-  // HTML responses carry heading ids and the scroll bootstrap. Other assets
-  // use sendFile for Range support and owned stream/error cleanup.
+  // HTML responses carry heading ids and the scroll bootstrap. HEIC photos
+  // decode on demand into browser-renderable bytes without modifying disk.
+  // Other assets use sendFile for Range support and owned stream/error cleanup.
   app.get('/asset/*', async (req, res) => {
     const scope = await parseAssetScope((req.params as any)[0] as string);
     if (!scope) return res.status(404).end();
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
     try {
       await withAssetScope(scope, async () => {
         const abs = await resolveAssetAsync(scope.rel);
@@ -96,12 +102,22 @@ export function mountFileAssetRoutes(app: express.Express): void {
           res.type('text/html').send(injectHtmlDataClient(preparedHtml));
           return;
         }
-        res.type(ASSET_MIME_TYPES[ext] ?? 'application/octet-stream');
         // Relative subresources keep the same URL across HTML reloads. Use
         // the source's precise identity instead of sendFile's size/mtime
         // validator, which can reuse stale bytes after an external write.
         const version = await fileStatVersionAsync(scope.rel);
         if (!version) return res.status(404).end();
+        if (isHeicImagePath(abs)) {
+          const preview = await decodeHeicPreviewAsync(abs, { version, signal: controller.signal });
+          if (controller.signal.aborted || res.destroyed) return;
+          res.setHeader('Content-Type', preview.mime);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('ETag', JSON.stringify(version));
+          res.setHeader('Cache-Control', 'no-cache');
+          res.send(preview.bytes);
+          return;
+        }
+        res.type(ASSET_MIME_TYPES[ext] ?? 'application/octet-stream');
         res.setHeader('ETag', JSON.stringify(version));
         res.setHeader('Cache-Control', 'no-cache');
         // sendFile owns stream errors, Range requests and client disconnects.
@@ -111,9 +127,11 @@ export function mountFileAssetRoutes(app: express.Express): void {
         });
       });
     } catch (err: unknown) {
-      if (res.destroyed) return;
+      if (controller.signal.aborted || res.destroyed) return;
       if (res.headersSent) { res.destroy(); return; }
       sendError(res, err);
+    } finally {
+      res.off('close', cancel);
     }
   });
 }

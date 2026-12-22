@@ -27,6 +27,7 @@ import type {
   DocumentSourceFailureKind,
   DocxPreviewFailureKind,
   GenericFilePreviewFailureKind,
+  ImagePreviewFailureKind,
   PptxPreviewFailureKind,
 } from './ports';
 
@@ -135,6 +136,21 @@ export const DOCUMENT_ASSET_MESSAGES: Readonly<Record<DocumentAssetFailureKind, 
   unauthorized: 'This window can no longer open that file.',
   unavailable: 'The file may have moved, changed, or become unavailable.',
   'unsupported-encoding': DOCUMENT_SOURCE_MESSAGES['unsupported-encoding'],
+};
+
+export const IMAGE_PREVIEW_MESSAGES: Readonly<Record<ImagePreviewFailureKind, string>> = {
+  corrupt:
+    'This HEIC image appears to be corrupted or uses an unsupported variant. Its bytes have not been changed.',
+  'invalid-response':
+    'The image could not be decoded for preview. Its bytes have not been changed.',
+  missing: 'The source file is missing. Open work is still available; restore the file and retry.',
+  'missing-codec':
+    'This system does not have an HEIC image codec installed. On Windows, install HEIF Image Extensions and HEVC Video Extensions from Microsoft Store, or open the photo in another app.',
+  'scope-lost': 'That project is no longer available in this window.',
+  timeout: 'Decoding this HEIC image took too long. Retry or open it in another app.',
+  'too-large': 'This HEIC image is too large to preview in StashBase. Open it in another app.',
+  unauthorized: 'This window can no longer open that file.',
+  unavailable: 'The image may have moved, changed, or become unavailable.',
 };
 
 export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, string>> = {

@@ -1,4 +1,8 @@
-import { DocumentAssetError, type DocumentAssetPort } from '@/features/documents/application/ports';
+import {
+  DocumentAssetError,
+  ImagePreviewError,
+  type DocumentAssetPort,
+} from '@/features/documents/application/ports';
 import { documentViewerFormat } from '@/features/documents/domain/document-format';
 import { send } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
@@ -8,14 +12,50 @@ import { encodePathSegments } from '@/shared/utils/file-path';
 
 import { externalAssetPath, externalFileRoute } from './external-file-api';
 
+type FetchRequest = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
 function assetPath(prefix: '/asset', folderPath: string, entryPath: string): string {
   const folder = encodeURIComponent(encodeURIComponent(folderPath));
   return `${prefix}/__folder/${folder}/${encodePathSegments(entryPath)}`;
 }
 
+async function readServerErrorCode(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string') {
+      return (body as { code: string }).code;
+    }
+  } catch {
+    // Non-JSON error bodies fall back to HTTP status classification.
+  }
+  return null;
+}
+
+function classifyImagePreviewError(status: number, code: string | null): ImagePreviewError {
+  if (code === 'HEIC_CODEC_MISSING' || status === 501) {
+    return new ImagePreviewError('missing-codec', 'HEIC codec unavailable.');
+  }
+  if (code === 'HEIC_CORRUPT' || status === 422) {
+    return new ImagePreviewError('corrupt', 'HEIC image is corrupted.');
+  }
+  if (code === 'HEIC_TOO_LARGE' || status === 413) {
+    return new ImagePreviewError('too-large', 'HEIC image exceeds preview limits.');
+  }
+  if (code === 'HEIC_DECODE_TIMEOUT' || status === 504) {
+    return new ImagePreviewError('timeout', 'HEIC image decode timed out.');
+  }
+  if (status === 404) return new ImagePreviewError('missing', 'The source file is missing.');
+  if (status === 410) return new ImagePreviewError('scope-lost', 'The project scope was lost.');
+  if (status === 401 || status === 403) {
+    return new ImagePreviewError('unauthorized', 'Window cannot access this file.');
+  }
+  return new ImagePreviewError('unavailable', `Image preview failed (HTTP ${status}).`);
+}
+
 export function createDocumentAssetAdapter(
   client: HttpClient,
   serverOrigin: string,
+  fetchRequest: FetchRequest = fetch,
 ): DocumentAssetPort {
   const origin = new URL(serverOrigin);
   // The version lives in a response header, so the success body is the
@@ -75,6 +115,37 @@ export function createDocumentAssetAdapter(
       }
       if (format === 'audio') return { kind: 'media', url: url.href, version };
       return { kind: 'docx', url: url.href, version };
+    },
+    async loadImagePreview(url, signal) {
+      let response: Response;
+      try {
+        response = await fetchRequest(url, { signal });
+      } catch (error) {
+        if (signal.aborted) throw signal.reason ?? error;
+        throw new ImagePreviewError('unavailable', 'The image preview request failed.', {
+          cause: error,
+        });
+      }
+      if (!response.ok) {
+        const code = await readServerErrorCode(response);
+        throw classifyImagePreviewError(response.status, code);
+      }
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!contentType.startsWith('image/')) {
+        throw new ImagePreviewError('invalid-response', 'The image preview was not an image.');
+      }
+      try {
+        return await response.blob();
+      } catch (error) {
+        if (signal.aborted) throw signal.reason ?? error;
+        throw new ImagePreviewError(
+          'invalid-response',
+          'The image preview bytes could not be read.',
+          {
+            cause: error,
+          },
+        );
+      }
     },
   };
 }
