@@ -57,7 +57,6 @@ import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecy
 import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountTemplatesRoutes } from './routes/templates.ts';
-import { mount as mountOnboardingRoutes } from './routes/onboarding.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
@@ -328,7 +327,6 @@ mountDocumentExportRoutes(app, { internalToken: internalMainToken });
 // Templates browsing works before any folder is open too.
 mountTemplatesRoutes(app);
 // Onboarding completion/skip preferences also run before any folder is open.
-mountOnboardingRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
 // folder. Centralises the NO_FOLDER 412 response so individual handlers

@@ -25,8 +25,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const checked = checkModulesDirectory(path.resolve('modules'));
   assert.deepEqual(checked.errors, []);
   assert.ok(checked.base, '_base starter template should be validated');
-  assert.ok(checked.onboarding, 'onboarding.json focus options should be validated');
-  assert.equal(checked.onboarding.focusOptions.length, 9);
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
     [
@@ -42,7 +40,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
       'weekly-planner',
       'fitness-tracker',
       'llm-wiki',
-      'christmas-card',
     ],
   );
 
@@ -70,7 +67,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const parsedIndex = templateIndexSchema.safeParse(packed);
   assert.equal(parsedIndex.success, true);
   assert.ok(packed.base?.archive, 'packed index should include _base archive');
-  assert.equal(packed.onboarding?.focusOptions.length, 9);
 
   const stagedBase = await stageBaseTemplateFromArchiveUrl(
     packed.base.archive,
@@ -88,7 +84,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin?.archive);
   assert.ok(linkedin?.screenshot);
-  assert.deepEqual(linkedin.onboarding?.primary, ['social-content']);
 
   const staged = await stageModuleFromArchiveUrl(
     linkedin.archive,
@@ -101,37 +96,14 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.equal(entries.includes('module.json'), false, 'module.json must be stripped after validation');
   assert.equal(entries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
   assert.equal(entries.includes('AGENTS.md'), true);
-
-  const christmasCard = packed.modules.find((mod) => mod.id === 'christmas-card');
-  assert.ok(christmasCard?.archive);
-  assert.ok(christmasCard?.screenshot);
-  assert.equal(christmasCard.placement, 'welcome-card');
-
-  const stagedChristmasCard = await stageModuleFromArchiveUrl(
-    christmasCard.archive,
-    christmasCard.id,
-    path.join(stageDir, 'christmas-card'),
-    new AbortController().signal,
-  );
-  assert.equal(stagedChristmasCard.manifest.dir, 'christmas-card');
-  assert.equal(stagedChristmasCard.manifest.placement, 'welcome-card');
-  const cardEntries = (await fs.readdir(stagedChristmasCard.stagedDir)).sort();
-  assert.equal(cardEntries.includes('module.json'), false, 'module.json must be stripped after validation');
-  assert.equal(cardEntries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
-  assert.equal(cardEntries.includes('AGENTS.md'), true);
-  assert.equal(cardEntries.includes('index.html'), true);
-  assert.deepEqual(
-    (await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets'))).sort(),
-    ['bgm.mp3', 'card.json'],
-  );
 });
 
 test('a published module archive with additive manifest metadata still stages successfully', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-module-compatibility-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const modulesRoot = path.join(root, 'modules');
-  const moduleDir = path.join(modulesRoot, 'christmas-card');
-  await fs.cp(path.resolve('modules/christmas-card'), moduleDir, { recursive: true });
+  const moduleDir = path.join(modulesRoot, 'linkedin-ghostwriter');
+  await fs.cp(path.resolve('modules/linkedin-ghostwriter'), moduleDir, { recursive: true });
   const manifestPath = path.join(moduleDir, 'module.json');
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, futureMetadata: { featured: true } }));
@@ -143,84 +115,11 @@ test('a published module archive with additive manifest metadata still stages su
   const archiveBytes = await fs.readFile(path.join(outDir, 'modules', path.basename(new URL(archive).pathname)));
   const staged = await stageModuleFromArchiveUrl(
     archive,
-    'christmas-card',
+    'linkedin-ghostwriter',
     path.join(root, 'stage'),
     new AbortController().signal,
     async () => new Response(new Uint8Array(archiveBytes), { status: 200 }),
   );
-  assert.equal(staged.manifest.placement, 'welcome-card');
   assert.equal('futureMetadata' in staged.manifest, false);
-  assert.ok((await fs.stat(path.join(staged.stagedDir, 'index.html'))).isFile());
-});
-
-test('checkModulesDirectory rejects oversized audio assets inside a module', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-audio-check-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const modDir = path.join(root, 'music-demo');
-  await fs.mkdir(path.join(modDir, 'assets'), { recursive: true });
-  await fs.writeFile(
-    path.join(modDir, 'module.json'),
-    JSON.stringify({
-      id: 'music-demo',
-      name: 'Music Demo',
-      category: 'seasonal',
-      description: 'Audio validation test.',
-      about: 'Validates audio file size limits.',
-      dir: 'music-demo',
-    }),
-  );
-  await fs.writeFile(path.join(modDir, 'AGENTS.md'), '# Music Demo\n');
-  await fs.writeFile(path.join(modDir, 'assets', 'too-big.mp3'), Buffer.alloc(512 * 1024 + 1));
-
-  const checked = checkModulesDirectory(root);
-  assert.equal(
-    checked.errors.some((err) => err.includes('music-demo/assets/too-big.mp3') && err.includes('audio exceeds')),
-    true,
-  );
-});
-
-test('checkModulesDirectory validates onboarding.json icons and cross-checks module focus IDs', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-onboarding-check-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  await fs.writeFile(
-    path.join(root, 'onboarding.json'),
-    JSON.stringify({
-      focusOptions: [
-        { id: 'writing', label: 'Writing', icon: 'pen-line' },
-        { id: 'bad-icon', label: 'Bad Icon', icon: 'not-a-real-icon' },
-      ],
-    }),
-  );
-  const modDir = path.join(root, 'demo-writer');
-  await fs.mkdir(modDir, { recursive: true });
-  await fs.writeFile(
-    path.join(modDir, 'module.json'),
-    JSON.stringify({
-      id: 'demo-writer',
-      name: 'Demo Writer',
-      category: 'writing',
-      description: 'Writes drafts.',
-      about: 'About demo writer.',
-      dir: 'demo-writer',
-      onboarding: {
-        primary: ['writing', 'missing-focus'],
-        secondary: ['writing'],
-      },
-    }),
-  );
-  await fs.writeFile(path.join(modDir, 'AGENTS.md'), '# Demo Writer\n');
-
-  const checked = checkModulesDirectory(root);
-  assert.equal(
-    checked.errors.some((err) => err.includes('onboarding.json [focusOptions.1.icon]')),
-    true,
-  );
-  assert.equal(
-    checked.errors.some((err) => err.includes('onboarding.primary references unknown focus "missing-focus"')),
-    true,
-  );
-  assert.equal(
-    checked.errors.some((err) => err.includes('cannot appear in both onboarding.primary and onboarding.secondary')),
-    true,
-  );
+  assert.ok((await fs.stat(path.join(staged.stagedDir, 'AGENTS.md'))).isFile());
 });

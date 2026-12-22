@@ -2,27 +2,10 @@
   "id": "study-tutor",
   "name": "Study Tutor",
   "category": "learning",
-  "description": "Quiz yourself one question at a time and master your local course notes.",
+  "description": "Turn your slides and notes into one-on-one study practice.",
   "about": "Turn lecture slides, textbooks, and notes into active one-on-one practice.\n\n1. Active recall: open your notes and click \"Quiz me\" to practice one question at a time with instant grading and hints before full answers.\n\n2. Track weak spots: missed concepts are logged in study-tutor/gaps.md and cleared once you nail them.",
   "dir": "study-tutor",
   "order": 3,
-  "onboarding": {
-    "primary": [
-      "studying"
-    ],
-    "keywords": [
-      "study",
-      "exam",
-      "quiz",
-      "course",
-      "slides",
-      "textbook",
-      "learn",
-      "tutor",
-      "homework",
-      "class"
-    ]
-  },
   "shortcuts": [
     {
       "id": "quiz-me",

@@ -62,21 +62,11 @@ export function createProjectCreationAdapter(client: HttpClient): CreateProjectP
       return parsed.data.path;
     },
     folderNameIssue: (name) => validateFolderName(name),
-    async create(folderName, location, signal, modules, seed) {
-      const hasSeed =
-        seed !== undefined && (seed.focusAreas.length > 0 || seed.note.trim().length > 0);
+    async create(folderName, location, signal, modules) {
       const input = projectCreateRequestSchema.parse({
         location,
         ...(modules?.length ? { modules: [...modules] } : {}),
         name: folderName,
-        ...(hasSeed
-          ? {
-              seed: {
-                focusAreas: [...seed.focusAreas],
-                note: seed.note,
-              },
-            }
-          : {}),
       });
       let response;
       try {

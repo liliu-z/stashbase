@@ -247,27 +247,4 @@ describe('Templates shop and Create project', () => {
     await user.click(within(shelf).getByRole('link', { name: 'Alex Chen' }));
     expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
   });
-
-  it('keeps welcome-card templates off the Templates shelf', async () => {
-    const christmasCard: TemplateEntry = {
-      about: 'A ready-to-open Christmas greeting card.',
-      author: null,
-      authorUrl: null,
-      category: 'seasonal',
-      description: 'Open an interactive Christmas greeting card.',
-      dir: 'christmas-card',
-      id: 'christmas-card',
-      name: 'Christmas Card',
-      placement: 'welcome-card',
-      screenshot: null,
-      sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/christmas-card',
-    };
-    harness({
-      folderOpen: false,
-      modules: [LINKEDIN, RESEARCH, christmasCard],
-    });
-
-    expect(await screen.findByRole('button', { name: /LinkedIn Posts/u })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /Christmas Card/u })).toBeNull();
-  });
 });

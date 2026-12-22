@@ -26,61 +26,6 @@ const RESERVED_ROOT_ENTRIES = new Set([
 export const MODULE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const MODULE_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** Where a template surfaces in the app:
- *  - `'shelf'` (default): in the Templates shelf (Welcome and in-project sidebar).
- *  - `'welcome-card'`: featured directly in the Welcome screen's Start a project
- *    card for one-click single-template project creation, omitted from the shelf. */
-export const MODULE_PLACEMENTS = ['shelf', 'welcome-card'] as const;
-export type ModulePlacement = (typeof MODULE_PLACEMENTS)[number];
-
-/** Runtime wire/manifest placement parser: recognizes known placements and
- *  degrades unrecognized future placement values to `undefined` (`shelf`) so
- *  older desktop builds never drop or fail new templates. */
-export const tolerantModulePlacementSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(40)
-  .transform((value): ModulePlacement | undefined =>
-    (MODULE_PLACEMENTS as readonly string[]).includes(value)
-      ? (value as ModulePlacement)
-      : undefined,
-  );
-
-/** Built-in icon keys supported by onboarding focus chips. */
-export const MODULE_ONBOARDING_ICONS = [
-  'megaphone',
-  'sparkles',
-  'briefcase',
-  'file-text',
-  'search',
-  'pen-line',
-  'book-open',
-  'code',
-  'bar-chart',
-  'users',
-  'calendar',
-  'folder',
-  'lightbulb',
-  'mail',
-  'globe',
-  'layers',
-] as const;
-type ModuleOnboardingIcon = (typeof MODULE_ONBOARDING_ICONS)[number];
-
-/** Runtime icon parser: degrades unrecognized future icon keys to `undefined`
- *  so older desktop builds fall back cleanly to a default icon. */
-const tolerantModuleOnboardingIconSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(40)
-  .transform((value): ModuleOnboardingIcon | undefined =>
-    (MODULE_ONBOARDING_ICONS as readonly string[]).includes(value)
-      ? (value as ModuleOnboardingIcon)
-      : undefined,
-  );
-
 /** Allowed extensions inside `modules/<id>/` (plus `cover.*` raster covers). */
 export const ALLOWED_MODULE_TEXT_EXTENSIONS = new Set([
   '.md',
@@ -103,14 +48,7 @@ export const ALLOWED_MODULE_COVER_EXTENSIONS = new Set([
   '.webp',
 ]);
 
-export const ALLOWED_MODULE_AUDIO_EXTENSIONS = new Set([
-  '.mp3',
-  '.m4a',
-  '.ogg',
-]);
-
 export const MAX_MODULE_COVER_BYTES = 512 * 1024;
-export const MAX_MODULE_AUDIO_BYTES = 512 * 1024;
 export const MAX_MODULE_TOTAL_BYTES = 1024 * 1024;
 export const MAX_MODULE_FILES = 200;
 
@@ -170,39 +108,6 @@ const moduleScheduleSchema = z
   })
   .strip();
 
-const focusIdSchema = z
-  .string()
-  .trim()
-  .regex(MODULE_ID_RE, 'Focus option id must be lowercase alphanumeric with hyphens.');
-
-export const onboardingFocusOptionSchema = z
-  .object({
-    id: focusIdSchema,
-    label: line(80),
-    icon: tolerantModuleOnboardingIconSchema.optional(),
-  })
-  .strip();
-
-export type OnboardingFocusOptionManifest = z.infer<typeof onboardingFocusOptionSchema>;
-
-export const catalogOnboardingSchema = z
-  .object({
-    focusOptions: z.array(onboardingFocusOptionSchema).max(20),
-  })
-  .strip();
-
-export type CatalogOnboardingManifest = z.infer<typeof catalogOnboardingSchema>;
-
-export const moduleOnboardingSchema = z
-  .object({
-    primary: z.array(focusIdSchema).max(20).optional(),
-    secondary: z.array(focusIdSchema).max(20).optional(),
-    keywords: z.array(line(40)).max(30).optional(),
-  })
-  .strip();
-
-export type ModuleOnboardingManifest = z.infer<typeof moduleOnboardingSchema>;
-
 export const moduleManifestSchema = z
   .object({
     id: z.string().trim().regex(MODULE_ID_RE, 'Module id must be lowercase alphanumeric with hyphens.'),
@@ -226,12 +131,8 @@ export const moduleManifestSchema = z
       .optional(),
     /** Optional display order on the Templates shelf (lower numbers appear first). */
     order: z.number().int().min(0).max(10_000).optional(),
-    /** Optional placement override (`welcome-card` features the template in Start a project instead of the Templates shelf). */
-    placement: tolerantModulePlacementSchema.optional(),
     /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
     setup: safeRelPath.optional(),
-    /** Optional onboarding recommendation metadata (matching focus option IDs and note keywords). */
-    onboarding: moduleOnboardingSchema.optional(),
     /** Omit to derive shortcuts from quickPrompts. An empty array opts out. */
     shortcuts: z.array(manifestShortcutSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
     /** Short example prompts shown on the Project Guide card. */

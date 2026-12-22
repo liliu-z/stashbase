@@ -285,7 +285,7 @@ describe('HTML document', () => {
         onNavigate={vi.fn()}
         onOpenExternal={vi.fn(async () => true)}
         resource={{ kind: 'source', url: 'data:text/html,card', version: 'v1' }}
-        source={{ folderPath: '/project', path: 'christmas-card/index.html' }}
+        source={{ folderPath: '/project', path: 'demo-export/index.html' }}
         tabId="tab-export"
       />,
     );
@@ -323,7 +323,7 @@ describe('HTML document', () => {
       new MessageEvent('message', {
         data: {
           data: bytes,
-          filename: 'Christmas Card.mp4',
+          filename: 'Demo Clip.mp4',
           mimeType: 'video/mp4',
           type: 'stashbase-export-file',
         },
@@ -348,7 +348,7 @@ describe('HTML document', () => {
       configurable: true,
       value: userActivation,
     });
-    const onSaveHtmlExport = vi.fn(async () => 'christmas-card/cards/mom-christmas-card.mp4');
+    const onSaveHtmlExport = vi.fn(async () => 'demo-export/exports/intro-demo-clip.mp4');
 
     render(
       <HtmlDocument
@@ -359,7 +359,7 @@ describe('HTML document', () => {
         onOpenExternal={vi.fn(async () => true)}
         onSaveHtmlExport={onSaveHtmlExport}
         resource={{ kind: 'source', url: 'data:text/html,card', version: 'v1' }}
-        source={{ folderPath: '/project', path: 'christmas-card/index.html' }}
+        source={{ folderPath: '/project', path: 'demo-export/index.html' }}
         tabId="tab-export-save"
       />,
     );
@@ -382,10 +382,10 @@ describe('HTML document', () => {
       new MessageEvent('message', {
         data: {
           data: bytes,
-          filename: 'Mom Christmas Card.mp4',
+          filename: 'Intro Demo Clip.mp4',
           id: 7,
           mimeType: 'video/mp4',
-          subdir: 'cards',
+          subdir: 'exports',
           type: 'stashbase-export-file',
         },
         source: sourceWindow,
@@ -394,18 +394,18 @@ describe('HTML document', () => {
 
     await waitFor(() => expect(onSaveHtmlExport).toHaveBeenCalledTimes(1));
     expect(onSaveHtmlExport).toHaveBeenCalledWith(
-      { folderPath: '/project', path: 'christmas-card/index.html' },
+      { folderPath: '/project', path: 'demo-export/index.html' },
       expect.objectContaining({
-        filename: 'Mom-Christmas-Card.mp4',
+        filename: 'Intro-Demo-Clip.mp4',
         mimeType: 'video/mp4',
-        subdir: 'cards',
+        subdir: 'exports',
       }),
     );
     await waitFor(() =>
       expect(postSpy).toHaveBeenCalledWith(
         {
           id: 7,
-          path: 'christmas-card/cards/mom-christmas-card.mp4',
+          path: 'demo-export/exports/intro-demo-clip.mp4',
           type: 'stashbase-export-result',
         },
         '*',

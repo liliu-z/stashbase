@@ -84,57 +84,20 @@ test('reads a catalog without a version gate in publisher order with one cover p
   assert.equal(parsed.data.modules[0]?.screenshot, cover);
 });
 
-test('accepts optional welcome-card placement and strips unknown legacy fields', () => {
-  const parsed = templateModuleSchema.safeParse({
-    ...MODULE,
-    placement: 'welcome-card',
-    dashboard: 'index.html',
-  });
-  assert.equal(parsed.success, true);
-  if (parsed.success) {
-    assert.equal(parsed.data.placement, 'welcome-card');
-    assert.equal('dashboard' in parsed.data, false);
-  }
-  // Unknown future placement values degrade cleanly to undefined (shelf) for forward compatibility.
-  const futurePlacement = templateModuleSchema.safeParse({ ...MODULE, placement: 'future-banner' });
-  assert.equal(futurePlacement.success, true);
-  if (futurePlacement.success) {
-    assert.equal(futurePlacement.data.placement, undefined);
-  }
-});
-
-test('accepts catalog onboarding focus options and per-module recommendation metadata tolerantly', () => {
+test('strips unknown legacy or future catalog fields without failing', () => {
   const parsed = templateIndexSchema.safeParse({
-    onboarding: {
-      focusOptions: [
-        { id: 'building-in-public', label: 'Building in public', icon: 'megaphone', extra: true },
-        { id: 'future-focus', label: 'Future focus', icon: 'unknown-future-icon' },
-      ],
-      futureFlag: true,
-    },
+    futureCatalogField: true,
     modules: [
       {
         ...MODULE,
-        onboarding: {
-          primary: ['building-in-public', 'future-focus'],
-          secondary: ['research-analysis'],
-          keywords: ['linkedin', 'ghostwriter'],
-          futureWeight: 10,
-        },
+        dashboard: 'index.html',
+        futureModuleField: 'ignore-me',
       },
     ],
   });
   assert.equal(parsed.success, true);
   if (!parsed.success) return;
-  assert.deepEqual(parsed.data.onboarding, {
-    focusOptions: [
-      { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
-      { id: 'future-focus', label: 'Future focus', icon: undefined },
-    ],
-  });
-  assert.deepEqual(parsed.data.modules[0]?.onboarding, {
-    primary: ['building-in-public', 'future-focus'],
-    secondary: ['research-analysis'],
-    keywords: ['linkedin', 'ghostwriter'],
-  });
+  assert.equal('futureCatalogField' in parsed.data, false);
+  assert.equal('dashboard' in (parsed.data.modules[0] ?? {}), false);
+  assert.equal('futureModuleField' in (parsed.data.modules[0] ?? {}), false);
 });

@@ -2,27 +2,10 @@
   "id": "fitness-tracker",
   "name": "Fitness Tracker",
   "category": "lifestyle",
-  "description": "Plan workouts and nutrition around your goals, log sessions, and adapt over time.",
+  "description": "Keep your training plan, meals, and progress on track.",
   "about": "Keep your training routine, nutrition goals, and workout logs in one place so every adjustment reflects your real progress.\n\n1. Set your plan: click \"Build my plan\" to share your goals, equipment, schedule, and eating habits. Your coach saves your baseline and routine under fitness-tracker/.\n\n2. Log and adapt: click \"Log a session\" after a workout or check-in to track progress and adjust upcoming sessions around fatigue or busy weeks.",
   "dir": "fitness-tracker",
   "order": 11,
-  "onboarding": {
-    "primary": [
-      "fitness"
-    ],
-    "keywords": [
-      "fitness",
-      "workout",
-      "gym",
-      "exercise",
-      "health",
-      "diet",
-      "nutrition",
-      "training",
-      "running",
-      "weight"
-    ]
-  },
   "shortcuts": [
     {
       "id": "build-plan",

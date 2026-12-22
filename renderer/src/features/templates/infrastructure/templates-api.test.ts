@@ -71,34 +71,22 @@ describe('templates index adapter', () => {
     expect(local?.modules[0]?.screenshot).toBe('/local.png');
   });
 
-  it('carries catalog focus options and per-module onboarding metadata when published', async () => {
+  it('ignores unknown catalog and module metadata cleanly', async () => {
     const index = await load(
       client({
         body: {
-          onboarding: {
-            focusOptions: [
-              { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
-            ],
-          },
+          futureCatalogField: true,
           modules: [
             {
               ...ENTRY,
-              onboarding: {
-                primary: ['building-in-public'],
-                keywords: ['linkedin'],
-              },
+              futureModuleField: 'ignore-me',
             },
           ],
         },
       }),
     );
-    expect(index?.focusOptions).toEqual([
-      { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
-    ]);
-    expect(index?.modules[0]?.onboarding).toEqual({
-      primary: ['building-in-public'],
-      keywords: ['linkedin'],
-    });
+    expect(index?.modules).toHaveLength(1);
+    expect(index?.modules[0]?.id).toBe('linkedin-posts');
   });
 
   it('answers null for every index it cannot read', async () => {

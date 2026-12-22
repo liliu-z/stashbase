@@ -12,7 +12,6 @@ import {
   TemplatesShop,
   useTemplates,
   type TemplateEntry,
-  type TemplateFocusOption,
   type TemplatesPort,
 } from '@/features/templates/public';
 import { projectAddModuleFailure } from '@/features/workspace/public';
@@ -23,12 +22,6 @@ export interface TemplatesShopCommand {
   band: ReactNode;
   /** Opens the shop while preserving the current workspace. */
   browse(): void;
-  /** Shelf module entries, shared with first-run onboarding recommendations. */
-  modules: readonly TemplateEntry[];
-  /** Onboarding focus options published alongside the module catalog. */
-  focusOptions: readonly TemplateFocusOption[];
-  /** Optional template marked `welcome-card`, featured in Start a project instead of the shelf. */
-  welcomeCard: TemplateEntry | null;
   /** Whether the module list is still showing the offline bundled fallback. */
   bundled: boolean;
   surfaces: ReactNode;
@@ -83,11 +76,7 @@ export function useTemplatesShop(
 
   const templates = useTemplates(port);
   const { refresh } = templates;
-  const welcomeCard =
-    templates.entries.find((candidate) => candidate.placement === 'welcome-card') ?? null;
-  const shelfEntries = templates.entries.filter(
-    (candidate) => candidate.placement !== 'welcome-card',
-  );
+  const shelfEntries = templates.entries;
   const entry = shelfEntries.find((candidate) => candidate.id === entryId) ?? null;
 
   if (prevActivePath !== activePath) {
@@ -177,9 +166,6 @@ export function useTemplatesShop(
       refresh();
     }, [onBeforeBrowse, refresh]),
     bundled: templates.bundled,
-    focusOptions: templates.focusOptions,
-    modules: shelfEntries,
-    welcomeCard,
     surfaces: (
       <TemplatesOverlay
         addedDirs={addedDirs}

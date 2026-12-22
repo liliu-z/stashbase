@@ -23,7 +23,6 @@ function isDeveloperShortcut(event: KeyboardEvent): boolean {
 /** Quick open and Settings, bound to their ports above the workspace. */
 export function WorkspaceDialogs({
   documents,
-  onOpenSetupGuide,
   quickOpen,
   revisionPreview,
   settings,
@@ -31,7 +30,6 @@ export function WorkspaceDialogs({
   workspace,
 }: {
   documents: DocumentTabsRuntime | null;
-  onOpenSetupGuide?: (() => void) | undefined;
   quickOpen: { close(): void; open: boolean };
   revisionPreview?: ReactNode;
   settings: SettingsCommand;
@@ -74,7 +72,6 @@ export function WorkspaceDialogs({
         systemTextApi={dependencies.settings.systemTextApi}
         telemetryApi={dependencies.settings.telemetryApi}
         mcpAccessApi={dependencies.settings.mcpAccessApi}
-        onOpenSetupGuide={onOpenSetupGuide}
         onClose={settings.close}
         onOpenExternal={(href) => void dependencies.documents.openExternal(href)}
         onSectionChange={settings.onSectionChange}

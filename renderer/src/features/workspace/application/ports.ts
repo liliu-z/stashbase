@@ -101,11 +101,6 @@ export interface WorkspacePreferencesPort {
   setShowHiddenFiles(next: boolean, signal: AbortSignal): Promise<boolean>;
 }
 
-interface ProjectCreationSeed {
-  readonly focusAreas: readonly string[];
-  readonly note: string;
-}
-
 interface AddedProjectModule {
   readonly dir: string;
   readonly moduleId: string;
@@ -124,14 +119,13 @@ export interface CreateProjectPort {
    *  the same rule the request will meet. */
   folderNameIssue(name: string): string | null;
   /** Creates a brand-new starter project folder inside `location` (optionally
-   *  assembled with pluggable modules and onboarding seed facts) and returns
-   *  its path. Refuses existing destinations without overwriting them. */
+   *  assembled with pluggable modules) and returns its path. Refuses existing
+   *  destinations without overwriting them. */
   create(
     folderName: string,
     location: string,
     signal: AbortSignal,
     modules?: readonly string[],
-    seed?: ProjectCreationSeed,
   ): Promise<string>;
   /** Adds a pluggable template module into an existing registered project
    *  folder without overwriting existing files. */

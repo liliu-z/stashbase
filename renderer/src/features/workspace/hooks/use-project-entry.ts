@@ -51,13 +51,6 @@ export interface FolderScopeDecisionEvent {
   warningKind: FolderScopeWarning['kind'];
 }
 
-export type ProjectOpenOutcome =
-  | 'completed'
-  | 'picker_cancelled'
-  | 'warning_shown'
-  | 'warning_cancelled'
-  | 'failed';
-
 /** One user operation per window, from creation through workspace readiness.
  * A retained path is a completed creation, so Retry opens it without creating again. */
 export function useProjectEntry(
@@ -66,7 +59,6 @@ export function useProjectEntry(
   creator: CreateProjectPort,
   inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
   onFolderScopeEvent?: (event: FolderScopeDecisionEvent) => void,
-  onOpenOutcome?: (outcome: ProjectOpenOutcome) => void,
 ): ProjectEntry {
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -134,16 +126,12 @@ export function useProjectEntry(
       } else {
         const chosen = await picker.chooseFolder();
         if (!mounted.current || operation.current !== signal || signal.aborted) return;
-        if (chosen.status === 'cancelled') {
-          onOpenOutcome?.('picker_cancelled');
-          return;
-        }
+        if (chosen.status === 'cancelled') return;
         if (chosen.status === 'failed') {
           setFailure({
             tone: 'capability',
             message: projectFailureMessage(chosen.failure.kind, 'opened'),
           });
-          onOpenOutcome?.('failed');
           return;
         }
         path = chosen.folderPath;
@@ -156,7 +144,6 @@ export function useProjectEntry(
         if (checked.warning) {
           setFolderWarning({ path, warning: checked.warning });
           onFolderScopeEvent?.({ outcome: 'shown', warningKind: checked.warning.kind });
-          if (request.kind === 'open') onOpenOutcome?.('warning_shown');
           return;
         }
       }
@@ -166,9 +153,6 @@ export function useProjectEntry(
         setDialogOpen(false);
         setFolderWarning(null);
         if (request.kind === 'create') setDraft(emptyDraft);
-        if (request.kind === 'open' || request.kind === 'confirm-open') {
-          onOpenOutcome?.('completed');
-        }
       }
     } catch (error) {
       if (!mounted.current || operation.current !== signal) return;
@@ -178,14 +162,8 @@ export function useProjectEntry(
         setConflict(error.destination?.directory ? error.destination.path : retainedFolder);
         setRetainedFailure(retainedFolder !== null);
         setFailure(projectEntryFailure(error, acquired));
-        if (request.kind === 'open' || request.kind === 'confirm-open') {
-          onOpenOutcome?.('failed');
-        }
       } else if (!signal.aborted) {
         setFailure(projectEntryFailure(error, acquired));
-        if (request.kind === 'open' || request.kind === 'confirm-open') {
-          onOpenOutcome?.('failed');
-        }
       }
     } finally {
       // Refresh membership even after cancellation or a failed window handoff.
@@ -274,7 +252,6 @@ export function useProjectEntry(
     cancel: () => {
       if (folderWarning) {
         onFolderScopeEvent?.({ outcome: 'cancelled', warningKind: folderWarning.warning.kind });
-        onOpenOutcome?.('warning_cancelled');
       }
       signalFor('entry');
       setFailure(null);

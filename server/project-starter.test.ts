@@ -332,28 +332,10 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     assert.match(readme, /## Modules in this project/);
     assert.doesNotMatch(readme, /\{\{/);
 
-    // Without seed, context/me.md stays byte-identical to _base/context/me.md.
+    // context/me.md stays byte-identical to _base/context/me.md.
     const unseededMe = await fs.readFile(path.join(result.path, 'context', 'me.md'), 'utf8');
     const baseMe = await fs.readFile(path.join(repoModules, '_base', 'context', 'me.md'), 'utf8');
     assert.equal(unseededMe, baseMe);
-
-    // With seed, context/me.md places onboarding answers under ## Background.
-    const seeded = await createStarterProject(
-      {
-        name: 'Seeded Base Project',
-        modules: ['linkedin-ghostwriter'],
-        seed: {
-          focusAreas: ['Building in public', 'Reports & proposals', 'Building in public'],
-          note: 'local-first tools\nweekly updates',
-        },
-      },
-      recorded.deps,
-    );
-    const seededMe = await fs.readFile(path.join(seeded.path, 'context', 'me.md'), 'utf8');
-    assert.match(seededMe, /## Background\r?\n\r?\n- Focus: Building in public, Reports & proposals/);
-    assert.match(seededMe, /- Notes: local-first tools weekly updates/);
-    assert.match(seededMe, /## Preferences/);
-    assert.match(seededMe, /## Avoid/);
   });
 });
 
@@ -589,63 +571,6 @@ test('stageModuleFromArchiveUrl drains pending writes cleanly when archive strea
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
-  });
-});
-
-test('createStarterProject unpacks standalone welcome-card projects at the project root without Set me up', async () => {
-  await withTempDir(async (root) => {
-    const home = path.join(root, 'StashBase');
-    const repoModules = path.resolve('modules');
-    const recorded = makeDeps(home, {
-      acquireModules: async (ids, stagingRoot, signal) =>
-        Promise.all(
-          ids.map((id, i) =>
-            stageModuleFromLocalDir(path.join(repoModules, id), id, path.join(stagingRoot, `${i}-${id}`), signal),
-          ),
-        ),
-    });
-
-    const result = await createStarterProject(
-      { name: 'Christmas Card', modules: ['christmas-card'] },
-      recorded.deps,
-    );
-
-    // Module files unpack directly at project root so root `index.html` opens by default.
-    assert.equal(
-      await fs.access(path.join(result.path, 'index.html')).then(() => true, () => false),
-      true,
-    );
-    assert.equal(
-      await fs.access(path.join(result.path, 'assets', 'card.json')).then(() => true, () => false),
-      true,
-    );
-    assert.equal(
-      await fs.access(path.join(result.path, 'christmas-card')).then(() => true, () => false),
-      false,
-    );
-    assert.equal(await fs.readFile(path.join(result.path, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
-    assert.equal(
-      await fs.access(path.join(result.path, 'context', 'me.md')).then(() => true, () => false),
-      true,
-    );
-    assert.equal(
-      await fs.access(path.join(result.path, 'workflows', 'setup.md')).then(() => true, () => false),
-      false,
-    );
-    const agentsMd = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
-    assert.match(agentsMd, /\[index\.html\]\(index\.html\)/);
-
-    const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
-    assert.deepEqual(shortcuts.shortcuts, [
-      { id: 'make-card', label: 'Make a card for…', prompt: 'Make a Christmas card for ' },
-      { id: 'export-card', label: 'Export card', prompt: 'Export card to video' },
-    ]);
-
-    const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
-    assert.match(readmeMd, /\[index\.html\]\(index\.html\)/);
-    assert.match(readmeMd, /Make a Christmas card for/);
-    assert.match(readmeMd, /Export card to video/);
-    assert.doesNotMatch(readmeMd, /Set me up/);
   });
 });
 

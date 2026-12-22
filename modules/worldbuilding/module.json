@@ -2,28 +2,10 @@
   "id": "worldbuilding",
   "name": "Worldbuilding",
   "category": "writing",
-  "description": "Build and manage a consistent story world—characters, lore, rules, and timeline.",
+  "description": "Keep your story’s characters, lore, and timeline consistent.",
   "about": "Create and organize a living story world for novels, scripts, or game settings without losing track of canon.\n\n1. Shape your world around an idea: click \"Update story world\" and drop in a premise, character, twist, or rule change. Your agent creates or updates world/ and flags any affected canon.\n\n2. Keep lore consistent: ask to flesh out factions, timelines, or chapters—every new detail stays synced in world/ at the project root.",
   "dir": "worldbuilding",
   "order": 4,
-  "onboarding": {
-    "primary": [
-      "worldbuilding"
-    ],
-    "keywords": [
-      "world",
-      "worldbuilding",
-      "story",
-      "novel",
-      "fiction",
-      "lore",
-      "characters",
-      "timeline",
-      "game",
-      "script",
-      "plot"
-    ]
-  },
   "shortcuts": [
     {
       "id": "update-story-world",

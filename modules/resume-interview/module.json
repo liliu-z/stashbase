@@ -2,25 +2,10 @@
   "id": "resume-interview",
   "name": "Resume & Interview",
   "category": "career",
-  "description": "Tailor resumes from your real experience and practice with realistic mock interviews.",
+  "description": "Tailor resumes to any role and practice mock interviews.",
   "about": "Keep your master background in one folder and tailor applications without fabricating experience.\n\n1. Tailor for a role: drop in or open a job description and click \"Tailor my resume\" to rewrite bullets and cover letters in applications/ at the project root.\n\n2. Practice interviews: click \"Run a mock interview\" to answer realistic questions one at a time with direct, actionable feedback.",
   "dir": "resume-interview",
   "order": 5,
-  "onboarding": {
-    "primary": [
-      "career"
-    ],
-    "keywords": [
-      "resume",
-      "cv",
-      "job",
-      "career",
-      "interview",
-      "cover letter",
-      "application",
-      "hiring"
-    ]
-  },
   "shortcuts": [
     {
       "id": "tailor-resume",

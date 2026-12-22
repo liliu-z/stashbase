@@ -26,11 +26,9 @@ my-project/
 - **Two-tier context:** Shared background and general style belong in the project's top-level `context/me.md` (and any other reference notes in `context/`). Module-specific rules, audience, and material live inside `<dir>/context/` and take precedence for that module's work.
 - **Pure user files:** `module.json` and `cover.png` are used for Templates display and assembly only—they are not copied into the user's project.
 
-## Shared Starter Shell (`modules/_base/`) and Onboarding (`modules/onboarding.json`)
+## Shared Starter Shell (`modules/_base/`)
 
 The default files for every newly created project (`AGENTS.md`, `CLAUDE.md`, `README.md`, `context/me.md`, `workflows/setup.md`, and any optional empty directories listed in `base.json`) live in `modules/_base/` and are published alongside modules in `modules.json`. Merging updates to `modules/_base/` updates new projects automatically without an app release, while offline project creation falls back to the built-in copy.
-
-`modules/onboarding.json` defines the Step 1 focus options shown in first-run onboarding (`focusOptions`: `id`, `label`, and optional `icon`) and is published into `modules.json` under top-level `onboarding`. Each module declares which focus options it fits inside its own `module.json` (`onboarding.primary`, `onboarding.secondary`, and optional `onboarding.keywords` for note matching), so adding, renaming, or removing a module keeps onboarding recommendations in sync without client code changes.
 
 Supported placeholders inside `modules/_base/` text files:
 
@@ -48,7 +46,7 @@ Each module lives at `modules/<id>/`:
 | `AGENTS.md` | Yes | Agent rules and workflow routing for this module |
 | `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Templates cover image (≤ 512 KB, not copied to user projects) |
 | `workflows/setup.md` | Optional | Module-specific setup questions (skip general identity already in `context/me.md`) |
-| `index.html` | Optional | Interactive HTML entry page (opens automatically at project root for standalone `welcome-card` projects) |
+| `index.html` | Optional | Interactive HTML entry page |
 | `context/`, `workflows/`, etc. | Optional | Ordinary Markdown folders for this module's work |
 
 ### Path Convention Inside `<dir>/AGENTS.md`
@@ -71,11 +69,6 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
   "author": "Your Name",
   "authorUrl": "https://github.com/your-handle",
   "setup": "workflows/setup.md",
-  "onboarding": {
-    "primary": ["social-content"],
-    "secondary": [],
-    "keywords": ["linkedin", "post", "ghostwriter"]
-  },
   "quickPrompts": [
     "What should I post?",
     "Write a LinkedIn post about …"
@@ -91,7 +84,7 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
 1. **Stay atomic and composable:** Focus on one reusable capability (e.g., drafting posts, tracking papers, reviewing proposals) rather than a monolithic profession bundle. Open an issue first if you want to check scope before writing.
 2. **Respect the two-tier context model:** Never re-ask the user's general identity if `context/me.md` already has it; store module-specific rules inside `<dir>/context/`.
 3. **Keep files lightweight:**
-   - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, optional small audio assets (`.mp3`, `.m4a`, `.ogg` ≤ 512 KB), plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
+   - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
    - No hidden files (no `.gitkeep`), no symlinks, no binaries/PDFs/videos, and total module size ≤ 1 MB.
    - `dir` must not collide with reserved root names (`context`, `workflows`, `AGENTS.md`, `CLAUDE.md`, `README.md`, `index.html`).
 4. **Scheduled tasks start off:** Any optional `schedules` declared in `module.json` are merged into the project's `.schedules.json` switched off by default.

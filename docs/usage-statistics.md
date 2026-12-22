@@ -73,7 +73,6 @@ in provider history; absence is not evidence of source use.
 | `prepared_text_unavailable` | A PDF or DOCX read, chat attachment context probe, Claude native read redirect or DOCX preview encounters missing prepared text | `surface`, `format`, `reason`, optional `failure_kind`, `origin`, optional `runtime`/`turn_id`/`request_id`, sanitized `folder_path`/`file_path`, `enqueued_on_demand` |
 | `preparation_user_action` | Reader manually triggers Reprocess or resolves a large-queue preparation confirmation (`continue` / `defer`) | `action`, sanitized `folder_path`, optional `file_path`, `format`, `previous_state` and `remaining_count` |
 | `account_sign_in_prompt` | Sign-in modal is shown, skipped, or dismissed without signing in | `entry` (`launch` / `agent` / `sidebar` / `titlebar` / `settings` / `other`), `outcome` (`shown` / `skipped` / `dismissed`) |
-| `onboarding_step` | Setup guide shows a step, transitions between steps, settles, or hits a blocker | random `onboarding_id`, `entry` (`auto` / `settings`), `step` (`start` / `focus` / `setup`), `action` (`shown` / `create_new` / `open_existing` / `continue` / `back` / `submit` / `completed` / `skipped` / `dismissed` / `cancelled` / `failed`), optional fixed `reason`, bounded `focus_count`, `has_note`, `template_count`, and step `elapsed_ms`; no notes, project names, or paths |
 | `account_login_started` | A Google OAuth or email OTP sign-in flow starts | optional `method` (`google` / `email`), optional `entry` |
 | `account_login_result` | Google OAuth or email OTP sign-in completes, fails, is cancelled, or times out | `outcome`, optional `reason` (`user_cancelled` / `superseded` / `timeout`), optional `method` (`google` / `email`), optional `entry` |
 | `account_signed_out` | Local account is signed out | None |
@@ -96,10 +95,7 @@ Editing events contain no text or keystrokes. Unchanged saves report
 `changed: false`; changed saves and completed turns are measurable results, not
 proof of writing quality or user satisfaction. Agent file writes are not inferred
 from generated replies. Project entry excludes picker cancellations and acquisitions
-that never reach the open operation. Onboarding step events join one guide run by
-`onboarding_id` across `start`, `focus`, and `setup` (distinguishing first-run `auto`
-entry from `settings` relaunches) and record only bounded counts, booleans, and fixed
-failure/cancellation reasons—never focus note text, project names, or folder paths.
+that never reach the open operation.
 
 In Electron, genuine keyboard, pointer and wheel input inside focused embedded HTML also
 contributes to foreground activity and the active document's read engagement.

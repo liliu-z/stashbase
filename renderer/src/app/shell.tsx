@@ -41,7 +41,6 @@ import {
   useProject,
   useWorkspace,
   useWorkspaceSession,
-  type ProjectOpenOutcome,
 } from '@/features/workspace/public';
 
 import { usePreparationCommands } from './composition/commands/use-preparation-commands';
@@ -63,7 +62,6 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
-import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -94,8 +92,8 @@ function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
   const project = useProject(dependencies.workspace.adapters.project).data;
   return (
     // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, Settings, and onboarding all read the same open sign-in
-    // rather than each starting one of their own.
+    // runtime picker, and Settings all read the same open sign-in rather than
+    // each starting one of their own.
     <AccountProvider
       launchPromptEnabled={project === undefined ? null : project.activeFolder !== null}
       onSignInPrompt={(signInEntry, outcome) =>
@@ -260,19 +258,12 @@ function WorkspaceWindow() {
   });
 
   const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
-  const onOpenExistingOutcomeRef = useRef<((outcome: ProjectOpenOutcome) => void) | undefined>(
-    undefined,
-  );
-  const handleOpenOutcome = useCallback((outcome: ProjectOpenOutcome) => {
-    onOpenExistingOutcomeRef.current?.(outcome);
-  }, []);
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
-    handleOpenOutcome,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -333,15 +324,6 @@ function WorkspaceWindow() {
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),
     },
   );
-  const onboarding = useOnboardingExperience({
-    entry,
-    focusOptions: templates.focusOptions,
-    templates: templates.modules,
-    isRestoringSession: session.status.kind === 'restoring',
-    onCloseSettings: chrome.settings.close,
-    project: project ?? null,
-  });
-  onOpenExistingOutcomeRef.current = onboarding.onOpenExistingOutcome;
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -374,7 +356,6 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {templates.surfaces}
-            {onboarding.modalSurface}
             <CreateProjectDialog
               onClose={entry.createDialog.close}
               open={entry.createDialog.open}
@@ -397,7 +378,6 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
-              onOpenSetupGuide={onboarding.openSetupGuide}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (

@@ -95,33 +95,6 @@ const formatCounts = z.object({ succeeded: nonNegInt, failed: nonNegInt }).stric
 
 const accountLoginMethodSchema = z.enum(['google', 'email']);
 const accountLoginResultReasonSchema = z.enum(['user_cancelled', 'superseded', 'timeout']);
-const onboardingEntrySchema = z.enum(['auto', 'settings']);
-const onboardingStepSchema = z.enum(['start', 'focus', 'setup']);
-const onboardingActionSchema = z.enum([
-  'shown',
-  'create_new',
-  'open_existing',
-  'continue',
-  'back',
-  'submit',
-  'completed',
-  'skipped',
-  'dismissed',
-  'cancelled',
-  'failed',
-]);
-const onboardingReasonSchema = z.enum([
-  'folder_picker_cancelled',
-  'folder_warning_cancelled',
-  'folder_picker_failed',
-  'open_existing_failed',
-  'location_unavailable',
-  'conflict',
-  'retained',
-  'refused',
-  'create_failed',
-  'enter_failed',
-]);
 const agentSignInBrowserModeSchema = z.enum([
   'client_handoff',
   'launcher_script',
@@ -302,18 +275,6 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     event: z.literal('account_sign_in_prompt'),
     entry: accountLoginEntrySchema,
     outcome: z.enum(['shown', 'skipped', 'dismissed']),
-  }).strict(),
-  z.object({
-    event: z.literal('onboarding_step'),
-    onboarding_id: z.string().uuid(),
-    entry: onboardingEntrySchema,
-    step: onboardingStepSchema,
-    action: onboardingActionSchema,
-    reason: onboardingReasonSchema.optional(),
-    focus_count: z.number().int().min(0).max(20).optional(),
-    has_note: z.boolean().optional(),
-    template_count: z.number().int().min(0).max(100).optional(),
-    elapsed_ms: z.number().nonnegative().optional(),
   }).strict(),
   z.object({
     event: z.literal('account_login_started'),
@@ -600,7 +561,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser', 'onboarding_step'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));

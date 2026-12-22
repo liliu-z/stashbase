@@ -278,8 +278,8 @@ export function useAccount(
   );
 
   // Re-check account state once a window enters a project so the host can
-  // offer the cold-launch sign-in prompt after onboarding/Welcome rather than
-  // before a project is open.
+  // offer the cold-launch sign-in prompt after Welcome rather than before a
+  // project is open.
   const previousLaunchPromptEnabled = useRef(launchPromptEnabled);
   useEffect(() => {
     const wasEnabled = previousLaunchPromptEnabled.current;

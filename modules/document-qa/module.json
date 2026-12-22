@@ -2,31 +2,10 @@
   "id": "document-qa",
   "name": "Document Q&A",
   "category": "documents",
-  "description": "Ask questions and get cited one-page briefs from your local PDFs, spreadsheets, and docs.",
+  "description": "Get cited answers from your PDFs, spreadsheets, and docs.",
   "about": "Turn dense local documents—PDFs, spreadsheets, Word docs, contracts, or papers—into clear answers you can verify.\n\n1. Get a quick brief: open any file or folder and click \"Brief me\" for a one-page summary with key points, numbers, and conflicts.\n\n2. Verify every claim: ask questions across multiple files with page, heading, or sheet citations, and save clean summaries or comparison tables to notes/ at the project root.",
   "dir": "document-qa",
   "order": 2,
-  "onboarding": {
-    "primary": [
-      "documents-wiki"
-    ],
-    "secondary": [
-      "organizing-files",
-      "studying"
-    ],
-    "keywords": [
-      "document",
-      "documents",
-      "pdf",
-      "spreadsheet",
-      "excel",
-      "contract",
-      "citations",
-      "compare",
-      "brief",
-      "paper"
-    ]
-  },
   "shortcuts": [
     {
       "id": "brief-me",

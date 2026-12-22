@@ -22,7 +22,6 @@ import type {
   ProjectAddModuleErrorCode,
   ProjectCreateErrorCode,
 } from '../shared/protocols/http/project.ts';
-import type { ProjectCreateSeedWire } from '../shared/protocols/http/onboarding.ts';
 import { rememberCopyLocation } from './app-config.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { saveTextFileContent } from './file-save.ts';
@@ -194,73 +193,15 @@ ${setupModules.map(renderModuleSetupBullet).join('\n')}
 `;
 }
 
-function buildSeedBackgroundLines(seed?: ProjectCreateSeedWire): string[] {
-  if (!seed) return [];
-  const seen = new Set<string>();
-  const focusLabels: string[] = [];
-  for (const raw of seed.focusAreas) {
-    const label = raw.replace(/\s+/g, ' ').trim();
-    if (label && !seen.has(label)) {
-      seen.add(label);
-      focusLabels.push(label);
-    }
-  }
-  const note = seed.note.replace(/\s+/g, ' ').trim();
-
-  const lines: string[] = [];
-  if (focusLabels.length > 0) lines.push(`- Focus: ${focusLabels.join(', ')}`);
-  if (note) lines.push(`- Notes: ${note}`);
-  return lines;
-}
-
-function seedMeMarkdown(raw: string, seed?: ProjectCreateSeedWire): string {
-  const lines = buildSeedBackgroundLines(seed);
-  if (lines.length === 0) return raw;
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-  const block = `${lines.join(eol)}${eol}`;
-  const match = /^## Background\r?\n/m.exec(raw);
-  if (!match) {
-    const trimmed = raw.trimEnd();
-    return `${trimmed}${eol}${eol}## Background${eol}${eol}${block}`;
-  }
-  const insertAt = match.index + match[0].length;
-  const after = raw.slice(insertAt);
-  const trailingBlank = after.startsWith('\n') || after.startsWith('\r\n') ? '' : eol;
-  return `${raw.slice(0, insertAt)}${eol}${block}${trailingBlank}${after}`;
-}
-
-function isStandaloneWelcomeCard(modules: readonly ModuleManifest[]): boolean {
-  return modules.length === 1 && modules[0]?.placement === 'welcome-card';
-}
-
-function renderFeaturedReadmeMd(
-  projectName: string,
-  mod: ModuleManifest,
-  hasIndexHtml: boolean,
-): string {
-  const lines: string[] = [`# ${projectName}`, '', mod.description];
-  if (hasIndexHtml) {
-    lines.push('', 'Open [index.html](index.html) to preview and customize directly.');
-  }
-  if (mod.quickPrompts?.length) {
-    lines.push('', '## Try in chat', '');
-    for (const [index, prompt] of mod.quickPrompts.entries()) {
-      lines.push(`${index + 1}. **"${prompt}"**`);
-    }
-  }
-  return `${lines.join('\n')}\n`;
-}
-
 function renderBaseTemplateText(
   relativePath: string,
   raw: string,
   projectName: string,
   modules: readonly ModuleManifest[],
-  seed?: ProjectCreateSeedWire,
 ): string {
   const normalized = relativePath.replace(/\\/g, '/');
   if (normalized === 'context/me.md') {
-    return seedMeMarkdown(raw, seed);
+    return raw;
   }
   const agentsModules = renderAgentsModulesSection(modules);
   const readmeModules = renderReadmeModulesSection(modules);
@@ -421,9 +362,7 @@ function buildMergedShortcutsJson(
 
 function buildMergedSchedulesJson(
   modules: readonly ModuleManifest[],
-  options?: { standaloneRoot?: boolean },
 ): string | null {
-  const standaloneRoot = options?.standaloneRoot ?? false;
   const tasks: Array<{
     id: string;
     name: string;
@@ -439,33 +378,13 @@ function buildMergedSchedulesJson(
         time: schedule.time,
         prompt: schedule.prompt,
         ...(schedule.files?.length
-          ? { files: schedule.files.map((rel) => (standaloneRoot ? rel : `${mod.dir}/${rel}`)) }
+          ? { files: schedule.files.map((rel) => `${mod.dir}/${rel}`) }
           : {}),
       });
     }
   }
   if (tasks.length === 0) return null;
   return `${JSON.stringify({ tasks }, null, 2)}\n`;
-}
-
-async function collectStagedLowerPaths(
-  dir: string,
-  rel = '',
-  files = new Set<string>(),
-  dirs = new Map<string, string>(),
-): Promise<{ files: Set<string>; dirs: Map<string, string> }> {
-  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
-    const lower = nextRel.toLowerCase();
-    if (entry.isDirectory()) {
-      dirs.set(lower, nextRel);
-      await collectStagedLowerPaths(path.join(dir, entry.name), nextRel, files, dirs);
-    } else if (entry.isFile()) {
-      files.add(lower);
-    }
-  }
-  return { files, dirs };
 }
 
 function destinationReplaced(name: string, target: string): StarterProjectError {
@@ -535,7 +454,6 @@ async function writeStagedBaseTemplate(
   dirMap: Map<string, PublishedEntry>,
   projectName: string,
   manifests: readonly ModuleManifest[],
-  seed: ProjectCreateSeedWire | undefined,
   signal: AbortSignal,
   rel = '',
 ): Promise<void> {
@@ -553,7 +471,7 @@ async function writeStagedBaseTemplate(
     const src = path.join(current, entry.name);
     if (entry.isDirectory()) {
       await ensurePublishedDirectoryPath(root, entryRel, dirMap, [], onReplaced);
-      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, seed, signal, entryRel);
+      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, signal, entryRel);
     } else if (entry.isFile()) {
       const parent = rel
         ? await ensurePublishedDirectoryPath(root, rel, dirMap, [], onReplaced)
@@ -562,7 +480,7 @@ async function writeStagedBaseTemplate(
       const chain = ancestorChain(root, rel, dirMap);
       if (TEMPLATE_TEXT_EXTS.has(path.extname(entry.name).toLowerCase())) {
         const raw = await fs.promises.readFile(src, 'utf8');
-        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests, seed);
+        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests);
         await writePublishedFile(dst, rendered, parent, chain, onReplaced);
       } else {
         await copyPublishedFile(src, dst, parent, chain, onReplaced);
@@ -581,7 +499,6 @@ export async function createStarterProject(
     location?: string | undefined;
     modules?: readonly string[] | undefined;
     name: string;
-    seed?: ProjectCreateSeedWire | undefined;
     signal?: AbortSignal | undefined;
   },
   deps: StarterProjectDeps = productionDeps,
@@ -730,57 +647,11 @@ export async function createStarterProject(
     const dirMap = new Map<string, PublishedEntry>();
     try {
       const manifests = stagedModules.map((mod) => mod.manifest);
-      const standaloneWelcome = isStandaloneWelcomeCard(manifests);
       const onCreateCancelled = () =>
         new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
 
-      if (standaloneWelcome) {
-        const mod = stagedModules[0]!;
-        const stagedPaths = await collectStagedLowerPaths(mod.stagedDir);
-        await copyStagedTreeExclusively(
-          mod.stagedDir,
-          root,
-          dirMap,
-          '',
-          onReplaced,
-          onCreateCancelled,
-          signal,
-        );
-        if (!stagedPaths.files.has('claude.md') && !stagedPaths.dirs.has('claude.md')) {
-          await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
-        }
-        if (!stagedPaths.files.has('readme.md') && !stagedPaths.dirs.has('readme.md')) {
-          await writePublishedFile(
-            path.join(root.path, 'README.md'),
-            renderFeaturedReadmeMd(trimmed, mod.manifest, stagedPaths.files.has('index.html')),
-            root,
-            [root],
-            onReplaced,
-          );
-        }
-        if (
-          !stagedPaths.files.has('context') &&
-          !stagedPaths.files.has('context/me.md') &&
-          !stagedPaths.dirs.has('context/me.md')
-        ) {
-          const contextDirName = stagedPaths.dirs.get('context') ?? 'context';
-          const contextDir = await ensurePublishedDirectoryPath(root, contextDirName, dirMap, [], onReplaced);
-          let rawMe = STARTER_ME_MD;
-          if (stagedBase) {
-            const baseMePath = path.join(stagedBase.stagedDir, 'context', 'me.md');
-            const baseMe = await fs.promises.readFile(baseMePath, 'utf8').catch(() => null);
-            if (baseMe !== null) rawMe = baseMe;
-          }
-          await writePublishedFile(
-            path.join(contextDir.path, 'me.md'),
-            seedMeMarkdown(rawMe, input.seed),
-            contextDir,
-            [root, contextDir],
-            onReplaced,
-          );
-        }
-      } else if (stagedBase) {
-        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, input.seed, signal);
+      if (stagedBase) {
+        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, signal);
       } else {
         const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
         const contextDir = await ensurePublishedDirectoryPath(root, 'context', dirMap, [], onReplaced);
@@ -789,7 +660,7 @@ export async function createStarterProject(
         await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
         await writePublishedFile(
           path.join(contextDir.path, 'me.md'),
-          seedMeMarkdown(STARTER_ME_MD, input.seed),
+          STARTER_ME_MD,
           contextDir,
           [root, contextDir],
           onReplaced,
@@ -797,31 +668,27 @@ export async function createStarterProject(
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
-      const baseShortcuts = standaloneWelcome
-        ? []
-        : (stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS);
+      const baseShortcuts = stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS;
       const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
       if (shortcutsJson) {
         await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
       }
 
-      const schedulesJson = buildMergedSchedulesJson(manifests, { standaloneRoot: standaloneWelcome });
+      const schedulesJson = buildMergedSchedulesJson(manifests);
       if (schedulesJson) {
         await writePublishedFile(path.join(root.path, '.schedules.json'), schedulesJson, root, [root], onReplaced);
       }
 
-      if (!standaloneWelcome) {
-        for (const mod of stagedModules) {
-          await copyStagedTreeExclusively(
-            mod.stagedDir,
-            root,
-            dirMap,
-            mod.manifest.dir,
-            onReplaced,
-            onCreateCancelled,
-            signal,
-          );
-        }
+      for (const mod of stagedModules) {
+        await copyStagedTreeExclusively(
+          mod.stagedDir,
+          root,
+          dirMap,
+          mod.manifest.dir,
+          onReplaced,
+          onCreateCancelled,
+          signal,
+        );
       }
 
       if (signal.aborted) {
