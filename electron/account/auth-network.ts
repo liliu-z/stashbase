@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import {
-  AUTH_PATHS, AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_TIMEOUT_MS,
+  AUTH_PATHS, AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_TIMEOUT_MS, OAUTH_EXCHANGE_TIMEOUT_MS,
   AUTH_BASE_URL, USAGE_RELAY_PATH, USAGE_REQUEST_LIMIT, authMethod, authNetworkError, usageBatchUrl,
   ALLOWANCE_RELAY_PATH, ALLOWANCE_API_URL, TEMPLATE_DOWNLOAD_RELAY_PATH, TEMPLATE_DOWNLOAD_API_URL,
 } from '../../shared/hosted-auth-network.ts';
@@ -12,6 +12,7 @@ import destination from '../../shared/telemetry-destination.json' with { type: '
  * No renderer IPC, arbitrary destination, redirects, cookies or session storage. */
 export async function createAuthNetworkBridge(options: {
   fetch: typeof fetch;
+  oauthFetch?: typeof fetch;
   usageUrl?: string | undefined;
   onClockSkew?: (warning: { seconds: number; serverTime: string }) => void;
 }) {
@@ -48,7 +49,10 @@ export async function createAuthNetworkBridge(options: {
     if (pending.size >= 8) { response.writeHead(503).end(); return; }
     const controller = new AbortController();
     pending.add(controller);
-    const timeout = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), AUTH_TIMEOUT_MS);
+    const started = performance.now();
+    const timedOut = () => controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+    let timeout = setTimeout(timedOut, AUTH_TIMEOUT_MS);
+    let networkStage: 'relay' | 'upstream' | 'response' = 'relay';
     const disconnect = () => { if (!response.writableEnded) controller.abort(); };
     response.on('close', disconnect);
     const abort = () => { if (!response.writableEnded) response.destroy(); };
@@ -68,6 +72,7 @@ export async function createAuthNetworkBridge(options: {
       try { input = JSON.parse(raw); }
       catch { response.writeHead(400).end(); return; }
       let target: { url: string; init: RequestInit };
+      let upstreamFetch = options.fetch;
       if (templateDownload) {
         if (!input || typeof input.templateId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(input.templateId)
           || typeof input.operationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.operationId)
@@ -92,23 +97,32 @@ export async function createAuthNetworkBridge(options: {
       } else {
         if (!input || !AUTH_PATHS.has(input.path)
           || (input.body !== undefined && typeof input.body !== 'string')
+          || (input.requestId !== undefined && (typeof input.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.requestId)))
           || (input.accessToken !== undefined && (typeof input.accessToken !== 'string' || input.accessToken.length > 16_384))) {
           response.writeHead(400).end(); return;
+        }
+        if (input.path === '/electron/token') {
+          upstreamFetch = options.oauthFetch ?? options.fetch;
+          clearTimeout(timeout);
+          timeout = setTimeout(timedOut, Math.max(1, OAUTH_EXCHANGE_TIMEOUT_MS - (performance.now() - started)));
         }
         target = { url: `${AUTH_BASE_URL}${input.path}`, init: {
           method: authMethod(input.path),
           headers: {
             'content-type': 'application/json',
             'cache-control': 'no-store',
+            ...(input.requestId ? { 'x-request-id': input.requestId } : {}),
             ...(input.accessToken ? { authorization: `Bearer ${input.accessToken}` } : {}),
           },
           ...(authMethod(input.path) === 'POST' ? { body: input.body } : {}),
         } };
       }
       controller.signal.removeEventListener('abort', abort);
-      const upstream = await options.fetch(target.url, {
+      networkStage = 'upstream';
+      const upstream = await upstreamFetch(target.url, {
         ...target.init, credentials: 'omit', redirect: 'error', signal: controller.signal,
       });
+      networkStage = 'response';
       const reader = upstream.body?.getReader();
       const parts: Uint8Array[] = [];
       let length = 0;
@@ -133,7 +147,7 @@ export async function createAuthNetworkBridge(options: {
       if (!response.destroyed) {
         const failure = authNetworkError(controller.signal.aborted ? controller.signal.reason : error);
         response.writeHead(502, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ errorCode: failure.code }));
+        response.end(JSON.stringify({ errorCode: failure.code, networkStage }));
       }
     } finally {
       clearTimeout(timeout);

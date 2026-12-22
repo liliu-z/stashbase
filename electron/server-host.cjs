@@ -270,7 +270,17 @@ function createServerHost({
         // sharing renderer cookies, request hooks, or authentication storage.
         const authSession = session.fromPartition('stashbase-account-network', { cache: false });
         await authSession.setProxy({ mode: 'system' });
-        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init), onClockSkew });
+        // Give each OAuth exchange a fresh connection without closing the
+        // session serving credit reads, email sign-in, or telemetry.
+        const oauthFetch = async (url, init) => {
+          const oauthSession = session.fromPartition('stashbase-oauth-exchange-network', { cache: false });
+          await oauthSession.setProxy({ mode: 'system' });
+          init.signal.throwIfAborted();
+          await oauthSession.closeAllConnections();
+          init.signal.throwIfAborted();
+          return oauthSession.fetch(url, init);
+        };
+        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init), oauthFetch, onClockSkew });
       }
       const child = await startServer({
         packaged: app.isPackaged,

@@ -2,6 +2,7 @@ import { telemetry } from './telemetry.ts';
 import { errorDiagnostic } from './error-diagnostics.ts';
 import packageJson from '../package.json' with { type: 'json' };
 import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { AccountLoginEntry, HostedBillingChange, HostedAccountState, HostedAgentAllowance, HostedBillingPlan, HostedBillingRedirect, HostedBillingStatus, HostedOAuthProvider, HostedOAuthPurpose, HostedOAuthStart, HostedOAuthStatus } from '../shared/account.ts';
 
 export type {
@@ -24,7 +25,7 @@ import {
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 import { hostedAuthRequest, hostedAllowanceRequest } from './hosted-auth-transport.ts';
 import { installationAttribution } from './installation-attribution.ts';
-import { AUTH_BASE_URL } from '../shared/hosted-auth-network.ts';
+import { AUTH_BASE_URL, AUTH_TIMEOUT_MS, OAUTH_EXCHANGE_TIMEOUT_MS, authNetworkError } from '../shared/hosted-auth-network.ts';
 import { hostedAgentAllowanceSchema } from '../shared/protocols/http/agent-runtime.ts';
 import type { CloudReferralCheckoutInput } from '../shared/protocols/http/referrals.ts';
 
@@ -63,6 +64,8 @@ interface PendingOAuthFlow {
   returnRequestedAt?: number;
   appReturnedAt?: number;
   telemetrySettled?: boolean;
+  exchangeAbort?: AbortController;
+  callback?: { codeHash: string; promise: Promise<void>; sessionHash?: string };
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -151,33 +154,35 @@ function canReuseToken(session: HostedAccountSession): boolean {
   return session.expiresAt > authNow() / 1000 + 60;
 }
 
-async function authRequest<T>(path: string, sessionToken?: string, body?: Record<string, unknown>, signal = AbortSignal.timeout(10_000)): Promise<T | null> {
+async function authRequest<T>(path: string, sessionToken?: string, body?: Record<string, unknown>, signal = AbortSignal.timeout(10_000), requestId?: string): Promise<T | null> {
   const startedAt = performance.now();
-  const response = await hostedAuthRequest(path, { body, accessToken: sessionToken, signal });
+  const response = await hostedAuthRequest(path, { body, accessToken: sessionToken, signal, ...(requestId ? { requestId } : {}) });
   const diagnostic = {
     http_status: response.status,
-    content_type: response.headers.get('content-type') ?? undefined,
-    request_id: response.headers.get('x-request-id') ?? undefined,
+    content_type: requestId ? undefined : response.headers.get('content-type') ?? undefined,
+    request_id: requestId ?? response.headers.get('x-request-id') ?? undefined,
   };
   let payload: (T & ErrorPayload) | null;
   try { payload = await response.json() as (T & ErrorPayload) | null; } catch (error) {
     // JSON parser messages can contain upstream response bytes, including
     // credentials. Keep the failure type without retaining that body excerpt.
-    const cause = error instanceof SyntaxError ? new SyntaxError('Invalid JSON in authentication response.') : error;
+    const cause = requestId && (signal.aborted || !(error instanceof SyntaxError))
+      ? authNetworkError(signal.aborted ? signal.reason : error)
+      : error instanceof SyntaxError ? new SyntaxError('Invalid JSON in authentication response.') : error;
     if (!response.ok) {
       throw Object.assign(new HostedAuthError(
         `Account authentication failed (HTTP ${response.status}).`,
         response.status === 401,
-      ), { cause: signal.aborted ? signal.reason : cause, ...diagnostic });
+      ), { cause: signal.aborted && !requestId ? signal.reason : cause, ...diagnostic });
     }
     throw Object.assign(new Error('The authentication service returned an unreadable response.', {
-      cause: signal.aborted ? signal.reason : cause,
+      cause: signal.aborted && !requestId ? signal.reason : cause,
     }), diagnostic);
   }
   if (!response.ok) throw Object.assign(new HostedAuthError(
-    messageOf(payload, `Account authentication failed (HTTP ${response.status}).`),
+    messageOf(requestId ? null : payload, `Account authentication failed (HTTP ${response.status}).`),
     response.status === 401,
-  ), diagnostic);
+  ), { ...diagnostic, ...(typeof payload?.code === 'string' && /^[A-Za-z0-9_]{1,80}$/.test(payload.code) ? { code: payload.code } : {}) });
   // This is the HTTPS origin's Date, forwarded by the native relay. Account for
   // its one-second precision and request latency conservatively.
   const serverDate = Date.parse(response.headers.get('date') ?? '');
@@ -185,8 +190,10 @@ async function authRequest<T>(path: string, sessionToken?: string, body?: Record
   return payload;
 }
 
-async function readSession(sessionToken: string, signal: AbortSignal): Promise<AuthSessionResponse> {
-  const value = await authRequest<AuthSessionResponse>('/get-session', sessionToken, undefined, signal);
+async function readSession(sessionToken: string, signal: AbortSignal, initialOAuth = false): Promise<AuthSessionResponse> {
+  const value = initialOAuth
+    ? await readInitialOAuthSession<AuthSessionResponse>('/get-session', sessionToken, signal)
+    : await authRequest<AuthSessionResponse>('/get-session', sessionToken, undefined, signal);
   if (value === null) throw new HostedAuthError('Your session expired. Sign in again.', true);
   if (!value.session?.id || !value.user?.id || !value.user.email || value.user.emailVerified !== true) {
     throw Object.assign(new Error('The authentication service returned an incomplete session.'), { code: 'AUTH_SESSION_INCOMPLETE' });
@@ -204,14 +211,15 @@ function invalidApiToken(code: string): Error {
   return Object.assign(new Error('The authentication service returned an invalid API token.'), { code });
 }
 
-async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession): Promise<HostedAccountSession> {
-  const signal = AbortSignal.timeout(10_000);
-  const value = await readSession(sessionToken, signal);
+async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession, signal = AbortSignal.timeout(10_000), initialOAuth = false): Promise<HostedAccountSession> {
+  const value = await readSession(sessionToken, signal, initialOAuth);
   if (fallback) {
     const current = requireHostedAccountSession();
     if (value.user.id !== fallback.userId || current.accessToken !== fallback.accessToken || current.sessionToken !== fallback.sessionToken) throw new Error('The hosted account changed while its token was refreshing.');
   }
-  const result = await authRequest<{ token: string }>('/token', sessionToken, undefined, signal);
+  const result = initialOAuth
+    ? await readInitialOAuthSession<{ token: string }>('/token', sessionToken, signal)
+    : await authRequest<{ token: string }>('/token', sessionToken, undefined, signal);
   // The API verifies signatures. Here we check the token's lifetime and binding
   // before caching it; decoding alone is never used to authorize an operation.
   if (!result?.token) throw invalidApiToken('AUTH_TOKEN_MISSING');
@@ -305,6 +313,7 @@ function pruneOAuthFlows(now = performance.now()): void {
     if (now - flow.createdAt >= OAUTH_FLOW_TTL_MS) {
       clearTimeout(flow.timer);
       pendingOAuthFlows.delete(flowId);
+      flow.exchangeAbort?.abort();
       if (!flow.telemetrySettled && flow.state !== 'complete' && flow.state !== 'error') {
         flow.telemetrySettled = true;
         emitHostedLoginCancelled('google', 'timeout', flow.entry);
@@ -329,6 +338,7 @@ function retireOAuthFlows(message: string): void {
       clearTimeout(flow.timer);
       flow.state = 'error';
       flow.error = message;
+      flow.exchangeAbort?.abort();
       if (!flow.telemetrySettled) {
         flow.telemetrySettled = true;
         emitHostedLoginCancelled('google', 'superseded', flow.entry);
@@ -377,23 +387,100 @@ export function beginHostedOAuth(
   return { flowId, provider, purpose, url: authorize.toString() };
 }
 
+const OAUTH_TRANSIENT_CODES = new Set([
+  'ETIMEDOUT', 'ERR_TIMED_OUT', 'ERR_CONNECTION_TIMED_OUT', 'ERR_SOCKET_NOT_CONNECTED',
+  'ECONNRESET', 'EPIPE', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_CLOSED',
+  'ERR_CONNECTION_ABORTED', 'ERR_NETWORK_CHANGED', 'ERR_EMPTY_RESPONSE', 'ERR_HTTP2_PROTOCOL_ERROR',
+  'ERR_HTTP2_STREAM_ERROR', 'ERR_CONTENT_LENGTH_MISMATCH', 'ERR_INCOMPLETE_CHUNKED_ENCODING',
+  'UND_ERR_SOCKET', 'ECONNABORTED', 'NETWORK_ERROR',
+]);
+
+function transientOAuthFailure(diagnostic: ReturnType<typeof errorDiagnostic>): boolean {
+  return [diagnostic, ...(diagnostic.causes ?? [])].some(item =>
+    OAUTH_TRANSIENT_CODES.has(item.code ?? '') || [502, 503, 504].includes(item.http_status ?? 0));
+}
+
+/** Auth diagnostics must never retain the browser proof or opaque session.
+ * The HTTP/transport boundary also normalizes raw upstream response prose. */
+function safeOAuthError(error: unknown, secrets: readonly string[]): Error {
+  const diagnostic = errorDiagnostic(error);
+  for (const record of [diagnostic, ...(diagnostic.causes ?? [])] as Record<string, unknown>[]) {
+    for (const [key, value] of Object.entries(record)) {
+      if (typeof value !== 'string') continue;
+      let redacted = value;
+      for (const secret of secrets) {
+        if (secret && (secret.length >= 8 || redacted === secret)) redacted = redacted.replaceAll(secret, '[credential]');
+      }
+      record[key] = redacted;
+    }
+  }
+  return Object.assign(new Error(diagnostic.message), diagnostic);
+}
+
+/** The session token is already committed by the exchange. Profile and JWT
+ * reads can be retried without consuming another authorization code. */
+async function readInitialOAuthSession<T>(path: '/get-session' | '/token', sessionToken: string, signal: AbortSignal): Promise<T | null> {
+  for (const attempt of [1, 2] as const) {
+    signal.throwIfAborted();
+    try {
+      return await authRequest<T>(path, sessionToken, undefined,
+        AbortSignal.any([signal, AbortSignal.timeout(AUTH_TIMEOUT_MS + 2000)]), crypto.randomUUID());
+    } catch (error) {
+      const safe = safeOAuthError(error, [sessionToken]);
+      if (signal.aborted || attempt === 2 || !transientOAuthFailure(errorDiagnostic(safe))) throw safe;
+      await delay(300, undefined, { signal });
+    }
+  }
+  throw new Error('The sign-in service is unavailable.');
+}
+
+async function redeemHostedOAuthCode(flowId: string, flow: PendingOAuthFlow, authCode: string, signal: AbortSignal): Promise<string> {
+  const body = { token: authCode, state: flowId, code_verifier: flow.verifier, recovery_id: crypto.randomUUID() };
+  for (const attempt of [1, 2] as const) {
+    signal.throwIfAborted();
+    const requestId = crypto.randomUUID();
+    const started = performance.now();
+    try {
+      const payload = await authRequest<{ token: string }>('/electron/token', undefined, body,
+        AbortSignal.any([signal, AbortSignal.timeout(OAUTH_EXCHANGE_TIMEOUT_MS + 2000)]), requestId);
+      if (typeof payload?.token !== 'string' || !payload.token) throw Object.assign(new Error('The sign-in service returned no session.'), { code: 'AUTH_SESSION_MISSING', request_id: requestId });
+      telemetry.capture({ event: 'account_oauth_exchange_result', request_id: requestId, attempt,
+        outcome: signal.aborted ? 'cancelled' : 'success', elapsed_ms: Math.round(performance.now() - started), network_stage: 'response' });
+      return payload.token;
+    } catch (error) {
+      const safe = safeOAuthError(error, Object.values(body));
+      const diagnostic = errorDiagnostic(safe);
+      const stage = error && typeof error === 'object' && 'networkStage' in error ? error.networkStage : undefined;
+      const networkStage = stage === 'relay' || stage === 'upstream' ? stage : 'response';
+      telemetry.capture({ event: 'account_oauth_exchange_result', request_id: requestId, attempt,
+        outcome: signal.aborted ? 'cancelled' : 'failed', elapsed_ms: Math.round(performance.now() - started),
+        network_stage: networkStage, diagnostic });
+      const transient = transientOAuthFailure(diagnostic);
+      // A lost successful response is ambiguous. The server binds recovery to
+      // this exact proof and returns the original session, never a second one.
+      if (signal.aborted || !transient || attempt === 2) throw safe;
+      await delay(300, undefined, { signal });
+    }
+  }
+  throw new Error('The sign-in service is unavailable.');
+}
+
 export async function exchangeHostedOAuthCode(flowId: string, authCode: string): Promise<HostedAccountSession> {
   pruneOAuthFlows();
   const flow = pendingOAuthFlows.get(flowId);
   if (!flow || flow.state !== 'pending') throw new Error(flow?.error ?? 'This sign-in request expired. Start again from StashBase.');
   if (!authCode.trim()) throw new Error('The sign-in service did not return an authorization code.');
   flow.state = 'exchanging';
+  const controller = new AbortController();
+  flow.exchangeAbort = controller;
+  let sessionToken: string | undefined;
   try {
-    const payload = await authRequest<{ token: string }>('/electron/token', undefined, {
-      token: authCode, state: flowId,
-      code_verifier: flow.verifier,
-    });
+    sessionToken = await redeemHostedOAuthCode(flowId, flow, authCode, controller.signal);
     pruneOAuthFlows();
     if (pendingOAuthFlows.get(flowId) !== flow || flow.state !== 'exchanging') {
       throw new Error(flow.error ?? 'This sign-in request expired. Start again from StashBase.');
     }
-    if (!payload?.token) throw new Error('The sign-in service returned no session.');
-    const session = await sessionFrom(payload.token);
+    const session = await sessionFrom(sessionToken, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(OAUTH_EXCHANGE_TIMEOUT_MS)]), true);
     pruneOAuthFlows();
     if (pendingOAuthFlows.get(flowId) !== flow || flow.state !== 'exchanging') {
       throw new Error(flow.error ?? 'This sign-in request expired. Start again from StashBase.');
@@ -404,8 +491,52 @@ export async function exchangeHostedOAuthCode(flowId: string, authCode: string):
     flow.state = 'exchanged';
     return session;
   } catch (error: unknown) {
+    const safe = safeOAuthError(controller.signal.aborted && flow.error ? new Error(flow.error) : error, [authCode, flowId, flow.verifier, sessionToken ?? '']);
+    failHostedOAuth(flowId, safe);
+    if (sessionToken) await authRequest('/sign-out', sessionToken, {}).catch(() => undefined);
+    throw safe;
+  } finally {
+    delete flow.exchangeAbort;
+  }
+}
+
+/** Browser reloads and retries for the same opaque code share one callback.
+ * Only the proof digest and a void completion promise are retained. */
+export async function completeHostedOAuthCallback(flowId: string, authCode: string): Promise<void> {
+  pruneOAuthFlows();
+  const flow = pendingOAuthFlows.get(flowId);
+  const codeHash = crypto.createHash('sha256').update(authCode).digest('hex');
+  if (flow?.callback?.codeHash === codeHash && flow.state !== 'error') {
+    if (flow.state === 'complete') {
+      const active = getHostedAccountSession();
+      if (!active || crypto.createHash('sha256').update(active.sessionToken).digest('hex') !== flow.callback.sessionHash)
+        throw new Error('This sign-in request expired. Start again from StashBase.');
+    }
+    return flow.callback.promise;
+  }
+  if (!flow || flow.state !== 'pending') throw new Error(flow?.error ?? 'This sign-in request expired. Start again from StashBase.');
+  if (!authCode.trim()) {
+    const error = new Error('The sign-in service did not return an authorization code.');
     failHostedOAuth(flowId, error);
     throw error;
+  }
+  const promise = exchangeHostedOAuthCode(flowId, authCode).then(session => {
+    finishHostedOAuth(flowId);
+    if (flow.state !== 'complete') throw new Error(flow.error ?? 'This sign-in request expired. Start again from StashBase.');
+    if (flow.callback) flow.callback.sessionHash = crypto.createHash('sha256').update(session.sessionToken).digest('hex');
+  });
+  flow.callback = { codeHash, promise };
+  return promise;
+}
+
+export function rejectHostedOAuthProviderCallback(flowId: string, errorCode: string): void {
+  pruneOAuthFlows();
+  if (pendingOAuthFlows.get(flowId)?.state !== 'pending') return;
+  if (['access_denied', 'cancelled', 'canceled'].includes(errorCode.toLowerCase())) cancelHostedOAuth(flowId);
+  else {
+    const code = ['server_error', 'temporarily_unavailable', 'invalid_request', 'unauthorized_client', 'unsupported_response_type', 'invalid_scope', 'login_required', 'interaction_required', 'consent_required'].includes(errorCode)
+      ? errorCode : 'OAUTH_PROVIDER_ERROR';
+    failHostedOAuth(flowId, Object.assign(new Error('Google sign-in failed. Start again from StashBase.'), { code }));
   }
 }
 
@@ -449,10 +580,11 @@ export function cancelHostedOAuth(
 ): void {
   pruneOAuthFlows();
   const flow = pendingOAuthFlows.get(flowId);
-  if (!flow || flow.state !== 'pending') return;
+  if (!flow || (flow.state !== 'pending' && flow.state !== 'exchanging')) return;
   clearTimeout(flow.timer);
   flow.state = 'error';
   flow.error = message;
+  flow.exchangeAbort?.abort();
   if (!flow.telemetrySettled) {
     flow.telemetrySettled = true;
     emitHostedLoginCancelled('google', 'user_cancelled', flow.entry);
@@ -574,9 +706,9 @@ export function noteHostedOAuthAppReturn(now = performance.now()): {
 
 export function failHostedOAuth(flowId: string, error: unknown): void {
   const flow = pendingOAuthFlows.get(flowId);
-  if (!flow || flow.state === 'complete') return;
+  if (!flow || flow.state === 'complete' || flow.state === 'error') return;
   clearTimeout(flow.timer);
-  if (flow.state !== 'error' && !flow.telemetrySettled) {
+  if (!flow.telemetrySettled) {
     flow.telemetrySettled = true;
     telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
     telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed',

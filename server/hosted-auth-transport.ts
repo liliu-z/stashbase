@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {
-  AUTH_PATHS, AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_TIMEOUT_MS,
+  AUTH_PATHS, AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_TIMEOUT_MS, OAUTH_EXCHANGE_TIMEOUT_MS,
   AUTH_BASE_URL, USAGE_RELAY_PATH, USAGE_REQUEST_LIMIT, authMethod, authNetworkError,
   ALLOWANCE_RELAY_PATH, ALLOWANCE_API_URL, TEMPLATE_DOWNLOAD_RELAY_PATH, TEMPLATE_DOWNLOAD_API_URL,
 } from '../shared/hosted-auth-network.ts';
@@ -17,7 +17,7 @@ function relayAvailable(bridge: NativeBridge): boolean {
 }
 
 /** Node HTTP keeps the loopback hop outside any ambient proxy. */
-function relay(bridge: NativeBridge, path: string, body: string, signal: AbortSignal): Promise<Response> {
+function relay(bridge: NativeBridge, path: string, body: string, signal: AbortSignal, timeoutMs = AUTH_TIMEOUT_MS): Promise<Response> {
   const port = Number(bridge.port);
   return new Promise<Response>((resolve, reject) => {
     const request = http.request({
@@ -39,7 +39,7 @@ function relay(bridge: NativeBridge, path: string, body: string, signal: AbortSi
         try {
           if (response.statusCode !== 200 && response.statusCode !== 502) throw { code: 'AUTH_BRIDGE_UNAVAILABLE' };
           const reply = JSON.parse(Buffer.concat(parts).toString('utf8'));
-          if (response.statusCode === 502) throw { code: reply.errorCode };
+          if (response.statusCode === 502) throw { code: reply.errorCode, networkStage: ['relay', 'upstream', 'response'].includes(reply.networkStage) ? reply.networkStage : 'relay' };
           if (!Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599 || typeof reply.body !== 'string') throw { code: 'AUTH_BRIDGE_UNAVAILABLE' };
           const headers = new Headers();
           for (const [field, header] of [['contentType', 'content-type'], ['requestId', 'x-request-id'], ['date', 'date']] as const) {
@@ -53,7 +53,7 @@ function relay(bridge: NativeBridge, path: string, body: string, signal: AbortSi
         } catch (error) { reject(error); }
       });
     });
-    const timeout = setTimeout(() => request.destroy(Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' })), AUTH_TIMEOUT_MS + 1000);
+    const timeout = setTimeout(() => request.destroy(Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' })), timeoutMs + 1000);
     request.once('close', () => clearTimeout(timeout));
     request.once('error', reject);
     request.end(body);
@@ -64,7 +64,7 @@ function relay(bridge: NativeBridge, path: string, body: string, signal: AbortSi
  * system proxy, including PAC. */
 export function createHostedAuthRequest(bridge: NativeBridge) {
   return async function hostedAuthRequest(path: string, options: {
-    body?: Record<string, unknown>; accessToken?: string; signal: AbortSignal;
+    body?: Record<string, unknown>; accessToken?: string; signal: AbortSignal; requestId?: string;
   }): Promise<Response> {
     if (!AUTH_PATHS.has(path)) throw new Error('Unsupported authentication operation');
     try {
@@ -72,18 +72,20 @@ export function createHostedAuthRequest(bridge: NativeBridge) {
         return await fetch(`${AUTH_BASE_URL}${path}`, {
           method: authMethod(path),
           headers: { 'content-type': 'application/json',
+            ...(options.requestId ? { 'x-request-id': options.requestId } : {}),
             ...(options.accessToken ? { authorization: `Bearer ${options.accessToken}` } : {}) },
           ...(authMethod(path) === 'POST' && options.body ? { body: JSON.stringify(options.body) } : {}),
           signal: options.signal, redirect: 'error', credentials: 'omit',
         });
       }
-      const body = JSON.stringify({ path, body: options.body ? JSON.stringify(options.body) : undefined, accessToken: options.accessToken });
+      const body = JSON.stringify({ path, body: options.body ? JSON.stringify(options.body) : undefined, accessToken: options.accessToken, requestId: options.requestId });
       if (Buffer.byteLength(body) > AUTH_REQUEST_LIMIT) throw { code: 'AUTH_REQUEST_TOO_LARGE' };
-      return await relay(bridge, '/', body, options.signal);
+      return await relay(bridge, '/', body, options.signal, path === '/electron/token' ? OAUTH_EXCHANGE_TIMEOUT_MS : AUTH_TIMEOUT_MS);
     } catch (error) {
       const detail = authNetworkError(options.signal.aborted ? options.signal.reason : error);
+      const networkStage = error && typeof error === 'object' && 'networkStage' in error ? error.networkStage : bridge.required || bridge.port ? 'relay' : 'upstream';
       const stage = path === '/electron/token' ? 'exchange the sign-in code' : path === '/token' ? 'refresh the sign-in session' : path === '/get-session' ? 'read the signed-in profile' : path === '/sign-out' ? 'sign out' : path === '/email/send' ? 'send an email code' : path === '/desktop/email/verify' ? 'verify the email code' : 'manage sign-in methods';
-      throw Object.assign(new Error(`Could not ${stage} with ${new URL(AUTH_BASE_URL).hostname}. ${detail.message}`, { cause: detail }), { code: detail.code });
+      throw Object.assign(new Error(`Could not ${stage} with ${new URL(AUTH_BASE_URL).hostname}. ${detail.message}`, { cause: detail }), { code: detail.code, request_id: options.requestId, networkStage });
     }
   };
 }

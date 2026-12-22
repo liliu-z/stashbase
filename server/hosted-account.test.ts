@@ -109,7 +109,7 @@ const authFixture = `
   };
 `;
 
-function runIsolated(source: string) {
+function runIsolated(source: string, timeout = 15_000) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-hosted-account-test-'));
   try {
     return spawnSync(process.execPath, [
@@ -123,7 +123,7 @@ function runIsolated(source: string) {
       cwd: repoRoot,
       encoding: 'utf8',
       env: { ...process.env, HOME: home, USERPROFILE: home },
-      timeout: 15_000,
+      timeout,
     });
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
@@ -433,6 +433,118 @@ test('a restored session refreshes against service time before reusing an expire
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('OAuth restores a lost response through the native proxy with the same proof and a new request ID', () => {
+  const result = runIsolated(`
+    const { createAuthNetworkBridge } = await import('./electron/account/auth-network.ts');
+    const calls = [];
+    const bridge = await createAuthNetworkBridge({
+      fetch: async (url) => {
+        if (String(url).endsWith('/electron/token')) throw new Error('OAuth used the shared network session');
+        return authReply(url);
+      },
+      oauthFetch: async (url, init) => {
+        if (!String(url).endsWith('/electron/token')) throw new Error('OAuth network received another operation');
+        calls.push({ body: JSON.parse(init.body), requestId: new Headers(init.headers).get('x-request-id') });
+        if (calls.length === 1) throw new Error('net::ERR_SOCKET_NOT_CONNECTED');
+        return authReply(url);
+      },
+    });
+    process.env.STASHBASE_AUTH_NETWORK_PORT = String(bridge.port);
+    process.env.STASHBASE_AUTH_NETWORK_TOKEN = bridge.token;
+    globalThis.fetch = async () => { throw new Error('Unexpected direct fallback'); };
+    try {
+      const observations = [];
+      const { telemetry } = await import('./server/telemetry.ts');
+      telemetry.capture = event => { if (event.event === 'account_oauth_exchange_result') observations.push(event); return 'accepted'; };
+      const account = await import('./server/hosted-account.ts');
+      const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+      await account.exchangeHostedOAuthCode(flow.flowId, 'fixture-code');
+      account.finishHostedOAuth(flow.flowId);
+      process.stdout.write(JSON.stringify({ calls, observations, status: account.hostedOAuthStatus(flow.flowId) }));
+    } finally { bridge.close(); }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  const { calls, observations, status } = JSON.parse(result.stdout);
+  assert.equal(status.state, 'complete');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].body, calls[1].body);
+  assert.match(calls[0].body.recovery_id, /^[0-9a-f-]{36}$/);
+  assert.match(calls[0].requestId, /^[0-9a-f-]{36}$/);
+  assert.match(calls[1].requestId, /^[0-9a-f-]{36}$/);
+  assert.notEqual(calls[0].requestId, calls[1].requestId);
+  assert.deepEqual(observations.map((event: { attempt: number; outcome: string; network_stage: string; request_id: string }) => [event.attempt, event.outcome, event.network_stage, event.request_id]), [
+    [1, 'failed', 'upstream', calls[0].requestId], [2, 'success', 'response', calls[1].requestId],
+  ]);
+  assert.equal(observations[0].diagnostic.code, 'ERR_SOCKET_NOT_CONNECTED');
+  assert.doesNotMatch(JSON.stringify(observations), /fixture-code|recovery_id|code_verifier/);
+});
+
+test('OAuth exchange accepts a response after the previous ten-second deadline through the native relay', () => {
+  const result = runIsolated(`
+    const { createAuthNetworkBridge } = await import('./electron/account/auth-network.ts');
+    let exchanges = 0;
+    const bridge = await createAuthNetworkBridge({ fetch: async (url) => {
+      if (String(url).endsWith('/electron/token')) {
+        exchanges++;
+        await new Promise(resolve => setTimeout(resolve, 10_100));
+      }
+      return authReply(url);
+    } });
+    process.env.STASHBASE_AUTH_NETWORK_PORT = String(bridge.port);
+    process.env.STASHBASE_AUTH_NETWORK_TOKEN = bridge.token;
+    globalThis.fetch = async () => { throw new Error('Unexpected direct fallback'); };
+    try {
+      const account = await import('./server/hosted-account.ts');
+      const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+      await account.exchangeHostedOAuthCode(flow.flowId, 'fixture-code');
+      account.finishHostedOAuth(flow.flowId);
+      process.stdout.write(JSON.stringify({ exchanges, status: account.hostedOAuthStatus(flow.flowId) }));
+    } finally { bridge.close(); }
+  `, 45_000);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { exchanges: 1, status: { state: 'complete' } });
+});
+
+test('OAuth stops after one retry, does not retry invalid PKCE, and cancels an in-flight exchange', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const account = await import('./server/hosted-account.ts');
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; throw new Error('net::ERR_SOCKET_NOT_CONNECTED'); };
+    const interrupted = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await assert.rejects(account.exchangeHostedOAuthCode(interrupted.flowId, 'fixture-code'), /ERR_SOCKET_NOT_CONNECTED/);
+    assert.equal(calls, 2);
+    calls = 0;
+    globalThis.fetch = async () => { calls++; return Response.json({ code: 'INVALID_CODE_VERIFIER' }, { status: 400 }); };
+    const invalid = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await assert.rejects(account.exchangeHostedOAuthCode(invalid.flowId, 'fixture-code'), { code: 'INVALID_CODE_VERIFIER' });
+    assert.equal(calls, 1);
+    calls = 0;
+    globalThis.fetch = async (_url, init) => {
+      calls++;
+      return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+    };
+    const cancelled = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    const pending = account.exchangeHostedOAuthCode(cancelled.flowId, 'fixture-code');
+    account.cancelHostedOAuth(cancelled.flowId);
+    await assert.rejects(pending);
+    assert.equal(calls, 1);
+    assert.equal(account.hostedOAuthStatus(cancelled.flowId).state, 'error');
+    calls = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/electron/token') && ++calls === 1)
+        return Response.json({ code: 'AUTH_EXCHANGE_TEMPORARY_FAILURE' }, { status: 503 });
+      return authReply(url);
+    };
+    const transient = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await account.exchangeHostedOAuthCode(transient.flowId, 'fixture-code');
+    account.finishHostedOAuth(transient.flowId);
+    assert.equal(calls, 2);
+    assert.equal(account.hostedOAuthStatus(transient.flowId).state, 'complete');
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('OAuth PKCE session persists locally and authenticates Agent allowance requests', () => {
   const result = runIsolated(`
     const calls = [];
@@ -486,6 +598,97 @@ test('OAuth PKCE session persists locally and authenticates Agent allowance requ
   assert.equal('accessToken' in output.state, false);
   assert.equal('sessionToken' in output.state, false);
   assert.equal('user_metadata' in output.state, false);
+});
+
+test('duplicate browser callbacks share one exchange and stale callbacks cannot cancel a successful login', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const express = (await import('express')).default;
+    const account = await import('./server/hosted-account.ts');
+    const { mount } = await import('./server/routes/account.ts');
+    const { telemetry } = await import('./server/telemetry.ts');
+    const outcomes = [];
+    telemetry.capture = event => { if (event.event === 'account_login_result') outcomes.push(event.outcome); };
+    const localFetch = globalThis.fetch;
+    let entered, finish, exchanges = 0;
+    const started = new Promise(resolve => { entered = resolve; });
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/sign-out')) return new Response(null, { status: 204 });
+      if (String(url).endsWith('/electron/token')) {
+        exchanges++;
+        entered();
+        await new Promise(resolve => { finish = resolve; });
+      }
+      return authReply(url);
+    };
+    const app = express();
+    mount(app, { appReturnToken: 'test' });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      const base = 'http://127.0.0.1:' + server.address().port;
+      const flow = account.beginHostedOAuth('google', base);
+      const callback = (code) => localFetch(base + '/api/account/oauth/callback?state=' + flow.flowId + '&code=' + code);
+      const first = callback('fixture-code');
+      await started;
+      const duplicate = callback('fixture-code');
+      assert.equal((await callback('different-code')).status, 400);
+      assert.equal((await localFetch(base + '/api/account/oauth/callback?state=' + flow.flowId + '&error=access_denied')).status, 400);
+      assert.equal(account.hostedOAuthStatus(flow.flowId).state, 'pending');
+      finish();
+      assert.deepEqual((await Promise.all([first, duplicate])).map(response => response.status), [200, 200]);
+      assert.equal((await callback('fixture-code')).status, 200);
+      assert.equal(exchanges, 1);
+      assert.deepEqual(outcomes, ['success']);
+      assert.equal(account.hostedOAuthStatus(flow.flowId).state, 'complete');
+      await account.signOutHostedAccount();
+      assert.equal((await callback('fixture-code')).status, 400);
+      assert.equal(exchanges, 1);
+    } finally { server.closeAllConnections(); server.close(); }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('OAuth recovers a response-body interruption and transient session read without re-exchanging, and redacts echoed proof', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const { telemetry } = await import('./server/telemetry.ts');
+    const observations = [];
+    telemetry.capture = event => { if (event.event === 'account_oauth_exchange_result' || event.event === 'agent_setup_result') observations.push(event); };
+    const account = await import('./server/hosted-account.ts');
+    const bodies = [];
+    let reads = 0;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/electron/token')) {
+        const proof = JSON.parse(init.body);
+        bodies.push(proof);
+        if (bodies.length === 1) return new Response(new ReadableStream({ start(controller) {
+          controller.error(Object.assign(new Error('lost response ' + JSON.stringify(proof)), { code: 'ECONNRESET' }));
+        } }));
+      }
+      if (String(url).endsWith('/get-session') && ++reads === 1) throw new Error('net::ERR_SOCKET_NOT_CONNECTED');
+      return authReply(url);
+    };
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await account.exchangeHostedOAuthCode(flow.flowId, 'fixture-code');
+    account.finishHostedOAuth(flow.flowId);
+    assert.equal(bodies.length, 2);
+    assert.deepEqual(bodies[0], bodies[1]);
+    assert.equal(reads, 2);
+    assert.equal(account.hostedOAuthStatus(flow.flowId).state, 'complete');
+    const failedFlow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    let invalidProof;
+    globalThis.fetch = async (_url, init) => {
+      invalidProof = JSON.parse(init.body);
+      return Response.json({ code: 'INVALID_CODE_VERIFIER', message: JSON.stringify(invalidProof) }, { status: 400 });
+    };
+    await assert.rejects(account.exchangeHostedOAuthCode(failedFlow.flowId, 'other-fixture-code'));
+    const serialized = JSON.stringify(observations) + JSON.stringify(account.hostedOAuthStatus(failedFlow.flowId));
+    for (const proof of [bodies[0], invalidProof]) for (const secret of Object.values(proof)) assert.ok(!serialized.includes(secret));
+    assert.ok(serialized.includes('ECONNRESET'));
+    assert.ok(serialized.includes('INVALID_CODE_VERIFIER'));
+  `);
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('OAuth callback explains transport failures without exposing login credentials', () => {
@@ -878,11 +1081,19 @@ test('sign-out invalidates both delayed and not-yet-exchanged OAuth callbacks', 
     const account = await import('./server/hosted-account.ts');
     const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'window');
     let finish;
-    globalThis.fetch = async () => new Promise(resolve => { finish = resolve; });
+    const revoked = [];
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/sign-out')) {
+        revoked.push(new Headers(init.headers).get('authorization'));
+        return new Response(null, { status: 204 });
+      }
+      return new Promise(resolve => { finish = resolve; });
+    };
     const pending = account.exchangeHostedOAuthCode(flow.flowId, 'code');
     await account.signOutHostedAccount();
     finish(Response.json({ token: 'late-session' }));
     await assert.rejects(pending);
+    assert.deepEqual(revoked, ['Bearer late-session']);
     assert.equal(config.getHostedAccountSession(), undefined);
     const unopened = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'window');
     await account.signOutHostedAccount();
@@ -900,7 +1111,8 @@ test('a newer OAuth attempt wins over an older exchange that is already in fligh
     const account = await import('./server/hosted-account.ts');
     const payload = (url, name) => authReply(url, { sessionToken: name, user: { id: name, email: name+'@example.com' } });
     let finish;
-    globalThis.fetch = async () => new Promise(resolve => { finish = resolve; });
+    globalThis.fetch = async (url) => String(url).endsWith('/sign-out')
+      ? new Response(null, { status: 204 }) : new Promise(resolve => { finish = resolve; });
     const older = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'first');
     const pending = account.exchangeHostedOAuthCode(older.flowId, 'old-code');
     const newer = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'second');

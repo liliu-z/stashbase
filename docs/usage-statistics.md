@@ -75,6 +75,7 @@ in provider history; absence is not evidence of source use.
 | `account_sign_in_prompt` | Sign-in modal is shown, skipped, or dismissed without signing in | `entry` (`launch` / `agent` / `sidebar` / `titlebar` / `settings` / `other`), `outcome` (`shown` / `skipped` / `dismissed`) |
 | `account_login_started` | A Google OAuth or email OTP sign-in flow starts | optional `method` (`google` / `email`), optional `entry` |
 | `account_login_result` | Google OAuth or email OTP sign-in completes, fails, is cancelled, or times out | `outcome`, optional `reason` (`user_cancelled` / `superseded` / `timeout`), optional `method` (`google` / `email`), optional `entry` |
+| `account_oauth_exchange_result` | Each desktop OAuth code exchange attempt settles | `request_id`, `attempt` (1–2), `outcome`, `elapsed_ms`, `network_stage` (`relay` / `upstream` / `response`), optional `diagnostic` |
 | `account_signed_out` | Local account is signed out | None |
 | `$identify` | Verified account links its preceding anonymous identity | `$anon_distinct_id` |
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |
@@ -302,6 +303,13 @@ by at least two minutes. Its context includes the signed `clock_skew_seconds`
 (positive when the device is ahead), the direction, and the service's
 `occurred_at`. Delivery uses that service time and survives a clock correction
 before the native spool or queue drains. The warning rearms below one minute.
+OAuth exchange observations correlate the generated request ID with the API HTTP
+log even when response headers are absent. They preserve the safe transport or
+HTTP error code, network stage, elapsed duration, and attempt outcome. The
+one-time code, OAuth state, PKCE verifier, recovery ID, credentials, proxy URLs,
+and request bodies are excluded. The host normalizes OAuth HTTP/body-read failures
+and redacts the exact authorization proof and session token before publishing
+login diagnostics. The terminal `account_login_result` remains one per login flow; attempt observations do not count as additional login failures.
 Account setup failures report specific diagnostic codes for missing or malformed
 API tokens, subject/session binding mismatches, invalid or expired token/session
 lifetimes, and incomplete sessions. Credentials and raw token claims are excluded.

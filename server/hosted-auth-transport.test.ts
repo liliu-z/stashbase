@@ -140,6 +140,7 @@ test('private native relay rejects browser callers, invalid capabilities and des
   for (const path of ['https://attacker.example', '//attacker.example', '/user/../../admin/users', '/user?redirect=https://attacker.example']) {
     assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ path }) })).status, 400);
   }
+  assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ path: '/electron/token', requestId: 'not-a-request-id' }) })).status, 400);
   assert.equal((await fetch(url, { method: 'POST', headers, body: 'x'.repeat(AUTH_REQUEST_LIMIT + 1) })).status, 413);
   assert.equal(calls, 0);
 });

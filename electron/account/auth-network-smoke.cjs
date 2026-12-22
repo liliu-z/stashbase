@@ -41,10 +41,18 @@ app.whenReady().then(async () => {
   });
   await listen(pac);
   const authSession = session.fromPartition('auth-network-smoke', { cache: false });
-  await authSession.setProxy({ mode: 'pac_script', pacScript: `http://127.0.0.1:${pac.address().port}/proxy.pac` });
+  const oauthSession = session.fromPartition('auth-network-smoke-oauth', { cache: false });
+  const proxyConfig = { mode: 'pac_script', pacScript: `http://127.0.0.1:${pac.address().port}/proxy.pac` };
+  await Promise.all([authSession.setProxy(proxyConfig), oauthSession.setProxy(proxyConfig)]);
+  let oauthReconnects = 0;
   bridge = await createAuthNetworkBridge({ fetch: (url, init) => {
     destinations.push(String(url));
-    return authSession.fetch(clockFixture ? `http://127.0.0.1:${pac.address().port}/clock-fixture` : url, init);
+    return authSession.fetch(url, init);
+  }, oauthFetch: async (url, init) => {
+    oauthReconnects++;
+    await oauthSession.closeAllConnections();
+    init.signal.throwIfAborted();
+    return oauthSession.fetch(clockFixture ? `http://127.0.0.1:${pac.address().port}/clock-fixture` : url, init);
   }, onClockSkew: warning => clockWarnings.push(warning) });
   const send = () => fetch(`http://127.0.0.1:${bridge.port}/`, {
     method: 'POST', headers: { 'x-stashbase-auth-network-token': bridge.token },
@@ -57,6 +65,7 @@ app.whenReady().then(async () => {
   // the configured proxy. Relay destination restrictions have their own tests.
   assert.ok(tunnels.includes('api.stashbase.ai:443'),
     `Chromium must send Auth through the PAC-selected proxy; observed ${JSON.stringify(tunnels)}`);
+  assert.equal(oauthReconnects, 1);
   const beforeCredits = tunnels.length;
   const credits = await fetch(`http://127.0.0.1:${bridge.port}/agent-usage`, {
     method: 'POST', headers: { 'x-stashbase-auth-network-token': bridge.token },
@@ -78,15 +87,16 @@ app.whenReady().then(async () => {
   const ingestion = `${new URL(bridge.usageUrl).hostname}:443`;
   assert.ok(tunnels.includes(ingestion),
     `Chromium must send usage through the PAC-selected proxy; observed ${JSON.stringify(tunnels)}`);
-  await authSession.closeAllConnections();
+  assert.equal(oauthReconnects, 1, 'credit and usage calls must not reset OAuth connections');
+  await Promise.all([authSession.closeAllConnections(), oauthSession.closeAllConnections()]);
   await new Promise(resolve => proxy.close(resolve));
-  await authSession.setProxy({ mode: 'fixed_servers', proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}` });
+  await oauthSession.setProxy({ mode: 'fixed_servers', proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}` });
   const unavailable = await send();
   assert.equal(unavailable.status, 502);
   assert.equal((await unavailable.json()).errorCode, 'ERR_PROXY_CONNECTION_FAILED');
   // A successful Chromium response must carry the origin date, rather than
   // the local relay response date, and trigger only one warning per episode.
-  await authSession.setProxy({ mode: 'direct' });
+  await oauthSession.setProxy({ mode: 'direct' });
   clockFixtureDate = new Date(Date.now() - 3 * 3600_000).toUTCString();
   clockFixture = true;
   for (let index = 0; index < 2; index++) {
@@ -96,6 +106,7 @@ app.whenReady().then(async () => {
     assert.equal(result.date, clockFixtureDate);
     assert.deepEqual(JSON.parse(result.body), { token: 'fixture-only' });
   }
+  assert.equal(oauthReconnects, 4, 'each OAuth exchange obtains a fresh connection');
   assert.equal(clockWarnings.length, 1);
   assert.ok(Math.abs(clockWarnings[0].seconds - 10800) <= 2);
   console.log('Auth native smoke passed: PAC CONNECT routing, proxy changes, concrete Chromium failures, and clock skew observation.');

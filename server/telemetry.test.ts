@@ -405,6 +405,28 @@ test('setup diagnostics are redacted at collection even when the caller supplies
   f.service.close();
 });
 
+test('OAuth attempt outcomes retain independent request IDs and redacted failure diagnostics', async () => {
+  const f = fixture();
+  const first = crypto.randomUUID(), second = crypto.randomUUID();
+  f.service.capture({ event: 'account_oauth_exchange_result', request_id: first, attempt: 1,
+    outcome: 'failed', elapsed_ms: 123, network_stage: 'upstream',
+    diagnostic: { code: 'ERR_SOCKET_NOT_CONNECTED', message: 'Connection interrupted token=must-not-leak' } });
+  f.service.capture({ event: 'account_oauth_exchange_result', request_id: second, attempt: 2,
+    outcome: 'success', elapsed_ms: 830, network_stage: 'response' });
+  f.service.capture({ event: 'account_login_result', outcome: 'success', method: 'google' });
+  await tick();
+  const attempts = f.sent.filter(item => item.body.event === 'account_oauth_exchange_result').map(item => item.body.properties);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0].request_id, first);
+  assert.equal(attempts[0].diagnostic.code, 'ERR_SOCKET_NOT_CONNECTED');
+  assert.equal(attempts[0].elapsed_ms, 123);
+  assert.equal(attempts[1].request_id, second);
+  assert.equal(attempts[1].outcome, 'success');
+  assert.equal(f.sent.filter(item => item.body.event === 'account_login_result').length, 1);
+  assert.doesNotMatch(JSON.stringify(f.sent), /must-not-leak/);
+  f.service.close();
+});
+
 test('native sign-in browser handoff diagnostics flow through host agent_setup_result and renderer agent_sign_in_browser', async () => {
   const f = fixture();
   const attemptId = crypto.randomUUID();

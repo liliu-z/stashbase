@@ -20,9 +20,8 @@ import {
   createFailedHostedOAuthFlow,
   createHostedBillingPortal,
   changeHostedBilling,
-  exchangeHostedOAuthCode,
-  failHostedOAuth,
-  finishHostedOAuth,
+  completeHostedOAuthCallback,
+  rejectHostedOAuthProviderCallback,
   fetchHostedAgentAllowance,
   fetchHostedBillingPlans,
   fetchHostedBillingStatus,
@@ -303,11 +302,7 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
       }));
     }
     if (providerError) {
-      if (['access_denied', 'cancelled', 'canceled'].includes(providerErrorCode.toLowerCase())) {
-        cancelHostedOAuth(flowId, providerError);
-      } else {
-        failHostedOAuth(flowId, providerError);
-      }
+      rejectHostedOAuthProviderCallback(flowId, providerErrorCode);
       return res.status(400).type('html').send(oauthResultPage({
         title: 'Sign-in failed', message: providerError, kind: 'error',
         returnStatusUrl: `/api/account/oauth/status?flow=${encodeURIComponent(flowId)}`,
@@ -315,8 +310,7 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
       }));
     }
     try {
-      await exchangeHostedOAuthCode(flowId, authCode);
-      finishHostedOAuth(flowId);
+      await completeHostedOAuthCallback(flowId, authCode);
       log.info('OAuth sign-in completed');
       res.type('html').send(oauthResultPage({
         title: 'Signed in to StashBase',
@@ -327,7 +321,6 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
       }));
     } catch (error: unknown) {
       const message = errorMessage(error);
-      failHostedOAuth(flowId, error);
       res.status(400).type('html').send(oauthResultPage({
         title: 'Sign-in failed', message, kind: 'error',
         returnStatusUrl: `/api/account/oauth/status?flow=${encodeURIComponent(flowId)}`,

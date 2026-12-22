@@ -53,6 +53,7 @@ export interface AccountViewModel {
   openExternal(href: string): Promise<boolean> | void;
   /** The browser round trip is open: started, and not yet reported finished. */
   readonly signInPending: boolean;
+  readonly googleSignInFailed: boolean;
   /** The page the open browser flow started on, for a browser that did not
    *  open by itself. Null when no flow is open. */
   readonly signInUrl: string | null;
@@ -436,6 +437,7 @@ export function useAccount(
     }),
     [queryClient],
   );
+  const googleSignInFailed = !!(signInError ?? firstCommandFailure(startSignIn));
   const currentAccount = account.data ?? null;
   const activeSignInUrl = signInFlow !== null ? signInUrl : null;
 
@@ -450,6 +452,7 @@ export function useAccount(
       accessOpen,
       accessEntry,
       signInPending,
+      googleSignInFailed,
       signInUrl: activeSignInUrl,
       canStopWaiting: signInPending,
     }),
@@ -462,6 +465,7 @@ export function useAccount(
       busy,
       currentAccount,
       failure,
+      googleSignInFailed,
       signInPending,
       stableActions,
     ],

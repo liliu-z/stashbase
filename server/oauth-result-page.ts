@@ -89,7 +89,7 @@ ${appReturnSupported ? `
 <a class="action" id="return-button" href="${APP_RETURN_URL}"${autoReturn ? ' hidden' : ''}>Open StashBase</a>
 <noscript><style>.status { display: none; }</style><p>Return to your running StashBase window.</p></noscript>
 ` : '<p class="status">Return to your running StashBase window.</p>'}
-<p class="hint">${isSuccess ? 'Once StashBase opens, you can close this tab and continue working in the app.' : 'Keep StashBase open while you sign in. You can close this tab and start again from the app.'}</p>
+<p class="hint">${isSuccess ? 'Once StashBase opens, you can close this tab and continue working in the app.' : 'Return to StashBase to try again or sign in with an email code. You can close this tab.'}</p>
 </section>
 </main>
 <footer>A little space for your next big idea.</footer>

@@ -27,6 +27,7 @@ export function AccountAccessDialog({
       : undefined,
   );
   const waiting = !emailVerification && account.signInPending;
+  const emailFallback = !emailVerification && !waiting && account.googleSignInFailed;
   const launch = !emailVerification && account.accessEntry === 'launch';
   const title = emailVerification
     ? 'Verify email sign-in'
@@ -35,7 +36,9 @@ export function AccountAccessDialog({
       : 'Sign in to StashBase';
   const description = emailVerification
     ? 'Verify that you can receive sign-in codes at your account email.'
-    : 'Sign in to get free Agent credits every month.';
+    : emailFallback
+      ? 'Google sign-in could not finish. Sign in with an email code to continue.'
+      : 'Sign in to get free Agent credits every month.';
   const skipAction = launch && (
     <Button
       className="mt-1 w-full"
@@ -53,11 +56,11 @@ export function AccountAccessDialog({
       description={description}
       email={view.email}
       onEmailChange={emailVerification ? undefined : view.setEmail}
-      access={{ ...view, failure: view.failure ?? account.failure }}
+      access={{ ...view, failure: view.failure ?? (view.sent && emailFallback ? null : account.failure) }}
       submitLabel={emailVerification ? 'Verify email' : 'Sign in'}
       onClose={emailVerification?.onClose ?? account.closeAccess}
       choice={
-        !emailVerification && !emailMode ? (
+        !emailVerification && !emailMode && !emailFallback ? (
           <div className="flex flex-col gap-2.5">
             <Button className="w-full" disabled={view.busy} onClick={account.signInWithGoogle}>
               Continue with Google
