@@ -141,6 +141,15 @@
   --badge-green: #22c55e;
   --badge-blue: #3b82f6;
 
+  /* ── Template cover stage ──
+     Covers are transparent watercolor illustrations. Light mode softly
+     dissolves a subtle neutral paper wash into the white card title band;
+     dark mode keeps a uniform low-glare paper stage so charcoal pencil lines
+     stay legible without smearing into surface-3. */
+  --template-cover-top: light-dark(#f5f5f5, #e5e5e5);
+  --template-cover-bottom: light-dark(var(--surface-3), #e5e5e5);
+  --template-cover-fade: light-dark(var(--surface-3), transparent);
+
   /* ── Surface-relative interactive overlays (work on any elevation) ──
      --overlay is the *tint direction* triplet — black for light surfaces,
      white for dark. Components consume it as rgb(var(--overlay) / α), so it
@@ -339,6 +348,9 @@
   --color-hover: var(--hover);
   --color-active: var(--active);
   --color-scrim: var(--scrim);
+  --color-template-cover-top: var(--template-cover-top);
+  --color-template-cover-bottom: var(--template-cover-bottom);
+  --color-template-cover-fade: var(--template-cover-fade);
 
   /* Surface ladder — bg-surface-1..8 utilities */
   --color-surface-1: var(--surface-1);

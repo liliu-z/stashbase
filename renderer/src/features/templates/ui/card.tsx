@@ -36,14 +36,14 @@ export function TemplateCard({
   return (
     <button
       className={cn(
-        'group flex w-full cursor-pointer flex-col overflow-hidden border border-border bg-surface-2 text-left shadow-surface-2 transition-colors duration-fast outline-none hover:border-foreground/25',
+        'group flex w-full cursor-pointer flex-col overflow-hidden border border-border bg-surface-3 text-left transition-colors duration-fast outline-none hover:border-foreground/25',
         shape.card,
         focusRing(),
       )}
       onClick={() => onOpen(entry)}
       type="button"
     >
-      <span className="relative aspect-video overflow-hidden">
+      <span className="relative aspect-video overflow-hidden bg-linear-to-b from-template-cover-top from-65% to-template-cover-bottom">
         {hero && (
           <TemplateImage
             key={hero}
@@ -75,6 +75,12 @@ export function TemplateCard({
             'motion-reduce:transition-none',
           )}
         >
+          {/* Soft mist fade dissolving both transparent and opaque covers into the
+           *  white title band at rest, and riding above the description sheet on hover. */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-full h-9 bg-linear-to-t from-template-cover-fade via-template-cover-fade/50 to-transparent"
+          />
           <span className="overflow-hidden">
             {/* No `block` beside the clamp: `line-clamp-2` sets its own
                 display (-webkit-box), and Tailwind emits `.block` after it, so

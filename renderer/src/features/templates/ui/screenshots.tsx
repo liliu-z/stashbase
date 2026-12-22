@@ -16,8 +16,8 @@ export function TemplateScreenshot({
     <div
       className={cn(
         // Covers are drawn at 16:9, the same frame as the shelf's cards.
-        'relative flex aspect-video w-full items-center justify-center overflow-hidden border border-border bg-surface-3',
-        !screenshot && 'border-dashed',
+        'relative flex aspect-video w-full items-center justify-center overflow-hidden border border-border',
+        screenshot ? 'bg-template-cover-top' : 'border-dashed bg-surface-3',
         shape.panel,
       )}
     >
