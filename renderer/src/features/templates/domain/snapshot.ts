@@ -257,19 +257,21 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn messy requirements into clear architecture plans, explicit trade-offs, and a living decision log.\n\n1. Stress-test a proposal: open any design doc and click "Stress-test this" to surface hidden assumptions, edge cases, and likely failure modes.\n\n2. Lock in decisions: save concise design plans in plans/ and settled choices in context/decisions.md at the project root so conclusions never get lost in chat.',
+      'Take any rough idea—software, product, or system—from scattered thoughts to clear requirements and a complete design doc.\n\n1. Share your idea: click "Design from an idea" and describe what you want to build. The agent clarifies open questions and organizes the requirements first.\n\n2. Draft the design doc: once the requirements look right, the agent writes the full design doc in designs/ and logs settled choices in context/decisions.md at the project root.',
     author: null,
     authorUrl: null,
     category: 'engineering',
-    description: 'Stress-test technical or product designs and keep settled decisions clear.',
+    description: 'Turn a rough idea into clear requirements and a complete design doc.',
     dir: 'systems-architect',
     id: 'systems-architect',
     name: 'Systems Architect',
     onboarding: {
       primary: ['product-systems'],
       keywords: [
-        'architecture',
+        'idea',
+        'requirements',
         'design',
+        'architecture',
         'spec',
         'system',
         'plan',
