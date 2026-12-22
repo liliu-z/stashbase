@@ -49,7 +49,7 @@ import { errorMessage, logger } from '../log.ts';
 import { oauthResultPage } from '../oauth-result-page.ts';
 import { processPrivateTokenMatches } from '../process-private-token.ts';
 import { installationAttribution, isDownloadId } from '../installation-attribution.ts';
-import { currentWindowId } from '../folder.ts';
+import { currentWindowId, getCurrentFolder } from '../folder.ts';
 import { stopAgentRuntime } from '../agent-registry.ts';
 import { stopOpenCodeRuntime } from '../opencode-runtime.ts';
 
@@ -147,18 +147,18 @@ function checkAccountGeneration(req: express.Request): void {
 export function mount(app: express.Express, { appReturnToken }: AccountRouteOptions): void {
   app.get('/api/account', async (req, res) => {
     const refresh = req.query.refresh === '1';
-    res.json(await hostedAccountState(refresh, currentWindowId()));
+    res.json(await hostedAccountState(refresh, currentWindowId(), getCurrentFolder() !== null));
   });
 
   app.post('/api/account/sign-in-prompt/dismiss', async (_req, res) => {
     dismissSignInPrompt();
-    res.json(await hostedAccountState(false, currentWindowId()));
+    res.json(await hostedAccountState(false, currentWindowId(), getCurrentFolder() !== null));
   });
 
   // Developer tools use this to preview the cold-launch sign-in modal again.
   app.delete('/api/account/sign-in-prompt', async (_req, res) => {
     resetSignInPrompt();
-    res.json(await hostedAccountState(false, currentWindowId()));
+    res.json(await hostedAccountState(false, currentWindowId(), getCurrentFolder() !== null));
   });
 
   app.get('/api/account/avatar', async (_req, res) => {

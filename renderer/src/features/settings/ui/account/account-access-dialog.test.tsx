@@ -6,7 +6,7 @@ import { useAccountView } from '@/features/settings/hooks/account-context';
 import type { SignInPromptObserver } from '@/features/settings/hooks/use-account';
 import { AccountProvider } from '@/features/settings/ui/account/account-provider';
 import { accountPort, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
-import { withQueryClient } from '@/test/query';
+import { queryWrapper, withQueryClient } from '@/test/query';
 
 afterEach(cleanup);
 function Entry() {
@@ -105,4 +105,46 @@ it('shows the cold-launch modal with a subtle skip action and dismisses it for t
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(port.dismissSignInPrompt).toHaveBeenCalledOnce();
   expect(observed).toHaveBeenCalledWith('launch', 'skipped');
+});
+it('defers the cold-launch modal until launchPromptEnabled becomes true and re-reads account state', async () => {
+  const observed = vi.fn();
+  let projectOpen = false;
+  const port = accountPort(SIGNED_OUT_ACCOUNT, {
+    load: vi.fn(async () => ({ ...SIGNED_OUT_ACCOUNT, signInPrompt: projectOpen })),
+  });
+  const open = vi.fn(async () => true);
+  const view = withQueryClient(
+    <AccountProvider
+      launchPromptEnabled={false}
+      onSignInPrompt={observed}
+      openExternal={open}
+      port={port}
+    >
+      <Entry />
+    </AccountProvider>,
+  );
+
+  await waitFor(() => expect(port.load).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(observed).not.toHaveBeenCalled();
+
+  projectOpen = true;
+  const Wrapper = queryWrapper(view.client);
+  view.rerender(
+    <Wrapper>
+      <AccountProvider
+        launchPromptEnabled
+        onSignInPrompt={observed}
+        openExternal={open}
+        port={port}
+      >
+        <Entry />
+      </AccountProvider>
+    </Wrapper>,
+  );
+
+  const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+  expect(dialog.getByRole('button', { name: 'Continue without signing in' })).not.toBeNull();
+  expect(port.load).toHaveBeenCalledTimes(2);
+  expect(observed).toHaveBeenCalledWith('launch', 'shown');
 });

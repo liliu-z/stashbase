@@ -142,28 +142,34 @@ test('the sign-in banner: sign-in answers it, sign-out brings it back, Not now h
     };
     const account = await import('./server/hosted-account.ts');
     const config = await import('./server/app-config.ts');
-    const first = await account.hostedAccountState(false, 'win-1');
-    const secondWindow = await account.hostedAccountState(false, 'win-2');
+    const welcomeFirst = await account.hostedAccountState(false, 'win-welcome', false);
+    const first = await account.hostedAccountState(false, 'win-1', true);
+    const secondWindow = await account.hostedAccountState(false, 'win-2', true);
     const started = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'win-1', 'account', 'launch');
     await account.exchangeHostedOAuthCode(started.flowId, 'auth-code-1');
-    const signedIn = await account.hostedAccountState(false, 'win-1');
+    const signedIn = await account.hostedAccountState(false, 'win-1', true);
     await account.signOutHostedAccount();
-    const signedOut = await account.hostedAccountState(false, 'win-1');
+    const signedOut = await account.hostedAccountState(false, 'win-1', true);
     account.resetSignInPrompt();
-    const reset = await account.hostedAccountState(false, 'win-1');
+    const resetOnWelcome = await account.hostedAccountState(false, 'win-welcome', false);
+    const reset = await account.hostedAccountState(false, 'win-1', true);
     account.dismissSignInPrompt();
-    const dismissed = await account.hostedAccountState(false, 'win-1');
+    const dismissed = await account.hostedAccountState(false, 'win-1', true);
     // Not signed in, a sign-out call leaves the dismissal standing.
     await account.signOutHostedAccount();
-    const stillDismissed = await account.hostedAccountState(false, 'win-1');
-    process.stdout.write(JSON.stringify({ first, secondWindow, signedIn, signedOut, reset, dismissed, stillDismissed }));
+    const stillDismissed = await account.hostedAccountState(false, 'win-1', true);
+    process.stdout.write(JSON.stringify({
+      welcomeFirst, first, secondWindow, signedIn, signedOut, resetOnWelcome, reset, dismissed, stillDismissed,
+    }));
   `);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
+  assert.deepEqual(output.welcomeFirst, { signedIn: false, signInPrompt: false });
   assert.deepEqual(output.first, { signedIn: false, signInPrompt: true });
   assert.deepEqual(output.secondWindow, { signedIn: false, signInPrompt: false });
   assert.equal(output.signedIn.signInPrompt, false);
   assert.deepEqual(output.signedOut, { signedIn: false, signInPrompt: false });
+  assert.deepEqual(output.resetOnWelcome, { signedIn: false, signInPrompt: false });
   assert.deepEqual(output.reset, { signedIn: false, signInPrompt: true });
   assert.deepEqual(output.dismissed, { signedIn: false, signInPrompt: false });
   assert.deepEqual(output.stillDismissed, { signedIn: false, signInPrompt: false });

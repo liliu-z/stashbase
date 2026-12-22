@@ -8,16 +8,19 @@ import { AccountAccessDialog } from './account-access-dialog';
 
 export function AccountProvider({
   children,
+  launchPromptEnabled = true,
   onSignInPrompt,
   openExternal,
   port,
 }: {
   children: ReactNode;
+  /** `null` while the window's active project state is still loading. */
+  launchPromptEnabled?: boolean | null | undefined;
   onSignInPrompt?: SignInPromptObserver | undefined;
   openExternal: (href: string) => Promise<boolean> | void;
   port: AccountPort;
 }) {
-  const account = useAccount(port, openExternal, onSignInPrompt);
+  const account = useAccount(port, openExternal, onSignInPrompt, launchPromptEnabled);
   return (
     <AccountPortContext value={port}>
       <AccountContext value={account}>

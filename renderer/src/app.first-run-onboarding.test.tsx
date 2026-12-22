@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -6,6 +6,7 @@ import { Providers } from '@/app/providers';
 import { App } from '@/app/shell';
 import type { TelemetryEvent } from '@/protocols/http/telemetry';
 import { appDependencies, onboardingPort } from '@/test/fakes/app';
+import { accountPort, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import {
   folderPicker,
   projectApi,
@@ -282,5 +283,129 @@ describe('first-run onboarding dialog', () => {
     const events = onboardingEvents(recordUsage);
     expect(new Set(events.map((event) => event.onboarding_id)).size).toBe(1);
     expect(events[3]).toMatchObject({ focus_count: 1, has_note: false });
+  });
+
+  it('shows onboarding before sign-in on fresh install and opens the sign-in modal only after entering a project', async () => {
+    const user = userEvent.setup();
+    const recordUsage = vi.fn();
+    let snapshot = projectRegistrySnapshot({ activeFolder: null, projects: [] });
+    let dismissedPrompt = false;
+    let receive: ((path: string, signal: AbortSignal) => Promise<string | null>) | undefined;
+    const adapters = workspaceAdapters({
+      project: projectApi({
+        load: vi.fn(async () => snapshot),
+        openFolder: vi.fn(async (folderPath) => {
+          snapshot = projectRegistrySnapshot({
+            activeFolder: { path: folderPath, name: 'Existing' },
+            projects: [{ path: folderPath, openedAt: '2026-12-21T00:00:00.000Z' }],
+          });
+          return snapshot;
+        }),
+      }),
+    });
+    adapters.lifecycle.onEnterFolder = (callback) => {
+      receive = callback;
+      return () => {
+        if (receive === callback) receive = undefined;
+      };
+    };
+    adapters.lifecycle.enterFolder = vi.fn(async (folderPath, signal) => {
+      if (!receive) throw new Error('No receiver');
+      const failure = await receive(folderPath, signal);
+      if (failure) throw new Error(failure);
+    });
+    const account = accountPort(SIGNED_OUT_ACCOUNT, {
+      load: vi.fn(async () => ({
+        ...SIGNED_OUT_ACCOUNT,
+        signInPrompt: snapshot.activeFolder !== null && !dismissedPrompt,
+      })),
+      dismissSignInPrompt: vi.fn(async () => {
+        dismissedPrompt = true;
+        return { ...SIGNED_OUT_ACCOUNT, signInPrompt: false };
+      }),
+    });
+    const onboarding = onboardingPort({
+      load: vi.fn(async () => ({ completed: false, skipped: false, updatedAt: null })),
+    });
+    const base = appDependencies();
+    const dependencies = appDependencies({
+      onboarding,
+      recordUsage,
+      project: {
+        api: adapters.project,
+        folderPicker: folderPicker({
+          chooseFolder: vi.fn(async () => ({
+            status: 'selected' as const,
+            folderPath: '/projects/Existing',
+          })),
+        }),
+        lifecycle: adapters.lifecycle,
+      },
+      settings: { ...base.settings, accountApi: account },
+      workspace: { adapters, revealLabel: 'Show in file manager' },
+    });
+
+    render(
+      <Providers>
+        <App dependencies={dependencies} />
+      </Providers>,
+    );
+
+    // Onboarding opens first on Welcome; the sign-in modal stays hidden.
+    expect(await screen.findByRole('button', { name: /Open an existing folder/i })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
+
+    // Entering a project closes onboarding and opens the cold-launch sign-in modal.
+    await user.click(screen.getByRole('button', { name: /Open an existing folder/i }));
+    const signInDialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+    expect(
+      await signInDialog.findByRole('button', { name: 'Continue without signing in' }),
+    ).not.toBeNull();
+    expect(signInDialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'account_sign_in_prompt',
+      entry: 'launch',
+      outcome: 'shown',
+    });
+
+    await user.click(signInDialog.getByRole('button', { name: 'Continue without signing in' }));
+    await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps the sign-in modal closed on Welcome even if onboarding is skipped before entering a project', async () => {
+    const user = userEvent.setup();
+    const adapters = workspaceAdapters({
+      project: projectApi({
+        load: vi.fn(async () => projectRegistrySnapshot({ activeFolder: null, projects: [] })),
+      }),
+    });
+    const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
+    const onboarding = onboardingPort({
+      load: vi.fn(async () => ({ completed: false, skipped: false, updatedAt: null })),
+    });
+    const base = appDependencies();
+    const dependencies = appDependencies({
+      onboarding,
+      project: {
+        api: adapters.project,
+        folderPicker: folderPicker(),
+        lifecycle: adapters.lifecycle,
+      },
+      settings: { ...base.settings, accountApi: account },
+      workspace: { adapters, revealLabel: 'Show in file manager' },
+    });
+
+    render(
+      <Providers>
+        <App dependencies={dependencies} />
+      </Providers>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Skip' })).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
   });
 });

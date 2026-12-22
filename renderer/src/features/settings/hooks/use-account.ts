@@ -92,6 +92,7 @@ export function useAccount(
   port: AccountPort,
   openExternal: (href: string) => Promise<boolean> | void,
   onSignInPrompt?: SignInPromptObserver,
+  launchPromptEnabled: boolean | null = true,
 ): AccountViewModel {
   const queryClient = useQueryClient();
   const account = useQuery(accountQuery(port));
@@ -276,8 +277,30 @@ export function useAccount(
     },
   );
 
-  // Open the centered sign-in modal automatically on a signed-out cold launch.
+  // Re-check account state once a window enters a project so the host can
+  // offer the cold-launch sign-in prompt after onboarding/Welcome rather than
+  // before a project is open.
+  const previousLaunchPromptEnabled = useRef(launchPromptEnabled);
+  useEffect(() => {
+    const wasEnabled = previousLaunchPromptEnabled.current;
+    previousLaunchPromptEnabled.current = launchPromptEnabled;
+    if (wasEnabled === true || launchPromptEnabled !== true || command.current === 'sign-out') {
+      return;
+    }
+    const state = queryClient.getQueryState<HostedAccount>(settingsQueryKeys.account);
+    if (state?.status === 'error') return;
+    if (state?.data?.signedIn || state?.data?.signInPrompt) return;
+    if (wasEnabled === null && state?.status !== 'success') return;
+    void queryClient.refetchQueries(
+      { queryKey: settingsQueryKeys.account, exact: true },
+      { cancelRefetch: true },
+    );
+  }, [launchPromptEnabled, queryClient]);
+
+  // Open the centered sign-in modal automatically on a signed-out cold launch
+  // once the window is inside a project.
   const shouldPromptLaunch =
+    launchPromptEnabled === true &&
     account.data !== undefined &&
     !account.data.signedIn &&
     account.data.signInPrompt &&

@@ -33,8 +33,9 @@ export default function DeveloperToolsDialog({
       <DialogContent>
         <DialogTitle>Developer tools</DialogTitle>
         <DebugBlock runtimes={runtimes} />
-        {/* The sign-in modal appears on a signed-out cold launch; this brings it
-         *  back so that entry can be checked again without restarting. */}
+        {/* The sign-in modal appears on a signed-out cold launch once a project
+         *  is open; this brings it back so that entry can be checked again
+         *  without restarting. */}
         <div className="flex items-center justify-between gap-3">
           <p className="text-caption text-muted-foreground">Cold-launch sign-in modal</p>
           <Button

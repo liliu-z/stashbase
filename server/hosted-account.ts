@@ -79,9 +79,9 @@ const EMAIL_FLOW_TTL_MS = 5 * 60 * 1000;
 const pendingOAuthFlows = new Map<string, PendingOAuthFlow>();
 let emailFlow: PendingEmailFlow | null = null;
 /** Cold-launch sign-in prompt state: lives only for this host process so a
- * signed-out cold launch prompts once (in at most one window), skipping or
- * signing out keeps the rest of the run quiet, and the next cold launch starts
- * fresh. */
+ * signed-out cold launch prompts once (in the first window that opens a
+ * project), skipping or signing out keeps the rest of the run quiet, and the
+ * next cold launch starts fresh. */
 let launchSignInPromptDismissed = false;
 let launchSignInPromptWindowId: string | undefined;
 
@@ -918,11 +918,15 @@ export async function createHostedBillingPortal(): Promise<HostedBillingRedirect
   }
 }
 
-export async function hostedAccountState(_refresh = false, windowId?: string): Promise<HostedAccountState> {
+export async function hostedAccountState(
+  _refresh = false,
+  windowId?: string,
+  promptEligible = true,
+): Promise<HostedAccountState> {
   let session = getHostedAccountSession();
   if (!session) {
     let signInPrompt = false;
-    if (!launchSignInPromptDismissed) {
+    if (!launchSignInPromptDismissed && promptEligible) {
       const normalizedWindow = windowId?.trim() || undefined;
       if (normalizedWindow) {
         if (launchSignInPromptWindowId === undefined || launchSignInPromptWindowId === normalizedWindow) {

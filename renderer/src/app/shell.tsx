@@ -91,11 +91,13 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
 
 function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
   const dependencies = useDependencies();
+  const project = useProject(dependencies.workspace.adapters.project).data;
   return (
     // One account for the window: the sidebar's footer row, the composer's
     // runtime picker, Settings, and onboarding all read the same open sign-in
     // rather than each starting one of their own.
     <AccountProvider
+      launchPromptEnabled={project === undefined ? null : project.activeFolder !== null}
       onSignInPrompt={(signInEntry, outcome) =>
         dependencies.recordUsage({
           event: 'account_sign_in_prompt',
