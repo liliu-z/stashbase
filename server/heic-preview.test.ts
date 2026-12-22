@@ -146,20 +146,36 @@ test('classifies missing codec, corrupt payload, oversized dimensions, timeout, 
     const sample = path.join(dir, "it's $(calc).heic");
     fs.writeFileSync(sample, fs.readFileSync(ORIENTED_HEIC_FIXTURE));
 
-    // Windows missing codec + path must never appear inside PowerShell -Command
-    await assert.rejects(
-      () => decodeHeicPreviewAsync(sample, {
-        platform: 'win32',
-        bypassCache: true,
-        runCommand: async (command, args, opts) => {
-          assert.match(command, /powershell\.exe$/iu);
-          assert.equal(opts.env.STASHBASE_HEIC_IN, sample);
-          assert.equal(args.join(' ').includes('$(calc)'), false, 'paths must never be interpolated into PowerShell');
-          return { exitCode: 4, signal: null, stdout: 'ERR:CODEC_MISSING\n', stderr: '', timedOut: false };
-        },
-      }),
-      (err: unknown) => err instanceof HeicPreviewError && err.code === 'HEIC_CODEC_MISSING' && err.status === 501,
-    );
+    // Windows missing codec + PowerShell non-blocking flags, proxy stripping, and env-only path passing
+    const previousHttpProxy = process.env.HTTP_PROXY;
+    const previousHttpsProxy = process.env.HTTPS_PROXY;
+    process.env.HTTP_PROXY = 'http://127.0.0.1:1';
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:1';
+    try {
+      await assert.rejects(
+        () => decodeHeicPreviewAsync(sample, {
+          platform: 'win32',
+          bypassCache: true,
+          runCommand: async (command, args, opts) => {
+            assert.match(command, /powershell\.exe$/iu);
+            const inputFormatIndex = args.indexOf('-InputFormat');
+            assert.ok(inputFormatIndex >= 0 && args[inputFormatIndex + 1] === 'None', 'PowerShell must pass -InputFormat None to avoid GUI stdin hangs');
+            assert.ok(args.includes('-MTA'), 'PowerShell must pass -MTA to avoid COM STA deadlocks on WinRT awaits');
+            assert.equal(opts.env.HTTP_PROXY, undefined, 'local OS decoder must not inherit HTTP_PROXY');
+            assert.equal(opts.env.HTTPS_PROXY, undefined, 'local OS decoder must not inherit HTTPS_PROXY');
+            assert.equal(opts.env.STASHBASE_HEIC_IN, sample);
+            assert.equal(args.join(' ').includes('$(calc)'), false, 'paths must never be interpolated into PowerShell');
+            return { exitCode: 4, signal: null, stdout: 'ERR:CODEC_MISSING\n', stderr: '', timedOut: false };
+          },
+        }),
+        (err: unknown) => err instanceof HeicPreviewError && err.code === 'HEIC_CODEC_MISSING' && err.status === 501,
+      );
+    } finally {
+      if (previousHttpProxy === undefined) delete process.env.HTTP_PROXY;
+      else process.env.HTTP_PROXY = previousHttpProxy;
+      if (previousHttpsProxy === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = previousHttpsProxy;
+    }
 
     // Linux missing binary (ENOENT)
     await assert.rejects(

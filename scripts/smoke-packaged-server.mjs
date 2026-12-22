@@ -757,7 +757,11 @@ async function smoke(appPath, home) {
         resourcesPath,
       });
       console.log('[smoke] packaged server responded');
-      return await run();
+      const result = await run();
+      if (result?.failures?.length && output.length) {
+        console.error('[smoke] packaged server log tail:\n' + output.join('').slice(-4000));
+      }
+      return result;
     } finally {
       if (child.exitCode == null && child.signalCode == null) {
         const exited = once(child, 'exit');
@@ -835,8 +839,9 @@ try {
   await installSpeechFixture(root, home, args);
   // Only the harness needs access to CI tooling and the pinned model cache.
   // Do not forward provider credentials, developer overrides or signing keys.
+  // Preserve baseline Windows OS paths required by PowerShell/.NET/WinRT.
   for (const key of Object.keys(process.env)) {
-    if (!/^(PATH|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC|SYSTEMDRIVE|TEMP|TMP|TMPDIR|LANG|LC_ALL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE)$/i.test(key))
+    if (!/^(PATH|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC|SYSTEMDRIVE|TEMP|TMP|TMPDIR|LANG|LC_ALL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|ALLUSERSPROFILE|PSMODULEPATH|PUBLIC)$/i.test(key))
       delete process.env[key];
   }
   process.env.STASHBASE_TELEMETRY_DISABLED = '1';
@@ -847,6 +852,8 @@ try {
   process.env.HOME = process.env.USERPROFILE = home;
   process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
   process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+  fs.mkdirSync(process.env.APPDATA, { recursive: true });
+  fs.mkdirSync(process.env.LOCALAPPDATA, { recursive: true });
   process.chdir(sandbox);
   await smoke(app, home);
 } finally {

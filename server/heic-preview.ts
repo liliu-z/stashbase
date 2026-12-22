@@ -10,7 +10,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { logger } from './log.ts';
 import { rasterImageType } from './raster-image.ts';
+
+const log = logger('heic-preview');
 
 const MAX_HEIC_SOURCE_BYTES = 32 * 1024 * 1024;
 const MAX_HEIC_DIMENSION = 16_384;
@@ -586,6 +589,14 @@ async function decodeWithOsCodec(
       STASHBASE_HEIC_MAX_PIXELS: String(options.maxPixels),
       STASHBASE_HEIC_MAX_PREVIEW_DIM: String(options.maxPreviewDimension),
     };
+    // Local OS image decoding never uses network proxies; strip proxy vars
+    // (case-insensitively on Windows) so a dead loopback proxy cannot stall
+    // runtime initialization.
+    for (const key of Object.keys(baseEnv)) {
+      if (/^(?:HTTP|HTTPS|ALL|NO)_PROXY$/iu.test(key)) {
+        delete baseEnv[key];
+      }
+    }
 
     let result: HeicCommandResult;
     if (options.platform === 'darwin') {
@@ -595,9 +606,22 @@ async function decodeWithOsCodec(
         { env: baseEnv, signal: options.signal, timeoutMs: options.timeoutMs },
       );
     } else if (options.platform === 'win32') {
+      // -InputFormat None prevents PowerShell 5.1 from blocking on redirected/NUL
+      // stdin when spawned from a GUI subsystem app (packaged Electron); -MTA
+      // avoids COM STA deadlocks on synchronous WinRT BitmapDecoder awaits.
       result = await options.runCommand(
         windowsPowerShellPath(),
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', WINDOWS_WIC_SCRIPT],
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-InputFormat',
+          'None',
+          '-MTA',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          WINDOWS_WIC_SCRIPT,
+        ],
         { env: baseEnv, signal: options.signal, timeoutMs: options.timeoutMs },
       );
     } else if (options.platform === 'linux') {
@@ -615,6 +639,12 @@ async function decodeWithOsCodec(
     }
 
     if (result.timedOut) {
+      log.warn('HEIC OS codec timed out', {
+        platform: options.platform,
+        timeoutMs: options.timeoutMs,
+        stdout: result.stdout.trim().slice(0, 500),
+        stderr: result.stderr.trim().slice(0, 500),
+      });
       throw new HeicPreviewError(
         'HEIC_DECODE_TIMEOUT',
         504,
