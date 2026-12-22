@@ -3,7 +3,7 @@
  * audio-decode-only FFmpeg binary into bounded 16 kHz mono 16-bit LE PCM chunks
  * for `transcribeAudioFile`.
  */
-import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { spawn, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioNull, type StdioPipe } from 'node:child_process';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { TranscribeAudioProgress } from './transcribe-file.ts';
@@ -15,6 +15,7 @@ const DURATION_RE = /Duration:\s*(\d+):(\d{2}):(\d{2})(?:\.(\d+))?/u;
 
 export interface FfmpegDecoderOptions {
   resolveBinary: (signal?: AbortSignal) => Promise<string>;
+  spawnProcess?: (binary: string, args: string[], options: SpawnOptionsWithStdioTuple<StdioNull, StdioPipe, StdioPipe>) => ChildProcessByStdio<null, Readable, Readable>;
 }
 
 export function parseFfmpegDurationMs(stderr: string): number {
@@ -70,7 +71,7 @@ export function createFfmpegAudioDecoder(options: FfmpegDecoderOptions) {
     const binaryPath = await options.resolveBinary(signal);
     signal?.throwIfAborted();
 
-    const child = spawn(
+    const child = (options.spawnProcess ?? spawn)(
       binaryPath,
       [
         '-nostdin',

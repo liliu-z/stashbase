@@ -3,24 +3,22 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
 import {
   classifyFfmpegError,
   createFfmpegAudioDecoder,
   parseFfmpegDurationMs,
 } from './ffmpeg-decoder.ts';
 
-async function writeFakeFfmpeg(tempDir: string, scriptBody: string): Promise<string> {
+async function fakeFfmpegDecoder(tempDir: string, scriptBody: string) {
   const scriptPath = path.join(tempDir, 'fake-ffmpeg.mjs');
   await fs.writeFile(scriptPath, scriptBody, 'utf8');
-  if (process.platform === 'win32') {
-    const cmdPath = path.join(tempDir, 'fake-ffmpeg.cmd');
-    await fs.writeFile(cmdPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, 'utf8');
-    return cmdPath;
-  }
-  const shPath = path.join(tempDir, 'fake-ffmpeg.sh');
-  await fs.writeFile(shPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, 'utf8');
-  await fs.chmod(shPath, 0o755);
-  return shPath;
+  return createFfmpegAudioDecoder({
+    resolveBinary: async () => scriptPath,
+    // Exercise the real subprocess and streams on all OSes without launching a
+    // Windows batch file (Node rejects direct .cmd spawning without a shell).
+    spawnProcess: (binary, args, options) => spawn(process.execPath, [binary, ...args], options),
+  });
 }
 
 test('parseFfmpegDurationMs parses HH:MM:SS.xx strings accurately', () => {
@@ -45,7 +43,7 @@ test('createFfmpegAudioDecoder streams aligned 16 kHz PCM16 chunks and reports d
   t.after(() => fs.rm(tempDir, { recursive: true, force: true }));
 
   // Emit 2.5 seconds (80,000 bytes) in uneven odd-sized writes to verify chunk alignment.
-  const fakeBin = await writeFakeFfmpeg(
+  const decoder = await fakeFfmpegDecoder(
     tempDir,
     `
 process.stderr.write('Input #0, mp3, from "demo.mp3":\\n  Duration: 00:00:02.50, bitrate: 128 kb/s\\n');
@@ -58,9 +56,6 @@ process.stdout.write(buf.subarray(50003));
 `,
   );
 
-  const decoder = createFfmpegAudioDecoder({
-    resolveBinary: async () => fakeBin,
-  });
 
   const chunks: number[] = [];
   const progresses: Array<{ decodedMs: number; durationMs: number }> = [];
@@ -81,16 +76,13 @@ test('createFfmpegAudioDecoder surfaces actionable error when file has no audio 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-ffmpeg-noaudio-'));
   t.after(() => fs.rm(tempDir, { recursive: true, force: true }));
 
-  const fakeBin = await writeFakeFfmpeg(
+  const decoder = await fakeFfmpegDecoder(
     tempDir,
     `
 process.stderr.write('Output file #0 does not contain any stream\\n');
 process.exit(1);
 `,
   );
-  const decoder = createFfmpegAudioDecoder({
-    resolveBinary: async () => fakeBin,
-  });
 
   await assert.rejects(
     () => decoder(path.join(tempDir, 'silent.mp4'), () => {}),
@@ -102,16 +94,13 @@ test('createFfmpegAudioDecoder kills child process immediately when AbortSignal 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-ffmpeg-kill-'));
   t.after(() => fs.rm(tempDir, { recursive: true, force: true }));
 
-  const fakeBin = await writeFakeFfmpeg(
+  const decoder = await fakeFfmpegDecoder(
     tempDir,
     `
 process.stdout.write(Buffer.alloc(32000));
 setInterval(() => {}, 1000);
 `,
   );
-  const decoder = createFfmpegAudioDecoder({
-    resolveBinary: async () => fakeBin,
-  });
 
   const controller = new AbortController();
   let seenChunk = false;
