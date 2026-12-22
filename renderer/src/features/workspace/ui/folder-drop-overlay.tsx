@@ -21,9 +21,9 @@ export function FolderDropOverlay() {
         offset={2}
         shadowLevel={3}
       >
-        <p className="text-title font-medium text-foreground">Drop a folder to open it</p>
+        <p className="text-title font-medium text-foreground">Drop a folder to open</p>
         <p className="text-caption text-muted-foreground">
-          Release to open this local directory as a StashBase project.
+          Open as a project to work with your agent.
         </p>
       </Elevated>
     </div>

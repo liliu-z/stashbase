@@ -1,11 +1,10 @@
 /** The Welcome screen's Recent projects column: single-line rows, one shared
  *  right-click and "…" menu per row (Reveal + Remove from recent), and a
- *  header search toggle once the list grows past the five visible rows. */
+ *  header search toggle whenever recent projects exist. */
 import { ExternalLink, LoaderCircle, MoreHorizontal, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { CommandInput } from '@/components/ui/command-menu';
 import {
   DropdownContent,
   DropdownMenu,
@@ -29,9 +28,6 @@ import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { PathTail } from '@/shared/ui/path-tail';
 import { holdsTextSelection } from '@/shared/utils/click-intent';
-
-/** Five 2.5rem rows fit before the header search toggle appears. */
-const FILTER_THRESHOLD = 5;
 
 /** The row's one menu. Its "…" button opens it beneath itself; a right click
  *  on the row opens the same menu at the pointer. */
@@ -177,8 +173,8 @@ export function RecentProjects({
   const [filterOpen, setFilterOpen] = useState(false);
   const filterField = useRef<HTMLDivElement>(null);
 
-  const filterShown = projects.length > FILTER_THRESHOLD;
-  const activeFilter = filterShown && filterOpen;
+  const hasProjects = projects.length > 0;
+  const activeFilter = hasProjects && filterOpen;
   useEffect(() => {
     if (!activeFilter) return;
     filterField.current?.querySelector('input')?.focus();
@@ -201,66 +197,74 @@ export function RecentProjects({
       })
     : projects;
 
-  const headerAction = filterShown ? (
-    <Tooltip content="Filter recent" side="bottom">
-      <Button
-        aria-label="Filter recent"
-        onClick={() => setFilterOpen(true)}
-        size="icon-compact"
-        variant="ghost"
-      >
-        <Search aria-hidden="true" />
-      </Button>
-    </Tooltip>
-  ) : undefined;
-
-  const searchHeader = activeFilter ? (
-    <div
-      className="[&>div]:h-10 [&>div>svg]:size-3.5"
-      onBlur={(event) => {
-        if (query) return;
-        if (event.currentTarget.contains(event.relatedTarget)) return;
-        setFilterOpen(false);
-      }}
-      ref={filterField}
-    >
-      <CommandInput
-        aria-label="Filter recent projects"
-        autoComplete="off"
-        className="text-body"
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            closeFilter();
-          }
-        }}
-        placeholder="Filter recent…"
-        spellCheck={false}
-        trailing={
-          <Button
-            aria-label="Close filter"
-            onClick={closeFilter}
-            size="icon-compact"
-            variant="ghost"
-          >
-            <X aria-hidden="true" />
-          </Button>
-        }
-        value={query}
-      />
-    </div>
-  ) : undefined;
-
   const shape = useShape();
 
   return (
     <section aria-label="Recent projects" className="flex min-w-0 flex-col">
-      <div className="mb-3 flex h-7 items-center justify-between gap-3">
-        <h2 className="text-title font-medium tracking-tight text-foreground">Recent projects</h2>
-        {!activeFilter && headerAction && (
-          <div className="-mr-1 flex items-center">{headerAction}</div>
-        )}
+      <div className="mb-2.5 flex h-7 items-center justify-between gap-3 pl-1">
+        <h2 className="shrink-0 text-body font-medium text-muted-foreground">Recent projects</h2>
+        {hasProjects &&
+          (activeFilter ? (
+            <div
+              className={cn(
+                'flex h-7 w-48 max-w-[55%] items-center gap-1.5 bg-muted/80 px-2.5 transition-colors duration-fast focus-within:bg-hover',
+                shape.item,
+              )}
+              onBlur={(event) => {
+                if (query) return;
+                if (event.currentTarget.contains(event.relatedTarget)) return;
+                setFilterOpen(false);
+              }}
+              ref={filterField}
+            >
+              <Search
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+              />
+              <input
+                aria-label="Filter recent projects"
+                autoComplete="off"
+                className="h-full min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground/75"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    closeFilter();
+                  }
+                }}
+                placeholder="Filter recent…"
+                spellCheck={false}
+                type="text"
+                value={query}
+              />
+              <button
+                aria-label="Close filter"
+                className={cn(
+                  '-mr-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center text-muted-foreground/70 transition-colors duration-fast outline-none hover:text-foreground',
+                  shape.mark,
+                  focusRing(),
+                )}
+                onClick={closeFilter}
+                type="button"
+              >
+                <X aria-hidden="true" className="size-3" strokeWidth={2} />
+              </button>
+            </div>
+          ) : (
+            <div className="-mr-1 flex items-center">
+              <Tooltip content="Filter recent" side="bottom">
+                <Button
+                  aria-label="Filter recent"
+                  onClick={() => setFilterOpen(true)}
+                  size="icon-compact"
+                  variant="ghost"
+                >
+                  <Search aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            </div>
+          ))}
       </div>
       <div
         className={cn(
@@ -268,7 +272,6 @@ export function RecentProjects({
           shape.card,
         )}
       >
-        {searchHeader && <div className="shrink-0 border-b border-border/60">{searchHeader}</div>}
         {projects.length === 0 ? (
           <p className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
             No recent projects yet.

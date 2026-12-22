@@ -110,10 +110,15 @@ describe('project welcome', () => {
     expect(screen.getByText('No recent projects yet.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import from GitHub' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Open a project' }));
+    const openButton = screen.getByRole('button', { name: 'Open a project' });
+    const createButton = screen.getByRole('button', { name: 'Create a project' });
+    expect(
+      Boolean(openButton.compareDocumentPosition(createButton) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    await user.click(openButton);
     expect(chooseFolder).toHaveBeenLastCalledWith();
 
-    await user.click(screen.getByRole('button', { name: 'Create a project' }));
+    await user.click(createButton);
     const dialog = within(await screen.findByRole('dialog'));
     await user.type(dialog.getByRole('textbox', { name: 'Project name' }), 'Client Notes');
     const submit = dialog.getByRole('button', { name: 'Create project' }) as HTMLButtonElement;
@@ -373,10 +378,8 @@ describe('project welcome', () => {
     // Desktop file drags show the drop veil and clear on leave.
     fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
     const veil = screen.getByTestId('welcome-drop-veil');
-    expect(veil.textContent).toContain('Drop a folder to open it');
-    expect(veil.textContent).toContain(
-      'Release to open this local directory as a StashBase project.',
-    );
+    expect(veil.textContent).toContain('Drop a folder to open');
+    expect(veil.textContent).toContain('Open as a project to work with your agent.');
     fireDrag(dropSurface, 'dragleave', transfer(['Files']));
     expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
 

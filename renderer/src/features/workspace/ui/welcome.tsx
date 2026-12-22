@@ -1,8 +1,8 @@
 /** What a window shows before any folder is open: the project's recent
- *  folders, the three ways to add one, and the Templates band the caller
+ *  folders, the two ways to add one, and the Templates band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
-import { FolderOpen, LoaderCircle, Plus } from 'lucide-react';
+import { FolderOpen, FolderPlus, LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,6 @@ import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
-import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/shared/brand/logo';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -52,7 +51,6 @@ export function ProjectWelcome({
   const removal = useRemoveFolder(api, lifecycle);
   const reveal = useRevealFolder(api);
   const shape = useShape();
-  const sizeClasses = useSize();
   const createDialog = folders.createDialog;
   const drop = useFolderDrop({
     disabled:
@@ -122,10 +120,8 @@ export function ProjectWelcome({
             <section aria-label="Choose a project" className="mt-9 w-full max-w-5xl">
               <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
                 <div className="flex min-w-0 flex-col">
-                  <div className="mb-3 flex h-7 items-center">
-                    <h2 className="text-title font-medium tracking-tight text-foreground">
-                      Start a project
-                    </h2>
+                  <div className="mb-2.5 flex h-7 items-center pl-1">
+                    <h2 className="text-body font-medium text-muted-foreground">Start a project</h2>
                   </div>
                   <div
                     className={cn(
@@ -136,42 +132,10 @@ export function ProjectWelcome({
                     <ul aria-label="Add a project" className="flex flex-1 flex-col p-2">
                       <li className="flex flex-1">
                         <button
-                          aria-label="Create a project"
-                          className={cn(
-                            'group flex w-full cursor-pointer items-center gap-4 px-3.5 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-                            sizeClasses.radius,
-                            focusRing(),
-                          )}
-                          disabled={folders.isPending}
-                          onClick={folders.create}
-                          type="button"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'flex size-10 shrink-0 items-center justify-center bg-foreground text-surface-3 transition-transform duration-fast group-hover:scale-[1.03]',
-                              shape.item,
-                            )}
-                          >
-                            <Plus className="size-5" strokeWidth={1.75} />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-body font-medium text-foreground">
-                              New project
-                            </span>
-                            <span className="mt-0.5 block truncate text-caption text-muted-foreground">
-                              Start with a clean setup, then add your files.
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                      <li aria-hidden="true" className="mx-3.5 border-t border-border/60" />
-                      <li className="flex flex-1">
-                        <button
                           aria-label="Open a project"
                           className={cn(
                             'group flex w-full cursor-pointer items-center gap-4 px-3.5 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-                            sizeClasses.radius,
+                            shape.panel,
                             focusRing(),
                           )}
                           disabled={folders.isPending}
@@ -181,7 +145,7 @@ export function ProjectWelcome({
                           <span
                             aria-hidden="true"
                             className={cn(
-                              'flex size-10 shrink-0 items-center justify-center bg-muted text-foreground/75 transition-colors duration-fast group-hover:text-foreground',
+                              'flex size-10 shrink-0 items-center justify-center bg-foreground text-surface-3 transition-transform duration-fast group-hover:scale-[1.03]',
                               shape.item,
                             )}
                           >
@@ -199,7 +163,39 @@ export function ProjectWelcome({
                               Open existing folder
                             </span>
                             <span className="mt-0.5 block truncate text-caption text-muted-foreground">
-                              Open as a project, or drop one here.
+                              Open as a project to work with your agent.
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                      <li aria-hidden="true" className="mx-3.5 border-t border-border/60" />
+                      <li className="flex flex-1">
+                        <button
+                          aria-label="Create a project"
+                          className={cn(
+                            'group flex w-full cursor-pointer items-center gap-4 px-3.5 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                            shape.panel,
+                            focusRing(),
+                          )}
+                          disabled={folders.isPending}
+                          onClick={folders.create}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'flex size-10 shrink-0 items-center justify-center border border-transparent bg-muted text-foreground/75 transition-[background-color,border-color,color,transform] duration-fast group-hover:scale-[1.03] group-hover:border-border group-hover:bg-surface-3 group-hover:text-foreground',
+                              shape.item,
+                            )}
+                          >
+                            <FolderPlus className="size-5" strokeWidth={1.5} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-medium text-foreground">
+                              New project
+                            </span>
+                            <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                              Create a fresh folder built for your agent.
                             </span>
                           </span>
                         </button>
@@ -241,10 +237,8 @@ export function ProjectWelcome({
 
             {templates && (
               <section className="mt-9 w-full max-w-5xl">
-                <div className="mb-3 flex h-7 items-center">
-                  <h2 className="text-title font-medium tracking-tight text-foreground">
-                    Templates
-                  </h2>
+                <div className="mb-2.5 flex h-7 items-center pl-1">
+                  <h2 className="text-body font-medium text-muted-foreground">Templates</h2>
                 </div>
                 {templates}
               </section>
