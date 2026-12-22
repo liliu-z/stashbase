@@ -4,6 +4,8 @@ A simple, animated 9:16 Christmas card project. Keep every interaction light, wa
 
 ## Files
 
+*(Files live at the project root on current installs, or inside `christmas-card/` on older installs—use whichever layout exists and keep every edit, command, and link relative to it.)*
+
 * **Live card**: [index.html](index.html) plays the 9:16 particle Christmas tree animation with *We Wish You a Merry Christmas* background music ([assets/bgm.mp3](assets/bgm.mp3)), loads its text, color theme, and music toggle from [assets/card.json](assets/card.json), and has a **Save MP4** button that saves a 9:16 `.mp4` video (with music when unmuted) directly into `cards/`.
 * **Card data**: [assets/card.json](assets/card.json) holds `to`, `greeting`, `message`, `from`, `theme` (`winter-pine`, `classic-crimson`, `cozy-parchment`, or `midnight-gold`), and `music` (`true` by default).
 * **Video export script**: [scripts/export-video.js](scripts/export-video.js) renders the current card into a phone-ready 720×1280 H.264 + AAC `.mp4` with background music inside `cards/` in ~1–2 seconds.

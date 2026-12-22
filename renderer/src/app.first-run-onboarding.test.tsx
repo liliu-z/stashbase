@@ -258,7 +258,7 @@ describe('first-run onboarding dialog', () => {
 
     expect(await screen.findByText('Welcome to StashBase')).not.toBeNull();
     await user.click(screen.getByRole('button', { name: /Create a new project/i }));
-    await user.click(screen.getByRole('button', { name: 'Building in public' }));
+    await user.click(screen.getByRole('button', { name: 'LinkedIn & content' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;
     await waitFor(() => expect(locationInput.value).toBeTruthy());
