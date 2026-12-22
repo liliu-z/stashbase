@@ -102,10 +102,12 @@ describe('project welcome', () => {
 
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(screen.getByText('Set up your workspace once. Reuse it every time.')).not.toBeNull();
+    expect(
+      screen.getByText('Where your agent can search and work with your files.'),
+    ).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Start a project' })).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
-    expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
+    expect(screen.getByText('No recent projects yet.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import from GitHub' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open a project' }));
@@ -444,9 +446,7 @@ describe('project welcome', () => {
     expect(await screen.findByText('Projects unavailable.')).not.toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() =>
-      expect(screen.getByText('Projects you open will appear here.')).not.toBeNull(),
-    );
+    await waitFor(() => expect(screen.getByText('No recent projects yet.')).not.toBeNull());
   });
 
   it('reveals a recent folder from its row menu and reports when it cannot be shown', async () => {
@@ -477,52 +477,6 @@ describe('project welcome', () => {
         'The project folder could not be shown. Check that it is still available.',
       ),
     ).not.toBeNull();
-  });
-
-  it('offers a featured welcome-card template inside Start a project and triggers its creation', async () => {
-    const onOpenFeaturedTemplate = vi.fn();
-    renderWelcome({
-      api: { load: vi.fn(async () => emptyProject) },
-      featuredTemplate: { id: 'christmas-card', name: 'Christmas Card' },
-      onOpenFeaturedTemplate,
-    });
-
-    const user = userEvent.setup();
-    const entry = await screen.findByRole('button', { name: 'Create Christmas Card project' });
-    expect(screen.getByText('A card for you')).not.toBeNull();
-    await user.click(entry);
-
-    expect(onOpenFeaturedTemplate).toHaveBeenCalledTimes(1);
-  });
-
-  it('omits the A card for you caption once a matching project is already in Recent projects', async () => {
-    const openedChristmasCard = projectRegistrySnapshot({
-      activeFolder: null,
-      projects: [
-        {
-          openedAt: '2026-12-17T00:00:00.000Z',
-          path: '/home/person/Documents/StashBase/Christmas Card',
-        },
-      ],
-    });
-    renderWelcome({
-      api: { load: vi.fn(async () => openedChristmasCard) },
-      featuredTemplate: { id: 'christmas-card', name: 'Christmas Card' },
-    });
-
-    expect(
-      await screen.findByRole('button', { name: 'Create Christmas Card project' }),
-    ).not.toBeNull();
-    expect(screen.queryByText('A card for you')).toBeNull();
-  });
-
-  it('omits the featured template button when no welcome-card template is provided', async () => {
-    renderWelcome({
-      api: { load: vi.fn(async () => emptyProject) },
-    });
-
-    expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /Christmas Card/u })).toBeNull();
   });
 
   it('automatically prunes missing recent projects when Welcome opens and notifies peer windows', async () => {
@@ -577,7 +531,7 @@ describe('project welcome', () => {
     renderWelcome({
       api: { load: vi.fn(async () => emptyProject), pruneMissing },
     });
-    expect(await screen.findByText('Projects you open will appear here.')).not.toBeNull();
+    expect(await screen.findByText('No recent projects yet.')).not.toBeNull();
     expect(pruneMissing).not.toHaveBeenCalled();
   });
 

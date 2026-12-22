@@ -2,7 +2,7 @@
  *  folders, the three ways to add one, and the Templates band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, FolderOpen, LoaderCircle, Plus } from 'lucide-react';
+import { FolderOpen, LoaderCircle, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -11,22 +11,20 @@ import type {
   ProjectRegistryPort,
 } from '@/features/workspace/application/ports';
 import { projectQuery } from '@/features/workspace/application/queries';
-import { folderName, isTemporaryFolderPath } from '@/features/workspace/domain/project';
+import { isTemporaryFolderPath } from '@/features/workspace/domain/project';
 import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { usePruneMissingProjects } from '@/features/workspace/hooks/use-prune-missing-projects';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { focusRing } from '@/lib/focus-ring';
+import { useShape } from '@/lib/shape-context';
 import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/shared/brand/logo';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
 import { FolderDropOverlay } from './folder-drop-overlay';
-import { FramedColumn } from './framed-column';
-import { HolidayCardEntry } from './holiday-card';
-import newProjectIllustration from './new-project-illustration.webp';
 import { RecentProjects } from './recent-projects';
 import { RemoveFolderDialog } from './remove-folder-dialog';
 
@@ -40,25 +38,6 @@ export interface ProjectWelcomeProps {
   lifecycle: ProjectLifecyclePort;
   /** Platform label for revealing a folder in the file manager. */
   revealLabel?: string;
-  /** Optional template marked `welcome-card`, featured in Start a project. */
-  featuredTemplate?: { readonly id: string; readonly name: string } | null | undefined;
-  /** Opens the Create project dialog pre-selected with the featured template. */
-  onOpenFeaturedTemplate?: (() => void) | undefined;
-}
-
-/** Hand-drawn stationery spot illustration matching the Template covers
- *  (warm golden-ochre folder, cobalt pen, and pine completion mark). */
-function NewProjectIllustration() {
-  return (
-    <img
-      alt=""
-      aria-hidden="true"
-      className="pointer-events-none mr-5 hidden h-[92px] w-[94px] shrink-0 object-contain opacity-[0.82] brightness-[1.03] saturate-[0.72] select-none @min-[24rem]:block"
-      decoding="async"
-      draggable={false}
-      src={newProjectIllustration}
-    />
-  );
 }
 
 export function ProjectWelcome({
@@ -67,13 +46,12 @@ export function ProjectWelcome({
   templates,
   isRestoringSession = false,
   lifecycle,
-  featuredTemplate = null,
-  onOpenFeaturedTemplate,
   revealLabel = 'Show in file manager',
 }: ProjectWelcomeProps) {
   const project = useQuery(projectQuery(api));
   const removal = useRemoveFolder(api, lifecycle);
   const reveal = useRevealFolder(api);
+  const shape = useShape();
   const sizeClasses = useSize();
   const createDialog = folders.createDialog;
   const drop = useFolderDrop({
@@ -115,11 +93,6 @@ export function ProjectWelcome({
   // do from the sidebar's switcher. They remain projects.
   const recent = project.data.projects.filter((member) => !isTemporaryFolderPath(member.path));
   const opening = folders.pendingRequest?.kind === 'open';
-  const featuredUnopened = featuredTemplate
-    ? !recent.some(
-        (member) => folderName(member.path).toLowerCase() === featuredTemplate.name.toLowerCase(),
-      )
-    : false;
 
   return (
     <>
@@ -142,83 +115,98 @@ export function ProjectWelcome({
                 </h1>
               </div>
               <p className="mt-2.5 text-body leading-relaxed text-muted-foreground">
-                Set up your workspace once. Reuse it every time.
+                Where your agent can search and work with your files.
               </p>
             </div>
 
             <section aria-label="Choose a project" className="mt-9 w-full max-w-5xl">
-              <div className="grid grid-cols-1 gap-5 @min-[44rem]:grid-cols-2">
-                <FramedColumn title="Start a project">
-                  <ul aria-label="Add a project" className="@container flex flex-1 flex-col">
-                    <li className="flex flex-1 flex-col items-stretch justify-between gap-4 px-5 pt-2 pb-4 @min-[24rem]:flex-row @min-[24rem]:items-center @min-[24rem]:gap-6">
-                      <div className="min-w-0 flex-1">
-                        <Button
+              <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
+                <div className="flex min-w-0 flex-col">
+                  <div className="mb-3 flex h-7 items-center">
+                    <h2 className="text-title font-medium tracking-tight text-foreground">
+                      Start a project
+                    </h2>
+                  </div>
+                  <div
+                    className={cn(
+                      'flex h-[12.5rem] min-w-0 flex-col overflow-hidden border border-border bg-surface-3',
+                      shape.card,
+                    )}
+                  >
+                    <ul aria-label="Add a project" className="flex flex-1 flex-col p-2">
+                      <li className="flex flex-1">
+                        <button
                           aria-label="Create a project"
-                          disabled={folders.isPending}
-                          leadingIcon={Plus}
-                          onClick={folders.create}
-                          size="compact"
-                        >
-                          New project
-                        </Button>
-                        <p className="mt-3 text-caption leading-relaxed text-muted-foreground">
-                          Start with a clean setup, then add your files.
-                        </p>
-                      </div>
-                      {featuredTemplate ? (
-                        <HolidayCardEntry
-                          disabled={folders.isPending}
-                          name={featuredTemplate.name}
-                          onOpen={onOpenFeaturedTemplate}
-                          unopened={featuredUnopened}
-                        />
-                      ) : (
-                        <NewProjectIllustration />
-                      )}
-                    </li>
-                    <li className="px-2 pb-2.5">
-                      <div className="mx-3 mb-2 border-t border-border/60" />
-                      <button
-                        aria-label="Open a project"
-                        className={cn(
-                          'group flex h-10 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-                          sizeClasses.radius,
-                          focusRing(),
-                        )}
-                        disabled={folders.isPending}
-                        onClick={folders.open}
-                        type="button"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          {opening ? (
-                            <LoaderCircle
-                              aria-hidden="true"
-                              className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin"
-                              strokeWidth={1.5}
-                            />
-                          ) : (
-                            <FolderOpen
-                              aria-hidden="true"
-                              className="size-3.5 shrink-0 text-muted-foreground transition-colors duration-fast group-hover:text-foreground"
-                              strokeWidth={1.5}
-                            />
+                          className={cn(
+                            'group flex w-full cursor-pointer items-center gap-4 px-3.5 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                            sizeClasses.radius,
+                            focusRing(),
                           )}
-                          <span className="truncate text-caption font-medium text-foreground">
-                            Open existing folder
+                          disabled={folders.isPending}
+                          onClick={folders.create}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'flex size-10 shrink-0 items-center justify-center bg-foreground text-surface-3 transition-transform duration-fast group-hover:scale-[1.03]',
+                              shape.item,
+                            )}
+                          >
+                            <Plus className="size-5" strokeWidth={1.75} />
                           </span>
-                          <span className="truncate text-caption text-muted-foreground">
-                            or drop here
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-medium text-foreground">
+                              New project
+                            </span>
+                            <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                              Start with a clean setup, then add your files.
+                            </span>
                           </span>
-                        </span>
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0 text-muted-foreground/60 transition-[color,transform] duration-fast group-hover:translate-x-0.5 group-hover:text-foreground"
-                          strokeWidth={1.5}
-                        />
-                      </button>
-                    </li>
-                  </ul>
-                </FramedColumn>
+                        </button>
+                      </li>
+                      <li aria-hidden="true" className="mx-3.5 border-t border-border/60" />
+                      <li className="flex flex-1">
+                        <button
+                          aria-label="Open a project"
+                          className={cn(
+                            'group flex w-full cursor-pointer items-center gap-4 px-3.5 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                            sizeClasses.radius,
+                            focusRing(),
+                          )}
+                          disabled={folders.isPending}
+                          onClick={folders.open}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'flex size-10 shrink-0 items-center justify-center bg-muted text-foreground/75 transition-colors duration-fast group-hover:text-foreground',
+                              shape.item,
+                            )}
+                          >
+                            {opening ? (
+                              <LoaderCircle
+                                className="size-5 motion-safe:animate-spin"
+                                strokeWidth={1.5}
+                              />
+                            ) : (
+                              <FolderOpen className="size-5" strokeWidth={1.5} />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-medium text-foreground">
+                              Open existing folder
+                            </span>
+                            <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                              Open as a project, or drop one here.
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
 
                 <RecentProjects
                   folders={folders}
@@ -253,13 +241,12 @@ export function ProjectWelcome({
 
             {templates && (
               <section className="mt-9 w-full max-w-5xl">
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                  <h2 className="text-subtitle font-medium text-foreground">Templates</h2>
-                  <p className="text-caption text-muted-foreground">
-                    Use one or more in a project.
-                  </p>
+                <div className="mb-3 flex h-7 items-center">
+                  <h2 className="text-title font-medium tracking-tight text-foreground">
+                    Templates
+                  </h2>
                 </div>
-                <div className="mt-3.5">{templates}</div>
+                {templates}
               </section>
             )}
           </main>

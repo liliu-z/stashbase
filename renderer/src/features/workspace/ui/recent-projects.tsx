@@ -30,9 +30,7 @@ import { cn } from '@/lib/utils';
 import { PathTail } from '@/shared/ui/path-tail';
 import { holdsTextSelection } from '@/shared/utils/click-intent';
 
-import { FramedColumn } from './framed-column';
-
-/** Five 2.75rem rows fit before the list scrolls. */
+/** Five 2.5rem rows fit before the header search toggle appears. */
 const FILTER_THRESHOLD = 5;
 
 /** The row's one menu. Its "…" button opens it beneath itself; a right click
@@ -254,39 +252,55 @@ export function RecentProjects({
     </div>
   ) : undefined;
 
+  const shape = useShape();
+
   return (
-    <FramedColumn action={headerAction} header={searchHeader} title="Recent projects">
-      {projects.length === 0 ? (
-        <p className="flex h-[13.25rem] items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
-          Projects you open will appear here.
-        </p>
-      ) : visible.length === 0 ? (
-        <p className="flex h-[13.25rem] items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
-          No matching projects.
-        </p>
-      ) : (
-        <ul
-          aria-label="Recent projects"
-          className="scroll-fade flex h-[13.25rem] flex-col overflow-y-auto p-2 pt-1 [--scroll-fade-size:1rem]"
-        >
-          {visible.map((member) => (
-            <RecentRow
-              disabled={folders.isPending || removalPending}
-              homeDirectory={homeDirectory}
-              isOpening={
-                folders.pendingRequest?.kind === 'select' &&
-                folders.pendingRequest.path === member.path
-              }
-              key={member.path}
-              member={member}
-              onOpen={() => folders.select(member.path)}
-              onRemove={() => onRemove(member.path)}
-              onReveal={() => onReveal(member.path)}
-              revealLabel={revealLabel}
-            />
-          ))}
-        </ul>
-      )}
-    </FramedColumn>
+    <section aria-label="Recent projects" className="flex min-w-0 flex-col">
+      <div className="mb-3 flex h-7 items-center justify-between gap-3">
+        <h2 className="text-title font-medium tracking-tight text-foreground">Recent projects</h2>
+        {!activeFilter && headerAction && (
+          <div className="-mr-1 flex items-center">{headerAction}</div>
+        )}
+      </div>
+      <div
+        className={cn(
+          'flex h-[12.5rem] min-w-0 flex-col overflow-hidden border border-border bg-surface-3',
+          shape.card,
+        )}
+      >
+        {searchHeader && <div className="shrink-0 border-b border-border/60">{searchHeader}</div>}
+        {projects.length === 0 ? (
+          <p className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
+            No recent projects yet.
+          </p>
+        ) : visible.length === 0 ? (
+          <p className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
+            No matching projects.
+          </p>
+        ) : (
+          <ul
+            aria-label="Recent projects"
+            className="scroll-fade flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [--scroll-fade-size:1rem]"
+          >
+            {visible.map((member) => (
+              <RecentRow
+                disabled={folders.isPending || removalPending}
+                homeDirectory={homeDirectory}
+                isOpening={
+                  folders.pendingRequest?.kind === 'select' &&
+                  folders.pendingRequest.path === member.path
+                }
+                key={member.path}
+                member={member}
+                onOpen={() => folders.select(member.path)}
+                onRemove={() => onRemove(member.path)}
+                onReveal={() => onReveal(member.path)}
+                revealLabel={revealLabel}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }

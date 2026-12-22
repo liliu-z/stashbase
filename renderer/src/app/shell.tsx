@@ -333,7 +333,6 @@ function WorkspaceWindow() {
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),
     },
   );
-  const featuredTemplate = templates.welcomeCard;
   const onboarding = useOnboardingExperience({
     entry,
     focusOptions: templates.focusOptions,
@@ -513,13 +512,7 @@ function WorkspaceWindow() {
             {...dependencies.project}
             templates={templates.band}
             entry={entry}
-            featuredTemplate={featuredTemplate}
             isRestoringSession={session.status.kind === 'restoring'}
-            onOpenFeaturedTemplate={
-              featuredTemplate
-                ? () => entry.createWithModules([featuredTemplate.id], featuredTemplate.name)
-                : undefined
-            }
             revealLabel={dependencies.workspace.revealLabel}
           />
         }

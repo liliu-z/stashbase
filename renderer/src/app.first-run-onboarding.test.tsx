@@ -70,6 +70,7 @@ describe('first-run onboarding dialog', () => {
     await waitFor(() => {
       expect(screen.queryByText('Welcome to StashBase')).toBeNull();
     });
+    expect(adapters.createProject.create).not.toHaveBeenCalled();
 
     const events = onboardingEvents(recordUsage);
     expect(events.map(({ entry, step, action }) => `${entry}:${step}:${action}`)).toEqual([
@@ -358,7 +359,9 @@ describe('first-run onboarding dialog', () => {
 
     // Entering a project closes onboarding and opens the cold-launch sign-in modal.
     await user.click(screen.getByRole('button', { name: /Open an existing folder/i }));
-    const signInDialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+    const signInDialog = within(
+      await screen.findByRole('dialog', { name: 'Welcome to StashBase' }),
+    );
     expect(
       await signInDialog.findByRole('button', { name: 'Continue without signing in' }),
     ).not.toBeNull();

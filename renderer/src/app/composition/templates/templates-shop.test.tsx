@@ -248,7 +248,7 @@ describe('Templates shop and Create project', () => {
     expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
   });
 
-  it('places a welcome-card template in Start a project, omits it from the Templates shelf, and creates a single-template project', async () => {
+  it('keeps welcome-card templates off the Templates shelf', async () => {
     const christmasCard: TemplateEntry = {
       about: 'A ready-to-open Christmas greeting card.',
       author: null,
@@ -262,40 +262,12 @@ describe('Templates shop and Create project', () => {
       screenshot: null,
       sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/christmas-card',
     };
-    const { create } = harness({
+    harness({
       folderOpen: false,
       modules: [LINKEDIN, RESEARCH, christmasCard],
     });
-    const user = userEvent.setup();
 
-    // Shelf shows only shelf templates; Start a project holds the welcome-card template.
     expect(await screen.findByRole('button', { name: /LinkedIn Posts/u })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /^Christmas Card$/u })).toBeNull();
-
-    await user.click(await screen.findByRole('button', { name: 'Create Christmas Card project' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
-    expect(
-      within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Project name' }).value,
-    ).toBe('Christmas Card');
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
-      ).toBe('/home/person/Documents/StashBase'),
-    );
-
-    expect(
-      within(dialog).getByText('Copy this template into a local folder on your computer.'),
-    ).not.toBeNull();
-    expect(within(dialog).queryByRole('checkbox')).toBeNull();
-
-    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
-    await waitFor(() =>
-      expect(create).toHaveBeenCalledWith(
-        'Christmas Card',
-        '/home/person/Documents/StashBase',
-        expect.anything(),
-        ['christmas-card'],
-      ),
-    );
+    expect(screen.queryByRole('button', { name: /Christmas Card/u })).toBeNull();
   });
 });
