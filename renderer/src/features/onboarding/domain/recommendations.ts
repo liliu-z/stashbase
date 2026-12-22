@@ -14,6 +14,7 @@ const PRIMARY_POINTS = 3;
 const SECONDARY_POINTS = 1;
 const NOTE_MATCH_POINTS = 2;
 const MAX_RECOMMENDATIONS = 3;
+const MAX_AUTO_SELECTED = 2;
 
 const STOP_WORDS = new Set([
   'the',
@@ -140,6 +141,20 @@ export function recommendTemplates(
       reason: formatReason(item.reasons),
       score: item.score,
     }));
+}
+
+/**
+ * Choose which recommended templates should be pre-checked when entering Step 2:
+ * only strong matches (primary focus or explicit note match, never weak
+ * secondary-only matches), capped at 2 so a new project stays light.
+ */
+export function selectInitialTemplateIds(
+  recommendations: readonly OnboardingRecommendation[],
+): string[] {
+  return recommendations
+    .filter((item) => item.score >= NOTE_MATCH_POINTS)
+    .slice(0, MAX_AUTO_SELECTED)
+    .map((item) => item.template.id);
 }
 
 /**

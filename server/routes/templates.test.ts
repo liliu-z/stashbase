@@ -70,11 +70,11 @@ test('templates index serves local modules and local covers when STASHBASE_LOCAL
     onboarding?: { focusOptions: Array<{ id: string; label: string }> };
     modules: Array<{ id: string; screenshot?: string; onboarding?: { primary?: string[] } }>;
   };
-  assert.ok(body.onboarding && body.onboarding.focusOptions.length >= 6);
+  assert.ok(body.onboarding && body.onboarding.focusOptions.length >= 8);
   const linkedin = body.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin);
   assert.equal(linkedin.screenshot, '/api/templates/local-cover/linkedin-ghostwriter');
-  assert.deepEqual(linkedin.onboarding?.primary, ['building-in-public', 'personal-brand']);
+  assert.deepEqual(linkedin.onboarding?.primary, ['social-content']);
 
   const coverRes = await fetch(`http://127.0.0.1:${proxy.port}${linkedin.screenshot}`);
   assert.equal(coverRes.status, 200);

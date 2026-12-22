@@ -14,6 +14,7 @@ import type {
 import {
   orderOnboardingTemplates,
   recommendTemplates,
+  selectInitialTemplateIds,
 } from '@/features/onboarding/domain/recommendations';
 import type {
   OnboardingFocusId,
@@ -240,7 +241,7 @@ export function useOnboardingDialog({
       elapsedMs: stepElapsedMs(),
     });
     if (!templatesTouched) {
-      setSelectedTemplateIds(recommendations.map((item) => item.template.id));
+      setSelectedTemplateIds(selectInitialTemplateIds(recommendations));
     }
     clearErrors();
     enterStep('setup');

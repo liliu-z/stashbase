@@ -1,34 +1,44 @@
 {
   "focusOptions": [
     {
-      "id": "building-in-public",
-      "label": "Building in public",
-      "icon": "megaphone"
+      "id": "organizing-files",
+      "label": "Organizing files & notes",
+      "icon": "folder"
     },
     {
-      "id": "personal-brand",
-      "label": "Personal brand",
-      "icon": "sparkles"
-    },
-    {
-      "id": "client-work",
-      "label": "Client work",
-      "icon": "briefcase"
-    },
-    {
-      "id": "reports-proposals",
-      "label": "Reports & proposals",
-      "icon": "file-text"
-    },
-    {
-      "id": "research-analysis",
-      "label": "Research & analysis",
+      "id": "research-data",
+      "label": "Research & data",
       "icon": "search"
     },
     {
-      "id": "general-writing",
-      "label": "General writing",
-      "icon": "pen-line"
+      "id": "social-content",
+      "label": "LinkedIn & content",
+      "icon": "megaphone"
+    },
+    {
+      "id": "creative-writing",
+      "label": "Stories & fiction",
+      "icon": "sparkles"
+    },
+    {
+      "id": "studying",
+      "label": "Studying & exams",
+      "icon": "book-open"
+    },
+    {
+      "id": "job-search",
+      "label": "Job search & resume",
+      "icon": "briefcase"
+    },
+    {
+      "id": "client-reports",
+      "label": "Client work & reports",
+      "icon": "file-text"
+    },
+    {
+      "id": "product-systems",
+      "label": "Product & engineering",
+      "icon": "code"
     }
   ]
 }

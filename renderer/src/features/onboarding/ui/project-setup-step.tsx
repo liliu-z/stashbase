@@ -138,7 +138,7 @@ export function ProjectSetupStep({
 
             <div
               className={cn(
-                'flex max-h-52 flex-col divide-y divide-border overflow-y-auto border border-border',
+                'flex max-h-72 flex-col divide-y divide-border overflow-y-auto border border-border',
                 shape.panel,
               )}
             >

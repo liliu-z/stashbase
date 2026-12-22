@@ -41,7 +41,6 @@ export interface PackedTemplatesIndex {
     readonly author?: string;
     readonly authorUrl?: string;
     readonly placement?: 'shelf' | 'welcome-card';
-    readonly dashboard?: string;
     readonly sourceUrl?: string;
     readonly onboarding?: ModuleOnboardingManifest;
   }[];
@@ -119,7 +118,6 @@ export async function packModules(options: PackModulesOptions): Promise<PackedTe
       ...(mod.manifest.author ? { author: mod.manifest.author } : {}),
       ...(mod.manifest.authorUrl ? { authorUrl: mod.manifest.authorUrl } : {}),
       ...(mod.manifest.placement ? { placement: mod.manifest.placement } : {}),
-      ...(mod.manifest.dashboard ? { dashboard: mod.manifest.dashboard } : {}),
       sourceUrl: `${sourceBase}/${mod.manifest.id}`,
       ...(mod.manifest.onboarding ? { onboarding: mod.manifest.onboarding } : {}),
     });

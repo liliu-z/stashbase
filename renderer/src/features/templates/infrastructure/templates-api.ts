@@ -38,7 +38,6 @@ function toEntry(wire: TemplateModuleWire, serverOrigin: string): TemplateEntry 
     author: wire.author ?? null,
     authorUrl: wire.authorUrl ?? null,
     category: wire.category,
-    dashboard: wire.dashboard ?? null,
     description: wire.description,
     dir: wire.dir,
     id: wire.id,

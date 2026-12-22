@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { orderOnboardingTemplates, recommendTemplates } from './recommendations';
+import {
+  orderOnboardingTemplates,
+  recommendTemplates,
+  selectInitialTemplateIds,
+} from './recommendations';
 import type { OnboardingFocusOption, OnboardingTemplate } from './types';
 
 const FOCUS_OPTIONS: readonly OnboardingFocusOption[] = [
@@ -136,5 +140,26 @@ describe('recommendTemplates', () => {
     ]);
     expect(recommendedById.has('research-analyst')).toBe(true);
     expect(recommendedById.has('linkedin-ghostwriter')).toBe(false);
+  });
+
+  it('pre-checks only strong matches and caps initial selection at 2', () => {
+    const singleFocus = recommendTemplates(['research-analysis'], CATALOG, '', FOCUS_OPTIONS);
+    expect(singleFocus.map((item) => item.template.id)).toEqual([
+      'research-analyst',
+      'report-drafter',
+    ]);
+    expect(selectInitialTemplateIds(singleFocus)).toEqual(['research-analyst']);
+
+    const manyPrimaries = recommendTemplates(
+      ['building-in-public', 'client-work', 'reports-proposals'],
+      CATALOG,
+      '',
+      FOCUS_OPTIONS,
+    );
+    expect(manyPrimaries).toHaveLength(3);
+    expect(selectInitialTemplateIds(manyPrimaries)).toEqual([
+      'client-coordinator',
+      'report-drafter',
+    ]);
   });
 });

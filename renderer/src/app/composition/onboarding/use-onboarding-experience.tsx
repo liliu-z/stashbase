@@ -50,7 +50,6 @@ export function useOnboardingExperience({
   project,
   isRestoringSession,
   onCloseSettings,
-  onProjectCreated,
 }: {
   readonly entry: ProjectEntry;
   readonly focusOptions: readonly TemplateFocusOption[];
@@ -58,9 +57,6 @@ export function useOnboardingExperience({
   readonly project: ProjectRegistrySnapshot | null;
   readonly isRestoringSession: boolean;
   onCloseSettings(): void;
-  readonly onProjectCreated?:
-    | ((folderPath: string, moduleIds: readonly string[]) => void)
-    | undefined;
 }): OnboardingExperience {
   const dependencies = useDependencies();
   const queryClient = useQueryClient();
@@ -270,14 +266,10 @@ export function useOnboardingExperience({
     [dependencies.workspace.adapters.lifecycle],
   );
 
-  const handleProjectCreated = useCallback(
-    (folderPath: string, moduleIds: readonly string[]) => {
-      void queryClient.invalidateQueries({ queryKey: COPY_LOCATION_KEY });
-      void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.project });
-      onProjectCreated?.(folderPath, moduleIds);
-    },
-    [onProjectCreated, queryClient],
-  );
+  const handleProjectCreated = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: COPY_LOCATION_KEY });
+    void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.project });
+  }, [queryClient]);
 
   const openSetupGuide = useCallback(() => {
     onCloseSettings();

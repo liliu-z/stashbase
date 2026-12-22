@@ -334,9 +334,6 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
     if (!relSet.has('AGENTS.md')) {
       errors.push(`modules/${entry.name}: missing required AGENTS.md.`);
     }
-    if (manifest.dashboard && !relSet.has(manifest.dashboard)) {
-      errors.push(`modules/${entry.name}: declared dashboard "${manifest.dashboard}" does not exist.`);
-    }
     if (manifest.setup && !relSet.has(manifest.setup)) {
       errors.push(`modules/${entry.name}: declared setup "${manifest.setup}" does not exist.`);
     }

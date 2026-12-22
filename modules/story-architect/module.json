@@ -1,0 +1,37 @@
+{
+  "id": "story-architect",
+  "name": "Story Architect",
+  "category": "writing",
+  "description": "Build story worlds, evolve canon around new ideas, and catch plot holes.",
+  "about": "Keep characters, rules, timelines, and chapters consistent across novels, scripts, and game worlds.\n\n1. Shape your world around an idea: click \"Update story world\" and drop in a premise, twist, or rule change. Your architect builds or updates world/ and flags any affected chapters.\n\n2. Keep canon tight: ask to draft scenes, review chapters, or scan for plot holes—every new detail stays synced in world/ at the project root.",
+  "dir": "story-architect",
+  "order": 4,
+  "onboarding": {
+    "primary": [
+      "creative-writing"
+    ],
+    "keywords": [
+      "story",
+      "novel",
+      "fiction",
+      "world",
+      "worldbuilding",
+      "chapters",
+      "plot",
+      "game",
+      "mod",
+      "lore",
+      "script"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "update-story-world",
+      "label": "Update story world",
+      "prompt": "Update the story world around this idea: "
+    }
+  ],
+  "quickPrompts": [
+    "Update the story world around this idea: …"
+  ]
+}

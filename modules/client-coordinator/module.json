@@ -3,15 +3,12 @@
   "name": "Client Coordinator",
   "category": "clients",
   "description": "Track client decisions, open actions, meeting briefs, and weekly updates.",
-  "about": "Turn rough call notes and emails into clear decisions, action lists, pre-call briefs, and client-ready weekly updates.\n\n1. Log notes: paste call notes, transcripts, or emails in chat. The agent saves a clean summary and updates client-coordinator/tracker.md with decisions, owners, and due dates.\n\n2. Prep for calls: say \"Prep a brief for my next client call\" to pull open actions, recent decisions, and unresolved questions into a one-page agenda.\n\n3. Draft updates: say \"Draft this week's client status update\" to turn verified progress into a send-ready update under client-coordinator/updates/.",
+  "about": "Turn rough call notes and emails into clear decisions, action lists, pre-call briefs, and client-ready weekly updates.\n\n1. Log notes: paste call notes, transcripts, or emails in chat. Your coordinator saves a recap in meetings/ and updates tracker.md at the project root.\n\n2. Prep for calls: click \"Prep client brief\" to pull open actions, recent decisions, and unresolved questions into a one-page agenda.\n\n3. Draft updates: click \"Draft weekly update\" to turn verified progress into a send-ready update under updates/.",
   "dir": "client-coordinator",
-  "order": 2,
+  "order": 11,
   "onboarding": {
     "primary": [
-      "client-work"
-    ],
-    "secondary": [
-      "reports-proposals"
+      "client-reports"
     ],
     "keywords": [
       "client",
@@ -26,17 +23,15 @@
   "shortcuts": [
     {
       "id": "client-brief",
-      "label": "Prep client brief",
-      "prompt": "Prep a brief for my next client call"
+      "label": "Prep client brief"
     },
     {
       "id": "weekly-update",
-      "label": "Draft weekly update",
-      "prompt": "Draft this week's client status update"
+      "label": "Draft weekly update"
     }
   ],
   "quickPrompts": [
-    "Prep a brief for my next client call",
-    "Draft this week's client status update"
+    "Prep client brief",
+    "Draft weekly update"
   ]
 }

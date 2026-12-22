@@ -124,13 +124,6 @@ function WorkspaceWindow() {
   const project = useProject(projectApi).data ?? null;
   const workspace = useWorkspace(workspaceDeps.adapters.project, session);
   const listing = useFiles(workspace, workspaceDeps.adapters.files).data;
-  const pendingInitialDocument = useRef<{ folderPath: string; path: string } | null>(null);
-  const consumeInitialDocument = useCallback((targetFolderPath: string) => {
-    const pending = pendingInitialDocument.current;
-    if (!pending || pending.folderPath !== targetFolderPath) return null;
-    pendingInitialDocument.current = null;
-    return pending.path;
-  }, []);
   const documents = useDocumentWorkspace(
     workspace,
     session,
@@ -139,7 +132,6 @@ function WorkspaceWindow() {
     docs.createId,
     docs.adapters,
     dependencies.recordUsage,
-    consumeInitialDocument,
   );
   useDocumentSaveBarrier(documents, docs.adapters.windowLifecycle);
   const newTab = useNewTab(documents);
@@ -266,22 +258,6 @@ function WorkspaceWindow() {
   });
 
   const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
-  const allTemplateModules = useRef<
-    readonly { id: string; dir: string; dashboard?: string | null | undefined }[]
-  >([]);
-  const handleProjectCreated = useCallback(
-    (createdFolderPath: string, moduleIds: readonly string[]) => {
-      if (moduleIds.length !== 1) return;
-      const selected = allTemplateModules.current.find((mod) => mod.id === moduleIds[0]);
-      if (selected?.dashboard) {
-        pendingInitialDocument.current = {
-          folderPath: createdFolderPath,
-          path: `${selected.dir}/${selected.dashboard}`,
-        };
-      }
-    },
-    [],
-  );
   const onOpenExistingOutcomeRef = useRef<((outcome: ProjectOpenOutcome) => void) | undefined>(
     undefined,
   );
@@ -294,7 +270,6 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
-    handleProjectCreated,
     handleOpenOutcome,
   );
   useProjectEntryReceiver(
@@ -336,14 +311,9 @@ function WorkspaceWindow() {
         status: true,
       });
       void refreshPromptShortcuts(queryClient, targetFolderPath);
-      if (added.dashboard) {
-        showDocuments();
-        sources.open({ folderPath: targetFolderPath, path: added.dashboard }, { keep: true });
-      } else {
-        workspace?.revealPath(added.dir);
-      }
+      workspace?.revealPath(added.dir);
     },
-    [queryClient, showDocuments, sources, workspace, workspaceDeps.adapters.createProject],
+    [queryClient, workspace, workspaceDeps.adapters.createProject],
   );
   const handleBeforeBrowseTemplates = useCallback(() => {
     const targetFolderPath = activeFolderRef.current?.path;
@@ -361,7 +331,6 @@ function WorkspaceWindow() {
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),
     },
   );
-  allTemplateModules.current = templates.allModules;
   const featuredTemplate = templates.welcomeCard;
   const onboarding = useOnboardingExperience({
     entry,
@@ -369,7 +338,6 @@ function WorkspaceWindow() {
     templates: templates.modules,
     isRestoringSession: session.status.kind === 'restoring',
     onCloseSettings: chrome.settings.close,
-    onProjectCreated: handleProjectCreated,
     project: project ?? null,
   });
   onOpenExistingOutcomeRef.current = onboarding.onOpenExistingOutcome;

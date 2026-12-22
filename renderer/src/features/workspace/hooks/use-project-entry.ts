@@ -66,7 +66,6 @@ export function useProjectEntry(
   creator: CreateProjectPort,
   inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
   onFolderScopeEvent?: (event: FolderScopeDecisionEvent) => void,
-  onCreated?: (folderPath: string, modules: readonly string[]) => void,
   onOpenOutcome?: (outcome: ProjectOpenOutcome) => void,
 ): ProjectEntry {
   const cache = useQueryClient();
@@ -123,9 +122,6 @@ export function useProjectEntry(
             setDraft({ ...currentDraft, location, name, path: acquired });
         }
         path = acquired;
-        if (!signal.aborted && currentDraft.modules.length > 0) {
-          onCreated?.(path, currentDraft.modules);
-        }
       } else if (request.kind === 'select' || request.kind === 'confirm-open') path = request.path;
       else if (request.kind === 'drop') {
         const resolved = await picker.resolveDroppedFolder(request.file);

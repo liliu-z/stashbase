@@ -26,10 +26,25 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.deepEqual(checked.errors, []);
   assert.ok(checked.base, '_base starter template should be validated');
   assert.ok(checked.onboarding, 'onboarding.json focus options should be validated');
-  assert.equal(checked.onboarding.focusOptions.length, 6);
+  assert.equal(checked.onboarding.focusOptions.length, 8);
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
-    ['linkedin-ghostwriter', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
+    [
+      'file-organizer',
+      'research-analyst',
+      'linkedin-ghostwriter',
+      'story-architect',
+      'study-tutor',
+      'career-partner',
+      'humanizer',
+      'blog-writer',
+      'data-analyst',
+      'report-drafter',
+      'client-coordinator',
+      'systems-architect',
+      'standard-reviewer',
+      'christmas-card',
+    ],
   );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));
@@ -56,7 +71,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const parsedIndex = templateIndexSchema.safeParse(packed);
   assert.equal(parsedIndex.success, true);
   assert.ok(packed.base?.archive, 'packed index should include _base archive');
-  assert.equal(packed.onboarding?.focusOptions.length, 6);
+  assert.equal(packed.onboarding?.focusOptions.length, 8);
 
   const stagedBase = await stageBaseTemplateFromArchiveUrl(
     packed.base.archive,
@@ -74,7 +89,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin?.archive);
   assert.ok(linkedin?.screenshot);
-  assert.deepEqual(linkedin.onboarding?.primary, ['building-in-public', 'personal-brand']);
+  assert.deepEqual(linkedin.onboarding?.primary, ['social-content']);
 
   const staged = await stageModuleFromArchiveUrl(
     linkedin.archive,
@@ -92,7 +107,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.ok(christmasCard?.archive);
   assert.ok(christmasCard?.screenshot);
   assert.equal(christmasCard.placement, 'welcome-card');
-  assert.equal(christmasCard.dashboard, 'index.html');
 
   const stagedChristmasCard = await stageModuleFromArchiveUrl(
     christmasCard.archive,
@@ -102,7 +116,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   );
   assert.equal(stagedChristmasCard.manifest.dir, 'christmas-card');
   assert.equal(stagedChristmasCard.manifest.placement, 'welcome-card');
-  assert.equal(stagedChristmasCard.manifest.dashboard, 'index.html');
   const cardEntries = (await fs.readdir(stagedChristmasCard.stagedDir)).sort();
   assert.equal(cardEntries.includes('module.json'), false, 'module.json must be stripped after validation');
   assert.equal(cardEntries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');

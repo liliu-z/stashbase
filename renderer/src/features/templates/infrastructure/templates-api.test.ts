@@ -38,7 +38,6 @@ describe('templates index adapter', () => {
         author: null,
         authorUrl: null,
         category: 'writing',
-        dashboard: null,
         description: 'Draft LinkedIn posts.',
         dir: 'linkedin-posts',
         id: 'linkedin-posts',

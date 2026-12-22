@@ -1,0 +1,38 @@
+{
+  "id": "career-partner",
+  "name": "Career Partner",
+  "category": "career",
+  "description": "Tailor resumes from your real experience and practice realistic mock interviews.",
+  "about": "Keep your real project history in one place and adapt faster for every role you apply to.\n\n1. Tailor for a role: open or paste a job description and click \"Tailor my resume\" to craft evidence-backed bullets or a cover letter saved in applications/.\n\n2. Practice live: click \"Run a mock interview\" for realistic questions one at a time with candid feedback after each answer.",
+  "dir": "career-partner",
+  "order": 6,
+  "onboarding": {
+    "primary": [
+      "job-search"
+    ],
+    "keywords": [
+      "resume",
+      "cv",
+      "job",
+      "career",
+      "interview",
+      "cover letter",
+      "application",
+      "hiring"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "tailor-resume",
+      "label": "Tailor my resume"
+    },
+    {
+      "id": "mock-interview",
+      "label": "Run a mock interview"
+    }
+  ],
+  "quickPrompts": [
+    "Tailor my resume",
+    "Run a mock interview"
+  ]
+}

@@ -138,13 +138,12 @@ test('createStarterProject assembles linkedin-ghostwriter at root with unified R
     assert.deepEqual(result.modules, ['linkedin-ghostwriter']);
     const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
     assert.deepEqual(shortcuts.shortcuts, [
-      { id: 'set-me-up', label: 'Set me up' },
-      { id: 'post-ideas', label: 'Post ideas', prompt: 'What should I post?' },
       {
         id: 'draft-post',
         label: 'Draft a post',
-        prompt: 'Write a LinkedIn post about ',
+        prompt: 'Draft a LinkedIn post about ',
       },
+      { id: 'set-me-up', label: 'Set me up' },
     ]);
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
@@ -169,17 +168,16 @@ test('createStarterProject assembles linkedin-ghostwriter at root with unified R
     assert.match(agentsMd, /## Modules/);
     assert.match(agentsMd, /@linkedin-ghostwriter\/AGENTS\.md/);
 
-    // Root setup.md chains linkedin-ghostwriter/workflows/setup.md.
+    // Root setup.md stays clean when an installed module has no separate setup workflow.
     const setupMd = await fs.readFile(path.join(result.path, 'workflows', 'setup.md'), 'utf8');
-    assert.match(setupMd, /## Set up installed modules/);
-    assert.match(setupMd, /\.\.\/linkedin-ghostwriter\/workflows\/setup\.md/);
+    assert.doesNotMatch(setupMd, /## Set up installed modules/);
 
     // Unified Project Guide lives at root README.md and lists the module.
     const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
     assert.match(readmeMd, /^# Creator Workspace/m);
     assert.match(readmeMd, /## Modules in this project/);
     assert.match(readmeMd, /\[linkedin-ghostwriter\/AGENTS\.md\]\(linkedin-ghostwriter\/AGENTS\.md\)/);
-    assert.match(readmeMd, /What should I post\?/);
+    assert.match(readmeMd, /Draft a LinkedIn post about/);
   });
 });
 
@@ -235,7 +233,6 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
     ) as { shortcuts: Array<{ id: string; label: string; prompt?: string }> };
     assert.deepEqual(mergedShortcuts, {
       shortcuts: [
-        { id: 'set-me-up', label: 'Set me up' },
         { id: 'try-this', label: 'Try this', prompt: 'Explicit' },
         { id: 'try-this-2', label: 'Try this' },
         {
@@ -243,9 +240,10 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
           label: 'a'.repeat(79),
           prompt: `${'a'.repeat(79)}🚀 full prompt`,
         },
+        { id: 'set-me-up', label: 'Set me up' },
       ],
     });
-    assert.doesNotMatch(mergedShortcuts.shortcuts[3]?.label ?? '', /[\uD800-\uDFFF]/);
+    assert.doesNotMatch(mergedShortcuts.shortcuts[2]?.label ?? '', /[\uD800-\uDFFF]/);
     const schedulesRaw = JSON.parse(await fs.readFile(path.join(created.path, '.schedules.json'), 'utf8')) as {
       tasks: Array<{ id: string; files?: string[] }>;
     };
@@ -594,7 +592,7 @@ test('stageModuleFromArchiveUrl drains pending writes cleanly when archive strea
   });
 });
 
-test('createStarterProject keeps standalone welcome-card projects focused without Set me up', async () => {
+test('createStarterProject unpacks standalone welcome-card projects at the project root without Set me up', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const repoModules = path.resolve('modules');
@@ -612,6 +610,31 @@ test('createStarterProject keeps standalone welcome-card projects focused withou
       recorded.deps,
     );
 
+    // Module files unpack directly at project root so root `index.html` opens by default.
+    assert.equal(
+      await fs.access(path.join(result.path, 'index.html')).then(() => true, () => false),
+      true,
+    );
+    assert.equal(
+      await fs.access(path.join(result.path, 'assets', 'card.json')).then(() => true, () => false),
+      true,
+    );
+    assert.equal(
+      await fs.access(path.join(result.path, 'christmas-card')).then(() => true, () => false),
+      false,
+    );
+    assert.equal(await fs.readFile(path.join(result.path, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
+    assert.equal(
+      await fs.access(path.join(result.path, 'context', 'me.md')).then(() => true, () => false),
+      true,
+    );
+    assert.equal(
+      await fs.access(path.join(result.path, 'workflows', 'setup.md')).then(() => true, () => false),
+      false,
+    );
+    const agentsMd = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /\[index\.html\]\(index\.html\)/);
+
     const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
     assert.deepEqual(shortcuts.shortcuts, [
       { id: 'make-card', label: 'Make a card for…', prompt: 'Make a Christmas card for ' },
@@ -619,7 +642,7 @@ test('createStarterProject keeps standalone welcome-card projects focused withou
     ]);
 
     const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
-    assert.match(readmeMd, /christmas-card\/index\.html/);
+    assert.match(readmeMd, /\[index\.html\]\(index\.html\)/);
     assert.match(readmeMd, /Make a Christmas card for/);
     assert.match(readmeMd, /Export card to video/);
     assert.doesNotMatch(readmeMd, /Set me up/);
@@ -654,7 +677,6 @@ test('addModuleToProject adds templates sequentially into a starter project and 
     assert.equal(first.moduleId, 'linkedin-ghostwriter');
     assert.ok(first.updatedFiles.includes('AGENTS.md'));
     assert.ok(first.updatedFiles.includes('README.md'));
-    assert.ok(first.updatedFiles.includes('workflows/setup.md'));
     assert.ok(first.updatedFiles.includes('.shortcuts.json'));
     assert.equal(treeChanges, 1);
     assert.deepEqual(synced, [created.path]);
@@ -673,11 +695,9 @@ test('addModuleToProject adds templates sequentially into a starter project and 
     assert.match(agentsAfterFirst, /## Modules[\s\S]*@linkedin-ghostwriter\/AGENTS\.md[\s\S]*## My standing instructions/);
     const readmeAfterFirst = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
     assert.match(readmeAfterFirst, /## Modules in this project[\s\S]*linkedin-ghostwriter\/AGENTS\.md[\s\S]*## Files in this project/);
-    const setupAfterFirst = await fs.readFile(path.join(created.path, 'workflows/setup.md'), 'utf8');
-    assert.match(setupAfterFirst, /## Set up installed modules[\s\S]*linkedin-ghostwriter\/workflows\/setup\.md[\s\S]*## Wrap up/);
     const shortcutsAfterFirst = JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'));
     assert.equal(shortcutsAfterFirst.shortcuts[0]?.id, 'set-me-up');
-    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'post-ideas'));
+    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'draft-post'));
 
     // Adding a second module appends under the existing sections without duplicating headings.
     const second = await addModuleToProject(
@@ -717,7 +737,6 @@ test('addModuleToProject works on an arbitrary existing folder without clobberin
         description: 'Morning brief template.',
         about: 'Builds a daily brief.',
         dir: 'daily-brief',
-        dashboard: 'index.html',
         shortcuts: [{ id: 'brief', label: 'Write brief', prompt: 'Write today’s brief' }],
         schedules: [{ id: 'morning', name: 'Morning Brief', time: '08:30', prompt: 'Run brief', files: ['AGENTS.md'] }],
       }),
@@ -738,7 +757,6 @@ test('addModuleToProject works on an arbitrary existing folder without clobberin
     );
 
     assert.equal(result.dir, 'daily-brief');
-    assert.equal(result.dashboard, 'daily-brief/index.html');
     // Minimal AGENTS.md and CLAUDE.md are created when absent.
     const agents = await fs.readFile(path.join(projectDir, 'AGENTS.md'), 'utf8');
     assert.match(agents, /@daily-brief\/AGENTS\.md/);

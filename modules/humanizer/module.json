@@ -1,0 +1,38 @@
+{
+  "id": "humanizer",
+  "name": "Humanizer",
+  "category": "writing",
+  "description": "Remove stiff AI phrasing and filler directly in your draft for Keep / Undo review.",
+  "about": "Make any draft—blog post, essay, report, or email—read like a real person wrote it while keeping your voice intact.\n\n1. Humanize in place: open your draft and click \"Humanize this draft\" to get clean, natural edits right inside the document so you can review every change with Keep / Undo.\n\n2. Spot what feels stiff: ask for feedback first when you want to see which lines sound robotic or bloated before rewriting.",
+  "dir": "humanizer",
+  "order": 7,
+  "onboarding": {
+    "secondary": [
+      "social-content",
+      "creative-writing",
+      "job-search",
+      "client-reports"
+    ],
+    "keywords": [
+      "humanize",
+      "humanizer",
+      "ai",
+      "tone",
+      "polish",
+      "edit",
+      "fluff",
+      "rewrite",
+      "natural",
+      "draft"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "humanize-draft",
+      "label": "Humanize this draft"
+    }
+  ],
+  "quickPrompts": [
+    "Humanize this draft"
+  ]
+}

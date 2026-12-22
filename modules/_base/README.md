@@ -2,8 +2,8 @@
 
 ## Start here
 
-1. Say **"Set me up"** in chat. Your agent will ask about your goal and background, then tailor the files and structure in this folder for you.
-2. If you have files to work with, drop them into this folder and ask your agent to read, analyze, or organize them.
+1. Drop any files you want to work with into this folder and start chatting—or pick a shortcut below the input box.
+2. Say **"Set me up"** anytime if you want your agent to ask a few quick questions and save your background in [context/me.md](context/me.md).
 {{MODULES_SECTION}}
 ## Files in this project
 

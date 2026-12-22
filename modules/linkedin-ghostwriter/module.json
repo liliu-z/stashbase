@@ -2,15 +2,13 @@
   "id": "linkedin-ghostwriter",
   "name": "LinkedIn Ghostwriter",
   "category": "writing",
-  "description": "Turn work notes and rough ideas into LinkedIn posts in your own voice.",
-  "about": "Draft LinkedIn posts from your real work and past posts instead of starting from a blank page.\n\n1. Set up: say \"Set me up\" in chat to share your LinkedIn audience, topics, and style. Drop 2 or 3 past posts into linkedin-ghostwriter/context/past-posts/ so the agent matches your voice.\n\n2. Capture ideas: share a rough thought anytime to save it for later, or ask \"What should I post?\" to pull concrete post angles from your notes.\n\n3. Draft and publish: say \"Write a LinkedIn post about …\" to draft from real details, revise in chat, and archive finished posts under linkedin-ghostwriter/posted/.",
+  "description": "Draft natural LinkedIn posts from rough ideas and real updates in your own voice.",
+  "about": "Turn a rough idea, lesson, or work update into a LinkedIn post that sounds like you—without corporate fluff or forced hooks.\n\n1. Start with any idea: click \"Draft a post\" or share a quick thought in chat. Your ghostwriter drafts a clean, grounded post right away.\n\n2. Match your voice: drop 2 or 3 past posts into linkedin-ghostwriter/past-posts/ (or paste them in chat) so future drafts follow your rhythm and framing.\n\n3. Save when ready: ask to save drafts under linkedin-ghostwriter/posts/ whenever you want to iterate across sessions.",
   "dir": "linkedin-ghostwriter",
-  "order": 1,
-  "setup": "workflows/setup.md",
+  "order": 3,
   "onboarding": {
     "primary": [
-      "building-in-public",
-      "personal-brand"
+      "social-content"
     ],
     "keywords": [
       "linkedin",
@@ -27,18 +25,12 @@
   },
   "shortcuts": [
     {
-      "id": "post-ideas",
-      "label": "Post ideas",
-      "prompt": "What should I post?"
-    },
-    {
       "id": "draft-post",
       "label": "Draft a post",
-      "prompt": "Write a LinkedIn post about "
+      "prompt": "Draft a LinkedIn post about "
     }
   ],
   "quickPrompts": [
-    "What should I post?",
-    "Write a LinkedIn post about …"
+    "Draft a LinkedIn post about …"
   ]
 }

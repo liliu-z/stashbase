@@ -3,16 +3,15 @@
   "name": "Report Drafter",
   "category": "documents",
   "description": "Draft and verify consistent reports from your templates and raw project files.",
-  "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into report-drafter/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft a report for …\" to build a single pilot report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: once approved, ask to run the rest of the batch—or say \"Audit these draft reports against the source files\"—to save verified reports and a check-summary.md under report-drafter/output/.",
+  "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into report-drafter/templates/ (or share one in chat), and keep your raw inputs anywhere in the project.\n\n2. Confirm the first report: click \"Draft from template\" to produce one report first, flag missing items as [MISSING], and approve the layout.\n\n3. Run the batch: once approved, generate the remaining reports and a check-summary.md under reports/ at the project root.",
   "dir": "report-drafter",
-  "order": 3,
+  "order": 10,
   "onboarding": {
     "primary": [
-      "reports-proposals"
+      "client-reports"
     ],
     "secondary": [
-      "client-work",
-      "research-analysis"
+      "research-data"
     ],
     "keywords": [
       "report",
@@ -26,18 +25,11 @@
   },
   "shortcuts": [
     {
-      "id": "draft-report",
-      "label": "Draft a report",
-      "prompt": "Draft a report for "
-    },
-    {
-      "id": "audit-drafts",
-      "label": "Audit draft reports",
-      "prompt": "Audit these draft reports against the source files"
+      "id": "draft-from-template",
+      "label": "Draft from template"
     }
   ],
   "quickPrompts": [
-    "Draft a report for …",
-    "Audit these draft reports against the source files"
+    "Draft from template"
   ]
 }

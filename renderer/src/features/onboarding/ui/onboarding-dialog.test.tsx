@@ -143,7 +143,7 @@ describe('OnboardingDialog', () => {
 
     await user.click(screen.getByRole('button', { name: /Create a new project/i }));
     await user.click(screen.getByRole('button', { name: 'Building in public' }));
-    await user.type(screen.getByPlaceholderText(/Q3 launch/i), 'Q3 launch');
+    await user.type(screen.getByPlaceholderText(/fantasy novel/i), 'Q3 launch');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     const locationInput = screen.getByPlaceholderText(/location/i) as HTMLInputElement;

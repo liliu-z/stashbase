@@ -27,8 +27,6 @@ export interface TemplatesShopCommand {
   modules: readonly TemplateEntry[];
   /** Onboarding focus options published alongside the module catalog. */
   focusOptions: readonly TemplateFocusOption[];
-  /** Every known template entry (shelf + featured), for lookup by ID. */
-  allModules: readonly TemplateEntry[];
   /** Optional template marked `welcome-card`, featured in Start a project instead of the shelf. */
   welcomeCard: TemplateEntry | null;
   /** Whether the module list is still showing the offline bundled fallback. */
@@ -181,7 +179,6 @@ export function useTemplatesShop(
     bundled: templates.bundled,
     focusOptions: templates.focusOptions,
     modules: shelfEntries,
-    allModules: templates.entries,
     welcomeCard,
     surfaces: (
       <TemplatesOverlay

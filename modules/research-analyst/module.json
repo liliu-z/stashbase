@@ -2,17 +2,18 @@
   "id": "research-analyst",
   "name": "Research Analyst",
   "category": "research",
-  "description": "Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.",
-  "about": "Search, verify, and compare dense local files with exact citations and without editing your original documents.\n\n1. Add your files: drop PDFs, spreadsheets, Word docs, or photos anywhere in the project. Source files always stay read-only.\n\n2. Ask or compare: ask any question directly in chat for a fast cited lookup, or say \"Compare these documents side by side\" for a structured comparison table.\n\n3. Save notes: say \"Summarize the key findings into research notes\" to save clean, cited Markdown briefs under research-analyst/notes/.",
+  "description": "Distill PDFs, spreadsheets, and docs into clear, cited answers and briefs.",
+  "about": "Search, verify, and compare dense local files with exact citations and clear plain-language takeaways.\n\n1. Open or add your files: keep PDFs, spreadsheets, Word docs, or photos anywhere in the project.\n\n2. Get a quick brief: open any file and click \"Brief me\" for a one-page cited brief covering key points, numbers, and any gaps or conflicts.\n\n3. Ask or compare: ask specific questions or request comparison tables in chat, and save notes under notes/ at the project root whenever you want to keep them.",
   "dir": "research-analyst",
-  "order": 4,
+  "order": 2,
   "onboarding": {
     "primary": [
-      "research-analysis"
+      "research-data"
     ],
     "secondary": [
-      "building-in-public",
-      "personal-brand"
+      "studying",
+      "organizing-files",
+      "product-systems"
     ],
     "keywords": [
       "research",
@@ -21,23 +22,17 @@
       "citations",
       "compare",
       "market",
-      "analysis"
+      "analysis",
+      "brief"
     ]
   },
   "shortcuts": [
     {
-      "id": "compare-docs",
-      "label": "Compare documents",
-      "prompt": "Compare these documents side by side"
-    },
-    {
-      "id": "summarize-notes",
-      "label": "Summarize findings",
-      "prompt": "Summarize the key findings into research notes"
+      "id": "brief-me",
+      "label": "Brief me"
     }
   ],
   "quickPrompts": [
-    "Compare these documents side by side",
-    "Summarize the key findings into research notes"
+    "Brief me"
   ]
 }

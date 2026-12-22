@@ -124,7 +124,7 @@ export function FocusStep({
             label="Note (optional)"
             maxLength={300}
             onChange={onNoteChange}
-            placeholder="e.g. Q3 launch, weekly updates…"
+            placeholder="e.g. fantasy novel, exam prep, job hunt…"
             resting="outline"
             value={note}
           />

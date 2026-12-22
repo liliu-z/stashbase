@@ -48,7 +48,7 @@ Each module lives at `modules/<id>/`:
 | `AGENTS.md` | Yes | Agent rules and workflow routing for this module |
 | `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Templates cover image (≤ 512 KB, not copied to user projects) |
 | `workflows/setup.md` | Optional | Module-specific setup questions (skip general identity already in `context/me.md`) |
-| `index.html` | Optional | Local module dashboard (include a link back to `../index.html`) |
+| `index.html` | Optional | Interactive HTML entry page (opens automatically at project root for standalone `welcome-card` projects) |
 | `context/`, `workflows/`, etc. | Optional | Ordinary Markdown folders for this module's work |
 
 ### Path Convention Inside `<dir>/AGENTS.md`
@@ -72,7 +72,7 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
   "authorUrl": "https://github.com/your-handle",
   "setup": "workflows/setup.md",
   "onboarding": {
-    "primary": ["building-in-public", "personal-brand"],
+    "primary": ["social-content"],
     "secondary": [],
     "keywords": ["linkedin", "post", "ghostwriter"]
   },

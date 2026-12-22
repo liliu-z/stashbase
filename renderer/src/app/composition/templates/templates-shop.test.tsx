@@ -254,7 +254,6 @@ describe('Templates shop and Create project', () => {
       author: null,
       authorUrl: null,
       category: 'seasonal',
-      dashboard: 'index.html',
       description: 'Open an interactive Christmas greeting card.',
       dir: 'christmas-card',
       id: 'christmas-card',

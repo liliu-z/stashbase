@@ -32,7 +32,6 @@ export function useDocumentWorkspace(
   createId: () => string,
   previewAdapters?: Pick<DocumentAdapters, 'asset' | 'genericPreview' | 'table'>,
   recordUsage?: (event: DocumentUsageEvent) => void,
-  consumeInitialDocument?: (folderPath: string) => string | null,
 ): DocumentTabsRuntime | null {
   const queryClient = useQueryClient();
   // Only a settled session names a folder to restore tabs from.
@@ -111,15 +110,13 @@ export function useDocumentWorkspace(
     if (!listing) return;
     // Decide once per project entry, including when no landing page exists.
     initialized.current = runtime;
-    const preferredPath = consumeInitialDocument?.(runtime.scope.folderPath) ?? null;
     const landing =
-      (preferredPath ? listing.files.find((file) => file.path === preferredPath) : undefined) ??
       listing.files.find((file) => file.path === 'index.html') ??
       listing.files.find((file) => file.path === 'README.md');
     if (landing && !fileIsRestricted(landing)) {
       void runtime.open({ folderPath: runtime.scope.folderPath, path: landing.path });
     }
-  }, [consumeInitialDocument, listing, runtime]);
+  }, [listing, runtime]);
 
   useEffect(() => {
     if (!workspace || !runtime) return;

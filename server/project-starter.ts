@@ -162,9 +162,7 @@ ${modules.map(renderAgentsModuleBullet).join('\n')}
 }
 
 function renderReadmeModuleEntry(mod: ModuleManifest): string {
-  const entryLink = mod.dashboard
-    ? `[${mod.dir}/${mod.dashboard}](${mod.dir}/${mod.dashboard}) · [${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`
-    : `[${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`;
+  const entryLink = `[${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`;
   const prompts = mod.quickPrompts?.length
     ? `\n  Try saying: ${mod.quickPrompts.map((p) => `\`"${p}"\``).join(' · ')}`
     : '';
@@ -235,13 +233,14 @@ function isStandaloneWelcomeCard(modules: readonly ModuleManifest[]): boolean {
   return modules.length === 1 && modules[0]?.placement === 'welcome-card';
 }
 
-function renderFeaturedReadmeMd(projectName: string, mod: ModuleManifest): string {
+function renderFeaturedReadmeMd(
+  projectName: string,
+  mod: ModuleManifest,
+  hasIndexHtml: boolean,
+): string {
   const lines: string[] = [`# ${projectName}`, '', mod.description];
-  if (mod.dashboard) {
-    lines.push(
-      '',
-      `Open [${mod.dir}/${mod.dashboard}](${mod.dir}/${mod.dashboard}) to preview and customize directly.`,
-    );
+  if (hasIndexHtml) {
+    lines.push('', 'Open [index.html](index.html) to preview and customize directly.');
   }
   if (mod.quickPrompts?.length) {
     lines.push('', '## Try in chat', '');
@@ -262,9 +261,6 @@ function renderBaseTemplateText(
   const normalized = relativePath.replace(/\\/g, '/');
   if (normalized === 'context/me.md') {
     return seedMeMarkdown(raw, seed);
-  }
-  if (normalized === 'README.md' && isStandaloneWelcomeCard(modules)) {
-    return renderFeaturedReadmeMd(projectName, modules[0]!);
   }
   const agentsModules = renderAgentsModulesSection(modules);
   const readmeModules = renderReadmeModulesSection(modules);
@@ -367,8 +363,8 @@ function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[]
 
 ## Start here
 
-1. Say **"Set me up"** in chat. Your agent will ask about your goal and background, then tailor the files and structure in this folder for you.
-2. If you have files to work with, drop them into this folder and ask your agent to read, analyze, or organize them.
+1. Drop any files you want to work with into this folder and start chatting—or pick a shortcut below the input box.
+2. Say **"Set me up"** anytime if you want your agent to ask a few quick questions and save your background in [context/me.md](context/me.md).
 {{MODULES_SECTION}}
 ## Files in this project
 
@@ -410,7 +406,7 @@ function buildMergedShortcutsJson(
   modules: readonly ModuleManifest[],
 ): string | null {
   const moduleDrafts = modules.flatMap<ShortcutDraftWire>(moduleShortcutDrafts);
-  const drafts = [...baseShortcuts, ...moduleDrafts].slice(0, SHORTCUT_LIMITS.shortcuts);
+  const drafts = [...moduleDrafts, ...baseShortcuts].slice(0, SHORTCUT_LIMITS.shortcuts);
   if (!drafts.length) return null;
   const reserved = new Set(drafts.flatMap(item => item.id ? [item.id] : []));
   const used = new Set<string>();
@@ -423,7 +419,11 @@ function buildMergedShortcutsJson(
   return JSON.stringify({ shortcuts }, null, 2) + '\n';
 }
 
-function buildMergedSchedulesJson(modules: readonly ModuleManifest[]): string | null {
+function buildMergedSchedulesJson(
+  modules: readonly ModuleManifest[],
+  options?: { standaloneRoot?: boolean },
+): string | null {
+  const standaloneRoot = options?.standaloneRoot ?? false;
   const tasks: Array<{
     id: string;
     name: string;
@@ -439,13 +439,33 @@ function buildMergedSchedulesJson(modules: readonly ModuleManifest[]): string | 
         time: schedule.time,
         prompt: schedule.prompt,
         ...(schedule.files?.length
-          ? { files: schedule.files.map((rel) => `${mod.dir}/${rel}`) }
+          ? { files: schedule.files.map((rel) => (standaloneRoot ? rel : `${mod.dir}/${rel}`)) }
           : {}),
       });
     }
   }
   if (tasks.length === 0) return null;
   return `${JSON.stringify({ tasks }, null, 2)}\n`;
+}
+
+async function collectStagedLowerPaths(
+  dir: string,
+  rel = '',
+  files = new Set<string>(),
+  dirs = new Map<string, string>(),
+): Promise<{ files: Set<string>; dirs: Map<string, string> }> {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+    const lower = nextRel.toLowerCase();
+    if (entry.isDirectory()) {
+      dirs.set(lower, nextRel);
+      await collectStagedLowerPaths(path.join(dir, entry.name), nextRel, files, dirs);
+    } else if (entry.isFile()) {
+      files.add(lower);
+    }
+  }
+  return { files, dirs };
 }
 
 function destinationReplaced(name: string, target: string): StarterProjectError {
@@ -710,8 +730,56 @@ export async function createStarterProject(
     const dirMap = new Map<string, PublishedEntry>();
     try {
       const manifests = stagedModules.map((mod) => mod.manifest);
+      const standaloneWelcome = isStandaloneWelcomeCard(manifests);
+      const onCreateCancelled = () =>
+        new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
 
-      if (stagedBase) {
+      if (standaloneWelcome) {
+        const mod = stagedModules[0]!;
+        const stagedPaths = await collectStagedLowerPaths(mod.stagedDir);
+        await copyStagedTreeExclusively(
+          mod.stagedDir,
+          root,
+          dirMap,
+          '',
+          onReplaced,
+          onCreateCancelled,
+          signal,
+        );
+        if (!stagedPaths.files.has('claude.md') && !stagedPaths.dirs.has('claude.md')) {
+          await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
+        }
+        if (!stagedPaths.files.has('readme.md') && !stagedPaths.dirs.has('readme.md')) {
+          await writePublishedFile(
+            path.join(root.path, 'README.md'),
+            renderFeaturedReadmeMd(trimmed, mod.manifest, stagedPaths.files.has('index.html')),
+            root,
+            [root],
+            onReplaced,
+          );
+        }
+        if (
+          !stagedPaths.files.has('context') &&
+          !stagedPaths.files.has('context/me.md') &&
+          !stagedPaths.dirs.has('context/me.md')
+        ) {
+          const contextDirName = stagedPaths.dirs.get('context') ?? 'context';
+          const contextDir = await ensurePublishedDirectoryPath(root, contextDirName, dirMap, [], onReplaced);
+          let rawMe = STARTER_ME_MD;
+          if (stagedBase) {
+            const baseMePath = path.join(stagedBase.stagedDir, 'context', 'me.md');
+            const baseMe = await fs.promises.readFile(baseMePath, 'utf8').catch(() => null);
+            if (baseMe !== null) rawMe = baseMe;
+          }
+          await writePublishedFile(
+            path.join(contextDir.path, 'me.md'),
+            seedMeMarkdown(rawMe, input.seed),
+            contextDir,
+            [root, contextDir],
+            onReplaced,
+          );
+        }
+      } else if (stagedBase) {
         await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, input.seed, signal);
       } else {
         const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
@@ -729,7 +797,7 @@ export async function createStarterProject(
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
-      const baseShortcuts = isStandaloneWelcomeCard(manifests)
+      const baseShortcuts = standaloneWelcome
         ? []
         : (stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS);
       const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
@@ -737,23 +805,23 @@ export async function createStarterProject(
         await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
       }
 
-      const schedulesJson = buildMergedSchedulesJson(manifests);
+      const schedulesJson = buildMergedSchedulesJson(manifests, { standaloneRoot: standaloneWelcome });
       if (schedulesJson) {
         await writePublishedFile(path.join(root.path, '.schedules.json'), schedulesJson, root, [root], onReplaced);
       }
 
-      const onCreateCancelled = () =>
-        new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
-      for (const mod of stagedModules) {
-        await copyStagedTreeExclusively(
-          mod.stagedDir,
-          root,
-          dirMap,
-          mod.manifest.dir,
-          onReplaced,
-          onCreateCancelled,
-          signal,
-        );
+      if (!standaloneWelcome) {
+        for (const mod of stagedModules) {
+          await copyStagedTreeExclusively(
+            mod.stagedDir,
+            root,
+            dirMap,
+            mod.manifest.dir,
+            onReplaced,
+            onCreateCancelled,
+            signal,
+          );
+        }
       }
 
       if (signal.aborted) {
@@ -985,7 +1053,6 @@ export async function addModuleToProject(
   },
   deps: AddProjectModuleDeps = productionAddModuleDeps,
 ): Promise<{
-  dashboard?: string;
   dir: string;
   moduleId: string;
   updatedFiles: string[];
@@ -1203,7 +1270,6 @@ export async function addModuleToProject(
       .catch((err: unknown) => log.warn(`addModuleToProject: background sync failed for ${folderRoot}:`, err));
 
     return {
-      ...(manifest.dashboard ? { dashboard: `${manifest.dir}/${manifest.dashboard}` } : {}),
       dir: manifest.dir,
       moduleId: manifest.id,
       updatedFiles,

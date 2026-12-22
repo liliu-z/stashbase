@@ -1,0 +1,34 @@
+{
+  "id": "systems-architect",
+  "name": "Systems Architect",
+  "category": "engineering",
+  "description": "Stress-test technical or product designs and keep settled decisions clear.",
+  "about": "Turn messy requirements into clear architecture plans, explicit trade-offs, and a living decision log.\n\n1. Stress-test a proposal: open any design doc and click \"Stress-test this\" to surface hidden assumptions, edge cases, and likely failure modes.\n\n2. Lock in decisions: save concise design plans in plans/ and settled choices in context/decisions.md at the project root so conclusions never get lost in chat.",
+  "dir": "systems-architect",
+  "order": 12,
+  "onboarding": {
+    "primary": [
+      "product-systems"
+    ],
+    "keywords": [
+      "architecture",
+      "design",
+      "spec",
+      "system",
+      "plan",
+      "decision",
+      "software",
+      "engineering",
+      "product"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "stress-test",
+      "label": "Stress-test this"
+    }
+  ],
+  "quickPrompts": [
+    "Stress-test this"
+  ]
+}

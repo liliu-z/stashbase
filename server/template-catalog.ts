@@ -120,7 +120,6 @@ function loadLocalModulesIndex(localRoot: string): TemplateIndexWire {
         ...(parsed.data.author ? { author: parsed.data.author } : {}),
         ...(parsed.data.authorUrl ? { authorUrl: parsed.data.authorUrl } : {}),
         ...(parsed.data.placement ? { placement: parsed.data.placement } : {}),
-        ...(parsed.data.dashboard ? { dashboard: parsed.data.dashboard } : {}),
         sourceUrl: `${TEMPLATES_SOURCE_BASE}/${parsed.data.id}`,
         ...(parsed.data.onboarding ? { onboarding: parsed.data.onboarding } : {}),
       },

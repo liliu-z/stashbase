@@ -134,13 +134,6 @@ export function isSafeModuleRelativePath(value: string): boolean {
   return true;
 }
 
-export function isSafeModuleDashboardPath(value: string): boolean {
-  const trimmed = value.trim();
-  if (!isSafeModuleRelativePath(trimmed)) return false;
-  if (/[\s[\]()<>]/u.test(trimmed)) return false;
-  return /\.html?$/iu.test(trimmed);
-}
-
 export function moduleDirIssue(dir: string): string | null {
   const trimmed = dir.trim();
   if (!MODULE_ID_RE.test(trimmed)) {
@@ -163,15 +156,6 @@ const safeRelPath = z
   .max(240)
   .refine(isSafeModuleRelativePath, {
     message: 'Must be a relative path inside the module without hidden segments or traversal.',
-  });
-
-const safeDashboardPath = z
-  .string()
-  .trim()
-  .min(1)
-  .max(240)
-  .refine(isSafeModuleDashboardPath, {
-    message: 'Dashboard must be a safe relative HTML path inside the module.',
   });
 
 const manifestShortcutSchema = shortcutDraftSchema.strip();
@@ -244,8 +228,6 @@ export const moduleManifestSchema = z
     order: z.number().int().min(0).max(10_000).optional(),
     /** Optional placement override (`welcome-card` features the template in Start a project instead of the Templates shelf). */
     placement: tolerantModulePlacementSchema.optional(),
-    /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
-    dashboard: safeDashboardPath.optional(),
     /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
     setup: safeRelPath.optional(),
     /** Optional onboarding recommendation metadata (matching focus option IDs and note keywords). */

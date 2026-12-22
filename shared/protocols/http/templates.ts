@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   catalogOnboardingSchema,
   isPublicHttpsUrl,
-  isSafeModuleDashboardPath,
   MODULE_ID_RE,
   moduleDirIssue,
   moduleOnboardingSchema,
@@ -48,12 +47,6 @@ export const templateModuleSchema = z
       .optional(),
     /** Optional placement override (`welcome-card` puts the template in Start a project instead of the Templates shelf). */
     placement: tolerantModulePlacementSchema.optional(),
-    /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
-    dashboard: line(240)
-      .refine(isSafeModuleDashboardPath, {
-        message: 'Dashboard must be a safe relative HTML path inside the module.',
-      })
-      .optional(),
     /** Optional public HTTPS URL to the module's source folder for co-creation. */
     sourceUrl: line(2_048)
       .refine(isPublicHttpsUrl, { message: 'Source URL must be a public HTTPS URL.' })

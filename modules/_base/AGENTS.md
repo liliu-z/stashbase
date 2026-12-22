@@ -22,6 +22,7 @@ You keep these files organized and up to date. Do not ask me to edit them by han
 * **About me and my preferences**: save in [me.md](context/me.md) under the matching heading.
 * **Standing instructions**: add explicit ongoing rules to [My standing instructions](#my-standing-instructions) below without deleting existing rules.
 * **Project notes and reference facts**: save as focused Markdown files directly in `context/` (for example `context/product-notes.md`), and update them in place as things change.
+* **Installed roles**: keep general user files, shared context, and main outputs at the project root rather than burying them inside a role folder, unless a role specifies its own private folder (such as past posts or templates).
 * **No guessing**: record only what I tell you or what is in these files. When answering from project files, cite the file name and say if something is missing. Ask before overwriting conflicting notes.
 {{MODULES_SECTION}}
 ## My standing instructions

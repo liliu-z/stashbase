@@ -3,10 +3,10 @@
  * Fast 9:16 (720x1280, 30fps) H.264 MP4 exporter for the StashBase Christmas Card.
  *
  * Usage:
- *   node christmas-card/scripts/export-video.js [--card <path>] [--output <path>] [--music <path> | --no-music]
+ *   node scripts/export-video.js [--card <path>] [--output <path>] [--music <path> | --no-music]
  *
- * Reads `christmas-card/assets/card.json` by default, muxes `christmas-card/assets/bgm.mp3`
- * when enabled, and writes a phone-ready `.mp4` directly into `christmas-card/cards/`.
+ * Reads `assets/card.json` by default, muxes `assets/bgm.mp3`
+ * when enabled, and writes a phone-ready `.mp4` directly into `cards/`.
  */
 'use strict';
 const fs = require('node:fs');
