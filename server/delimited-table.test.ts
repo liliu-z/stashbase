@@ -223,3 +223,20 @@ test('binary data beyond the delimiter sample is rejected before returning any t
     assert.deepEqual(fs.readFileSync(target), bytes);
   })();
 });
+
+test('late GB18030 bytes past a 64 KiB ASCII prefix are refused like decodeLegacyTextBytes instead of opening as mojibake', async () => {
+  const prefix = 'name,value\n' + 'client,123\n'.repeat(6_200);
+  assert.ok(Buffer.byteLength(prefix) > 64 * 1024 && Buffer.byteLength(prefix) < 1024 * 1024);
+  // "中文测试" in GB18030 (bytes D6 D0 CE C4 B2 E2 CA D4 — all valid Windows-1252 code points).
+  const gbkRow = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0xb2, 0xe2, 0xca, 0xd4, 0x2c, 0x31, 0x0a]);
+  const bytes = Buffer.concat([Buffer.from(prefix, 'ascii'), gbkRow]);
+  await withFile('late-gbk.csv', bytes, async (target) => {
+    const table = await readDelimitedTable(target, 'late-gbk.csv', 0, 10);
+    assert.equal(table.kind, 'unsupported-encoding');
+    if (table.kind === 'unsupported-encoding' && guessTableEncoding(gbkRow) !== null) {
+      assert.equal(table.encoding, 'gb18030');
+      assert.equal(table.canOpenWindows1252, true);
+    }
+    assert.deepEqual(fs.readFileSync(target), bytes);
+  })();
+});

@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import { MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
 import {
   decodeStrictWindows1252,
+  delimitedEncodingSample,
   guessLegacyTableEncoding,
   hasOleSignature,
   unsupportedTextControl,
@@ -331,19 +332,21 @@ async function scanTable(
       });
       const utf8 = new TextDecoder('utf-8', { fatal: true });
       let nonUtf8Sample: Uint8Array | null = null;
+      let lastChunk: Uint8Array = head;
       for (let offset = bom; offset < size; ) {
         signal.throwIfAborted();
         const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, size - offset));
         const read = (await handle.read(chunk, 0, chunk.length, offset)).bytesRead;
         if (!read) break;
         const bytes = chunk.subarray(0, read);
+        lastChunk = bytes;
         // The initial sample detects encoding signatures, but a later NUL
         // is still binary data and must not reach an editable table.
         if (bytes.includes(0)) return { kind: 'binary' };
         try {
           utf8.decode(bytes, { stream: true });
         } catch {
-          nonUtf8Sample = offset === bom ? head : bytes;
+          nonUtf8Sample = delimitedEncodingSample(bytes);
           break;
         }
         reader.push(bytes, offset);
@@ -353,7 +356,7 @@ async function scanTable(
         try {
           utf8.decode();
         } catch {
-          nonUtf8Sample = head;
+          nonUtf8Sample = delimitedEncodingSample(lastChunk);
         }
       }
       if (nonUtf8Sample !== null) {

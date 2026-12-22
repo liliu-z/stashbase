@@ -96,7 +96,7 @@ export function decodeStrictWindows1252(bytes: Uint8Array, checkOle = true): str
 
 /** Sample the file's non-ASCII region so late-appearing UTF-16 or GB18030
  *  bytes past an ASCII header are classified the same way as streaming scans. */
-function delimitedEncodingSample(bytes: Uint8Array): Uint8Array {
+export function delimitedEncodingSample(bytes: Uint8Array): Uint8Array {
   const head = bytes.subarray(0, DELIMITED_SAMPLE_BYTES);
   if (bytes.length <= DELIMITED_SAMPLE_BYTES) return head;
   for (let i = 0; i < head.length; i += 1) {
