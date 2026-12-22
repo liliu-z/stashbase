@@ -1,3 +1,4 @@
+/** HTTP adapter for reading document binary assets, preview images, and text sources. */
 import {
   DocumentAssetError,
   ImagePreviewError,
