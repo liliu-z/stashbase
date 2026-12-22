@@ -80,6 +80,7 @@ describe('Quick Open ranking', () => {
     expect(retrievalAccessFor('csv', 'tables/rates.tsv')).toBe('included');
     expect(retrievalAccessFor('generic', 'tables/~$model.xlsx')).toBe('excluded');
     expect(retrievalAccessFor('generic', 'src/index.ts')).toBe('excluded');
-    expect(retrievalAccessFor('audio', 'clips/interview.mp3')).toBe('excluded');
+    expect(retrievalAccessFor('image', 'photos/whiteboard.png')).toBe('excluded');
+    expect(retrievalAccessFor('audio', 'clips/interview.mp3')).toBe('included');
   });
 });

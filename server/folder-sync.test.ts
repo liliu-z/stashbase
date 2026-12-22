@@ -212,7 +212,7 @@ test('status total counts the last scan\'s searchable sources, and a changed cou
   const folder = tempFolder(t, 'source-count');
   fs.mkdirSync(path.join(folder, '.hidden'));
   fs.mkdirSync(path.join(folder, 'node_modules'));
-  for (const name of ['a.md', 'b.txt', 'movie.mp4', '.hidden/c.md', 'node_modules/d.md']) {
+  for (const name of ['a.md', 'b.txt', 'photo.png', '.hidden/c.md', 'node_modules/d.md']) {
     fs.writeFileSync(path.join(folder, name), 'text');
   }
   assert.equal(buildIndexStatus(folder).total, 0, 'nothing is counted before the first scan');
@@ -261,12 +261,12 @@ test('discovery admits sources beneath a hidden cloud parent while excluding hid
   assert.deepEqual(relativeSources(nested, await discoverFolderSources(nested)), ['owned.md']);
 });
 
-test('discovery excludes video while preserving source files and admitting text', async () => {
+test('discovery excludes images while preserving media and admitting text', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-media-discovery-'));
   try {
-    for (const name of ['movie.mp4', 'note.md']) fs.writeFileSync(path.join(root, name), 'source text');
-    assert.deepEqual(relativeSources(root, await discoverFolderSources(root)), ['note.md']);
-    assert.deepEqual(fs.readdirSync(root).sort(), ['movie.mp4', 'note.md']);
+    for (const name of ['photo.png', 'movie.mp4', 'note.md']) fs.writeFileSync(path.join(root, name), 'source text');
+    assert.deepEqual(relativeSources(root, await discoverFolderSources(root)), ['movie.mp4', 'note.md']);
+    assert.deepEqual(fs.readdirSync(root).sort(), ['movie.mp4', 'note.md', 'photo.png']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -209,7 +209,7 @@ test('media remains a project file but has no prepared content or Agent read pat
     await assert.rejects(readProjectFile(source), {
       status: 415,
       code: 'UNSUPPORTED_FORMAT',
-      message: name.endsWith('.wav') ? /has not been transcribed yet/ : /read this binary file directly/,
+      message: /has not been transcribed yet/,
     });
     await assert.rejects(reprocessFileInFolder(name, root), { status: 415 });
     assert.deepEqual(fs.readFileSync(source), bytes);

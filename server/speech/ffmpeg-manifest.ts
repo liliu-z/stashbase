@@ -20,26 +20,26 @@ const base = `https://assets.stashbase.ai/speech/ffmpeg/${FFMPEG_COMPONENT_VERSI
 export const FFMPEG_ASSETS: Readonly<Record<FfmpegTarget, FfmpegAsset>> = {
   'darwin-arm64': {
     url: `${base}/stashbase-ffmpeg-${FFMPEG_COMPONENT_VERSION}-darwin-arm64.tar.gz`,
-    sizeBytes: 0,
-    sha256: '',
+    sizeBytes: 970_345,
+    sha256: '518217d4dbafd9171c153f660aa8eb068f463bdc0b775b0e4f522130ec88f555',
     binaryName: 'ffmpeg',
   },
   'darwin-x64': {
     url: `${base}/stashbase-ffmpeg-${FFMPEG_COMPONENT_VERSION}-darwin-x64.tar.gz`,
-    sizeBytes: 0,
-    sha256: '',
+    sizeBytes: 1_009_228,
+    sha256: 'db720512a2868b368d4bdbfdac12c93567b4a75d53f94ac49d6d6f942f42063d',
     binaryName: 'ffmpeg',
   },
   'linux-x64': {
     url: `${base}/stashbase-ffmpeg-${FFMPEG_COMPONENT_VERSION}-linux-x64.tar.gz`,
-    sizeBytes: 0,
-    sha256: '',
+    sizeBytes: 969_269,
+    sha256: '90f854141eaf42891e4a56c60a8c0d4aa4e90105817795a209de2df2cce00223',
     binaryName: 'ffmpeg',
   },
   'win32-x64': {
     url: `${base}/stashbase-ffmpeg-${FFMPEG_COMPONENT_VERSION}-win32-x64.tar.gz`,
-    sizeBytes: 0,
-    sha256: '',
+    sizeBytes: 963_548,
+    sha256: 'adb08f753847ef1d6646356b2f84740723acb48afb67fddb7102e90a1d080e77',
     binaryName: 'ffmpeg.exe',
   },
 };

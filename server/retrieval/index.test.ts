@@ -240,22 +240,20 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
         fs.writeFileSync(source, 'image fixture');
         assert.equal(preparedTextCandidatePath(source), null);
         await expectCount(0, 'standalone images are excluded from retrieval');
-        source = path.join(root, 'clip.mp3');
-        fs.writeFileSync(source, 'audio fixture');
-        assert.equal(preparedTextCandidatePath(source), null);
-        await expectCount(0, 'unsupported media is excluded from retrieval');
-        source = path.join(root, 'clip.wav');
-        fs.writeFileSync(source, 'audio fixture');
-        fs.utimesSync(source, 100, 100);
-        const wavPrepared = preparedTextCandidatePath(source);
-        assert.notEqual(wavPrepared, null);
-        await expectCount(0, 'untranscribed audio is excluded from retrieval');
-        fs.mkdirSync(path.dirname(wavPrepared), { recursive: true });
-        fs.writeFileSync(wavPrepared, '[00:02] needle\\n\\n' + AUDIO_COMPLETE_MARKER);
-        fs.utimesSync(wavPrepared, 200, 200);
-        await expectCount(1, 'transcribed audio is included in retrieval');
-        fs.rmSync(wavPrepared);
-        await expectCount(0, 'deleted audio transcript is excluded from retrieval');
+        for (const audioName of ['clip.wav', 'clip.mp3']) {
+          source = path.join(root, audioName);
+          fs.writeFileSync(source, 'audio fixture');
+          fs.utimesSync(source, 100, 100);
+          const audioPrepared = preparedTextCandidatePath(source);
+          assert.notEqual(audioPrepared, null);
+          await expectCount(0, 'untranscribed ' + audioName + ' is excluded from retrieval');
+          fs.mkdirSync(path.dirname(audioPrepared), { recursive: true });
+          fs.writeFileSync(audioPrepared, '[00:02] needle\\n\\n' + AUDIO_COMPLETE_MARKER);
+          fs.utimesSync(audioPrepared, 200, 200);
+          await expectCount(1, 'transcribed ' + audioName + ' is included in retrieval');
+          fs.rmSync(audioPrepared);
+          await expectCount(0, 'deleted ' + audioName + ' transcript is excluded from retrieval');
+        }
         source = path.join(root, '.private', 'hidden.md');
         fs.mkdirSync(path.dirname(source));
         fs.writeFileSync(source, 'needle');
