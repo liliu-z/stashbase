@@ -96,7 +96,10 @@ it('offers Google first with Email expandable and keeps the Google sign-in wait 
 });
 it('opens the email fallback when Google sign-in cannot exchange its code', async () => {
   const port = accountPort(SIGNED_OUT_ACCOUNT, {
-    signInStatus: vi.fn(async () => ({ state: 'error' as const, error: 'The sign-in request timed out.' })),
+    signInStatus: vi.fn(async () => ({
+      state: 'error' as const,
+      error: 'The sign-in request timed out.',
+    })),
   });
   const { user } = mount(port);
   await user.click(screen.getByText('Open sign-in'));
@@ -104,7 +107,11 @@ it('opens the email fallback when Google sign-in cannot exchange its code', asyn
   const email = await screen.findByRole('textbox', { name: 'Email' });
   await user.type(email, 'ada@example.com');
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
-  expect(port.sendEmail).toHaveBeenCalledWith('ada@example.com', expect.any(AbortSignal), 'sidebar');
+  expect(port.sendEmail).toHaveBeenCalledWith(
+    'ada@example.com',
+    expect.any(AbortSignal),
+    'sidebar',
+  );
 });
 it('shows the cold-launch modal with a subtle skip action and dismisses it for the rest of the run', async () => {
   const observed = vi.fn();

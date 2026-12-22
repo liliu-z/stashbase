@@ -56,7 +56,10 @@ export function AccountAccessDialog({
       description={description}
       email={view.email}
       onEmailChange={emailVerification ? undefined : view.setEmail}
-      access={{ ...view, failure: view.failure ?? (view.sent && emailFallback ? null : account.failure) }}
+      access={{
+        ...view,
+        failure: view.failure ?? (view.sent && emailFallback ? null : account.failure),
+      }}
       submitLabel={emailVerification ? 'Verify email' : 'Sign in'}
       onClose={emailVerification?.onClose ?? account.closeAccess}
       choice={

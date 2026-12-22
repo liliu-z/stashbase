@@ -465,6 +465,7 @@ async function redeemHostedOAuthCode(flowId: string, flow: PendingOAuthFlow, aut
   throw new Error('The sign-in service is unavailable.');
 }
 
+/** @public Exercised inside isolated child processes in hosted-account.test.ts. */
 export async function exchangeHostedOAuthCode(flowId: string, authCode: string): Promise<HostedAccountSession> {
   pruneOAuthFlows();
   const flow = pendingOAuthFlows.get(flowId);
@@ -640,6 +641,7 @@ export async function accountOperation<T>(path: string, body: Record<string, unk
   return result;
 }
 
+/** @public Exercised inside isolated child processes in hosted-account.test.ts. */
 export function finishHostedOAuth(flowId: string): void {
   const flow = pendingOAuthFlows.get(flowId);
   if (flow?.state === 'exchanged') {
