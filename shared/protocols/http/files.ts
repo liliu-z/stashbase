@@ -189,7 +189,7 @@ export const documentTextSourceResponseSchema = z.union([
   z
     .object({
       ...documentTextSourceBaseSchema,
-      format: z.enum(['html', 'txt']),
+      format: z.enum(['html', 'txt', 'csv']),
       encoding: z.string().trim().min(1).max(40),
     })
     .strict(),
@@ -370,12 +370,15 @@ export const pptxPreviewResponseSchema = z.union([
 
 const TABLE_DELIMITERS = [',', '\t', ';', '|'] as const;
 const TABLE_ENCODINGS = ['utf-16le', 'utf-16be', 'gb18030'] as const;
+const TABLE_READ_ENCODINGS = ['windows-1252'] as const;
 export type TableDelimiter = (typeof TABLE_DELIMITERS)[number];
 export type TableEncoding = (typeof TABLE_ENCODINGS)[number];
+export type TableReadEncoding = (typeof TABLE_READ_ENCODINGS)[number];
 
 export const delimitedTableRequestSchema = z
   .object({
     count: z.coerce.number().int().min(1).max(500),
+    encoding: z.enum(TABLE_READ_ENCODINGS).optional(),
     start: z.coerce.number().int().nonnegative(),
   })
   .strict();
@@ -390,6 +393,7 @@ export const delimitedTableResponseSchema = z.discriminatedUnion('kind', [
       columnCount: z.number().int().nonnegative(),
       delimiter: z.enum(TABLE_DELIMITERS),
       editable: z.boolean(),
+      encoding: z.enum(TABLE_READ_ENCODINGS).optional(),
       kind: z.literal('table'),
       name: relativePathSchema,
       rowCount: z.number().int().nonnegative(),
@@ -402,6 +406,7 @@ export const delimitedTableResponseSchema = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({
+      canOpenWindows1252: z.boolean().optional(),
       encoding: z.enum(TABLE_ENCODINGS).nullable(),
       kind: z.literal('unsupported-encoding'),
       name: relativePathSchema,

@@ -19,5 +19,23 @@ test('legacy decoding is a read-only fallback for older exports, never for UTF-8
   assert.equal(decodeLegacyTextBytes('notes.txt', Buffer.from([0x66, 0x81, 0x6f])), undefined);
   const badSjis = Buffer.concat([Buffer.from('<meta charset="shift_jis">'), Buffer.from([0x81, 0x20])]);
   assert.equal(decodeLegacyTextBytes('page.htm', badSjis), undefined);
-  for (const name of ['script.py', 'draft.md', 'table.csv']) assert.equal(decodeLegacyTextBytes(name, cp1252), undefined);
+  for (const name of ['script.py', 'draft.md']) assert.equal(decodeLegacyTextBytes(name, cp1252), undefined);
+
+  // Delimited exports decode unambiguous Windows-1252 read-only, while rejecting UTF-16 and GB18030.
+  const csv1252 = Buffer.concat([Buffer.from('Client;Amount\r\nCaf', 'ascii'), Buffer.from([0xe9]), Buffer.from(';', 'ascii'), Buffer.from([0x80]), Buffer.from(' 120,45\r\n', 'ascii')]);
+  assert.deepEqual(decodeLegacyTextBytes('export.csv', csv1252), {
+    content: 'Client;Amount\r\nCafé;€ 120,45\r\n',
+    encoding: 'windows-1252',
+  });
+  assert.deepEqual(decodeLegacyTextBytes('export.tsv', Buffer.from('Item\tPrice\r\nCaf\xe9\t\x8012\r\n', 'latin1')), {
+    content: 'Item\tPrice\r\nCafé\t€12\r\n',
+    encoding: 'windows-1252',
+  });
+  assert.equal(decodeLegacyTextBytes('export.csv', utf16), undefined);
+  const gbkCsv = Buffer.from([0xb2, 0xfa, 0xc6, 0xb7, 0x2c, 0xbd, 0xf0, 0xb6, 0xee, 0x0a]);
+  assert.equal(decodeLegacyTextBytes('export.csv', gbkCsv), undefined);
+  // Late-appearing GB18030 past a >64 KiB ASCII prefix must stay rejected just like streaming scans.
+  const lateGbkCsv = Buffer.concat([Buffer.from('id,note\n' + '1,ascii\n'.repeat(9000), 'ascii'), gbkCsv]);
+  assert.equal(decodeLegacyTextBytes('export.csv', lateGbkCsv), undefined);
+  assert.equal(decodeLegacyTextBytes('export.csv', Buffer.from([0x66, 0x81, 0x2c, 0x31, 0x0a])), undefined);
 });

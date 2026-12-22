@@ -9,6 +9,7 @@ import { columnLabel } from '@/shared/domain/spreadsheet';
 
 export type TableDelimiter = ',' | '\t' | ';' | '|';
 type TableEncoding = 'utf-16le' | 'utf-16be' | 'gb18030';
+export type TableReadEncoding = 'windows-1252';
 
 export type DelimitedTablePage =
   | {
@@ -17,6 +18,8 @@ export type DelimitedTablePage =
       delimiter: TableDelimiter;
       /** The source is small enough to open as text. */
       editable: boolean;
+      /** Present when a legacy non-UTF-8 file was decoded read-only. */
+      encoding?: TableReadEncoding | undefined;
       name: string;
       rowCount: number;
       rows: string[][];
@@ -25,7 +28,12 @@ export type DelimitedTablePage =
       totalColumns: number;
       version: string;
     }
-  | { kind: 'unsupported-encoding'; encoding: TableEncoding | null; name: string }
+  | {
+      kind: 'unsupported-encoding';
+      canOpenWindows1252?: boolean | undefined;
+      encoding: TableEncoding | null;
+      name: string;
+    }
   | { kind: 'too-large'; name: string; size: number }
   | { kind: 'binary'; name: string };
 

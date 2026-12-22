@@ -14,7 +14,13 @@
  */
 import fs from 'node:fs';
 import { MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
-import type { DelimitedTable, TableDelimiter, TableEncoding } from '../shared/protocols/http/files.ts';
+import {
+  decodeStrictWindows1252,
+  guessLegacyTableEncoding,
+  hasOleSignature,
+  unsupportedTextControl,
+} from './text-decoding.ts';
+import type { DelimitedTable, TableDelimiter, TableEncoding, TableReadEncoding } from '../shared/protocols/http/files.ts';
 
 const MAX_TABLE_BYTES = 512 * 1024 * 1024;
 const MAX_TABLE_PAGE_ROWS = 500;
@@ -50,12 +56,15 @@ class RecordReader {
   private fields: string[] = [];
   private pieces: Uint8Array[] = [];
   private fieldBytes = 0;
-  private readonly decoder = new TextDecoder('utf-8');
+  private readonly decoder: InstanceType<typeof TextDecoder>;
 
   constructor(
     private readonly delimiter: number,
     private readonly onRecord: (fields: string[] | null, fieldCount: number, start: number) => void,
-  ) {}
+    encoding: 'utf-8' | TableReadEncoding = 'utf-8',
+  ) {
+    this.decoder = new TextDecoder(encoding);
+  }
 
   push(chunk: Uint8Array, base: number): void {
     let runStart = this.state === State.Unquoted || this.state === State.Quoted ? 0 : -1;
@@ -171,6 +180,7 @@ class RecordReader {
 
 interface TableIndex {
   readonly delimiter: TableDelimiter;
+  readonly encoding?: TableReadEncoding;
   readonly version: string;
   readonly size: number;
   readonly rowCount: number;
@@ -180,7 +190,7 @@ interface TableIndex {
 }
 
 type TableProblem =
-  | { kind: 'unsupported-encoding'; encoding: TableEncoding | null }
+  | { kind: 'unsupported-encoding'; encoding: TableEncoding | null; canOpenWindows1252?: boolean }
   | { kind: 'too-large'; size: number }
   | { kind: 'binary' };
 
@@ -243,33 +253,57 @@ function delimiterFor(name: string, sample: Uint8Array, complete: boolean): Tabl
 
 /** What the bytes most likely are when they are not UTF-8, so the reader can
  *  be told how to re-save the file. A guess is offered only when it is strong. */
-export function guessTableEncoding(sample: Uint8Array): TableEncoding | null {
-  if (sample[0] === 0xff && sample[1] === 0xfe) return 'utf-16le';
-  if (sample[0] === 0xfe && sample[1] === 0xff) return 'utf-16be';
-  let evenZeros = 0;
-  let oddZeros = 0;
-  for (let i = 0; i < sample.length; i += 1) {
-    if (sample[i] === 0) {
-      if (i % 2) oddZeros += 1;
-      else evenZeros += 1;
+export const guessTableEncoding = guessLegacyTableEncoding;
+
+async function scanWindows1252Table(
+  handle: fs.promises.FileHandle,
+  size: number,
+  delimiter: TableDelimiter,
+  before: fs.BigIntStats,
+  target: string,
+  signal: AbortSignal,
+): Promise<TableIndex | TableProblem | null> {
+  const checkpoints: number[] = [];
+  let rowCount = 0;
+  let totalColumns = 0;
+  const reader = new RecordReader(
+    delimiter.charCodeAt(0),
+    (_fields, count, start) => {
+      if (rowCount % CHECKPOINT_EVERY === 0) checkpoints.push(start);
+      rowCount += 1;
+      if (count > totalColumns) totalColumns = count;
+    },
+    'windows-1252',
+  );
+  for (let offset = 0; offset < size; ) {
+    signal.throwIfAborted();
+    const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, size - offset));
+    const read = (await handle.read(chunk, 0, chunk.length, offset)).bytesRead;
+    if (!read) break;
+    const bytes = chunk.subarray(0, read);
+    if (bytes.includes(0) || (offset === 0 && hasOleSignature(bytes))) return { kind: 'binary' };
+    const decoded = decodeStrictWindows1252(bytes, offset === 0);
+    if (decoded === null) {
+      // Distinguish binary/control bytes from undefined CP1252 or multi-byte bytes.
+      const latin1 = Buffer.from(bytes).toString('latin1');
+      if (unsupportedTextControl(latin1) !== undefined) return { kind: 'binary' };
+      return { kind: 'unsupported-encoding', encoding: guessTableEncoding(bytes) };
     }
+    reader.push(bytes, offset);
+    offset += read;
   }
-  const half = sample.length / 2;
-  if (half >= 2 && oddZeros / half > 0.3 && evenZeros / half < 0.05) return 'utf-16le';
-  if (half >= 2 && evenZeros / half > 0.3 && oddZeros / half < 0.05) return 'utf-16be';
-  try {
-    // `stream` tolerates a character cut in two at the end of the sample.
-    const text = new TextDecoder('gb18030', { fatal: true }).decode(sample, { stream: true });
-    const wide = text.match(/[^\u0000-\u007f]/gu)?.length ?? 0;
-    const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
-    if (wide > 0 && han / wide > 0.6) return 'gb18030';
-  } catch {
-    // Either not GB18030 or a runtime without that decoder; offer no guess.
-  }
-  return null;
+  reader.finish();
+  const after = await fs.promises.stat(target, { bigint: true });
+  if (statVersion(after) !== statVersion(before)) return null;
+  return { checkpoints, delimiter, encoding: 'windows-1252', rowCount, size, totalColumns, version: statVersion(before) };
 }
 
-async function scanTable(target: string, name: string, signal: AbortSignal): Promise<TableIndex | TableProblem> {
+async function scanTable(
+  target: string,
+  name: string,
+  signal: AbortSignal,
+  requestedEncoding?: TableReadEncoding,
+): Promise<TableIndex | TableProblem> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const handle = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
     try {
@@ -284,6 +318,7 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
         const encoding = guessTableEncoding(head);
         return encoding ? { kind: 'unsupported-encoding', encoding } : { kind: 'binary' };
       }
+      if (hasOleSignature(head)) return { kind: 'binary' };
       const bom = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
       const delimiter = delimiterFor(name, head.subarray(bom), bytesRead === size);
       const checkpoints: number[] = [];
@@ -295,6 +330,7 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
         if (count > totalColumns) totalColumns = count;
       });
       const utf8 = new TextDecoder('utf-8', { fatal: true });
+      let nonUtf8Sample: Uint8Array | null = null;
       for (let offset = bom; offset < size; ) {
         signal.throwIfAborted();
         const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, size - offset));
@@ -307,15 +343,37 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
         try {
           utf8.decode(bytes, { stream: true });
         } catch {
-          return { kind: 'unsupported-encoding', encoding: guessTableEncoding(offset === bom ? head : bytes) };
+          nonUtf8Sample = offset === bom ? head : bytes;
+          break;
         }
         reader.push(bytes, offset);
         offset += read;
       }
-      try {
-        utf8.decode();
-      } catch {
-        return { kind: 'unsupported-encoding', encoding: null };
+      if (nonUtf8Sample === null) {
+        try {
+          utf8.decode();
+        } catch {
+          nonUtf8Sample = head;
+        }
+      }
+      if (nonUtf8Sample !== null) {
+        const guessed = guessTableEncoding(nonUtf8Sample);
+        if (guessed === 'utf-16le' || guessed === 'utf-16be') {
+          return { kind: 'unsupported-encoding', encoding: guessed };
+        }
+        if (guessed === 'gb18030' && requestedEncoding !== 'windows-1252') {
+          const canOpen = decodeStrictWindows1252(head) !== null
+            && (nonUtf8Sample === head || decodeStrictWindows1252(nonUtf8Sample) !== null);
+          return {
+            kind: 'unsupported-encoding',
+            encoding: guessed,
+            ...(canOpen ? { canOpenWindows1252: true } : {}),
+          };
+        }
+        const psDelimiter = bom > 0 ? delimiterFor(name, head, bytesRead === size) : delimiter;
+        const psResult = await scanWindows1252Table(handle, size, psDelimiter, before, target, signal);
+        if (psResult === null) continue;
+        return psResult;
       }
       reader.finish();
       const after = await fs.promises.stat(target, { bigint: true });
@@ -332,13 +390,18 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
   });
 }
 
-async function tableIndex(target: string, name: string, signal?: AbortSignal): Promise<TableIndex | TableProblem> {
+async function tableIndex(
+  target: string,
+  name: string,
+  signal?: AbortSignal,
+  requestedEncoding?: TableReadEncoding,
+): Promise<TableIndex | TableProblem> {
   const version = statVersion(await fs.promises.stat(target, { bigint: true }));
-  const key = `${target}\0${version}`;
+  const key = `${target}\0${version}\0${requestedEncoding ?? 'auto'}`;
   let scan = indexes.get(key);
   if (!scan) {
     const controller = new AbortController();
-    const created: SharedScan = { controller, result: scanTable(target, name, controller.signal), settled: false, waiting: 0 };
+    const created: SharedScan = { controller, result: scanTable(target, name, controller.signal, requestedEncoding), settled: false, waiting: 0 };
     created.result.then(
       () => { created.settled = true; },
       () => {
@@ -378,10 +441,11 @@ export async function readDelimitedTable(
   start: number,
   count: number,
   signal?: AbortSignal,
+  requestedEncoding?: TableReadEncoding,
 ): Promise<DelimitedTable> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     signal?.throwIfAborted();
-    const index = await tableIndex(target, name, signal);
+    const index = await tableIndex(target, name, signal, requestedEncoding);
     signal?.throwIfAborted();
     if (!('checkpoints' in index)) return { ...index, name };
     const page = await readPage(target, name, index, start, count, signal);
@@ -409,17 +473,21 @@ async function readPage(
     const checkpoint = Math.floor(first / CHECKPOINT_EVERY);
     let record = checkpoint * CHECKPOINT_EVERY;
     let characters = 0;
-    const reader = new RecordReader(index.delimiter.charCodeAt(0), (fields) => {
-      if (fields) {
-        rows.push(fields);
-        for (const field of fields) characters += field.length;
-      }
-      record += 1;
-      reader.collect = record >= first;
-      if (rows.length >= wanted || (rows.length > 0 && characters >= MAX_PAGE_CHARACTERS)) {
-        reader.stopped = true;
-      }
-    });
+    const reader = new RecordReader(
+      index.delimiter.charCodeAt(0),
+      (fields) => {
+        if (fields) {
+          rows.push(fields);
+          for (const field of fields) characters += field.length;
+        }
+        record += 1;
+        reader.collect = record >= first;
+        if (rows.length >= wanted || (rows.length > 0 && characters >= MAX_PAGE_CHARACTERS)) {
+          reader.stopped = true;
+        }
+      },
+      index.encoding ?? 'utf-8',
+    );
     reader.collect = record >= first;
     const handle = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
     try {
@@ -442,7 +510,8 @@ async function readPage(
   return {
     columnCount: Math.min(index.totalColumns, MAX_TABLE_COLUMNS),
     delimiter: index.delimiter,
-    editable: index.size <= MAX_TEXT_READ_BYTES,
+    editable: !index.encoding && index.size <= MAX_TEXT_READ_BYTES,
+    ...(index.encoding ? { encoding: index.encoding } : {}),
     kind: 'table',
     name,
     rowCount: index.rowCount,

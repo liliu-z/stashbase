@@ -139,7 +139,11 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
   app.get('/api/external-files/:token/table', async (req, res) => {
     const grant = ownGrant(req);
     if (!grant || grant.format !== 'csv') return notFound(res);
-    const page = delimitedTableRequestSchema.safeParse({ count: req.query.count, start: req.query.start });
+    const page = delimitedTableRequestSchema.safeParse({
+      count: req.query.count,
+      ...(typeof req.query.encoding === 'string' ? { encoding: req.query.encoding } : {}),
+      start: req.query.start,
+    });
     if (!page.success) return res.status(400).json({ error: 'invalid table request' });
     const controller = new AbortController();
     const cancel = () => { if (!res.writableEnded) controller.abort(); };
@@ -147,7 +151,7 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
     try {
       const target = await resolveExternalFileAsync(grant);
       if (!target) return notFound(res);
-      const table = await readDelimitedTable(target, grant.path, page.data.start, page.data.count, controller.signal);
+      const table = await readDelimitedTable(target, grant.path, page.data.start, page.data.count, controller.signal, page.data.encoding);
       res.json(delimitedTableResponseSchema.parse(table));
     } catch (err: unknown) {
       if (!controller.signal.aborted) sendError(res, err);
