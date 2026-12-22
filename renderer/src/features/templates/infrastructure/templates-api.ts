@@ -43,6 +43,7 @@ function toEntry(wire: TemplateModuleWire, serverOrigin: string): TemplateEntry 
     dir: wire.dir,
     id: wire.id,
     name: wire.name,
+    ...(wire.onboarding ? { onboarding: wire.onboarding } : {}),
     ...(wire.placement ? { placement: wire.placement } : {}),
     screenshot: wire.screenshot ? proxied(wire.screenshot, serverOrigin) : null,
     sourceUrl: wire.sourceUrl ?? null,
@@ -60,7 +61,9 @@ export function createTemplatesIndexAdapter(
         if (response.status < 200 || response.status >= 300) return null;
         const index = templateIndexSchema.safeParse(response.body);
         if (!index.success) return null;
+        const focusOptions = index.data.onboarding?.focusOptions;
         return {
+          ...(focusOptions?.length ? { focusOptions } : {}),
           modules: index.data.modules.map((entry) => toEntry(entry, serverOrigin)),
         };
       } catch {

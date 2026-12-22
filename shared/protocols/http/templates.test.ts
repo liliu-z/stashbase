@@ -114,3 +114,39 @@ test('accepts optional welcome-card placement and safe dashboard path', () => {
     assert.equal(futurePlacement.data.placement, undefined);
   }
 });
+
+test('accepts catalog onboarding focus options and per-module recommendation metadata tolerantly', () => {
+  const parsed = templateIndexSchema.safeParse({
+    onboarding: {
+      focusOptions: [
+        { id: 'building-in-public', label: 'Building in public', icon: 'megaphone', extra: true },
+        { id: 'future-focus', label: 'Future focus', icon: 'unknown-future-icon' },
+      ],
+      futureFlag: true,
+    },
+    modules: [
+      {
+        ...MODULE,
+        onboarding: {
+          primary: ['building-in-public', 'future-focus'],
+          secondary: ['research-analysis'],
+          keywords: ['linkedin', 'ghostwriter'],
+          futureWeight: 10,
+        },
+      },
+    ],
+  });
+  assert.equal(parsed.success, true);
+  if (!parsed.success) return;
+  assert.deepEqual(parsed.data.onboarding, {
+    focusOptions: [
+      { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
+      { id: 'future-focus', label: 'Future focus', icon: undefined },
+    ],
+  });
+  assert.deepEqual(parsed.data.modules[0]?.onboarding, {
+    primary: ['building-in-public', 'future-focus'],
+    secondary: ['research-analysis'],
+    keywords: ['linkedin', 'ghostwriter'],
+  });
+});

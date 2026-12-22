@@ -16,7 +16,7 @@ import {
   type OnboardingStepEvent,
 } from '@/features/onboarding/public';
 import { useAccountView } from '@/features/settings/public';
-import type { TemplateEntry } from '@/features/templates/public';
+import type { TemplateEntry, TemplateFocusOption } from '@/features/templates/public';
 import {
   workspaceQueryKeys,
   type ProjectEntry,
@@ -45,6 +45,7 @@ export interface OnboardingExperience {
 
 export function useOnboardingExperience({
   entry,
+  focusOptions,
   templates,
   project,
   isRestoringSession,
@@ -52,6 +53,7 @@ export function useOnboardingExperience({
   onProjectCreated,
 }: {
   readonly entry: ProjectEntry;
+  readonly focusOptions: readonly TemplateFocusOption[];
   readonly templates: readonly TemplateEntry[];
   readonly project: ProjectRegistrySnapshot | null;
   readonly isRestoringSession: boolean;
@@ -290,6 +292,7 @@ export function useOnboardingExperience({
       key={dialogSession}
       availableTemplates={templates}
       creator={dependencies.workspace.adapters.createProject}
+      focusOptions={focusOptions}
       folderPicker={dependencies.project.folderPicker}
       onComplete={handleComplete}
       onDismiss={handleDismiss}

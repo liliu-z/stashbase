@@ -3,38 +3,55 @@
  * an optional short note, used to suggest templates and seed `context/me.md`.
  */
 import {
+  BarChart3,
+  BookOpen,
   Briefcase,
+  Calendar,
   Check,
+  Code,
   FileText,
+  Folder,
+  Globe,
+  Layers,
+  Lightbulb,
+  Mail,
   Megaphone,
   PenLine,
   Search,
   Sparkles,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { InputField, InputGroup } from '@/components/ui/input-group';
-import {
-  ONBOARDING_FOCUS_OPTIONS,
-  type FocusIconKey,
-  type OnboardingFocusId,
-} from '@/features/onboarding/domain/types';
+import type { OnboardingFocusId, OnboardingFocusOption } from '@/features/onboarding/domain/types';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
-const FOCUS_ICONS: Readonly<Record<FocusIconKey, LucideIcon>> = {
+const FOCUS_ICONS: Readonly<Record<string, LucideIcon>> = {
   megaphone: Megaphone,
   sparkles: Sparkles,
   briefcase: Briefcase,
   'file-text': FileText,
   search: Search,
   'pen-line': PenLine,
+  'book-open': BookOpen,
+  code: Code,
+  'bar-chart': BarChart3,
+  users: Users,
+  calendar: Calendar,
+  folder: Folder,
+  lightbulb: Lightbulb,
+  mail: Mail,
+  globe: Globe,
+  layers: Layers,
 };
 
 export interface FocusStepProps {
+  readonly focusOptions: readonly OnboardingFocusOption[];
   readonly selected: readonly OnboardingFocusId[];
   readonly note: string;
   onToggle(id: OnboardingFocusId): void;
@@ -45,6 +62,7 @@ export interface FocusStepProps {
 }
 
 export function FocusStep({
+  focusOptions,
   selected,
   note,
   onToggle,
@@ -66,8 +84,8 @@ export function FocusStep({
       </div>
 
       <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Focus areas">
-        {ONBOARDING_FOCUS_OPTIONS.map((option) => {
-          const Icon = FOCUS_ICONS[option.icon];
+        {focusOptions.map((option) => {
+          const Icon = (option.icon ? FOCUS_ICONS[option.icon] : undefined) ?? Sparkles;
           const isSelected = selected.includes(option.id);
           return (
             <button

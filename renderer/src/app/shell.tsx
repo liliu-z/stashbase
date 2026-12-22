@@ -365,6 +365,7 @@ function WorkspaceWindow() {
   const featuredTemplate = templates.welcomeCard;
   const onboarding = useOnboardingExperience({
     entry,
+    focusOptions: templates.focusOptions,
     templates: templates.modules,
     isRestoringSession: session.status.kind === 'restoring',
     onCloseSettings: chrome.settings.close,

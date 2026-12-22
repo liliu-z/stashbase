@@ -1,5 +1,14 @@
-/** Bundled modules render before the network answers and remain usable offline. */
-import type { TemplateEntry } from './entry';
+/** Bundled modules and onboarding focus options render before the network answers and remain usable offline. */
+import type { TemplateEntry, TemplateFocusOption } from './entry';
+
+export const ONBOARDING_FOCUS_SNAPSHOT: readonly TemplateFocusOption[] = [
+  { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
+  { id: 'personal-brand', label: 'Personal brand', icon: 'sparkles' },
+  { id: 'client-work', label: 'Client work', icon: 'briefcase' },
+  { id: 'reports-proposals', label: 'Reports & proposals', icon: 'file-text' },
+  { id: 'research-analysis', label: 'Research & analysis', icon: 'search' },
+  { id: 'general-writing', label: 'General writing', icon: 'pen-line' },
+];
 
 export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   {
@@ -12,6 +21,21 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     dir: 'linkedin-ghostwriter',
     id: 'linkedin-ghostwriter',
     name: 'LinkedIn Ghostwriter',
+    onboarding: {
+      primary: ['building-in-public', 'personal-brand'],
+      keywords: [
+        'linkedin',
+        'post',
+        'posts',
+        'public',
+        'ghostwriter',
+        'voice',
+        'brand',
+        'writing',
+        'social',
+        'content',
+      ],
+    },
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-ghostwriter',
   },
@@ -25,6 +49,11 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     dir: 'client-coordinator',
     id: 'client-coordinator',
     name: 'Client Coordinator',
+    onboarding: {
+      primary: ['client-work'],
+      secondary: ['reports-proposals'],
+      keywords: ['client', 'clients', 'meeting', 'call', 'brief', 'agency', 'operations'],
+    },
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/client-coordinator',
   },
@@ -38,6 +67,11 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     dir: 'report-drafter',
     id: 'report-drafter',
     name: 'Report Drafter',
+    onboarding: {
+      primary: ['reports-proposals'],
+      secondary: ['client-work', 'research-analysis'],
+      keywords: ['report', 'reports', 'proposal', 'proposals', 'batch', 'update', 'documents'],
+    },
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/report-drafter',
   },
@@ -51,6 +85,11 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     dir: 'research-analyst',
     id: 'research-analyst',
     name: 'Research Analyst',
+    onboarding: {
+      primary: ['research-analysis'],
+      secondary: ['building-in-public', 'personal-brand'],
+      keywords: ['research', 'pdf', 'spreadsheet', 'citations', 'compare', 'market', 'analysis'],
+    },
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/research-analyst',
   },

@@ -1,5 +1,17 @@
 type TemplatePlacement = 'shelf' | 'welcome-card';
 
+interface TemplateOnboarding {
+  readonly primary?: readonly string[] | undefined;
+  readonly secondary?: readonly string[] | undefined;
+  readonly keywords?: readonly string[] | undefined;
+}
+
+export interface TemplateFocusOption {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: string | undefined;
+}
+
 /** One pluggable module in Templates: its cover, introduction, and folder target. */
 export interface TemplateEntry {
   readonly id: string;
@@ -17,9 +29,13 @@ export interface TemplateEntry {
   readonly placement?: TemplatePlacement | undefined;
   /** Optional relative HTML dashboard inside the module folder (e.g. `index.html`). */
   readonly dashboard?: string | null | undefined;
+  /** Optional onboarding recommendation rules declared by the module. */
+  readonly onboarding?: TemplateOnboarding | undefined;
 }
 
-/** Published values win; the bundled introduction and cover fill empty slots. */
+/** Published values win; the bundled introduction and cover fill empty slots.
+ *  `onboarding` is intentionally not backfilled so removing a module from
+ *  remote onboarding recommendations takes effect immediately. */
 export function enrichedFromSnapshot(
   entry: TemplateEntry,
   snapshot: readonly TemplateEntry[],

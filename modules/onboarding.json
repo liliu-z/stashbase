@@ -1,0 +1,34 @@
+{
+  "focusOptions": [
+    {
+      "id": "building-in-public",
+      "label": "Building in public",
+      "icon": "megaphone"
+    },
+    {
+      "id": "personal-brand",
+      "label": "Personal brand",
+      "icon": "sparkles"
+    },
+    {
+      "id": "client-work",
+      "label": "Client work",
+      "icon": "briefcase"
+    },
+    {
+      "id": "reports-proposals",
+      "label": "Reports & proposals",
+      "icon": "file-text"
+    },
+    {
+      "id": "research-analysis",
+      "label": "Research & analysis",
+      "icon": "search"
+    },
+    {
+      "id": "general-writing",
+      "label": "General writing",
+      "icon": "pen-line"
+    }
+  ]
+}

@@ -8,6 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as tar from 'tar';
+import type {
+  CatalogOnboardingManifest,
+  ModuleOnboardingManifest,
+} from '../../shared/module-manifest.ts';
 import { checkModulesDirectory } from './check.ts';
 
 const DEFAULT_CDN_BASE = 'https://assets.stashbase.ai';
@@ -24,6 +28,7 @@ export interface PackedTemplatesIndex {
   readonly base?: {
     readonly archive: string;
   };
+  readonly onboarding?: CatalogOnboardingManifest;
   readonly modules: readonly {
     readonly id: string;
     readonly name: string;
@@ -38,6 +43,7 @@ export interface PackedTemplatesIndex {
     readonly placement?: 'shelf' | 'welcome-card';
     readonly dashboard?: string;
     readonly sourceUrl?: string;
+    readonly onboarding?: ModuleOnboardingManifest;
   }[];
 }
 
@@ -64,7 +70,7 @@ async function packTarGz(sourceDir: string, files: readonly string[], archivesDi
 }
 
 export async function packModules(options: PackModulesOptions): Promise<PackedTemplatesIndex> {
-  const { base, modules, errors } = checkModulesDirectory(options.modulesRoot);
+  const { base, onboarding, modules, errors } = checkModulesDirectory(options.modulesRoot);
   if (errors.length > 0) {
     throw new Error(`Module validation failed:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   }
@@ -115,11 +121,13 @@ export async function packModules(options: PackModulesOptions): Promise<PackedTe
       ...(mod.manifest.placement ? { placement: mod.manifest.placement } : {}),
       ...(mod.manifest.dashboard ? { dashboard: mod.manifest.dashboard } : {}),
       sourceUrl: `${sourceBase}/${mod.manifest.id}`,
+      ...(mod.manifest.onboarding ? { onboarding: mod.manifest.onboarding } : {}),
     });
   }
 
   const index: PackedTemplatesIndex = {
     ...(packedBase ? { base: packedBase } : {}),
+    ...(onboarding ? { onboarding } : {}),
     modules: entries,
   };
   fs.writeFileSync(path.join(outDir, 'modules.json'), `${JSON.stringify(index, null, 2)}\n`, 'utf8');

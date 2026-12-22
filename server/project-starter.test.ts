@@ -345,7 +345,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
         name: 'Seeded Base Project',
         modules: ['linkedin-ghostwriter'],
         seed: {
-          focusAreas: ['building-in-public', 'reports-proposals'],
+          focusAreas: ['Building in public', 'Reports & proposals', 'Building in public'],
           note: 'local-first tools\nweekly updates',
         },
       },

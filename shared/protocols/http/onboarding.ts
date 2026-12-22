@@ -1,33 +1,11 @@
 import { z } from 'zod';
 
-/** Lightweight focus areas collected during the new-project onboarding step
- *  to suggest starter templates and seed `context/me.md`. */
-const ONBOARDING_FOCUS_IDS = [
-  'building-in-public',
-  'personal-brand',
-  'client-work',
-  'reports-proposals',
-  'research-analysis',
-  'general-writing',
-] as const;
-
-export type OnboardingFocusId = (typeof ONBOARDING_FOCUS_IDS)[number];
-
-export const ONBOARDING_FOCUS_LABELS: Readonly<Record<OnboardingFocusId, string>> = {
-  'building-in-public': 'Building in public',
-  'personal-brand': 'Personal brand & writing',
-  'client-work': 'Client work & agency',
-  'reports-proposals': 'Reports & proposals',
-  'research-analysis': 'Research & analysis',
-  'general-writing': 'General writing & notes',
-};
-
-const onboardingFocusIdSchema = z.enum(ONBOARDING_FOCUS_IDS);
-
-/** Optional onboarding facts written into `context/me.md` under `## Background`. */
+/** Optional onboarding facts written into `context/me.md` under `## Background`.
+ *  Focus labels are supplied by the active catalog's `modules.json` onboarding
+ *  options so new focus areas work without server-side allowlist updates. */
 export const projectCreateSeedSchema = z
   .object({
-    focusAreas: z.array(onboardingFocusIdSchema).max(ONBOARDING_FOCUS_IDS.length).default([]),
+    focusAreas: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
     note: z.string().max(300).default(''),
   })
   .strict();

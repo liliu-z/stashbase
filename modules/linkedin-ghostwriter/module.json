@@ -7,6 +7,24 @@
   "dir": "linkedin-ghostwriter",
   "order": 1,
   "setup": "workflows/setup.md",
+  "onboarding": {
+    "primary": [
+      "building-in-public",
+      "personal-brand"
+    ],
+    "keywords": [
+      "linkedin",
+      "post",
+      "posts",
+      "public",
+      "ghostwriter",
+      "voice",
+      "brand",
+      "writing",
+      "social",
+      "content"
+    ]
+  },
   "shortcuts": [
     {
       "id": "post-ideas",

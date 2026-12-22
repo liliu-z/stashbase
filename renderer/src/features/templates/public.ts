@@ -7,7 +7,7 @@
  * one shop with two frames rather than two shops.
  */
 export type { TemplatesIndex, TemplatesPort } from './application/ports';
-export type { TemplateEntry } from './domain/entry';
+export type { TemplateEntry, TemplateFocusOption } from './domain/entry';
 export { createTemplatesIndexAdapter } from './infrastructure/templates-api';
 export { useTemplates } from './hooks/use-templates';
 export { TemplatesOverlay } from './ui/overlay';

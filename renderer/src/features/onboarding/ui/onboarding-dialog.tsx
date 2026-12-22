@@ -10,7 +10,11 @@ import type {
   OnboardingFolderPickerPort,
   OnboardingProjectCreatorPort,
 } from '@/features/onboarding/application/ports';
-import type { OnboardingStepEvent, OnboardingTemplate } from '@/features/onboarding/domain/types';
+import type {
+  OnboardingFocusOption,
+  OnboardingStepEvent,
+  OnboardingTemplate,
+} from '@/features/onboarding/domain/types';
 import { useOnboardingDialog } from '@/features/onboarding/hooks/use-onboarding-dialog';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
@@ -22,6 +26,7 @@ import { StartStep } from './start-step';
 export interface OnboardingDialogProps {
   readonly open: boolean;
   readonly availableTemplates: readonly OnboardingTemplate[];
+  readonly focusOptions: readonly OnboardingFocusOption[];
   readonly creator: OnboardingProjectCreatorPort;
   readonly folderPicker: OnboardingFolderPickerPort;
   readonly openingExisting: boolean;
@@ -39,6 +44,7 @@ export interface OnboardingDialogProps {
 export function OnboardingDialog({
   open,
   availableTemplates,
+  focusOptions,
   creator,
   folderPicker,
   openingExisting,
@@ -55,6 +61,7 @@ export function OnboardingDialog({
   const flow = useOnboardingDialog({
     open,
     availableTemplates,
+    focusOptions,
     creator,
     folderPicker,
     onOpenExistingFolder,
@@ -98,6 +105,7 @@ export function OnboardingDialog({
 
           {flow.step === 'focus' && (
             <FocusStep
+              focusOptions={focusOptions}
               note={flow.note}
               onBack={() => flow.goBack('focus', 'start')}
               onContinue={flow.continueFromFocus}

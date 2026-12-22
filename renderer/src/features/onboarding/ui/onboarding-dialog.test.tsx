@@ -6,9 +6,21 @@ import type {
   OnboardingFolderPickerPort,
   OnboardingProjectCreatorPort,
 } from '@/features/onboarding/application/ports';
-import type { OnboardingStepEvent, OnboardingTemplate } from '@/features/onboarding/domain/types';
+import type {
+  OnboardingFocusOption,
+  OnboardingStepEvent,
+  OnboardingTemplate,
+} from '@/features/onboarding/domain/types';
 
 import { OnboardingDialog } from './onboarding-dialog';
+
+const FOCUS_OPTIONS: readonly OnboardingFocusOption[] = [
+  { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
+  { id: 'personal-brand', label: 'Personal brand', icon: 'sparkles' },
+  { id: 'client-work', label: 'Client work', icon: 'briefcase' },
+  { id: 'reports-proposals', label: 'Reports & proposals', icon: 'file-text' },
+  { id: 'future-focus', label: 'Future focus', icon: 'unknown-future-icon' },
+];
 
 const TEMPLATES: readonly OnboardingTemplate[] = [
   {
@@ -18,6 +30,10 @@ const TEMPLATES: readonly OnboardingTemplate[] = [
     description: 'Turn work notes and rough ideas into LinkedIn posts in your own voice.',
     about: null,
     dir: 'linkedin-ghostwriter',
+    onboarding: {
+      primary: ['building-in-public', 'personal-brand'],
+      keywords: ['linkedin', 'ghostwriter'],
+    },
     screenshot: null,
   },
   {
@@ -27,6 +43,10 @@ const TEMPLATES: readonly OnboardingTemplate[] = [
     description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
     about: null,
     dir: 'client-coordinator',
+    onboarding: {
+      primary: ['client-work'],
+      secondary: ['reports-proposals'],
+    },
     screenshot: null,
   },
   {
@@ -36,6 +56,10 @@ const TEMPLATES: readonly OnboardingTemplate[] = [
     description: 'Draft and verify consistent reports from your templates and raw project files.',
     about: null,
     dir: 'report-drafter',
+    onboarding: {
+      primary: ['reports-proposals'],
+      secondary: ['client-work'],
+    },
     screenshot: null,
   },
 ];
@@ -66,6 +90,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={onDismiss}
@@ -102,6 +127,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={onComplete}
         onDismiss={vi.fn()}
@@ -142,7 +168,7 @@ describe('OnboardingDialog', () => {
       '/projects',
       expect.any(AbortSignal),
       ['linkedin-ghostwriter'],
-      { focusAreas: ['building-in-public'], note: 'Q3 launch' },
+      { focusAreas: ['Building in public'], note: 'Q3 launch' },
     );
     expect(onProjectCreated).toHaveBeenCalledWith('/projects/Launch Hub', ['linkedin-ghostwriter']);
     expect(onComplete).toHaveBeenCalledTimes(1);
@@ -177,6 +203,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={vi.fn()}
@@ -244,6 +271,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={vi.fn()}
@@ -262,6 +290,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={vi.fn()}
@@ -325,6 +354,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={onDismiss}
@@ -352,6 +382,7 @@ describe('OnboardingDialog', () => {
       <OnboardingDialog
         availableTemplates={TEMPLATES}
         creator={creator}
+        focusOptions={FOCUS_OPTIONS}
         folderPicker={folderPicker}
         onComplete={vi.fn()}
         onDismiss={vi.fn()}

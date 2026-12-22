@@ -17,6 +17,7 @@ import {
 } from '@/features/onboarding/domain/recommendations';
 import type {
   OnboardingFocusId,
+  OnboardingFocusOption,
   OnboardingProjectSeed,
   OnboardingStep,
   OnboardingStepEvent,
@@ -51,6 +52,7 @@ function createFailureReason(parsed: OnboardingCreateFailureLike | null): Onboar
 export interface UseOnboardingDialogInput {
   readonly open: boolean;
   readonly availableTemplates: readonly OnboardingTemplate[];
+  readonly focusOptions: readonly OnboardingFocusOption[];
   readonly creator: OnboardingProjectCreatorPort;
   readonly folderPicker: OnboardingFolderPickerPort;
   onOpenExistingFolder(): void;
@@ -66,6 +68,7 @@ export interface UseOnboardingDialogInput {
 export function useOnboardingDialog({
   open,
   availableTemplates,
+  focusOptions,
   creator,
   folderPicker,
   onOpenExistingFolder,
@@ -143,9 +146,19 @@ export function useOnboardingDialog({
       });
   }, [creator, emitStepEvent, location, signalFor, step, stepElapsedMs]);
 
+  const focusLabelById = useMemo(
+    () => new Map(focusOptions.map((option) => [option.id, option.label])),
+    [focusOptions],
+  );
+
+  const activeFocusAreas = useMemo(
+    () => focusAreas.filter((id) => focusLabelById.has(id)),
+    [focusAreas, focusLabelById],
+  );
+
   const recommendations = useMemo(
-    () => recommendTemplates(focusAreas, availableTemplates, note),
-    [availableTemplates, focusAreas, note],
+    () => recommendTemplates(activeFocusAreas, availableTemplates, note, focusOptions),
+    [activeFocusAreas, availableTemplates, focusOptions, note],
   );
 
   const { orderedTemplates, recommendedById } = useMemo(
@@ -222,7 +235,7 @@ export function useOnboardingDialog({
     emitStepEvent({
       step: 'focus',
       action: 'continue',
-      focusCount: focusAreas.length,
+      focusCount: activeFocusAreas.length,
       hasNote: note.trim().length > 0,
       elapsedMs: stepElapsedMs(),
     });
@@ -232,10 +245,10 @@ export function useOnboardingDialog({
     clearErrors();
     enterStep('setup');
   }, [
+    activeFocusAreas.length,
     clearErrors,
     emitStepEvent,
     enterStep,
-    focusAreas.length,
     note,
     recommendations,
     stepElapsedMs,
@@ -325,9 +338,10 @@ export function useOnboardingDialog({
         if (!targetPath) {
           if (!trimmedName || nameIssue || !location) return;
           const trimmedNote = note.trim();
+          const focusLabels = activeFocusAreas.map((id) => focusLabelById.get(id) ?? id);
           const seed: OnboardingProjectSeed | undefined =
-            focusAreas.length > 0 || trimmedNote.length > 0
-              ? { focusAreas, note: trimmedNote }
+            focusLabels.length > 0 || trimmedNote.length > 0
+              ? { focusAreas: focusLabels, note: trimmedNote }
               : undefined;
           targetPath = await creator.create(
             trimmedName,
@@ -386,11 +400,12 @@ export function useOnboardingDialog({
       }
     },
     [
+      activeFocusAreas,
       activeSelectedIds,
       clearErrors,
       creator,
       emitStepEvent,
-      focusAreas,
+      focusLabelById,
       location,
       nameIssue,
       note,
@@ -428,7 +443,7 @@ export function useOnboardingDialog({
 
   return {
     step,
-    focusAreas,
+    focusAreas: activeFocusAreas,
     note,
     orderedTemplates,
     recommendedById,

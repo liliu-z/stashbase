@@ -57,14 +57,28 @@ test('onboardingPreferencesRequestSchema rejects unknown keys and empty bodies',
 test('projectCreateSeedSchema and projectCreateRequestSchema validate optional onboarding seeds', () => {
   assert.equal(
     projectCreateSeedSchema.safeParse({
-      focusAreas: ['building-in-public', 'reports-proposals'],
+      focusAreas: ['Building in public', 'Reports & proposals'],
       note: 'Q3 product launch',
     }).success,
     true,
   );
   assert.equal(
     projectCreateSeedSchema.safeParse({
-      focusAreas: ['unknown-focus'],
+      focusAreas: ['Academic writing'],
+      note: '',
+    }).success,
+    true,
+  );
+  assert.equal(
+    projectCreateSeedSchema.safeParse({
+      focusAreas: ['   '],
+      note: '',
+    }).success,
+    false,
+  );
+  assert.equal(
+    projectCreateSeedSchema.safeParse({
+      focusAreas: ['x'.repeat(81)],
       note: '',
     }).success,
     false,
@@ -81,7 +95,7 @@ test('projectCreateSeedSchema and projectCreateRequestSchema validate optional o
       name: 'My Project',
       modules: ['linkedin-posts'],
       seed: {
-        focusAreas: ['building-in-public'],
+        focusAreas: ['Building in public'],
         note: 'Weekly updates',
       },
     }).success,

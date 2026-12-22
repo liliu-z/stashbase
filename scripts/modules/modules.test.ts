@@ -25,6 +25,8 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const checked = checkModulesDirectory(path.resolve('modules'));
   assert.deepEqual(checked.errors, []);
   assert.ok(checked.base, '_base starter template should be validated');
+  assert.ok(checked.onboarding, 'onboarding.json focus options should be validated');
+  assert.equal(checked.onboarding.focusOptions.length, 6);
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
     ['linkedin-ghostwriter', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
@@ -54,6 +56,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const parsedIndex = templateIndexSchema.safeParse(packed);
   assert.equal(parsedIndex.success, true);
   assert.ok(packed.base?.archive, 'packed index should include _base archive');
+  assert.equal(packed.onboarding?.focusOptions.length, 6);
 
   const stagedBase = await stageBaseTemplateFromArchiveUrl(
     packed.base.archive,
@@ -71,6 +74,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin?.archive);
   assert.ok(linkedin?.screenshot);
+  assert.deepEqual(linkedin.onboarding?.primary, ['building-in-public', 'personal-brand']);
 
   const staged = await stageModuleFromArchiveUrl(
     linkedin.archive,
@@ -159,6 +163,52 @@ test('checkModulesDirectory rejects oversized audio assets inside a module', asy
   const checked = checkModulesDirectory(root);
   assert.equal(
     checked.errors.some((err) => err.includes('music-demo/assets/too-big.mp3') && err.includes('audio exceeds')),
+    true,
+  );
+});
+
+test('checkModulesDirectory validates onboarding.json icons and cross-checks module focus IDs', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-onboarding-check-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(
+    path.join(root, 'onboarding.json'),
+    JSON.stringify({
+      focusOptions: [
+        { id: 'writing', label: 'Writing', icon: 'pen-line' },
+        { id: 'bad-icon', label: 'Bad Icon', icon: 'not-a-real-icon' },
+      ],
+    }),
+  );
+  const modDir = path.join(root, 'demo-writer');
+  await fs.mkdir(modDir, { recursive: true });
+  await fs.writeFile(
+    path.join(modDir, 'module.json'),
+    JSON.stringify({
+      id: 'demo-writer',
+      name: 'Demo Writer',
+      category: 'writing',
+      description: 'Writes drafts.',
+      about: 'About demo writer.',
+      dir: 'demo-writer',
+      onboarding: {
+        primary: ['writing', 'missing-focus'],
+        secondary: ['writing'],
+      },
+    }),
+  );
+  await fs.writeFile(path.join(modDir, 'AGENTS.md'), '# Demo Writer\n');
+
+  const checked = checkModulesDirectory(root);
+  assert.equal(
+    checked.errors.some((err) => err.includes('onboarding.json [focusOptions.1.icon]')),
+    true,
+  );
+  assert.equal(
+    checked.errors.some((err) => err.includes('onboarding.primary references unknown focus "missing-focus"')),
+    true,
+  );
+  assert.equal(
+    checked.errors.some((err) => err.includes('cannot appear in both onboarding.primary and onboarding.secondary')),
     true,
   );
 });

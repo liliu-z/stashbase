@@ -6,6 +6,24 @@
   "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into report-drafter/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft a report for …\" to build a single pilot report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: once approved, ask to run the rest of the batch—or say \"Audit these draft reports against the source files\"—to save verified reports and a check-summary.md under report-drafter/output/.",
   "dir": "report-drafter",
   "order": 3,
+  "onboarding": {
+    "primary": [
+      "reports-proposals"
+    ],
+    "secondary": [
+      "client-work",
+      "research-analysis"
+    ],
+    "keywords": [
+      "report",
+      "reports",
+      "proposal",
+      "proposals",
+      "batch",
+      "update",
+      "documents"
+    ]
+  },
   "shortcuts": [
     {
       "id": "draft-report",

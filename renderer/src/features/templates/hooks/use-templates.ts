@@ -2,14 +2,22 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 import type { TemplatesPort } from '@/features/templates/application/ports';
-import { enrichedFromSnapshot, type TemplateEntry } from '@/features/templates/domain/entry';
-import { TEMPLATES_SNAPSHOT } from '@/features/templates/domain/snapshot';
+import {
+  enrichedFromSnapshot,
+  type TemplateEntry,
+  type TemplateFocusOption,
+} from '@/features/templates/domain/entry';
+import {
+  ONBOARDING_FOCUS_SNAPSHOT,
+  TEMPLATES_SNAPSHOT,
+} from '@/features/templates/domain/snapshot';
 
 const TEMPLATES_QUERY_KEY = ['templates', 'index'] as const;
 const TEMPLATES_STALE_MS = 2 * 60_000;
 
 export interface TemplatesView {
   entries: readonly TemplateEntry[];
+  focusOptions: readonly TemplateFocusOption[];
   bundled: boolean;
   refresh(): void;
   recovery: { pending: boolean; retry(): void } | null;
@@ -43,6 +51,10 @@ export function useTemplates(port: Pick<TemplatesPort, 'loadIndex'>): TemplatesV
       TEMPLATES_SNAPSHOT,
     [data],
   );
+  const focusOptions = useMemo(
+    () => (data?.focusOptions?.length ? data.focusOptions : ONBOARDING_FOCUS_SNAPSHOT),
+    [data],
+  );
   const refresh = useCallback(() => {
     if (isError || isPaused || Date.now() - dataUpdatedAt >= TEMPLATES_STALE_MS) {
       void refetch();
@@ -50,6 +62,7 @@ export function useTemplates(port: Pick<TemplatesPort, 'loadIndex'>): TemplatesV
   }, [dataUpdatedAt, isError, isPaused, refetch]);
   return {
     entries,
+    focusOptions,
     bundled: data === undefined,
     refresh,
     recovery:

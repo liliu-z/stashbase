@@ -6,6 +6,24 @@
   "about": "Search, verify, and compare dense local files with exact citations and without editing your original documents.\n\n1. Add your files: drop PDFs, spreadsheets, Word docs, or photos anywhere in the project. Source files always stay read-only.\n\n2. Ask or compare: ask any question directly in chat for a fast cited lookup, or say \"Compare these documents side by side\" for a structured comparison table.\n\n3. Save notes: say \"Summarize the key findings into research notes\" to save clean, cited Markdown briefs under research-analyst/notes/.",
   "dir": "research-analyst",
   "order": 4,
+  "onboarding": {
+    "primary": [
+      "research-analysis"
+    ],
+    "secondary": [
+      "building-in-public",
+      "personal-brand"
+    ],
+    "keywords": [
+      "research",
+      "pdf",
+      "spreadsheet",
+      "citations",
+      "compare",
+      "market",
+      "analysis"
+    ]
+  },
   "shortcuts": [
     {
       "id": "compare-docs",

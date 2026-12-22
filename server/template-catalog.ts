@@ -12,9 +12,13 @@ import path from 'node:path';
 import { errorMessage, logger } from './log.ts';
 import {
   ALLOWED_MODULE_COVER_EXTENSIONS,
+  catalogOnboardingSchema,
   compareModuleOrder,
   MODULE_ID_RE,
   moduleManifestSchema,
+  onboardingFocusOptionSchema,
+  type CatalogOnboardingManifest,
+  type OnboardingFocusOptionManifest,
 } from '../shared/module-manifest.ts';
 import {
   templateIndexSchema,
@@ -71,9 +75,22 @@ export function resolveLocalModuleCover(moduleId: string): string | null {
   return cover ? path.join(moduleDir, cover) : null;
 }
 
+function loadLocalCatalogOnboarding(localRoot: string): CatalogOnboardingManifest | undefined {
+  const onboardingPath = path.join(localRoot, 'onboarding.json');
+  if (!fs.existsSync(onboardingPath)) return undefined;
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(onboardingPath, 'utf8'));
+    const parsed = catalogOnboardingSchema.safeParse(raw);
+    return parsed.success && parsed.data.focusOptions.length > 0 ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function loadLocalModulesIndex(localRoot: string): TemplateIndexWire {
   const discovered: Array<{ order?: number | undefined; wire: TemplateModuleWire }> = [];
   if (!fs.existsSync(localRoot)) return { modules: [] };
+  const onboarding = loadLocalCatalogOnboarding(localRoot);
   const entries = fs.readdirSync(localRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === '_base') continue;
@@ -105,13 +122,17 @@ function loadLocalModulesIndex(localRoot: string): TemplateIndexWire {
         ...(parsed.data.placement ? { placement: parsed.data.placement } : {}),
         ...(parsed.data.dashboard ? { dashboard: parsed.data.dashboard } : {}),
         sourceUrl: `${TEMPLATES_SOURCE_BASE}/${parsed.data.id}`,
+        ...(parsed.data.onboarding ? { onboarding: parsed.data.onboarding } : {}),
       },
     });
   }
   discovered.sort((a, b) =>
     compareModuleOrder({ id: a.wire.id, order: a.order }, { id: b.wire.id, order: b.order }),
   );
-  return { modules: discovered.map((item) => item.wire) };
+  return {
+    ...(onboarding ? { onboarding } : {}),
+    modules: discovered.map((item) => item.wire),
+  };
 }
 
 export function allowedTemplatesCdnUrl(raw: string): string | null {
@@ -146,6 +167,20 @@ export function allowedModuleArchiveUrl(raw: string): string | null {
   }
 }
 
+function parseTolerantOnboarding(raw: unknown): CatalogOnboardingManifest | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const exact = catalogOnboardingSchema.safeParse(raw);
+  if (exact.success) return exact.data.focusOptions.length > 0 ? exact.data : undefined;
+  const rawOptions = (raw as { focusOptions?: unknown }).focusOptions;
+  if (!Array.isArray(rawOptions)) return undefined;
+  const focusOptions: OnboardingFocusOptionManifest[] = [];
+  for (const option of rawOptions.slice(0, 20)) {
+    const parsed = onboardingFocusOptionSchema.safeParse(option);
+    if (parsed.success) focusOptions.push(parsed.data);
+  }
+  return focusOptions.length > 0 ? { focusOptions } : undefined;
+}
+
 /** Parse a remote `modules.json` payload tolerantly: strip unknown keys and
  *  skip individual incompatible modules so one future/invalid entry never
  *  breaks the rest of the catalog. */
@@ -153,7 +188,7 @@ function parseRemoteTemplatesIndex(raw: unknown): TemplateIndexWire | null {
   const exact = templateIndexSchema.safeParse(raw);
   if (exact.success) return exact.data;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as { base?: unknown; modules?: unknown };
+  const obj = raw as { base?: unknown; onboarding?: unknown; modules?: unknown };
   if (!Array.isArray(obj.modules) || obj.modules.length > 500) return null;
   const modules: TemplateModuleWire[] = [];
   let skipped = 0;
@@ -167,10 +202,15 @@ function parseRemoteTemplatesIndex(raw: unknown): TemplateIndexWire | null {
     ? undefined
     : templateIndexSchema.shape.base.safeParse(obj.base);
   const base = baseChecked && baseChecked.success ? baseChecked.data : undefined;
+  const onboarding = parseTolerantOnboarding(obj.onboarding);
   if (skipped > 0) {
     log.warn(`Skipped ${skipped} incompatible module(s) from remote templates index.`);
   }
-  return base ? { base, modules } : { modules };
+  return {
+    ...(base ? { base } : {}),
+    ...(onboarding ? { onboarding } : {}),
+    modules,
+  };
 }
 
 export async function loadTemplatesIndex(

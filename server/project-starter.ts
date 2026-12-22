@@ -22,10 +22,7 @@ import type {
   ProjectAddModuleErrorCode,
   ProjectCreateErrorCode,
 } from '../shared/protocols/http/project.ts';
-import {
-  ONBOARDING_FOCUS_LABELS,
-  type ProjectCreateSeedWire,
-} from '../shared/protocols/http/onboarding.ts';
+import type { ProjectCreateSeedWire } from '../shared/protocols/http/onboarding.ts';
 import { rememberCopyLocation } from './app-config.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { saveTextFileContent } from './file-save.ts';
@@ -203,8 +200,8 @@ function buildSeedBackgroundLines(seed?: ProjectCreateSeedWire): string[] {
   if (!seed) return [];
   const seen = new Set<string>();
   const focusLabels: string[] = [];
-  for (const id of seed.focusAreas) {
-    const label = ONBOARDING_FOCUS_LABELS[id];
+  for (const raw of seed.focusAreas) {
+    const label = raw.replace(/\s+/g, ' ').trim();
     if (label && !seen.has(label)) {
       seen.add(label);
       focusLabels.push(label);

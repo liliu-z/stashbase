@@ -1,13 +1,9 @@
 /**
- * Pure domain types and focus options for the first-run onboarding guide.
+ * Pure domain types for the first-run onboarding guide.
+ * Focus options and template matching rules come from the published module
+ * catalog (`modules.json`), with offline snapshots owned by Templates.
  */
-export type OnboardingFocusId =
-  | 'building-in-public'
-  | 'personal-brand'
-  | 'client-work'
-  | 'reports-proposals'
-  | 'research-analysis'
-  | 'general-writing';
+export type OnboardingFocusId = string;
 
 export type OnboardingStep = 'start' | 'focus' | 'setup';
 
@@ -52,28 +48,18 @@ export interface OnboardingState {
   readonly updatedAt: string | null;
 }
 
-export type FocusIconKey =
-  | 'megaphone'
-  | 'sparkles'
-  | 'briefcase'
-  | 'file-text'
-  | 'search'
-  | 'pen-line';
-
 export interface OnboardingFocusOption {
   readonly id: OnboardingFocusId;
   readonly label: string;
-  readonly icon: FocusIconKey;
+  readonly icon?: string | undefined;
 }
 
-export const ONBOARDING_FOCUS_OPTIONS: readonly OnboardingFocusOption[] = [
-  { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
-  { id: 'personal-brand', label: 'Personal brand', icon: 'sparkles' },
-  { id: 'client-work', label: 'Client work', icon: 'briefcase' },
-  { id: 'reports-proposals', label: 'Reports & proposals', icon: 'file-text' },
-  { id: 'research-analysis', label: 'Research & analysis', icon: 'search' },
-  { id: 'general-writing', label: 'General writing', icon: 'pen-line' },
-];
+/** Per-module onboarding recommendation rules declared in `module.json`. */
+interface OnboardingTemplateRules {
+  readonly primary?: readonly OnboardingFocusId[] | undefined;
+  readonly secondary?: readonly OnboardingFocusId[] | undefined;
+  readonly keywords?: readonly string[] | undefined;
+}
 
 /** Catalog module entry consumed by template recommendations and setup UI. */
 export interface OnboardingTemplate {
@@ -85,6 +71,7 @@ export interface OnboardingTemplate {
   readonly dir?: string | undefined;
   readonly screenshot: string | null;
   readonly sourceUrl?: string | null | undefined;
+  readonly onboarding?: OnboardingTemplateRules | undefined;
 }
 
 export interface OnboardingRecommendation {
@@ -94,6 +81,6 @@ export interface OnboardingRecommendation {
 }
 
 export interface OnboardingProjectSeed {
-  readonly focusAreas: readonly OnboardingFocusId[];
+  readonly focusAreas: readonly string[];
   readonly note: string;
 }

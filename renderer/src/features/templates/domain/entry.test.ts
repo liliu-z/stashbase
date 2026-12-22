@@ -44,4 +44,12 @@ describe('enrichedFromSnapshot', () => {
   it('leaves a module the snapshot has never heard of alone', () => {
     expect(enrichedFromSnapshot({ ...published, id: 'new-module' }, [bundled]).about).toBeNull();
   });
+
+  it('does not backfill bundled onboarding rules when the published module omits them', () => {
+    const withOnboarding: TemplateEntry = {
+      ...bundled,
+      onboarding: { primary: ['building-in-public'] },
+    };
+    expect(enrichedFromSnapshot(published, [withOnboarding]).onboarding).toBeUndefined();
+  });
 });

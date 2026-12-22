@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import {
+  catalogOnboardingSchema,
   isPublicHttpsUrl,
   isSafeModuleDashboardPath,
   MODULE_ID_RE,
   moduleDirIssue,
+  moduleOnboardingSchema,
   tolerantModulePlacementSchema,
 } from '../../module-manifest';
 
@@ -56,6 +58,8 @@ export const templateModuleSchema = z
     sourceUrl: line(2_048)
       .refine(isPublicHttpsUrl, { message: 'Source URL must be a public HTTPS URL.' })
       .optional(),
+    /** Optional onboarding recommendation metadata declared by the module. */
+    onboarding: moduleOnboardingSchema.optional(),
   })
   .strip();
 
@@ -71,6 +75,8 @@ export const templateIndexSchema = z
     /** Optional remote starter shell (`modules/_base/`). When absent or
      *  unreachable, project creation falls back to the built-in starter. */
     base: templateBaseSchema.optional(),
+    /** Optional onboarding focus options published alongside the module catalog. */
+    onboarding: catalogOnboardingSchema.optional(),
     /** Bounded because this document arrives from outside the machine and is
      *  browsed as a single shelf. */
     modules: z.array(templateModuleSchema).max(500),

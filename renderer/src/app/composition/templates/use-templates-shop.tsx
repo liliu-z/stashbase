@@ -12,6 +12,7 @@ import {
   TemplatesShop,
   useTemplates,
   type TemplateEntry,
+  type TemplateFocusOption,
   type TemplatesPort,
 } from '@/features/templates/public';
 import { projectAddModuleFailure } from '@/features/workspace/public';
@@ -24,6 +25,8 @@ export interface TemplatesShopCommand {
   browse(): void;
   /** Shelf module entries, shared with first-run onboarding recommendations. */
   modules: readonly TemplateEntry[];
+  /** Onboarding focus options published alongside the module catalog. */
+  focusOptions: readonly TemplateFocusOption[];
   /** Every known template entry (shelf + featured), for lookup by ID. */
   allModules: readonly TemplateEntry[];
   /** Optional template marked `welcome-card`, featured in Start a project instead of the shelf. */
@@ -176,6 +179,7 @@ export function useTemplatesShop(
       refresh();
     }, [onBeforeBrowse, refresh]),
     bundled: templates.bundled,
+    focusOptions: templates.focusOptions,
     modules: shelfEntries,
     allModules: templates.entries,
     welcomeCard,

@@ -72,6 +72,36 @@ describe('templates index adapter', () => {
     expect(local?.modules[0]?.screenshot).toBe('/local.png');
   });
 
+  it('carries catalog focus options and per-module onboarding metadata when published', async () => {
+    const index = await load(
+      client({
+        body: {
+          onboarding: {
+            focusOptions: [
+              { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
+            ],
+          },
+          modules: [
+            {
+              ...ENTRY,
+              onboarding: {
+                primary: ['building-in-public'],
+                keywords: ['linkedin'],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(index?.focusOptions).toEqual([
+      { id: 'building-in-public', label: 'Building in public', icon: 'megaphone' },
+    ]);
+    expect(index?.modules[0]?.onboarding).toEqual({
+      primary: ['building-in-public'],
+      keywords: ['linkedin'],
+    });
+  });
+
   it('answers null for every index it cannot read', async () => {
     expect(await load(client({ body: { error: 'offline' } }))).toBeNull();
     expect(await load(client({ body: { modules: [{}] } }))).toBeNull();
