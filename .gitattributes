@@ -13,6 +13,8 @@
 *.ods binary
 *.docx binary
 *.pptx binary
+*.wav binary
+*.m4a binary
 # Preserve original export line endings and any BOM in the manual fixtures.
 scripts/fixtures/manual-test/template/project-a/notes.html -text
 scripts/fixtures/manual-test/template/project-a/sources/fees-nl.csv -text whitespace=cr-at-eol

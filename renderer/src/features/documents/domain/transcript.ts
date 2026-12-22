@@ -33,9 +33,16 @@ export interface TranscriptSegment {
 }
 
 interface MediaTranscriptProgress {
-  readonly phase: 'queued' | 'transcribing' | 'yielded';
+  readonly phase:
+    | 'queued'
+    | 'downloading-decoder'
+    | 'verifying-decoder'
+    | 'transcribing'
+    | 'yielded';
   readonly decodedMs?: number | undefined;
   readonly durationMs?: number | undefined;
+  readonly downloadedBytes?: number | undefined;
+  readonly totalBytes?: number | undefined;
 }
 
 export interface MediaTranscriptState {

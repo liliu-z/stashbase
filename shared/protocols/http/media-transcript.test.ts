@@ -39,4 +39,12 @@ test('media transcript protocol validates segments, status payloads, and request
     }).modelStatus?.downloadedBytes,
     50,
   );
+  assert.equal(
+    mediaTranscriptResponseSchema.parse({
+      status: 'transcribing',
+      progress: { phase: 'downloading-decoder', downloadedBytes: 256, totalBytes: 1024 },
+      modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
+    }).progress?.phase,
+    'downloading-decoder',
+  );
 });

@@ -87,7 +87,6 @@ function classifyVisibleFileFormat(name: string): keyof WalkFormatCounts {
         return 'pptx';
       case 'image':
         return 'image';
-      case 'transcribable-audio':
       case 'audio-video':
         return 'audio_video';
     }

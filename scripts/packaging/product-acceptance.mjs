@@ -152,6 +152,33 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
     assert.match(await follow('NS-UT-2609', ods, { sheet: 'Rail expenses', line: 2 }), /Utrecht to Amsterdam.*€19\.80/u);
   });
   await check('local dictation with recorded audio', () => dictate(api, folder));
+  for (const [fixtureName, relPath] of [
+    ['jfk.wav', 'sources/jfk.wav'],
+    ['jfk.m4a', 'sources/jfk.m4a'],
+  ]) {
+    await check('on-demand local transcription for ' + fixtureName, async () => {
+      const dest = path.join(folder, relPath);
+      fs.copyFileSync(path.resolve(samples, '../../speech', fixtureName), dest);
+      const before = await api('GET', '/api/files/transcript?folder=' + encodeURIComponent(folder) + '&path=' + encodeURIComponent(relPath));
+      assert.equal(before.status, 'none', JSON.stringify(before));
+      await api('POST', '/api/files/transcribe', { folder, path: relPath });
+      const deadline = Date.now() + 180_000;
+      let state = before;
+      while (Date.now() < deadline) {
+        state = await api('GET', '/api/files/transcript?folder=' + encodeURIComponent(folder) + '&path=' + encodeURIComponent(relPath));
+        if (state.status === 'ready' || state.status === 'failed' || state.status === 'unsupported') break;
+        await sleep(300);
+      }
+      assert.equal(state.status, 'ready', JSON.stringify(state));
+      assert.ok(Array.isArray(state.segments) && state.segments.length > 0, JSON.stringify(state));
+      const read = await tool('read_file', { path: dest });
+      assert.match(read.content, /country can do for you/iu);
+      const agent = await agentSearch('country can do for you');
+      const hit = agent.hits.find(h => normalize(h.path) === relPath);
+      assert.ok(hit, 'search_project missed transcribed ' + relPath);
+      assert.equal(typeof hit.timestampMs, 'number', JSON.stringify(hit));
+    });
+  }
   await check('Word comments and revisions', async () => {
     await checkAsset(docx);
     await follow('Aurora operations team', docx, {});

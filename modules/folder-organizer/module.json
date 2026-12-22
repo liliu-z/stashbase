@@ -1,0 +1,39 @@
+{
+  "id": "folder-organizer",
+  "name": "Folder Organizer",
+  "category": "organization",
+  "description": "Propose a clean folder structure, sort files after your approval, and keep a README map.",
+  "about": "Turn messy local folders into a clear layout without losing track of where anything went.\n\n1. Plan before moving: click \"Organize this folder\" to review a clear move, rename, and cleanup plan before any file is touched.\n\n2. Keep it tidy over time: if your folder already has a clean structure or README.md, your organizer fits new files right into it and keeps README.md up to date.",
+  "dir": "folder-organizer",
+  "order": 1,
+  "onboarding": {
+    "primary": [
+      "organizing-files"
+    ],
+    "secondary": [
+      "documents-wiki",
+      "studying",
+      "client-work"
+    ],
+    "keywords": [
+      "organize",
+      "folder",
+      "files",
+      "vault",
+      "obsidian",
+      "wiki",
+      "cleanup",
+      "messy",
+      "index"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "organize-folder",
+      "label": "Organize this folder"
+    }
+  ],
+  "quickPrompts": [
+    "Organize this folder"
+  ]
+}

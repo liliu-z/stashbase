@@ -1,0 +1,42 @@
+{
+  "id": "weekly-planner",
+  "name": "Weekly Planner",
+  "category": "planning",
+  "description": "Set realistic weekly priorities, track progress, and run focused weekly reviews.",
+  "about": "Add a simple weekly rhythm to any project or personal workspace.\n\n1. Start the week: click \"Plan my week\" to review carryover items and pick 3 to 5 clear priorities saved in weeks/ at the project root.\n\n2. Wrap up Friday: click \"Weekly review\" to log what shipped, spot what blocked you, and carry forward only what still matters.",
+  "dir": "weekly-planner",
+  "order": 10,
+  "onboarding": {
+    "primary": [
+      "planning"
+    ],
+    "secondary": [
+      "client-work"
+    ],
+    "keywords": [
+      "weekly",
+      "week",
+      "planner",
+      "goals",
+      "priorities",
+      "review",
+      "schedule",
+      "tasks",
+      "productivity"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "plan-week",
+      "label": "Plan my week"
+    },
+    {
+      "id": "weekly-review",
+      "label": "Weekly review"
+    }
+  ],
+  "quickPrompts": [
+    "Plan my week",
+    "Weekly review"
+  ]
+}

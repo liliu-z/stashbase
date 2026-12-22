@@ -701,16 +701,16 @@ test('addModuleToProject adds templates sequentially into a starter project and 
 
     // Adding a second module appends under the existing sections without duplicating headings.
     const second = await addModuleToProject(
-      { folderPath: created.path, moduleId: 'client-coordinator' },
+      { folderPath: created.path, moduleId: 'client-tracker' },
       addDeps,
     );
-    assert.equal(second.dir, 'client-coordinator');
+    assert.equal(second.dir, 'client-tracker');
     const agentsAfterSecond = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
     assert.equal(agentsAfterSecond.match(/^## Modules$/gm)?.length, 1);
-    assert.match(agentsAfterSecond, /@linkedin-ghostwriter\/AGENTS\.md\n\* \*\*Client Coordinator\*\* .*@client-coordinator\/AGENTS\.md/);
+    assert.match(agentsAfterSecond, /@linkedin-ghostwriter\/AGENTS\.md\n\* \*\*Client Tracker\*\* .*@client-tracker\/AGENTS\.md/);
     const readmeAfterSecond = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
     assert.equal(readmeAfterSecond.match(/^## Modules in this project$/gm)?.length, 1);
-    assert.match(readmeAfterSecond, /client-coordinator\/AGENTS\.md/);
+    assert.match(readmeAfterSecond, /client-tracker\/AGENTS\.md/);
 
     // Re-adding an already installed module fails closed with MODULE_ALREADY_EXISTS.
     await assert.rejects(

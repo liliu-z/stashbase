@@ -21,6 +21,7 @@ import { createRequire } from 'node:module';
 import { hostedBillingPlansSchema } from '../shared/protocols/http/agent-runtime.ts';
 import { templateIndexSchema, templateModuleSchema } from '../shared/protocols/http/templates.ts';
 import { SPEECH_MODEL } from '../server/speech/model-manifest.ts';
+import { FFMPEG_ASSETS } from '../server/speech/ffmpeg-manifest.ts';
 
 const require = createRequire(import.meta.url);
 const TIMEOUT_MS = 15_000;
@@ -151,6 +152,46 @@ async function checkSpeechModelParts() {
   );
 }
 
+async function checkFfmpegComponentAssets() {
+  const entries = Object.entries(FFMPEG_ASSETS);
+  const failures = [];
+  for (const [target, asset] of entries) {
+    if (asset.sizeBytes <= 0 || !/^[a-f0-9]{64}$/u.test(asset.sha256)) {
+      failures.push(`${target}: manifest missing pinned sizeBytes/sha256`);
+      continue;
+    }
+    try {
+      const res = await fetch(asset.url, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: 'error',
+        headers: { 'Accept-Encoding': 'identity' },
+      });
+      if (!res.ok) {
+        failures.push(`${target}: HTTP ${res.status} from ${asset.url}`);
+        continue;
+      }
+      const length = Number(res.headers.get('content-length') ?? 0);
+      if (length !== asset.sizeBytes) {
+        failures.push(`${target}: expected Content-Length ${asset.sizeBytes}, got ${length}`);
+      }
+      const encoding = res.headers.get('content-encoding');
+      if (encoding && encoding !== 'identity') {
+        failures.push(`${target}: unexpected Content-Encoding "${encoding}"`);
+      }
+    } catch (error) {
+      failures.push(`${target}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return checkResult(
+    'ffmpeg-component-assets',
+    failures.length === 0 ? 'pass' : 'fail',
+    failures.length === 0
+      ? `all ${entries.length} platform FFmpeg archives reachable with exact sizeBytes`
+      : failures.join('; '),
+  );
+}
+
 async function checkSheetJsTarball(pkg) {
   const xlsxSpec = pkg.devDependencies?.xlsx ?? '';
   if (!/^https?:\/\//.test(xlsxSpec)) {
@@ -272,6 +313,7 @@ if (!opts.skipNetwork) {
   checks.push(await checkHostedBillingPlans());
   checks.push(await checkMicrosoftStoreManifest());
   checks.push(await checkSpeechModelParts());
+  checks.push(await checkFfmpegComponentAssets());
   checks.push(await checkSheetJsTarball(pkg));
   checks.push(await checkOutboundLinks());
 }

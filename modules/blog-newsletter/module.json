@@ -1,0 +1,34 @@
+{
+  "id": "blog-newsletter",
+  "name": "Blog & Newsletter",
+  "category": "writing",
+  "description": "Outline and write clear blog posts, newsletters, and essays grounded in your notes.",
+  "about": "Turn rough ideas and working notes into clear long-form writing without losing your voice.\n\n1. Align on the outline: click \"Draft an article\" and share a topic or angle. Your editor proposes a tight outline first before writing the full piece.\n\n2. Write and reuse: save finished drafts to articles/ at the project root (or your existing writing folder) and adapt them cleanly for other formats when needed.",
+  "dir": "blog-newsletter",
+  "order": 8,
+  "onboarding": {
+    "primary": [
+      "social-content"
+    ],
+    "keywords": [
+      "blog",
+      "article",
+      "newsletter",
+      "essay",
+      "longform",
+      "post",
+      "writing",
+      "content"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "draft-article",
+      "label": "Draft an article",
+      "prompt": "Draft an article about "
+    }
+  ],
+  "quickPrompts": [
+    "Draft an article about "
+  ]
+}

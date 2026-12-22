@@ -151,6 +151,13 @@ export function TranscriptPanel({
       : 0;
   const inProgress =
     state?.status === 'queued' || state?.status === 'transcribing' || state?.status === 'yielded';
+  const progressPhase = state?.progress?.phase;
+  const decoderTotalBytes = state?.progress?.totalBytes ?? 0;
+  const decoderDownloadedBytes = state?.progress?.downloadedBytes ?? 0;
+  const decoderPercent =
+    decoderTotalBytes > 0
+      ? Math.min(100, Math.round((decoderDownloadedBytes / decoderTotalBytes) * 100))
+      : 0;
   const durationMs = state?.progress?.durationMs ?? 0;
   const decodedMs = state?.progress?.decodedMs ?? 0;
   const percent = durationMs > 0 ? Math.min(100, Math.round((decodedMs / durationMs) * 100)) : 0;
@@ -171,9 +178,15 @@ export function TranscriptPanel({
                 ? 'Transcription paused while Voice typing is active…'
                 : state.status === 'queued'
                   ? 'Queued for local transcription…'
-                  : durationMs > 0
-                    ? `Transcribing locally (${formatTranscriptTime(decodedMs)} / ${formatTranscriptTime(durationMs)})…`
-                    : 'Transcribing locally…'}
+                  : progressPhase === 'verifying-decoder'
+                    ? 'Verifying local audio decoder…'
+                    : progressPhase === 'downloading-decoder'
+                      ? decoderTotalBytes > 0
+                        ? `Downloading local audio decoder (${formatBytes(decoderDownloadedBytes)} / ${formatBytes(decoderTotalBytes)})…`
+                        : 'Downloading local audio decoder…'
+                      : durationMs > 0
+                        ? `Transcribing locally (${formatTranscriptTime(decodedMs)} / ${formatTranscriptTime(durationMs)})…`
+                        : 'Transcribing locally…'}
             </span>
             <Button
               disabled={busy === 'cancelling'}
@@ -185,7 +198,11 @@ export function TranscriptPanel({
               Cancel
             </Button>
           </div>
-          {durationMs > 0 && <ProgressBar label="Transcription progress" live value={percent} />}
+          {progressPhase === 'downloading-decoder' && decoderTotalBytes > 0 ? (
+            <ProgressBar label="Audio decoder download" live value={decoderPercent} />
+          ) : durationMs > 0 ? (
+            <ProgressBar label="Transcription progress" live value={percent} />
+          ) : null}
         </div>
       ) : modelPhase === 'downloading' || modelPhase === 'verifying' ? (
         <div className="flex flex-col gap-2">

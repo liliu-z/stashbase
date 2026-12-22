@@ -1,0 +1,39 @@
+{
+  "id": "llm-wiki",
+  "name": "LLM Wiki",
+  "category": "knowledge",
+  "description": "Compile articles, papers, and notes into an interlinked personal Markdown wiki.",
+  "about": "Turn raw reading material into a compounding, interlinked knowledge base that your agent maintains for you.\n\n1. Drop in sources: add articles, papers, PDFs, or rough notes to your folder and click \"Update wiki\" to compile them into cross-linked pages under wiki/ and update wiki/index.md.\n\n2. Compound over time: ask questions across your wiki with citations, and fold useful new synthesis straight back into your pages.",
+  "dir": "llm-wiki",
+  "order": 12,
+  "onboarding": {
+    "primary": [
+      "documents-wiki"
+    ],
+    "secondary": [
+      "organizing-files",
+      "studying"
+    ],
+    "keywords": [
+      "wiki",
+      "llm wiki",
+      "knowledge",
+      "knowledge base",
+      "obsidian",
+      "second brain",
+      "papers",
+      "articles",
+      "notes",
+      "reading"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "update-wiki",
+      "label": "Update wiki"
+    }
+  ],
+  "quickPrompts": [
+    "Update wiki"
+  ]
+}

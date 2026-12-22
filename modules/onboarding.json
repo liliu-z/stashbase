@@ -2,23 +2,13 @@
   "focusOptions": [
     {
       "id": "organizing-files",
-      "label": "Organizing files & notes",
+      "label": "Organizing folders",
       "icon": "folder"
     },
     {
-      "id": "research-analysis",
-      "label": "Research & analysis",
-      "icon": "search"
-    },
-    {
-      "id": "social-content",
-      "label": "LinkedIn & content",
-      "icon": "megaphone"
-    },
-    {
-      "id": "creative-writing",
-      "label": "Stories & fiction",
-      "icon": "sparkles"
+      "id": "documents-wiki",
+      "label": "Docs & knowledge base",
+      "icon": "file-text"
     },
     {
       "id": "studying",
@@ -26,9 +16,24 @@
       "icon": "book-open"
     },
     {
-      "id": "job-search",
-      "label": "Job search & resume",
+      "id": "worldbuilding",
+      "label": "Worldbuilding",
+      "icon": "sparkles"
+    },
+    {
+      "id": "career",
+      "label": "Resume & interviews",
       "icon": "briefcase"
+    },
+    {
+      "id": "planning",
+      "label": "Ideas & weekly planning",
+      "icon": "lightbulb"
+    },
+    {
+      "id": "social-content",
+      "label": "LinkedIn & blog",
+      "icon": "megaphone"
     },
     {
       "id": "client-work",
@@ -36,9 +41,9 @@
       "icon": "users"
     },
     {
-      "id": "product-systems",
-      "label": "Product & engineering",
-      "icon": "code"
+      "id": "fitness",
+      "label": "Fitness & nutrition",
+      "icon": "bar-chart"
     }
   ]
 }

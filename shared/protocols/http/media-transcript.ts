@@ -11,9 +11,11 @@ export const transcriptSegmentSchema = z.object({
 export type TranscriptSegment = z.infer<typeof transcriptSegmentSchema>;
 
 const mediaTranscriptProgressSchema = z.object({
-  phase: z.enum(['queued', 'transcribing', 'yielded']),
+  phase: z.enum(['queued', 'downloading-decoder', 'verifying-decoder', 'transcribing', 'yielded']),
   decodedMs: z.number().int().nonnegative().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  downloadedBytes: z.number().int().nonnegative().optional(),
+  totalBytes: z.number().int().nonnegative().optional(),
 }).strict();
 
 const mediaTranscriptStatusSchema = z.enum([

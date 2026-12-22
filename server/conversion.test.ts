@@ -639,8 +639,10 @@ test('audio files stay out of automatic discovery and run only via explicit star
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
   const wav = path.join(root, 'interview.wav');
   const mp3 = path.join(root, 'music.mp3');
+  const txt = path.join(root, 'notes.txt');
   fs.writeFileSync(wav, 'RIFFwav');
   fs.writeFileSync(mp3, 'MP3bytes');
+  fs.writeFileSync(txt, 'hello');
 
   const { discoverConvertibleSources, queueConvertibleSource, startOnDemandTranscription } = await import('./conversion-dispatch.ts');
   const { getAudioTranscriptionProgress } = await import('./audio-transcription.ts');
@@ -650,6 +652,7 @@ test('audio files stay out of automatic discovery and run only via explicit star
 
   t.after(() => {
     clearRecord(wav);
+    clearRecord(mp3);
     closeStateDb();
     if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
     else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
@@ -660,7 +663,13 @@ test('audio files stay out of automatic discovery and run only via explicit star
   assert.equal(queueConvertibleSource(wav), false);
   assert.equal(queueConvertibleSource(mp3), false);
   assert.deepEqual(getInFlightConversions(root), []);
-  assert.equal(startOnDemandTranscription(mp3), null);
+  assert.equal(startOnDemandTranscription(txt), null);
+
+  // Explicit transcription works for compressed formats too and fails cleanly when model is missing.
+  const mp3Task = startOnDemandTranscription(mp3);
+  assert.ok(mp3Task);
+  await mp3Task;
+  assert.equal(readAll()[filesystemPath.absolute(mp3)]?.status, 'failed');
 
   // Explicit transcription clears prior cancellation and cleans up transient progress on exit.
   markCancelled(wav);

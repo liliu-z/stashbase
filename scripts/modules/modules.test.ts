@@ -26,19 +26,22 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.deepEqual(checked.errors, []);
   assert.ok(checked.base, '_base starter template should be validated');
   assert.ok(checked.onboarding, 'onboarding.json focus options should be validated');
-  assert.equal(checked.onboarding.focusOptions.length, 8);
+  assert.equal(checked.onboarding.focusOptions.length, 9);
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
     [
-      'file-organizer',
-      'research-analyst',
-      'linkedin-ghostwriter',
-      'story-architect',
+      'folder-organizer',
+      'document-qa',
       'study-tutor',
-      'career-partner',
-      'client-coordinator',
-      'blog-writer',
-      'systems-architect',
+      'worldbuilding',
+      'resume-interview',
+      'idea-to-plan',
+      'linkedin-ghostwriter',
+      'blog-newsletter',
+      'client-tracker',
+      'weekly-planner',
+      'fitness-tracker',
+      'llm-wiki',
       'christmas-card',
     ],
   );
@@ -67,7 +70,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const parsedIndex = templateIndexSchema.safeParse(packed);
   assert.equal(parsedIndex.success, true);
   assert.ok(packed.base?.archive, 'packed index should include _base archive');
-  assert.equal(packed.onboarding?.focusOptions.length, 8);
+  assert.equal(packed.onboarding?.focusOptions.length, 9);
 
   const stagedBase = await stageBaseTemplateFromArchiveUrl(
     packed.base.archive,

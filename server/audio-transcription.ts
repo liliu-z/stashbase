@@ -7,24 +7,33 @@
  * `derived.nosync/` for keyword search and `read_file`.
  */
 import { rmSync, statSync } from 'node:fs';
+import path from 'node:path';
 import type { ConversionSpec } from './conversion.ts';
 import { derivedNoteFor } from './derived-store.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { isOnDemandDerivedSource } from './format.ts';
 import { hasNoExtractableText } from './indexable.ts';
-import { speechCoordinator, speechModel } from './speech/index.ts';
+import { createFfmpegAudioDecoder } from './speech/ffmpeg-decoder.ts';
+import { ffmpegRuntime, speechCoordinator, speechModel } from './speech/index.ts';
 import { speechPlatformSupported } from './speech/model-manifest.ts';
 import {
   AUDIO_COMPLETE_MARKER,
   transcribeAudioFile,
-  type TranscribeAudioProgress,
 } from './speech/transcribe-file.ts';
 
 export { AUDIO_COMPLETE_MARKER };
 
-const audioProgressBySource = new Map<string, TranscribeAudioProgress>();
+export interface AudioTranscriptionProgress {
+  phase: 'downloading-decoder' | 'verifying-decoder' | 'transcribing';
+  decodedMs?: number;
+  durationMs?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
 
-export function getAudioTranscriptionProgress(sourceAbs: string): TranscribeAudioProgress | undefined {
+const audioProgressBySource = new Map<string, AudioTranscriptionProgress>();
+
+export function getAudioTranscriptionProgress(sourceAbs: string): AudioTranscriptionProgress | undefined {
   return audioProgressBySource.get(filesystemPath.identity(filesystemPath.absolute(sourceAbs)));
 }
 
@@ -53,16 +62,34 @@ async function convertAudio(
 
   const key = filesystemPath.identity(filesystemPath.absolute(absPath));
   const notePath = derivedNoteFor(absPath);
+  const isWav = path.extname(absPath).toLowerCase() === '.wav';
+  const decodeAudio = isWav
+    ? undefined
+    : createFfmpegAudioDecoder({
+        resolveBinary: (sig) =>
+          ffmpegRuntime.ensureInstalled(sig, (progress) => {
+            audioProgressBySource.set(key, {
+              phase: progress.stage,
+              downloadedBytes: progress.downloadedBytes,
+              totalBytes: progress.totalBytes,
+            });
+          }),
+      });
   try {
     const result = await transcribeAudioFile({
       absPath,
       notePath,
       modelPath,
       coordinator: speechCoordinator,
+      ...(decodeAudio ? { decodeAudio } : {}),
       signal,
       yieldLane,
       onProgress: (progress) => {
-        audioProgressBySource.set(key, progress);
+        audioProgressBySource.set(key, {
+          phase: 'transcribing',
+          decodedMs: progress.decodedMs,
+          durationMs: progress.durationMs,
+        });
       },
     });
     return { notePath: result.notePath };

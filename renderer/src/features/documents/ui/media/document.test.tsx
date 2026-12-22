@@ -81,7 +81,7 @@ it('uses an audio player for audio sources', () => {
   expect(screen.getByLabelText('voice.wav playback').tagName).toBe('AUDIO');
 });
 
-it('keeps transcription hidden for external file grants and non-transcribable compressed media', () => {
+it('keeps transcription hidden for external file grants while enabling it for project compressed media', async () => {
   const transcriptApi = fakeTranscriptApi({ status: 'none', modelStatus: readyModelStatus() });
   const externalView = render(
     <MediaDocument
@@ -108,9 +108,50 @@ it('keeps transcription hidden for external file grants and non-transcribable co
       transcriptApi={transcriptApi}
     />,
   );
-  expect(transcriptApi.load).not.toHaveBeenCalled();
-  expect(screen.queryByLabelText('Transcript')).toBeNull();
-  expect(screen.queryByText(/WAV/i)).toBeNull();
+  await waitFor(() => expect(transcriptApi.load).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('button', { name: 'Transcribe' })).toBeTruthy();
+});
+
+it('displays audio decoder download and verification progress during compressed media transcription', async () => {
+  const downloadingApi = fakeTranscriptApi({
+    status: 'transcribing',
+    progress: {
+      phase: 'downloading-decoder',
+      downloadedBytes: 512 * 1024,
+      totalBytes: 1024 * 1024,
+    },
+    modelStatus: readyModelStatus(),
+  });
+  const view = render(
+    <MediaDocument
+      active
+      name="meeting.m4a"
+      path="calls/meeting.m4a"
+      resource={resource}
+      source={{ folderPath: '/project/notes', path: 'calls/meeting.m4a' }}
+      transcriptApi={downloadingApi}
+    />,
+  );
+  expect(await screen.findByText(/Downloading local audio decoder/i)).toBeTruthy();
+  expect(screen.getByRole('progressbar', { name: 'Audio decoder download' })).toBeTruthy();
+  view.unmount();
+
+  const verifyingApi = fakeTranscriptApi({
+    status: 'transcribing',
+    progress: { phase: 'verifying-decoder', downloadedBytes: 1024, totalBytes: 1024 },
+    modelStatus: readyModelStatus(),
+  });
+  render(
+    <MediaDocument
+      active
+      name="meeting.m4a"
+      path="calls/meeting.m4a"
+      resource={resource}
+      source={{ folderPath: '/project/notes', path: 'calls/meeting.m4a' }}
+      transcriptApi={verifyingApi}
+    />,
+  );
+  expect(await screen.findByText(/Verifying local audio decoder/i)).toBeTruthy();
 });
 
 it('prompts to download a missing voice model, renders download byte progress and errors, and enables Transcribe once ready', async () => {

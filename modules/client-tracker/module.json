@@ -1,0 +1,38 @@
+{
+  "id": "client-tracker",
+  "name": "Client Tracker",
+  "category": "clients",
+  "description": "Track client decisions, open actions, meeting briefs, and weekly updates.",
+  "about": "Keep client commitments, decisions, meeting recaps, and weekly status updates grounded in one place.\n\n1. Capture meetings: paste raw call notes to update tracker.md in place and save dated recaps in meetings/ at the project root.\n\n2. Prep and report: click \"Prep client brief\" before a call or \"Draft weekly update\" to summarize real progress in updates/.",
+  "dir": "client-tracker",
+  "order": 9,
+  "onboarding": {
+    "primary": [
+      "client-work"
+    ],
+    "keywords": [
+      "client",
+      "clients",
+      "meeting",
+      "call",
+      "brief",
+      "agency",
+      "operations",
+      "tracker"
+    ]
+  },
+  "shortcuts": [
+    {
+      "id": "prep-client-brief",
+      "label": "Prep client brief"
+    },
+    {
+      "id": "draft-weekly-update",
+      "label": "Draft weekly update"
+    }
+  ],
+  "quickPrompts": [
+    "Prep client brief",
+    "Draft weekly update"
+  ]
+}

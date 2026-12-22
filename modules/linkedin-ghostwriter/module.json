@@ -5,7 +5,7 @@
   "description": "Draft natural LinkedIn posts from rough ideas and real updates in your own voice.",
   "about": "Turn a rough idea, lesson, or work update into a LinkedIn post that sounds like you—without corporate fluff or forced hooks.\n\n1. Start with any idea: click \"Draft a post\" or share a quick thought in chat. Your ghostwriter drafts a clean, grounded post right away.\n\n2. Match your voice: drop 2 or 3 past posts into linkedin-ghostwriter/past-posts/ (or paste them in chat) so future drafts follow your rhythm and framing.\n\n3. Save when ready: ask to save drafts under linkedin-ghostwriter/posts/ whenever you want to iterate across sessions.",
   "dir": "linkedin-ghostwriter",
-  "order": 3,
+  "order": 7,
   "onboarding": {
     "primary": [
       "social-content"

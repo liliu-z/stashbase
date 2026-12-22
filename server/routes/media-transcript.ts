@@ -143,7 +143,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
       if (!isOnDemandDerivedSource(rel)) {
         res.json(mediaTranscriptResponseSchema.parse({
           status: 'unsupported',
-          error: 'On-demand transcription currently supports uncompressed WAV recordings.',
+          error: 'On-demand transcription is not supported for this file format.',
         }));
         return;
       }
@@ -161,13 +161,17 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
 
       if (isPending(sourcePath)) {
         const state = taskState(sourcePath);
-        const phase = state === 'yielded' ? 'yielded' : state === 'queued' ? 'queued' : 'transcribing';
+        const status = state === 'yielded' ? 'yielded' : state === 'queued' ? 'queued' : 'transcribing';
         const progress = getProgress(sourcePath);
+        const progressPhase = status === 'transcribing' ? (progress?.phase ?? 'transcribing') : status;
         res.json(mediaTranscriptResponseSchema.parse({
-          status: phase,
+          status,
           progress: {
-            phase,
-            ...(progress ? { decodedMs: progress.decodedMs, durationMs: progress.durationMs } : {}),
+            phase: progressPhase,
+            ...(progress?.decodedMs !== undefined ? { decodedMs: progress.decodedMs } : {}),
+            ...(progress?.durationMs !== undefined ? { durationMs: progress.durationMs } : {}),
+            ...(progress?.downloadedBytes !== undefined ? { downloadedBytes: progress.downloadedBytes } : {}),
+            ...(progress?.totalBytes !== undefined ? { totalBytes: progress.totalBytes } : {}),
           },
           modelStatus,
         }));
@@ -231,7 +235,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
       const abs = await requireExistingFileInFolderAsync(folderRoot, rel);
 
       if (!isOnDemandDerivedSource(rel)) {
-        throw routeError('On-demand transcription currently supports uncompressed WAV recordings.', 415, 'UNSUPPORTED_FORMAT');
+        throw routeError('On-demand transcription is not supported for this file format.', 415, 'UNSUPPORTED_FORMAT');
       }
       if (!platformSupported()) {
         throw routeError('Local transcription is unavailable on this operating system or processor.', 415, 'UNSUPPORTED_PLATFORM');
@@ -245,7 +249,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
 
       const promise = startTranscription(abs, rel);
       if (!promise) {
-        throw routeError('On-demand transcription currently supports uncompressed WAV recordings.', 415, 'UNSUPPORTED_FORMAT');
+        throw routeError('On-demand transcription is not supported for this file format.', 415, 'UNSUPPORTED_FORMAT');
       }
       promise.catch(() => undefined);
 

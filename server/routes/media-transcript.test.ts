@@ -40,9 +40,10 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-media-transcript-route-'));
   const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-media-note-'));
   const wavRel = 'calls/discovery.wav';
-  const mp3Rel = 'calls/music.mp3';
+  const mp3Rel = 'calls/interview.mp3';
+  const textRel = 'calls/notes.txt';
   const hiddenRel = '.private/secret.wav';
-  for (const rel of [wavRel, mp3Rel, hiddenRel]) {
+  for (const rel of [wavRel, mp3Rel, textRel, hiddenRel]) {
     const abs = path.join(root, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, 'fixture');
@@ -58,7 +59,15 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   let supported = true;
   let pending = false;
   let taskPhase: 'queued' | 'running' | 'yielded' | null = null;
-  let progress: { decodedMs: number; durationMs: number } | undefined;
+  let progress:
+    | {
+        phase: 'downloading-decoder' | 'verifying-decoder' | 'transcribing';
+        decodedMs?: number;
+        durationMs?: number;
+        downloadedBytes?: number;
+        totalBytes?: number;
+      }
+    | undefined;
   let readyPath: string | null = null;
   let stopped: { status: 'failed' | 'cancelled'; lastError?: string } | undefined;
   const startedCalls: string[] = [];
@@ -112,9 +121,11 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
     });
 
   // Unsupported extension & hidden dir return unsupported status safely without erroring.
-  assert.equal((await readJson(await getTranscript(mp3Rel))).status, 'unsupported');
+  assert.equal((await readJson(await getTranscript(textRel))).status, 'unsupported');
   assert.equal((await readJson(await getTranscript(hiddenRel))).status, 'unsupported');
   assert.equal((await getTranscript('missing.wav')).status, 404);
+  // Compressed media such as MP3 is eligible for on-demand transcription.
+  assert.equal((await readJson(await getTranscript(mp3Rel))).status, 'none');
 
   // Missing speech model reports none + full modelStatus and refuses POST with 409.
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
@@ -144,7 +155,14 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   assert.equal((await readJson(startedRes)).status, 'queued');
 
   taskPhase = 'running';
-  progress = { decodedMs: 12_000, durationMs: 60_000 };
+  progress = { phase: 'downloading-decoder', downloadedBytes: 512, totalBytes: 1024 };
+  assert.deepEqual(await readJson(await getTranscript(mp3Rel)), {
+    status: 'transcribing',
+    progress: { phase: 'downloading-decoder', downloadedBytes: 512, totalBytes: 1024 },
+    modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
+  });
+
+  progress = { phase: 'transcribing', decodedMs: 12_000, durationMs: 60_000 };
   assert.deepEqual(await readJson(await getTranscript(wavRel)), {
     status: 'transcribing',
     progress: { phase: 'transcribing', decodedMs: 12_000, durationMs: 60_000 },
@@ -185,7 +203,7 @@ test('GET /api/files/transcript and POST /api/files/transcribe expose lifecycle 
   });
 
   // Unsupported platform & format refusals on POST.
-  assert.equal((await postTranscribe(mp3Rel)).status, 415);
+  assert.equal((await postTranscribe(textRel)).status, 415);
   assert.equal((await postTranscribe(hiddenRel)).status, 400);
   supported = false;
   assert.equal((await readJson(await getTranscript(wavRel))).status, 'unsupported');
