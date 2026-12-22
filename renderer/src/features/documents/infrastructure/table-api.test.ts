@@ -54,6 +54,38 @@ describe('delimited table API', () => {
     );
   });
 
+  it('passes an explicit read-only encoding override for project and external tables', async () => {
+    const request = vi
+      .fn<HttpClient['request']>()
+      .mockResolvedValueOnce({
+        body: { ...page('sales.csv'), editable: false, encoding: 'windows-1252' },
+        status: 200,
+      })
+      .mockResolvedValueOnce({
+        body: { ...page('/Users/reader/sales.csv'), editable: false, encoding: 'windows-1252' },
+        status: 200,
+      });
+    const api = createDelimitedTableAdapter({ request });
+    await api.load(
+      { folderPath: '/project', path: 'sales.csv' },
+      { count: 100, start: 0 },
+      new AbortController().signal,
+      'windows-1252',
+    );
+    await api.load(
+      externalSource('grant-token', '/Users/reader/sales.csv'),
+      { count: 100, start: 0 },
+      new AbortController().signal,
+      'windows-1252',
+    );
+    expect(request.mock.calls[0]?.[0].path).toBe(
+      '/api/file-table/sales.csv?count=100&start=0&encoding=windows-1252&folder=%2Fproject',
+    );
+    expect(request.mock.calls[1]?.[0].path).toBe(
+      '/api/external-files/grant-token/table?count=100&start=0&encoding=windows-1252',
+    );
+  });
+
   it('reports a missing file and refuses a page for another file', async () => {
     const missing = createDelimitedTableAdapter({
       request: vi.fn(async () => ({ body: { error: 'not found' }, status: 404 })),

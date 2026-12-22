@@ -419,6 +419,22 @@ $$`;
   }), /415|UNSUPPORTED_ENCODING/);
   assert.deepEqual(fs.readFileSync(invalidText), invalidBytes);
 
+  const legacyCsv = path.join(root, 'Plain', 'export.csv');
+  const legacyCsvBytes = Buffer.from('Client;Amount\r\nCaf\xe9;\x80 120,45\r\n', 'latin1');
+  fs.writeFileSync(legacyCsv, legacyCsvBytes);
+  const legacyCsvRead = await callTool(base, token, 'read_file', { path: legacyCsv });
+  assert.equal(legacyCsvRead.content, 'Client;Amount\r\nCafé;€ 120,45\r\n');
+  assert.equal(legacyCsvRead.encoding, 'windows-1252');
+  assert.equal(legacyCsvRead.readOnly, true);
+  assert.equal(legacyCsvRead.version, undefined);
+  await assert.rejects(callTool(base, token, 'edit_file', {
+    path: legacyCsv,
+    old_text: 'Café',
+    new_text: 'Cafe',
+  }), /415|UNSUPPORTED_ENCODING/);
+  assert.deepEqual(fs.readFileSync(legacyCsv), legacyCsvBytes);
+  await callTool(base, token, 'delete_file', { path: legacyCsv });
+
   const movedInvalidText = path.join(root, 'Archive', 'broken.txt');
   await callTool(base, token, 'move_file', {
     path: invalidText,

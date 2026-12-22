@@ -1,3 +1,5 @@
+import type { TableEncoding } from '../shared/protocols/http/files.ts';
+
 /** Strict decoding for source families whose contract requires safe UTF-8. */
 const fatalUtf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -36,8 +38,6 @@ export function decodeReadableTextBytes(
 export function decodeDirectTextBytes(sourceName: string, bytes: Uint8Array): string {
   return decodeReadableTextBytes(sourceName, bytes).content;
 }
-
-import type { TableEncoding } from '../shared/protocols/http/files.ts';
 
 const OLE_SIGNATURE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 /** Older exports come as HTML pages, plain text, and delimited tables; code,
@@ -84,13 +84,30 @@ export function guessLegacyTableEncoding(sample: Uint8Array): TableEncoding | nu
 }
 
 /** Decode bytes strictly as non-control Windows-1252, returning null for NULs,
- *  OLE containers, ASCII/C1 control characters, or undefined CP1252 bytes. */
-export function decodeStrictWindows1252(bytes: Uint8Array): string | null {
-  if (bytes.includes(0) || hasOleSignature(bytes)) return null;
+ *  OLE containers (when `checkOle` is true), ASCII/C1 control characters, or
+ *  undefined CP1252 bytes. */
+export function decodeStrictWindows1252(bytes: Uint8Array, checkOle = true): string | null {
+  if (bytes.includes(0) || (checkOle && hasOleSignature(bytes))) return null;
   let content: string;
   try { content = fatalWindows1252.decode(bytes); } catch { return null; }
   if (unsupportedTextControl(content) !== undefined || C1_CONTROL.test(content)) return null;
   return content;
+}
+
+/** Sample the file's non-ASCII region so late-appearing UTF-16 or GB18030
+ *  bytes past an ASCII header are classified the same way as streaming scans. */
+function delimitedEncodingSample(bytes: Uint8Array): Uint8Array {
+  const head = bytes.subarray(0, DELIMITED_SAMPLE_BYTES);
+  if (bytes.length <= DELIMITED_SAMPLE_BYTES) return head;
+  for (let i = 0; i < head.length; i += 1) {
+    if (head[i]! >= 0x80) return head;
+  }
+  for (let i = head.length; i < bytes.length; i += 1) {
+    if (bytes[i]! >= 0x80) {
+      return bytes.subarray(i, Math.min(bytes.length, i + DELIMITED_SAMPLE_BYTES));
+    }
+  }
+  return head;
 }
 
 /** Read-only fallback for older exports that aren't UTF-8: HTML/TXT honor any
@@ -103,7 +120,7 @@ export function decodeLegacyTextBytes(name: string, bytes: Uint8Array): { conten
   if (hasOleSignature(bytes)) return undefined;
   if (DELIMITED_EXPORT.test(name)) {
     if (bytes.includes(0)) return undefined;
-    if (guessLegacyTableEncoding(bytes.subarray(0, DELIMITED_SAMPLE_BYTES)) !== null) return undefined;
+    if (guessLegacyTableEncoding(delimitedEncodingSample(bytes)) !== null) return undefined;
     const content = decodeStrictWindows1252(bytes);
     return content !== null ? { content, encoding: 'windows-1252' } : undefined;
   }

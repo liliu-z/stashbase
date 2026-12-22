@@ -29,8 +29,6 @@ export interface DelimitedTableView {
   onVisibleRows(first: number, last: number): void;
   openWindows1252(): void;
   readRows(top: number, bottom: number, signal: AbortSignal): Promise<string[][]>;
-  requestedEncoding: TableReadEncoding | undefined;
-  resetEncoding(): void;
   /** A row's values, or undefined while its page is loading. */
   row(index: number): readonly string[] | undefined;
 }
@@ -147,13 +145,15 @@ export function useDelimitedTable(
     [api, queryClient, refetch, requestedEncoding, scope, table],
   );
 
+  const openWindows1252 = useCallback(() => {
+    setEncodingOverride({ encoding: 'windows-1252', scopeKey });
+  }, [scopeKey]);
+
   return {
     head,
     onVisibleRows,
-    openWindows1252: () => setEncodingOverride({ encoding: 'windows-1252', scopeKey }),
+    openWindows1252,
     readRows,
-    requestedEncoding,
-    resetEncoding: () => setEncodingOverride(null),
     row,
   };
 }

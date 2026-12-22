@@ -282,7 +282,7 @@ async function scanWindows1252Table(
     if (!read) break;
     const bytes = chunk.subarray(0, read);
     if (bytes.includes(0) || (offset === 0 && hasOleSignature(bytes))) return { kind: 'binary' };
-    const decoded = decodeStrictWindows1252(bytes);
+    const decoded = decodeStrictWindows1252(bytes, offset === 0);
     if (decoded === null) {
       // Distinguish binary/control bytes from undefined CP1252 or multi-byte bytes.
       const latin1 = Buffer.from(bytes).toString('latin1');
