@@ -1,0 +1,103 @@
+name: Publish FFmpeg Audio Decoder Component
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-component-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'liliu-z/stashbase'
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: windows-latest
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Setup MSYS2 MinGW64 toolchain (Windows)
+        id: msys2
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            make
+            tar
+            xz
+      - name: Prepare Apple notarization key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          test -n "$APPLE_API_KEY_P8"
+          key_path="$RUNNER_TEMP/ffmpeg-api-key.p8"
+          printf '%s' "$APPLE_API_KEY_P8" | /usr/bin/base64 -D > "$key_path"
+          chmod 600 "$key_path"
+          echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
+      - name: Build, verify, and archive audio-decode-only FFmpeg
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          MSYS2_BASH: ${{ runner.os == 'Windows' && format('{0}\usr\bin\bash.exe', steps.msys2.outputs.msys2-location) || '' }}
+        run: node scripts/packaging/build-ffmpeg-component.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: release.nosync/stashbase-ffmpeg-*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          path: release.nosync/ffmpeg-artifacts
+      - name: Publish immutable FFmpeg component archives to R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ASSETS_BUCKET: ${{ vars.R2_ASSETS_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ASSETS_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_ASSETS_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
+        run: node --import tsx scripts/packaging/publish-ffmpeg-component.ts release.nosync/ffmpeg-artifacts
