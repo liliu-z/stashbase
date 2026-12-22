@@ -263,6 +263,7 @@
       ]
     },
     "nsis": {
+      "include": "build/installer-attribution.nsh",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createStartMenuShortcut": true

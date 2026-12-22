@@ -862,7 +862,7 @@ if (!hasSingleInstanceLock) {
     // moment after launch, starts a run whose time passed in the last few
     // minutes; one missed while the app was closed is listed as missed.
     scheduledTaskScheduler?.start();
-    deepLinks.handleInitialProtocolLaunch(initialProtocolLaunch);
+    deepLinks.handleInitialProtocolLaunch(initialProtocolLaunch, process.argv);
   });
 
   app.on('activate', () => {

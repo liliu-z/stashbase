@@ -48,6 +48,7 @@ import {
 import { errorMessage, logger } from '../log.ts';
 import { oauthResultPage } from '../oauth-result-page.ts';
 import { processPrivateTokenMatches } from '../process-private-token.ts';
+import { installationAttribution, isDownloadId } from '../installation-attribution.ts';
 import { currentWindowId } from '../folder.ts';
 import { stopAgentRuntime } from '../agent-registry.ts';
 import { stopOpenCodeRuntime } from '../opencode-runtime.ts';
@@ -346,6 +347,16 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
     if (!flowId || !noteHostedOAuthReturnIntent(flowId)) {
       return res.status(404).json({ error: 'Sign-in flow is unavailable.' });
     }
+    res.json({ accepted: true });
+  });
+
+  app.post('/api/account/attribution/app-return', (req, res) => {
+    if (!processPrivateTokenMatches(req.header(OAUTH_RETURN_TOKEN_HEADER), appReturnToken)) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    if (!isDownloadId(req.body?.download_id)) return res.status(400).json({ error: 'invalid download ID' });
+    installationAttribution.accept(req.body.download_id);
+    void installationAttribution.claim();
     res.json({ accepted: true });
   });
 

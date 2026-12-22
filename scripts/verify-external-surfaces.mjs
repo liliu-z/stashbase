@@ -4,6 +4,7 @@
  * Verifies non-CLI external dependencies that can break deployed StashBase
  * builds without a StashBase code change:
  *   - Templates catalog (`assets.stashbase.ai/modules.json` + `_base` archive)
+ *   - First-party installation attribution claim admission
  *   - Public hosted billing catalog (`api.stashbase.ai/v1/billing/plans`)
  *   - Microsoft Store version manifest (`downloads.stashbase.ai/microsoft-store.json`)
  *   - Speech GGUF model parts (`SPEECH_MODEL.parts`, verifying HTTP 206 Range + size)
@@ -18,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { AUTH_BASE_URL, AUTH_PATHS, authMethod } from '../shared/hosted-auth-network.ts';
 import { hostedBillingPlansSchema } from '../shared/protocols/http/agent-runtime.ts';
 import { templateIndexSchema, templateModuleSchema } from '../shared/protocols/http/templates.ts';
 import { SPEECH_MODEL } from '../server/speech/model-manifest.ts';
@@ -80,6 +82,22 @@ async function checkTemplatesBaseArchive(baseArchiveUrl) {
     return checkResult('templates-base-archive', 'pass', `${baseArchiveUrl} (${bytes || 'unknown'} B)`);
   } catch (error) {
     return checkResult('templates-base-archive', 'fail', `${baseArchiveUrl}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkHostedInstallationAttribution() {
+  const url = `${AUTH_BASE_URL}/attribution/claim`;
+  try {
+    // A deliberately invalid proof is side-effect free; the API must reject it.
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: '{}', signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    if (res.status === 404) return checkResult('installation-attribution', 'warn', 'Older API; attribution remains optional until deployed');
+    const body = await res.json();
+    return res.status === 400 && body.code === 'invalid_attribution'
+      ? checkResult('installation-attribution', 'pass', 'Invalid claim rejected')
+      : checkResult('installation-attribution', 'fail', `Unexpected claim response HTTP ${res.status}`);
+  } catch (error) {
+    return checkResult('installation-attribution', 'fail', error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -255,6 +273,10 @@ function checkOfflineContracts(pkg) {
     results.push(checkResult('telemetry-destination', 'fail', error instanceof Error ? error.message : String(error)));
   }
 
+  const attributionAllowed = AUTH_PATHS.has('/attribution/claim') && authMethod('/attribution/claim') === 'POST';
+  results.push(checkResult('installation-attribution-relay', attributionAllowed ? 'pass' : 'fail',
+    attributionAllowed ? 'Fixed first-party claim endpoint is available' : 'Missing fixed claim endpoint'));
+
   // 2. Installed electron-updater internal hooks
   try {
     const updaterPkg = require.resolve('electron-updater/package.json');
@@ -311,6 +333,7 @@ if (!opts.skipNetwork) {
   checks.push(templates);
   checks.push(await checkTemplatesBaseArchive(templates.meta?.baseArchive));
   checks.push(await checkHostedBillingPlans());
+  checks.push(await checkHostedInstallationAttribution());
   checks.push(await checkMicrosoftStoreManifest());
   checks.push(await checkSpeechModelParts());
   checks.push(await checkFfmpegComponentAssets());

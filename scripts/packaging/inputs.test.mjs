@@ -323,3 +323,45 @@ test('the packaging CLI validates component version and bytes before invoking th
     assert.equal(fs.readFileSync(path.join(crt, 'msvcp140.dll')).readUInt16LE(68), 0x8664);
   }
 });
+
+test('NSIS compiles the attributed installer hook and on Windows preserves its opaque sidecar', {
+  skip: process.platform !== 'win32' && !process.env.STASHBASE_TEST_NSIS_DIR,
+}, async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-nsis-attribution-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const include = path.join(root, pkg.build.nsis.include);
+  assert.equal(pkg.build.nsis.include, 'build/installer-attribution.nsh');
+  let nsisDir = process.env.STASHBASE_TEST_NSIS_DIR;
+  if (!nsisDir) {
+    const require = createRequire(import.meta.url);
+    const builder = createRequire(require.resolve('electron-builder/package.json'));
+    const { NSIS_PATH, NsisTargetOptions } = builder('app-builder-lib/out/targets/nsis/nsisUtil.js');
+    NsisTargetOptions.resolve({});
+    nsisDir = await NSIS_PATH();
+  }
+  const compiler = path.join(nsisDir, process.platform === 'win32' ? 'Bin/makensis.exe' : process.platform === 'darwin' ? 'mac/makensis' : 'linux/makensis');
+  const installDir = path.join(scratch, 'installed');
+  const quote = (value) => value.replaceAll('$', () => '$$').replaceAll('"', '$\\"');
+  const script = path.join(scratch, 'fixture.nsi');
+  fs.writeFileSync(script, `Unicode true\nName "StashBase attribution fixture"\nOutFile "fixture.exe"\nInstallDir "${quote(installDir)}"\nRequestExecutionLevel user\nSilentInstall silent\n!include "${quote(include)}"\nSection\nCreateDirectory "$INSTDIR\\resources"\n!insertmacro customInstall\nSectionEnd\n`);
+  const result = spawnSync(compiler, ['-V2', script], { cwd: scratch, encoding: 'utf8', env: { ...process.env, NSISDIR: nsisDir }, timeout: 30_000 });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  if (process.platform !== 'win32') return;
+  const ticket = 'a'.repeat(32);
+  const sidecar = path.join(installDir, 'resources/stashbase-download-id');
+  const run = (name) => {
+    const renamed = path.join(scratch, name);
+    fs.copyFileSync(path.join(scratch, 'fixture.exe'), renamed);
+    const execution = spawnSync(renamed, ['/S'], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(execution.status, 0, execution.error?.message ?? execution.stderr);
+  };
+  run('StashBase-1.0.0-win-x64.exe');
+  assert.equal(fs.existsSync(sidecar), false);
+  run(`StashBase-1.0.0-win-x64--sbattr-${ticket} (1).exe`);
+  assert.equal(fs.readFileSync(sidecar, 'utf8'), ticket);
+  run('StashBase-1.0.1-win-x64.exe');
+  assert.equal(fs.readFileSync(sidecar, 'utf8'), ticket);
+  fs.rmSync(sidecar);
+  run(`StashBase-1.0.0-win-x64--sbattr-${'g'.repeat(32)}.exe`);
+  assert.equal(fs.existsSync(sidecar), false);
+});

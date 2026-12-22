@@ -81,7 +81,13 @@ export type PendingTurn = z.infer<typeof turnSchema>;
 export const TURN_LIMIT = 100;
 export const turnCapacity = (state: TelemetryState) => (state.queue?.length ?? 0) + (state.turns?.length ?? 0);
 
+const installationAttributionSchema = z.union([
+  z.object({ downloadId: z.string().regex(/^[a-f0-9]{32}$/), status: z.enum(['pending', 'claimed', 'rejected']) }).strict(),
+  z.object({ status: z.literal('ignored') }).strict(),
+]);
+
 export interface TelemetryState {
+  installationAttribution?: z.infer<typeof installationAttributionSchema>;
   enabled: boolean;
   installationId?: string;
   anonymousId?: string;
@@ -113,6 +119,7 @@ export function usageState(config: AppConfigFile, now: number): TelemetryState {
   if (raw?.enabled !== true) return { enabled: false };
   const identity = usageIdentitySchema.safeParse(raw);
   const delivery = hostDeliverySchema.safeParse(raw.delivery);
+  const attribution = installationAttributionSchema.safeParse(raw.installationAttribution);
   const queue: QueuedUsage[] = [];
   let expired = 0;
   let invalid = 0;
@@ -131,6 +138,7 @@ export function usageState(config: AppConfigFile, now: number): TelemetryState {
     enabled: true,
     ...(health.delivery ? { delivery: health.delivery } : {}),
     ...(identity.success ? identity.data : {}),
+    ...(attribution.success && (identity.success || attribution.data.status === 'ignored') ? { installationAttribution: attribution.data } : {}),
     ...(id.safeParse(raw.sessionId).success ? { sessionId: raw.sessionId } : {}),
     ...(Number.isFinite(raw.lastActiveAt) ? { lastActiveAt: raw.lastActiveAt } : {}),
     ...(typeof raw.subscription === 'string' && /^(free|plus|pro|other):(true|false):(true|false)$/.test(raw.subscription)

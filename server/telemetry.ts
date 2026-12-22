@@ -707,7 +707,8 @@ export function createTelemetry(options: {
       const state = usageState(config, now());
       // Disabling erases the queue and all local analytics identity. No final
       // network request is made after the switch is turned off.
-      save(config, next.enabled ? { ...state, enabled: true } : { enabled: false });
+      save(config, next.enabled ? { ...state, enabled: true,
+        ...(!state.enabled && options.available ? { installationAttribution: { status: 'ignored' as const } } : {}) } : { enabled: false });
       collectionStopped = !next.enabled;
       if (next.enabled) { retireRenderer(); opened = false; retryDelay = 1000; kick(); }
       return preferences();

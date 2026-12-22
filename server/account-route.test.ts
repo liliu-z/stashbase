@@ -118,3 +118,22 @@ test('OAuth cancel endpoint and access_denied callback record user_cancelled tel
     ],
   );
 });
+
+
+test('installation browser return requires the native bridge token and a strictly valid ticket', async (t) => {
+  const app = express();
+  app.use(express.json());
+  mountAccountRoutes(app, { appReturnToken: 'fixture-return' });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const url = `http://127.0.0.1:${address.port}/api/account/attribution/app-return`;
+  const request = (download_id: string, token?: string) => fetch(url, { method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-stashbase-oauth-return-token': token } : {}) }, body: JSON.stringify({ download_id }) });
+  assert.equal((await request('a'.repeat(32))).status, 403);
+  assert.equal((await request('a'.repeat(32), 'wrong')).status, 403);
+  assert.equal((await request('bad', 'fixture-return')).status, 400);
+  assert.equal((await request('a'.repeat(32), 'fixture-return')).status, 200);
+});

@@ -61,6 +61,7 @@ import { mount as mountOnboardingRoutes } from './routes/onboarding.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
+import { installationAttribution } from './installation-attribution.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
 import { mount as mountPreferenceRoutes } from './routes/preferences.ts';
 import { resumeExtractorDownload, closeExtractorRuntime } from './python-host.ts';
@@ -413,6 +414,7 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   // long recent-folder list never queues every registered folder ahead of the
   // one the user is in.
   log.info('waiting for the user to pick a folder');
+  void installationAttribution.claim();
 });
 
 // Surface common bind failures (port collision, permission denied) with

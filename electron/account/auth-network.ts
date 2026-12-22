@@ -128,7 +128,7 @@ export async function createAuthNetworkBridge(options: {
         requestId: upstream.headers.get('x-request-id')?.slice(0, 256),
         date: upstream.headers.get('date')?.slice(0, 256),
       }));
-      if (request.url === '/') observeClock(upstream.headers.get('date'));
+      if (request.url === '/' && input.path !== '/attribution/claim') observeClock(upstream.headers.get('date'));
     } catch (error) {
       if (!response.destroyed) {
         const failure = authNetworkError(controller.signal.aborted ? controller.signal.reason : error);

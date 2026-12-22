@@ -536,6 +536,24 @@ Re-enabling starts fresh local IDs and never backfills disabled activity. If sti
 signed in, new activity is again associated with that account, including its
 existing PostHog person history.
 
+### First-party installation attribution
+
+Website download attribution uses a random, expiring download ticket. The Windows
+installer can write the opaque ticket to its installed resources, and the
+website can hand a ticket to the app through its registered browser return link.
+The host claims the ticket with the existing `installation_id` through the
+first-party API. Native email signup can carry that proof; browser Google login
+can carry the proof or the consented installation ID so the API can associate
+its first-party website cookie. No website URL, referrer, raw cookie, or ticket
+is sent to PostHog by the desktop. The API retains unclaimed tickets for 30 days
+and claimed installation attribution for 180 days. Account attribution is
+recorded on verified account creation. The usage preference suppresses desktop
+claims and cancels pending retries immediately; re-enabling does not reuse the
+old installer ticket. Website/browser account attribution is governed by the
+website privacy notice separately. A copied or renamed installer, direct or
+Store download, or browser that loses its cookie or skips the app handoff can
+leave attribution unknown.
+
 ## What is never sent
 
 Documents, chat transcripts, prompt/reply payloads, search queries, hardware

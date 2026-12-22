@@ -23,6 +23,7 @@ import {
 } from './app-config.ts';
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 import { hostedAuthRequest, hostedAllowanceRequest } from './hosted-auth-transport.ts';
+import { installationAttribution } from './installation-attribution.ts';
 import { AUTH_BASE_URL } from '../shared/hosted-auth-network.ts';
 import { hostedAgentAllowanceSchema } from '../shared/protocols/http/agent-runtime.ts';
 import type { CloudReferralCheckoutInput } from '../shared/protocols/http/referrals.ts';
@@ -368,6 +369,10 @@ export function beginHostedOAuth(
   authorize.searchParams.set('state', flowId);
   authorize.searchParams.set('challenge', challenge);
   authorize.searchParams.set('callback', callback.toString());
+  const attribution = installationAttribution.proof();
+  if (attribution) authorize.searchParams.set('download_id', attribution.download_id);
+  const installationId = attribution?.installation_id ?? installationAttribution.browserIdentity();
+  if (installationId) authorize.searchParams.set('installation_id', installationId);
   telemetry.capture({ event: 'account_login_started', method: 'google', ...(entry ? { entry } : {}) });
   return { flowId, provider, purpose, url: authorize.toString() };
 }
@@ -462,7 +467,8 @@ export async function verifyHostedEmail(flowId: string, otp: string): Promise<Ho
     throw new Error('This code expired. Request a new code.');
   }
   try {
-    const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
+    const attribution = installationAttribution.proof();
+    const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp, ...(attribution ? { attribution } : {}) });
     if (!response?.token) throw new Error('The authentication service returned no session.');
     try {
       const session = await sessionFrom(response.token);

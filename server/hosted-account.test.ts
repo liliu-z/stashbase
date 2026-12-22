@@ -1356,3 +1356,33 @@ test('incomplete hosted login flows emit cancelled telemetry for user cancel, su
     e.runtime === 'stashbase' && e.stage === 'login' && e.outcome === 'cancelled'
   )));
 });
+
+
+test('native OTP and browser OAuth forward an admitted installation proof while preserving login fields', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const { installationAttribution } = await import('./server/installation-attribution.ts');
+    const proof = { download_id: 'a'.repeat(32), installation_id: '11111111-1111-4111-8111-111111111111' };
+    installationAttribution.proof = () => proof;
+    globalThis.fetch = async (url, init) => {
+      const target = String(url);
+      if (target.endsWith('/api/auth/email/send')) return Response.json({ ok: true });
+      if (target.endsWith('/api/auth/desktop/email/verify')) {
+        assert.deepEqual(JSON.parse(init.body), { email: 'email@example.com', otp: '123456', attribution: proof });
+        return Response.json({ token: 'refresh-email' });
+      }
+      if (['/get-session', '/token'].some(path => target.endsWith(path))) return authReply(url, { accessToken: 'access-email', sessionToken: 'refresh-email', user: { id: 'user-email', email: 'email@example.com' } });
+      throw Error('unexpected auth request');
+    };
+    const account = await import('./server/hosted-account.ts');
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    const authorize = new URL(flow.url);
+    assert.equal(authorize.searchParams.get('installation_id'), proof.installation_id);
+    assert.equal(authorize.searchParams.get('download_id'), proof.download_id);
+    assert.equal(authorize.searchParams.get('state'), flow.flowId);
+    assert.equal(authorize.searchParams.get('challenge').length, 43);
+    const email = await account.sendHostedEmail('email@example.com');
+    assert.equal((await account.verifyHostedEmail(email.flowId, '123456')).signedIn, true);
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});

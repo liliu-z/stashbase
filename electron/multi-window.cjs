@@ -260,6 +260,13 @@ function isReturnUrl(value, authority) {
 
 function isOAuthReturnUrl(value) { return isReturnUrl(value, 'oauth-complete'); }
 function isBillingReturnUrl(value) { return isReturnUrl(value, 'billing-return'); }
+function isAppOpenUrl(value) { return isReturnUrl(value, 'open'); }
+
+function attributionDownloadId(value) {
+  if (typeof value !== 'string' || value.length > 256) return null;
+  const match = /^stashbase:\/\/attribution\/claim\?download_id=([a-f0-9]{32})$/.exec(value);
+  return match?.[1] ?? null;
+}
 
 function isStashBaseProtocolUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) return false;
@@ -270,6 +277,8 @@ function isStashBaseProtocolUrl(value) {
 function classifyProtocolLaunch(argv) {
   if (argv.some(isOAuthReturnUrl)) return 'oauth-return';
   if (argv.some(isBillingReturnUrl)) return 'billing-return';
+  if (argv.some(attributionDownloadId)) return 'attribution-return';
+  if (argv.some(isAppOpenUrl)) return 'app-open';
   if (argv.some(isStashBaseProtocolUrl)) return 'inert';
   return 'ordinary';
 }
@@ -352,12 +361,14 @@ module.exports = {
   applicationWindowChromeOptions,
   buildElectronSmokeArgs,
   classifyProtocolLaunch,
+  attributionDownloadId,
   createApplicationMenuTemplate,
   createSingleFlight,
   createWindowRegistry,
   focusWindow,
   isOAuthReturnUrl,
   isBillingReturnUrl,
+  isAppOpenUrl,
   isStashBaseProtocolUrl,
   openOrFocusFolder,
   releaseWindowContextWithRetry,

@@ -1,6 +1,7 @@
 import type express from 'express';
 import { rendererTelemetryRequestSchema, telemetryPreferencesRequestSchema } from '../../shared/protocols/http/telemetry.ts';
 import { telemetry } from '../telemetry.ts';
+import { installationAttribution } from '../installation-attribution.ts';
 import { sendError } from '../http.ts';
 
 export function mount(app: express.Express, service = telemetry): void {
@@ -13,7 +14,12 @@ export function mount(app: express.Express, service = telemetry): void {
   app.put('/api/telemetry', (req, res) => {
     const parsed = telemetryPreferencesRequestSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'invalid telemetry preferences' });
-    try { res.json(service.update(parsed.data)); } catch (error) { sendError(res, error); }
+    try {
+      if (!parsed.data.enabled && service === telemetry) installationAttribution.cancel();
+      const preferences = service.update(parsed.data);
+      if (parsed.data.enabled && service === telemetry) installationAttribution.resume();
+      res.json(preferences);
+    } catch (error) { sendError(res, error); }
   });
   app.post('/api/telemetry/events', (req, res) => {
     const parsed = rendererTelemetryRequestSchema.safeParse(req.body);

@@ -8,7 +8,9 @@
 
 const {
   classifyProtocolLaunch,
+  attributionDownloadId,
   isBillingReturnUrl,
+  isAppOpenUrl,
   isOAuthReturnUrl,
   isStashBaseProtocolUrl,
 } = require('./multi-window.cjs');
@@ -83,6 +85,21 @@ function createDeepLinkController(deps) {
     });
   }
 
+  async function focusAttributionReturn(downloadId) {
+    try {
+      await focusBillingReturn();
+      // The cold-launch window starts the host. Only the private native
+      // channel can hand an opaque browser ticket to the host.
+      if (!deps.getPort()) await deps.ensureInitialWindow();
+      const acknowledged = await deps.requestJson(deps.getPort(), '/api/account/attribution/app-return', 1000, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-stashbase-oauth-return-token': deps.oauthReturnToken },
+        body: JSON.stringify({ download_id: downloadId }),
+      });
+      if (!acknowledged.reachable || acknowledged.statusCode !== 200) warn('[electron] could not acknowledge download attribution');
+    } catch { warn('[electron] could not acknowledge download attribution'); }
+  }
+
   function registerProtocol() {
     // macOS/Linux cannot route a URL to `electron <project>`: launch arguments
     // are a Windows-only registration option. Never replace an installed app's
@@ -94,21 +111,28 @@ function createDeepLinkController(deps) {
 
   function handleOpenUrl(event, url) {
     if (isStashBaseProtocolUrl(url)) event.preventDefault();
-    if (isBillingReturnUrl(url)) {
+    if (isBillingReturnUrl(url) || isAppOpenUrl(url)) {
       void focusBillingReturn();
     } else if (isOAuthReturnUrl(url)) {
       void focusOAuthReturn();
+    } else {
+      const downloadId = attributionDownloadId(url);
+      if (downloadId) void focusAttributionReturn(downloadId);
     }
   }
 
   function handleSecondInstance(argv) {
     const protocolLaunch = classifyProtocolLaunch(argv);
-    if (protocolLaunch === 'billing-return') {
+    if (protocolLaunch === 'billing-return' || protocolLaunch === 'app-open') {
       void focusBillingReturn();
       return;
     }
     if (protocolLaunch === 'oauth-return') {
       void focusOAuthReturn();
+      return;
+    }
+    if (protocolLaunch === 'attribution-return') {
+      void focusAttributionReturn(argv.map(attributionDownloadId).find(Boolean));
       return;
     }
     // A malformed or unsupported stashbase: URL must not fall through to the
@@ -119,15 +143,20 @@ function createDeepLinkController(deps) {
     }
   }
 
-  function handleInitialProtocolLaunch(protocolLaunch) {
+  function handleInitialProtocolLaunch(protocolLaunch, argv = []) {
     if (protocolLaunch === 'oauth-return') void focusOAuthReturn();
-    if (protocolLaunch === 'billing-return') void focusBillingReturn();
+    if (protocolLaunch === 'billing-return' || protocolLaunch === 'app-open') void focusBillingReturn();
+    if (protocolLaunch === 'attribution-return') {
+      const downloadId = argv.map(attributionDownloadId).find(Boolean);
+      if (downloadId) void focusAttributionReturn(downloadId);
+    }
   }
 
   return {
     registerProtocol,
     focusOAuthReturn,
     focusBillingReturn,
+    focusAttributionReturn,
     handleOpenUrl,
     handleSecondInstance,
     handleInitialProtocolLaunch,

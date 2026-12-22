@@ -78,3 +78,33 @@ test('deep-link controller only registers protocol when packaged and outside Win
   make(true, false).registerProtocol();
   assert.equal(registered, 1);
 });
+
+test('download attribution opens a cold app and passes only a validated opaque ticket on the private channel', async () => {
+  const { attributionDownloadId, classifyProtocolLaunch } = require('./multi-window.cjs');
+  const id = 'a'.repeat(32);
+  const link = `stashbase://attribution/claim?download_id=${id}`;
+  assert.equal(classifyProtocolLaunch([link]), 'attribution-return');
+  assert.equal(classifyProtocolLaunch(['stashbase://open']), 'app-open');
+  assert.equal(classifyProtocolLaunch(['stashbase://open?download_id=bad']), 'inert');
+  for (const bad of [link + '&email=x', link + '#x', link.replace(id, 'bad'), link.replace('attribution', 'user@attribution')]) {
+    assert.equal(attributionDownloadId(bad), null);
+    assert.equal(classifyProtocolLaunch([bad]), 'inert');
+  }
+  let port = null;
+  const requests = [];
+  const controller = createDeepLinkController({
+    app: { whenReady: async () => {}, focus: () => {} },
+    oauthReturnToken: 'private-token', getPort: () => port,
+    focusLastMainWindow: () => Boolean(port),
+    ensureInitialWindow: async () => { port = 8090; },
+    requestJson: async (actualPort, route, _, opts) => {
+      requests.push([actualPort, route, opts]);
+      return { reachable: true, statusCode: 200 };
+    },
+  });
+  await controller.focusAttributionReturn(id);
+  assert.equal(requests[0][0], 8090);
+  assert.equal(requests[0][1], '/api/account/attribution/app-return');
+  assert.equal(requests[0][2].headers['x-stashbase-oauth-return-token'], 'private-token');
+  assert.deepEqual(JSON.parse(requests[0][2].body), { download_id: id });
+});
