@@ -96,17 +96,33 @@ export function filesApi(overrides: Partial<FilesPort> = {}): FilesPort {
 }
 
 export function projectApi(overrides: Partial<ProjectRegistryPort> = {}): ProjectRegistryPort {
+  let latestSnapshot: ProjectRegistrySnapshot | null = null;
+  const customLoad = overrides.load;
+  const load = customLoad
+    ? overrides.pruneMissing
+      ? customLoad
+      : vi.fn((signal: AbortSignal) =>
+          customLoad(signal).then((snapshot) => {
+            latestSnapshot = snapshot;
+            return snapshot;
+          }),
+        )
+    : vi.fn(async () => {
+        const snapshot = projectRegistrySnapshot();
+        latestSnapshot = snapshot;
+        return snapshot;
+      });
   return {
     inspectFolder: vi.fn(async () => ({ warning: null })),
-    load: vi.fn(async () => projectRegistrySnapshot()),
     openFolder: vi.fn(async () => projectRegistrySnapshot()),
     pruneMissing: vi.fn(async () => ({
       removed: [],
-      snapshot: projectRegistrySnapshot({ activeFolder: null, projects: [] }),
+      snapshot: latestSnapshot ?? projectRegistrySnapshot({ activeFolder: null, projects: [] }),
     })),
     removeFolder: vi.fn(async () => projectRegistrySnapshot({ activeFolder: null, projects: [] })),
     revealFolder: vi.fn(async () => undefined),
     ...overrides,
+    load,
   };
 }
 

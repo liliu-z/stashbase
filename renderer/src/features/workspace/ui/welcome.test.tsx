@@ -581,6 +581,32 @@ describe('project welcome', () => {
     expect(pruneMissing).not.toHaveBeenCalled();
   });
 
+  it('reconciles recent projects from the server snapshot even when another window already pruned them', async () => {
+    const initial = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [
+        { openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' },
+        { openedAt: '2026-12-19T00:00:00.000Z', path: '/home/person/AlreadyPruned' },
+      ],
+    });
+    const fresh = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [{ openedAt: '2026-12-20T00:00:00.000Z', path: '/home/person/Kept' }],
+    });
+    const pruneMissing = vi.fn<ProjectRegistryPort['pruneMissing']>(async () => ({
+      removed: [],
+      snapshot: fresh,
+    }));
+
+    renderWelcome({
+      api: { load: vi.fn(async () => initial), pruneMissing },
+    });
+
+    await waitFor(() => expect(pruneMissing).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(recentList().queryByText('AlreadyPruned')).toBeNull());
+    expect(recentList().getByText('Kept')).not.toBeNull();
+  });
+
   it('keeps Welcome usable when background missing-project pruning fails', async () => {
     const withRecent = projectRegistrySnapshot({
       activeFolder: null,

@@ -311,4 +311,42 @@ test('missing-directory classifier keeps permission errors, slow mounts, and unm
     }),
     true,
   );
+
+  // Unmounted POSIX static mountpoint (/mnt/nas has the same device ID as /mnt) -> keep.
+  const rootDevStat = { dev: 100, isDirectory: () => true } as fs.Stats;
+  const mountedDevStat = { dev: 200, isDirectory: () => true } as fs.Stats;
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/mnt/nas/Book', {
+      platform: 'posix',
+      statFn: async (target) => {
+        if (target === '/mnt/nas' || target === '/mnt') return rootDevStat;
+        throw errWithCode('ENOENT');
+      },
+    }),
+    false,
+  );
+  // Mounted POSIX volume (/mnt/nas has a distinct device ID from /mnt) -> prune deleted folder.
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/mnt/nas/Book', {
+      platform: 'posix',
+      statFn: async (target) => {
+        if (target === '/mnt') return rootDevStat;
+        if (target === '/mnt/nas') return mountedDevStat;
+        throw errWithCode('ENOENT');
+      },
+    }),
+    true,
+  );
+
+  // Dangling local symlink targeting an unmounted external drive -> keep.
+  const symlinkStat = { isDirectory: () => false, isSymbolicLink: () => true } as fs.Stats;
+  assert.equal(
+    await isConfirmedMissingProjectDirectoryAsync('/Users/alice/Projects/WorkLink', {
+      platform: 'darwin',
+      statFn: async () => { throw errWithCode('ENOENT'); },
+      lstatFn: async () => symlinkStat,
+      readlinkFn: async () => '/Volumes/WorkSSD/Work',
+    }),
+    false,
+  );
 });

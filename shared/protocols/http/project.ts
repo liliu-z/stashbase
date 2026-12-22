@@ -154,5 +154,4 @@ export const projectFailureSchema = z.object({
 export type ProjectAddModuleErrorCode = z.infer<typeof projectAddModuleErrorCodeSchema>;
 export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
 export type ProjectFolderScopeWarning = z.infer<typeof projectInspectFolderWarningSchema>;
-export type ProjectPruneMissingResponseWire = z.infer<typeof projectPruneMissingResponseSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

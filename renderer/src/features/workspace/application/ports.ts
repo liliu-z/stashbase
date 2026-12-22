@@ -44,7 +44,7 @@ export type FolderScopeWarning =
   | { entryThreshold?: number | undefined; kind: 'large-folder' }
   | { kind: 'slow-folder' };
 
-export interface ProjectPruneMissingResult {
+interface ProjectPruneMissingResult {
   readonly removed: readonly string[];
   readonly snapshot: ProjectRegistrySnapshot;
 }

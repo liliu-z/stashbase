@@ -11,6 +11,7 @@ import { telemetry } from '../telemetry.ts';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { getLastCopyLocation } from '../app-config.ts';
 import { revealInOsFileManager } from '../http.ts';
 import {
@@ -165,28 +166,59 @@ async function statWithTimeoutAsync(
 
 /** True only when `absPath` is definitively gone as a directory on a mounted
  *  filesystem (`ENOENT`/`ENOTDIR`, or replaced by a non-directory file).
- *  Permission errors, transient I/O errors, slow/hung mounts, and unmounted
- *  external volumes return false so we never discard reachable-later projects
- *  or their extracted cache. */
+ *  Permission errors, transient I/O errors, slow/hung mounts, dangling symlinks
+ *  pointing at unmounted volumes, and unmounted external volumes return false
+ *  so we never discard reachable-later projects or their extracted cache. */
 export async function isConfirmedMissingProjectDirectoryAsync(
   absPath: string,
   options: {
+    lstatFn?: (target: string) => Promise<fs.Stats>;
     platform?: FilesystemPlatform;
+    readlinkFn?: (target: string) => Promise<string>;
     statFn?: (target: string) => Promise<fs.Stats>;
     timeoutMs?: number;
   } = {},
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? MISSING_PROBE_TIMEOUT_MS;
+  const platform = options.platform ?? filesystemPath.platform;
   const statFn = options.statFn ?? ((p: string) => fs.promises.stat(p));
+  const lstatFn = options.lstatFn ?? (options.statFn ? undefined : (p: string) => fs.promises.lstat(p));
+  const readlinkFn = options.readlinkFn ?? (options.statFn ? undefined : (p: string) => fs.promises.readlink(p));
   const probed = await statWithTimeoutAsync(absPath, timeoutMs, statFn);
   if (probed.status === 'timeout') return false;
   if (probed.status === 'ok') return !probed.stat.isDirectory();
   if (probed.code !== 'ENOENT' && probed.code !== 'ENOTDIR') return false;
 
-  const volumeRoot = externalVolumeRoot(absPath, options.platform);
+  let volumeRoot = externalVolumeRoot(absPath, platform);
+  if (lstatFn) {
+    const linkProbe = await statWithTimeoutAsync(absPath, timeoutMs, lstatFn);
+    if (linkProbe.status === 'timeout') return false;
+    if (linkProbe.status === 'ok' && linkProbe.stat.isSymbolicLink()) {
+      if (!readlinkFn) return false;
+      try {
+        const rawTarget = await readlinkFn(absPath);
+        const resolvedTarget = path.resolve(path.dirname(absPath), rawTarget);
+        volumeRoot = externalVolumeRoot(resolvedTarget, platform) ?? volumeRoot;
+      } catch {
+        return false;
+      }
+      if (!volumeRoot) return false;
+    }
+  }
   if (!volumeRoot) return true;
   const volumeProbe = await statWithTimeoutAsync(volumeRoot, timeoutMs, statFn);
-  return volumeProbe.status === 'ok' && volumeProbe.stat.isDirectory();
+  if (volumeProbe.status !== 'ok' || !volumeProbe.stat.isDirectory()) return false;
+  if (platform !== 'win32' && typeof volumeProbe.stat.dev === 'number') {
+    const parentDir = path.posix.dirname(volumeRoot);
+    if (parentDir !== volumeRoot) {
+      const parentProbe = await statWithTimeoutAsync(parentDir, timeoutMs, statFn);
+      if (parentProbe.status !== 'ok') return false;
+      if (typeof parentProbe.stat.dev === 'number' && volumeProbe.stat.dev === parentProbe.stat.dev) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 async function isActiveInAnyWindowAsync(absPath: string): Promise<boolean> {
