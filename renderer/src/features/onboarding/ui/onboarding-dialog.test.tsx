@@ -80,7 +80,7 @@ function createPorts(overrides: Partial<OnboardingProjectCreatorPort> = {}) {
 afterEach(cleanup);
 
 describe('OnboardingDialog', () => {
-  it('shows Create a new project before Open an existing folder on Step 1 and delegates open', async () => {
+  it('shows Open an existing folder before Create a new project on Step 1 and delegates open', async () => {
     const user = userEvent.setup();
     const { creator, folderPicker } = createPorts();
     const onOpenExistingFolder = vi.fn();
@@ -102,10 +102,10 @@ describe('OnboardingDialog', () => {
       />,
     );
 
-    const createButton = screen.getByRole('button', { name: /Create a new project/i });
     const openButton = screen.getByRole('button', { name: /Open an existing folder/i });
+    const createButton = screen.getByRole('button', { name: /Create a new project/i });
     expect(
-      Boolean(createButton.compareDocumentPosition(openButton) & Node.DOCUMENT_POSITION_FOLLOWING),
+      Boolean(openButton.compareDocumentPosition(createButton) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
 
     await user.click(openButton);
