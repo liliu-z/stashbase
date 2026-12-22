@@ -182,10 +182,13 @@ export async function acceptProject({ api, mcp, folder, checkAsset, fetchAsset }
   await check('Word comments and revisions', async () => {
     await checkAsset(docx);
     await follow('Aurora operations team', docx, {});
+    await follow('Board circulation only', docx, {});
     const read = await tool('read_file', { path: path.join(folder, docx) });
     assert.match(read.content, /account-level activity log/u);
     assert.match(read.content, /\b420\b/u);
-    assert.doesNotMatch(read.content, /\b402\b|Board circulation only/u);
+    assert.match(read.content, /## Headers and footers[\s\S]*Board circulation only/u);
+    assert.match(read.content, /## Review notice[\s\S]*pending tracked changes/u);
+    assert.doesNotMatch(read.content, /\b402\b/u);
     assert.ok(!(await search('402')).files.some(f => normalize(f.path) === docx));
   });
   for (const [file, query, page] of [
