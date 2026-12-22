@@ -19,7 +19,7 @@ import { hasNoExtractableText } from './indexable.ts';
 const log = logger('docx');
 // v3 emits clean Markdown (`.md`) instead of derived HTML so search and Agent
 // reads consume text directly without HTML reparsing or preview coupling.
-// v4 appends headers/footers and pending tracked changes as labelled sections.
+// v4 appends headers/footers and a pending tracked-changes notice.
 export const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete v4 -->';
 const DOCX_CONVERSION_TIMEOUT_MS = 60_000;
 

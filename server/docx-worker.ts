@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
 import mammoth from 'mammoth';
 import { DOCX_STYLE_MAP } from '../shared/html-sanitization.ts';
@@ -55,11 +54,10 @@ async function run(): Promise<void> {
   }
 
   if (prepared) {
-    // Headers, footers and pending revisions are extra context; a failure here
-    // must never break the main conversion.
+    // Headers, footers and pending-revision notices are extra context; a
+    // failure here must never break the main conversion.
     try {
-      const buffer = typeof docxPath === 'string' ? readFileSync(docxPath) : Buffer.from(docxPath);
-      const review = buildDocxReviewMarkdown(buffer);
+      const review = buildDocxReviewMarkdown(docxPath);
       if (review) {
         prepared = {
           markdown: [prepared.markdown.trim(), review].filter(Boolean).join('\n\n'),
@@ -68,7 +66,7 @@ async function run(): Promise<void> {
       }
     } catch (error) {
       prepared.messages.push(
-        `Could not extract DOCX headers, footers or tracked changes: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not extract DOCX headers, footers or tracked-change status: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

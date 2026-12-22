@@ -1,6 +1,6 @@
-import * as XLSX from "xlsx";
-import { Parser } from "htmlparser2";
-import { posix as path } from "node:path";
+import { Parser } from 'htmlparser2';
+import { posix as path } from 'node:path';
+import { openOoxmlArchive, type OoxmlArchive } from './ooxml-zip.mjs';
 
 export interface DocxRelationship {
   id: string;
@@ -8,104 +8,117 @@ export interface DocxRelationship {
   target: string;
   targetMode?: string;
 }
+
 interface DocxHeaderFooterReference {
-  type: "header" | "footer";
+  type: 'header' | 'footer';
   id: string;
-  variant: "default" | "first" | "even";
+  variant: 'default' | 'first' | 'even';
 }
-interface DocxHeaderFooterContent {
-  type: "header" | "footer";
-  variant: "default" | "first" | "even";
-  text: string;
-  partPath: string;
-}
+
 export interface DocxSection {
   references: DocxHeaderFooterReference[];
   titlePage: boolean;
 }
+
 /** A header or footer together with the (1-based) sections that display it. */
-export interface DocxSectionHeaderFooter extends DocxHeaderFooterContent {
+export interface DocxSectionHeaderFooter {
+  type: 'header' | 'footer';
+  variant: 'default' | 'first' | 'even';
+  text: string;
+  partPath: string;
   sections: number[];
 }
-interface DocxTrackedRevision {
-  kind: "inserted" | "deleted";
-  text: string;
-  author?: string;
-  date?: string;
-  id?: string;
-}
-/** All pending revisions found inside one paragraph, plus the paragraph's current text. */
-export interface DocxRevisionGroup {
-  /** 1-based position of the paragraph in the XML part (document order). */
-  paragraph: number;
-  /** Current wording of the paragraph (insertions kept, deletions removed). */
-  currentText: string;
-  changes: DocxTrackedRevision[];
+
+export interface DocxHeaderFooterState {
+  headerFooters: DocxSectionHeaderFooter[];
+  /** Distinct active header/footer XML part paths referenced by any section,
+   *  including parts whose current text is empty or duplicates another part. */
+  activePartPaths: string[];
+  /** Cached XML strings already read while extracting header/footer text. */
+  xmlByPart: Map<string, string | null>;
 }
 
-type ZipContainer = ReturnType<typeof XLSX.CFB.read>;
+const MAX_DOCX_XML_ENTRY_BYTES = 8 * 1024 * 1024;
+const MAX_DOCX_TOTAL_XML_BYTES = 32 * 1024 * 1024;
+const MAX_HEADER_FOOTER_CHARS = 32_768;
 
-// Parsing the zip is the expensive part, so do it once per buffer.
-const zipCache = new WeakMap<Buffer, ZipContainer>();
-
-function openDocxZip(docxBuffer: Buffer): ZipContainer {
-  let zip = zipCache.get(docxBuffer);
-  if (!zip) {
-    zip = XLSX.CFB.read(docxBuffer, { type: "buffer" });
-    zipCache.set(docxBuffer, zip);
-  }
-  return zip;
+function localName(tagName: string): string {
+  const idx = tagName.indexOf(':');
+  return idx >= 0 ? tagName.slice(idx + 1) : tagName;
 }
 
-export function readDocxPart(
-  docxBuffer: Buffer,
-  partPath: string,
-): string | null {
-  const zip = openDocxZip(docxBuffer);
-
-  const normalizedPath = partPath.replace(/\\/g, "/").replace(/^\/+/, "");
-
-  const index = zip.FullPaths.findIndex((zipPath: string) => {
-    const normalizedZipPath = zipPath.replace(/\\/g, "/").replace(/^\/+/, "");
-
-    return (
-      normalizedZipPath === normalizedPath ||
-      normalizedZipPath.endsWith(`/${normalizedPath}`)
-    );
-  });
-
-  if (index === -1) {
-    return null;
+function attrValue(attrs: Record<string, string>, name: string): string | undefined {
+  if (Object.hasOwn(attrs, name)) return attrs[name];
+  const suffix = `:${name}`;
+  for (const key of Object.keys(attrs)) {
+    if (key.endsWith(suffix)) return attrs[key];
   }
+  return undefined;
+}
 
-  const content = zip.FileIndex[index]?.content;
+function clampText(raw: string, maxChars: number): string {
+  return raw.length > maxChars ? `${raw.slice(0, maxChars).trimEnd()}...` : raw;
+}
 
-  if (!content) {
-    return null;
-  }
-
-  return Buffer.isBuffer(content)
-    ? content.toString("utf8")
-    : Buffer.from(content).toString("utf8");
+export interface DocxPartReader {
+  readXml(partPath: string): string | null;
+  close(): void;
 }
 
 /**
- * Headers and footers as Word actually displays them, one entry per distinct
- * text, with the sections that use it. Handles inheritance between sections,
- * the "different first page" flag and the "different odd & even" setting, and
- * merges identical text that Word stores in several header parts.
+ * Open a DOCX archive for bounded, central-directory-only XML reads.
+ * Never inflates unrelated media entries (`word/media/*`).
  */
-export function extractDocxSectionHeaderFooters(
-  docxBuffer: Buffer,
+export function openDocxPartReader(source: string | Uint8Array): DocxPartReader {
+  const archive: OoxmlArchive = openOoxmlArchive(source, {
+    label: 'document',
+    formatName: 'Word (.docx)',
+  });
+  let totalXmlBytes = 0;
+
+  return {
+    readXml(partPath: string): string | null {
+      const remaining = MAX_DOCX_TOTAL_XML_BYTES - totalXmlBytes;
+      if (remaining <= 0) {
+        throw new Error('DOCX XML parts exceed the maximum extraction budget.');
+      }
+      const bytes = archive.readEntry(partPath, Math.min(MAX_DOCX_XML_ENTRY_BYTES, remaining));
+      if (!bytes) return null;
+      totalXmlBytes += bytes.length;
+      return bytes.toString('utf8');
+    },
+    close(): void {
+      archive.close();
+    },
+  };
+}
+
+export function readDocxPart(
+  source: string | Uint8Array,
+  partPath: string,
+): string | null {
+  const reader = openDocxPartReader(source);
+  try {
+    return reader.readXml(partPath);
+  } finally {
+    reader.close();
+  }
+}
+
+/**
+ * Resolve active headers and footers as Word displays them, deduplicating
+ * shared text across sections while still returning every active part path so
+ * callers can inspect pending revisions even in empty or duplicate-text parts.
+ */
+export function extractDocxHeaderFooterState(
+  reader: Pick<DocxPartReader, 'readXml'>,
   documentXml: string,
-): DocxSectionHeaderFooter[] {
-  const relationshipsXml = readDocxPart(
-    docxBuffer,
-    "word/_rels/document.xml.rels",
-  );
+): DocxHeaderFooterState {
+  const xmlByPart = new Map<string, string | null>();
+  const relationshipsXml = reader.readXml('word/_rels/document.xml.rels');
 
   if (!relationshipsXml) {
-    return [];
+    return { headerFooters: [], activePartPaths: [], xmlByPart };
   }
 
   const relationshipMap = new Map(
@@ -117,39 +130,42 @@ export function extractDocxSectionHeaderFooters(
   const sections = resolveDocxSectionReferences(
     extractDocxSections(documentXml),
   );
-  const settingsXml = readDocxPart(docxBuffer, "word/settings.xml");
+  const settingsXml = reader.readXml('word/settings.xml');
   const evenAndOdd = settingsXml ? hasEvenAndOddHeaders(settingsXml) : false;
 
   const textByPart = new Map<string, string>();
+  const activeParts = new Set<string>();
   const groups = new Map<string, DocxSectionHeaderFooter>();
 
   sections.forEach((section, sectionIndex) => {
     for (const reference of section.references) {
-      if (reference.variant === "first" && !section.titlePage) continue;
-      if (reference.variant === "even" && !evenAndOdd) continue;
+      if (reference.variant === 'first' && !section.titlePage) continue;
+      if (reference.variant === 'even' && !evenAndOdd) continue;
 
       const relationship = relationshipMap.get(reference.id);
 
       if (
         !relationship ||
         !relationship.type.endsWith(`/${reference.type}`) ||
-        relationship.targetMode === "External"
+        relationship.targetMode?.toLowerCase() === 'external'
       ) {
         continue;
       }
 
       const partPath = resolveDocxRelationshipTarget(
-        "word/document.xml",
+        'word/document.xml',
         relationship.target,
       );
 
       if (!partPath) continue;
+      activeParts.add(partPath);
 
       let text = textByPart.get(partPath);
 
       if (text === undefined) {
-        const xml = readDocxPart(docxBuffer, partPath);
-        text = xml === null ? "" : extractXmlText(xml);
+        const xml = reader.readXml(partPath);
+        xmlByPart.set(partPath, xml);
+        text = xml === null ? '' : clampText(extractXmlText(xml), MAX_HEADER_FOOTER_CHARS);
         textByPart.set(partPath, text);
       }
 
@@ -174,7 +190,27 @@ export function extractDocxSectionHeaderFooters(
     }
   });
 
-  return Array.from(groups.values());
+  return {
+    headerFooters: Array.from(groups.values()),
+    activePartPaths: Array.from(activeParts),
+    xmlByPart,
+  };
+}
+
+/**
+ * Headers and footers as Word actually displays them, one entry per distinct
+ * text, with the sections that use it.
+ */
+export function extractDocxSectionHeaderFooters(
+  source: string | Uint8Array,
+  documentXml: string,
+): DocxSectionHeaderFooter[] {
+  const reader = openDocxPartReader(source);
+  try {
+    return extractDocxHeaderFooterState(reader, documentXml).headerFooters;
+  } finally {
+    reader.close();
+  }
 }
 
 export function hasEvenAndOddHeaders(settingsXml: string): boolean {
@@ -183,8 +219,8 @@ export function hasEvenAndOddHeaders(settingsXml: string): boolean {
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        if (name !== "w:evenAndOddHeaders") return;
-        enabled = !isOffValue(attributes["w:val"]);
+        if (localName(name) !== 'evenAndOddHeaders') return;
+        enabled = !isOffValue(attrValue(attributes, 'val'));
       },
     },
     { xmlMode: true },
@@ -197,29 +233,31 @@ export function hasEvenAndOddHeaders(settingsXml: string): boolean {
 }
 
 function isOffValue(value: string | undefined): boolean {
-  return value === "0" || value === "false" || value === "off";
+  const normalized = value?.toLowerCase();
+  return normalized === '0' || normalized === 'false' || normalized === 'off';
 }
 
 export function extractDocxSections(xml: string): DocxSection[] {
   const sections: DocxSection[] = [];
   let currentSection: DocxSection | null = null;
-  // `w:sectPrChange` holds the *old* section properties, which must not
-  // replace the real ones (it even contains a nested `w:sectPr`).
-  let sectionChangeDepth = 0;
+  // `sectPrChange` and `pPrChange` hold historical section properties (such as
+  // a deleted section break); ignore them so they never count as live sections.
+  let skippedChangeDepth = 0;
 
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        if (name === "w:sectPrChange") {
-          sectionChangeDepth += 1;
+        const tag = localName(name);
+        if (tag === 'sectPrChange' || tag === 'pPrChange') {
+          skippedChangeDepth += 1;
           return;
         }
 
-        if (sectionChangeDepth > 0) {
+        if (skippedChangeDepth > 0) {
           return;
         }
 
-        if (name === "w:sectPr") {
+        if (tag === 'sectPr') {
           currentSection = {
             references: [],
             titlePage: false,
@@ -231,44 +269,45 @@ export function extractDocxSections(xml: string): DocxSection[] {
           return;
         }
 
-        if (name === "w:titlePg") {
-          currentSection.titlePage = !isOffValue(attributes["w:val"]);
+        if (tag === 'titlePg') {
+          currentSection.titlePage = !isOffValue(attrValue(attributes, 'val'));
           return;
         }
 
-        if (name !== "w:headerReference" && name !== "w:footerReference") {
+        if (tag !== 'headerReference' && tag !== 'footerReference') {
           return;
         }
 
-        const id = attributes["r:id"];
-        const variant = attributes["w:type"];
+        const id = attributes['r:id'] ?? attrValue(attributes, 'id');
+        const variant = attrValue(attributes, 'type');
 
         if (
           !id ||
           !variant ||
-          !["default", "first", "even"].includes(variant)
+          (variant !== 'default' && variant !== 'first' && variant !== 'even')
         ) {
           return;
         }
 
         currentSection.references.push({
-          type: name === "w:headerReference" ? "header" : "footer",
+          type: tag === 'headerReference' ? 'header' : 'footer',
           id,
-          variant: variant as "default" | "first" | "even",
+          variant,
         });
       },
 
       onclosetag(name) {
-        if (name === "w:sectPrChange") {
-          sectionChangeDepth = Math.max(0, sectionChangeDepth - 1);
+        const tag = localName(name);
+        if (tag === 'sectPrChange' || tag === 'pPrChange') {
+          skippedChangeDepth = Math.max(0, skippedChangeDepth - 1);
           return;
         }
 
-        if (sectionChangeDepth > 0) {
+        if (skippedChangeDepth > 0) {
           return;
         }
 
-        if (name === "w:sectPr" && currentSection) {
+        if (tag === 'sectPr' && currentSection) {
           sections.push(currentSection);
           currentSection = null;
         }
@@ -305,18 +344,18 @@ export function resolveDocxRelationshipTarget(
   sourcePart: string,
   target: string,
 ): string | null {
-  const normalizedTarget = target.replace(/\\/g, "/");
+  const normalizedTarget = target.replace(/\\/g, '/');
 
   const resolvedPath = path.normalize(
-    normalizedTarget.startsWith("/")
+    normalizedTarget.startsWith('/')
       ? normalizedTarget.slice(1)
       : path.join(path.dirname(sourcePart), normalizedTarget),
   );
 
   // Prevent paths from escaping the DOCX archive.
   if (
-    resolvedPath === ".." ||
-    resolvedPath.startsWith("../") ||
+    resolvedPath === '..' ||
+    resolvedPath.startsWith('../') ||
     path.isAbsolute(resolvedPath)
   ) {
     return null;
@@ -331,27 +370,28 @@ export function extractDocxRelationships(xml: string): DocxRelationship[] {
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        if (name !== "Relationship") {
+        if (localName(name) !== 'Relationship') {
           return;
         }
 
-        const { Id, Type, Target, TargetMode } = attributes;
+        const id = attributes.Id ?? attributes.id;
+        const type = attributes.Type ?? attributes.type;
+        const target = attributes.Target ?? attributes.target;
+        const targetMode = attributes.TargetMode ?? attributes.targetMode;
 
-        if (!Id || !Type || !Target) {
+        if (!id || !type || !target) {
           return;
         }
 
         relationships.push({
-          id: Id,
-          type: Type,
-          target: Target,
-          ...(TargetMode ? { targetMode: TargetMode } : {}),
+          id,
+          type,
+          target,
+          ...(targetMode ? { targetMode } : {}),
         });
       },
     },
-    {
-      xmlMode: true,
-    },
+    { xmlMode: true },
   );
 
   parser.write(xml);
@@ -361,245 +401,174 @@ export function extractDocxRelationships(xml: string): DocxRelationship[] {
 }
 
 /**
- * Current text of a WordprocessingML part (insertions kept, deletions
- * dropped). Tabs and line breaks inside runs become whitespace, and the
- * `mc:Fallback` copy of text boxes is skipped so their text is not doubled.
+ * Current text of a WordprocessingML part (insertions kept, deletions and
+ * move-sources dropped). Tabs and line breaks inside runs become whitespace,
+ * and `mc:Fallback` copies of text boxes are skipped so text is not doubled.
  */
 export function extractXmlText(xml: string): string {
   const textParts: string[] = [];
-  let currentText = "";
+  let currentText = '';
   let insideText = false;
   let runDepth = 0;
   let fallbackDepth = 0;
+  let deletedDepth = 0;
 
   const parser = new Parser(
     {
       onopentag(name) {
+        const tag = localName(name);
         if (fallbackDepth > 0) {
           fallbackDepth += 1;
           return;
         }
 
-        if (name === "mc:Fallback") {
+        if (tag === 'Fallback') {
           fallbackDepth = 1;
           return;
         }
 
-        if (name === "w:r") {
+        if (tag === 'del' || tag === 'moveFrom') {
+          deletedDepth += 1;
+          return;
+        }
+
+        if (deletedDepth > 0) {
+          return;
+        }
+
+        if (tag === 'r') {
           runDepth += 1;
-        } else if (name === "w:t") {
+        } else if (tag === 't') {
           insideText = true;
-          currentText = "";
-        } else if (runDepth > 0 && name === "w:tab") {
-          textParts.push("\t");
-        } else if (runDepth > 0 && (name === "w:br" || name === "w:cr")) {
-          textParts.push("\n");
+          currentText = '';
+        } else if (runDepth > 0 && tag === 'tab') {
+          textParts.push('\t');
+        } else if (runDepth > 0 && (tag === 'br' || tag === 'cr')) {
+          textParts.push('\n');
         }
       },
 
       ontext(text) {
-        if (fallbackDepth === 0 && insideText) {
+        if (fallbackDepth === 0 && deletedDepth === 0 && insideText) {
           currentText += text;
         }
       },
 
       onclosetag(name) {
+        const tag = localName(name);
         if (fallbackDepth > 0) {
           fallbackDepth -= 1;
           return;
         }
 
-        if (name === "w:r") {
+        if (tag === 'del' || tag === 'moveFrom') {
+          deletedDepth = Math.max(0, deletedDepth - 1);
+          return;
+        }
+
+        if (deletedDepth > 0) {
+          return;
+        }
+
+        if (tag === 'r') {
           runDepth = Math.max(0, runDepth - 1);
         }
 
-        if (name === "w:t") {
+        if (tag === 't') {
           textParts.push(currentText);
-          currentText = "";
+          currentText = '';
           insideText = false;
         }
 
-        if (name === "w:p") {
-          textParts.push("\n");
+        if (tag === 'p') {
+          textParts.push('\n');
         }
       },
     },
-    {
-      xmlMode: true,
-    },
+    { xmlMode: true },
   );
 
   parser.write(xml);
   parser.end();
 
-  return textParts.join("").trim();
+  return textParts.join('').trim();
 }
 
 /**
- * Pending tracked changes grouped by paragraph, so a reader can see the
- * deleted and inserted wording next to the paragraph it belongs to.
- * Moves (`w:moveFrom` / `w:moveTo`) count as a deletion and an insertion.
+ * Count substantive pending Word tracked changes (`ins`, `del`, `moveTo`,
+ * `moveFrom`) in a WordprocessingML part. Formatting-only, paragraph-mark, and
+ * `mc:Fallback` revisions are ignored, and nested revisions (such as text
+ * inserted then deleted) are counted once.
  */
-export function extractTrackedRevisionGroups(xml: string): DocxRevisionGroup[] {
-  const groups: DocxRevisionGroup[] = [];
-
-  type RevisionFrame = DocxTrackedRevision;
-  type ParagraphFrame = {
-    index: number;
-    text: string;
-    changes: DocxTrackedRevision[];
-  };
-
-  const paragraphs: ParagraphFrame[] = [];
-  const revisionStack: RevisionFrame[] = [];
-  let paragraphCount = 0;
-  let insideText = false;
-  let textElement = "";
-  let runDepth = 0;
+export function countPendingTrackedRevisions(xml: string): number {
+  let count = 0;
   let fallbackDepth = 0;
-
-  // Text goes to the innermost open revision. Only insertions (and plain
-  // text outside any revision) are part of the paragraph's current wording.
-  const addText = (chunk: string) => {
-    const revision = revisionStack[revisionStack.length - 1];
-    const paragraph = paragraphs[paragraphs.length - 1];
-
-    if (revision) {
-      revision.text += chunk;
-      if (revision.kind === "inserted" && paragraph) paragraph.text += chunk;
-      return;
-    }
-
-    if (paragraph) paragraph.text += chunk;
-  };
+  let insideText = false;
+  let textElement = '';
+  const revisionStack: Array<{ kind: 'inserted' | 'deleted'; hasText: boolean }> = [];
 
   const parser = new Parser(
     {
-      onopentag(name, attributes) {
+      onopentag(name) {
+        const tag = localName(name);
         if (fallbackDepth > 0) {
           fallbackDepth += 1;
           return;
         }
 
-        if (name === "mc:Fallback") {
+        if (tag === 'Fallback') {
           fallbackDepth = 1;
           return;
         }
 
-        if (name === "w:p") {
-          paragraphCount += 1;
-          paragraphs.push({ index: paragraphCount, text: "", changes: [] });
-          return;
-        }
-
-        if (name === "w:r") {
-          runDepth += 1;
-          return;
-        }
-
-        const kind =
-          name === "w:ins" || name === "w:moveTo"
-            ? "inserted"
-            : name === "w:del" || name === "w:moveFrom"
-              ? "deleted"
-              : null;
-
-        if (kind) {
+        if (tag === 'ins' || tag === 'moveTo' || tag === 'del' || tag === 'moveFrom') {
           const parent = revisionStack[revisionStack.length - 1];
-          const author = attributes["w:author"];
-          const date = attributes["w:date"];
-          const id = attributes["w:id"];
-
-          revisionStack.push({
-            // Inserted and then deleted again counts as deleted.
-            kind: parent?.kind === "deleted" ? "deleted" : kind,
-            text: "",
-            ...(author ? { author } : {}),
-            ...(date ? { date } : {}),
-            ...(id ? { id } : {}),
-          });
+          const kind =
+            parent?.kind === 'deleted' || tag === 'del' || tag === 'moveFrom'
+              ? 'deleted'
+              : 'inserted';
+          revisionStack.push({ kind, hasText: false });
           return;
         }
 
-        if (name === "w:t") {
+        if (revisionStack.length === 0) return;
+
+        if (tag === 't') {
           insideText = true;
-          textElement = name;
-          return;
-        }
-
-        if (name === "w:delText") {
+          textElement = tag;
+        } else if (tag === 'delText') {
           const top = revisionStack[revisionStack.length - 1];
-
-          if (top?.kind === "deleted") {
+          if (top?.kind === 'deleted') {
             insideText = true;
-            textElement = name;
+            textElement = tag;
           }
-          return;
-        }
-
-        if (runDepth > 0 && name === "w:tab") {
-          addText(" ");
-        } else if (runDepth > 0 && (name === "w:br" || name === "w:cr")) {
-          addText(" ");
         }
       },
 
       ontext(text) {
-        if (fallbackDepth === 0 && insideText) {
-          addText(text);
+        if (fallbackDepth === 0 && insideText && text.trim()) {
+          const top = revisionStack[revisionStack.length - 1];
+          if (top) top.hasText = true;
         }
       },
 
       onclosetag(name) {
+        const tag = localName(name);
         if (fallbackDepth > 0) {
           fallbackDepth -= 1;
           return;
         }
 
-        if (name === textElement) {
+        if (insideText && tag === textElement) {
           insideText = false;
-          textElement = "";
+          textElement = '';
           return;
         }
 
-        if (name === "w:r") {
-          runDepth = Math.max(0, runDepth - 1);
-          return;
-        }
-
-        if (
-          name === "w:ins" ||
-          name === "w:del" ||
-          name === "w:moveTo" ||
-          name === "w:moveFrom"
-        ) {
-          const revision = revisionStack.pop();
-          const paragraph = paragraphs[paragraphs.length - 1];
-
-          // Paragraph-mark and table-row revisions carry no text; skip them.
-          if (revision && revision.text.trim()) {
-            if (paragraph) {
-              paragraph.changes.push(revision);
-            } else {
-              groups.push({
-                paragraph: 0,
-                currentText: "",
-                changes: [revision],
-              });
-            }
-          }
-          return;
-        }
-
-        if (name === "w:p") {
-          const paragraph = paragraphs.pop();
-
-          if (paragraph && paragraph.changes.length > 0) {
-            groups.push({
-              paragraph: paragraph.index,
-              currentText: paragraph.text.replace(/\s+/g, " ").trim(),
-              changes: paragraph.changes,
-            });
+        if (tag === 'ins' || tag === 'moveTo' || tag === 'del' || tag === 'moveFrom') {
+          const frame = revisionStack.pop();
+          if (frame?.hasText) {
+            count += 1;
           }
         }
       },
@@ -610,6 +579,5 @@ export function extractTrackedRevisionGroups(xml: string): DocxRevisionGroup[] {
   parser.write(xml);
   parser.end();
 
-  // Nested paragraphs close before their parents, so restore document order.
-  return groups.sort((a, b) => a.paragraph - b.paragraph);
+  return count;
 }

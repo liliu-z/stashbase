@@ -19,6 +19,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
 import { isolatedEnvironment } from '../scripts/testing/environment.ts';
 import { fileSymlink } from './__tests__/filesystem-links.ts';
+import { DOCX_COMPLETE_MARKER } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -242,7 +243,7 @@ function seedPreparedDocx(localDataRoot: string, docxPath: string, derivedMarkdo
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
 
   const noteFile = path.join(derivedRoot, `${key}.md`);
-  fs.writeFileSync(noteFile, `${derivedMarkdown}\n\n<!-- stashbase-docx-conversion: complete v4 -->\n`, 'utf8');
+  fs.writeFileSync(noteFile, `${derivedMarkdown}\n\n${DOCX_COMPLETE_MARKER}\n`, 'utf8');
   const derivedTime = new Date('2026-01-02T00:00:00Z');
   fs.utimesSync(noteFile, derivedTime, derivedTime);
 }
@@ -408,7 +409,7 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   );
   
   // Pre-prepared DOCX note shaped like real preparation output: current text
-  // first, then headers/footers, then pending revisions.
+  // first, then headers/footers, then a lightweight pending-revision notice.
   seedPreparedDocx(
     host.localDataRoot,
     path.join(lab, 'proposals', 'quote.docx'),
@@ -425,12 +426,9 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
       '',
       'docx_footer_beacon',
       '',
-      '## Pending revisions (tracked changes, not accepted)',
+      '## Review notice',
       '',
-      '### Revision 1 (Document body)',
-      '- Deleted: docx_old_quote_beacon',
-      '- Inserted: NewQuote',
-      '- Current paragraph: The price is NewQuote for all scope.',
+      'This document has 2 pending tracked changes in Word (not yet accepted). The text above shows the current wording; review or accept changes in Word before treating it as final.',
     ].join('\n'),
   );
 
@@ -494,12 +492,10 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   assert.deepEqual(hitPaths(pdfRes), ['papers/brief.pdf']);
   assert.equal(pdfRes.files[0]!.matches[0]!.pdfPage, 2, 'PDF keyword hit must report page 2');
 
-  // DOCX header, footer and former wording lead back to the same .docx file.
+  // DOCX header and footer lead back to the same .docx file; deleted old wording is not indexed.
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_header_beacon')), ['proposals/quote.docx']);
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_footer_beacon')), ['proposals/quote.docx']);
-  const docxOldRes = await keywordSearch(host.origin, lab, 'docx_old_quote_beacon');
-  assert.deepEqual(hitPaths(docxOldRes), ['proposals/quote.docx']);
-  assert.ok(docxOldRes.files[0]!.matches.length > 0, 'DOCX revision hit must include a matching passage');
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'docx_old_quote_beacon')), []);
   // Permission recovery on POSIX.
   if (canChmodDeny) {
     assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'locked_dir_recovery_beacon')), []);

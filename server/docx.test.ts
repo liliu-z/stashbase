@@ -8,17 +8,17 @@ import { closeStateDb } from './state-db.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { docxHtmlToMarkdown } from './docx-markdown.ts';
 import {
+  countPendingTrackedRevisions,
   extractDocxRelationships,
+  extractDocxSectionHeaderFooters,
+  extractDocxSections,
   extractXmlText,
+  hasEvenAndOddHeaders,
   readDocxPart,
   resolveDocxRelationshipTarget,
-  extractDocxSections,
   resolveDocxSectionReferences,
-  extractDocxSectionHeaderFooters,
-  hasEvenAndOddHeaders,
-  extractTrackedRevisionGroups,
 } from './docx-xml.ts';
-import { formatSectionList } from './docx-review.ts';
+import { buildDocxReviewMarkdown, formatSectionList } from './docx-review.ts';
 
 test('DOCX preparation recovers escaped text when an embedded style map hides the document', async () => {
   const zip = XLSX.CFB.utils.cfb_new();
@@ -564,25 +564,34 @@ test("extractDocxSectionHeaderFooters only shows first-page and even headers whe
   );
 });
 
-test("DOCX preparation adds header, footer and pending revisions after the current text", async () => {
+test("readDocxPart matches entries case-insensitively without nested suffix collisions", () => {
+  const zip = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(zip, "a/word/document.xml", Buffer.from("<w:document>nested</w:document>"));
+  XLSX.CFB.utils.cfb_add(zip, "word/document.xml", Buffer.from("<w:document>root</w:document>"));
+  XLSX.CFB.utils.cfb_add(zip, "word/Header1.xml", Buffer.from("<w:hdr>banner</w:hdr>"));
+
+  const buffer = XLSX.CFB.write(zip, { type: "buffer", fileType: "zip" }) as Buffer;
+
+  assert.equal(readDocxPart(buffer, "word/document.xml"), "<w:document>root</w:document>");
+  assert.equal(readDocxPart(buffer, "word/header1.xml"), "<w:hdr>banner</w:hdr>");
+});
+
+test("DOCX preparation adds header, footer and a pending-revision notice without leaking deleted text", async () => {
   const { markdown } = await extractDocxInWorker(
     wordDocx({ body: PENDING_PRICE_PARAGRAPH }),
   );
 
   const [current = "", review = ""] = markdown.split("## Headers and footers");
   assert.match(current, /The price is NewQuote for all scope\./);
-  assert.doesNotMatch(current, /OldQuote/);
+  assert.doesNotMatch(markdown, /OldQuote/);
 
   assert.match(review, /### Header \(default\), section 1\s+InternalOnly/);
   assert.match(review, /### Footer \(default\), section 1\s+FooterOnly/);
-  assert.match(review, /## Pending revisions \(tracked changes, not accepted\)/);
-  assert.match(review, /### Revision 1 \(Document body\)/);
-  assert.match(review, /- Deleted: OldQuote \(Jane, 2026-12-01\)/);
-  assert.match(review, /- Inserted: NewQuote \(Jane, 2026-12-01\)/);
-  assert.match(review, /- Current paragraph: The price is NewQuote for all scope\./);
+  assert.match(review, /## Review notice/);
+  assert.match(review, /2 pending tracked changes in Word \(not yet accepted\)/);
 });
 
-test("DOCX preparation drops the revisions section once the change is accepted", async () => {
+test("DOCX preparation drops the review notice once the change is accepted", async () => {
   const { markdown } = await extractDocxInWorker(
     wordDocx({ body: ACCEPTED_PRICE_PARAGRAPH }),
   );
@@ -591,7 +600,7 @@ test("DOCX preparation drops the revisions section once the change is accepted",
   assert.match(markdown, /InternalOnly/);
   assert.match(markdown, /FooterOnly/);
   assert.doesNotMatch(markdown, /OldQuote/);
-  assert.doesNotMatch(markdown, /Pending revisions/);
+  assert.doesNotMatch(markdown, /Review notice/);
 });
 
 test("DOCX preparation keeps referenced comments separate from tracked changes", async () => {
@@ -636,8 +645,9 @@ test("DOCX preparation keeps header and footer text when the body is empty", asy
   assert.match(markdown, /### Header \(default\), section 1\s+InternalOnly/);
   assert.match(markdown, /### Footer \(default\), section 1\s+FooterOnly/);
 });
-test("extractTrackedRevisionGroups shows a replacement next to its paragraph", () => {
-  const xml = `
+
+test("countPendingTrackedRevisions counts substantive revisions and skips formatting-only edits", () => {
+  const replacementXml = `
     <w:p>
       <w:r><w:t xml:space="preserve">The price is </w:t></w:r>
       <w:del w:id="1" w:author="Jane" w:date="2026-12-01T10:00:00Z">
@@ -648,94 +658,118 @@ test("extractTrackedRevisionGroups shows a replacement next to its paragraph", (
       </w:ins>
     </w:p>
   `;
+  assert.equal(countPendingTrackedRevisions(replacementXml), 2);
 
-  assert.deepEqual(extractTrackedRevisionGroups(xml), [
-    {
-      paragraph: 1,
-      currentText: "The price is NewQuote",
-      changes: [
-        {
-          kind: "deleted",
-          text: "OldQuote",
-          author: "Jane",
-          date: "2026-12-01T10:00:00Z",
-          id: "1",
-        },
-        {
-          kind: "inserted",
-          text: "NewQuote",
-          author: "Jane",
-          date: "2026-12-01T10:00:00Z",
-          id: "2",
-        },
-      ],
-    },
-  ]);
-});
-
-test("extractTrackedRevisionGroups numbers paragraphs and skips unchanged ones", () => {
-  const xml = `
-    <w:p><w:r><w:t>Plain</w:t></w:r></w:p>
-    <w:p>
-      <w:r><w:t xml:space="preserve">Keep </w:t></w:r>
-      <w:ins w:id="1"><w:r><w:t>added</w:t></w:r></w:ins>
-    </w:p>
-  `;
-
-  assert.deepEqual(extractTrackedRevisionGroups(xml), [
-    {
-      paragraph: 2,
-      currentText: "Keep added",
-      changes: [{ kind: "inserted", text: "added", id: "1" }],
-    },
-  ]);
-});
-
-test("extractTrackedRevisionGroups ignores paragraph-mark revisions without text", () => {
-  const xml = `
+  const paragraphMarkXml = `
     <w:p>
       <w:pPr><w:rPr><w:ins w:id="1" w:author="Jane"/></w:rPr></w:pPr>
       <w:r><w:t>Plain</w:t></w:r>
     </w:p>
   `;
+  assert.equal(countPendingTrackedRevisions(paragraphMarkXml), 0);
 
-  assert.deepEqual(extractTrackedRevisionGroups(xml), []);
-});
-
-test("extractTrackedRevisionGroups treats moves as deletion and insertion", () => {
-  const xml = `
+  const moveXml = `
     <w:p>
       <w:moveFrom w:id="1"><w:r><w:t>Moved away</w:t></w:r></w:moveFrom>
       <w:moveTo w:id="2"><w:r><w:t>Moved here</w:t></w:r></w:moveTo>
     </w:p>
   `;
+  assert.equal(countPendingTrackedRevisions(moveXml), 2);
 
-  assert.deepEqual(extractTrackedRevisionGroups(xml), [
-    {
-      paragraph: 1,
-      currentText: "Moved here",
-      changes: [
-        { kind: "deleted", text: "Moved away", id: "1" },
-        { kind: "inserted", text: "Moved here", id: "2" },
-      ],
-    },
-  ]);
-});
-
-test("extractTrackedRevisionGroups counts inserted-then-deleted text as deleted once", () => {
-  const xml = `
+  const nestedXml = `
     <w:p>
       <w:ins w:id="1"><w:del w:id="2"><w:r><w:delText>gone</w:delText></w:r></w:del></w:ins>
     </w:p>
   `;
+  assert.equal(countPendingTrackedRevisions(nestedXml), 1);
 
-  assert.deepEqual(extractTrackedRevisionGroups(xml), [
-    {
-      paragraph: 1,
-      currentText: "",
-      changes: [{ kind: "deleted", text: "gone", id: "2" }],
-    },
-  ]);
+  const fallbackDuplicateXml = `
+    <mc:AlternateContent>
+      <mc:Choice><w:p><w:ins w:id="1"><w:r><w:t>Added</w:t></w:r></w:ins></w:p></mc:Choice>
+      <mc:Fallback><w:p><w:ins w:id="1"><w:r><w:t>Added</w:t></w:r></w:ins></w:p></mc:Fallback>
+    </mc:AlternateContent>
+  `;
+  assert.equal(countPendingTrackedRevisions(fallbackDuplicateXml), 1);
+});
+
+test("buildDocxReviewMarkdown detects pending revisions in fully deleted or duplicate-text headers", () => {
+  const zipDeleted = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(
+    zipDeleted,
+    "/word/_rels/document.xml.rels",
+    Buffer.from(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      `<Relationship Id="rIdH1" Type="${REL_BASE}/header" Target="header1.xml"/></Relationships>`,
+    ),
+  );
+  XLSX.CFB.utils.cfb_add(
+    zipDeleted,
+    "/word/document.xml",
+    Buffer.from(
+      `<w:document ${WORD_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p>` +
+      '<w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr></w:body></w:document>',
+    ),
+  );
+  XLSX.CFB.utils.cfb_add(
+    zipDeleted,
+    "/word/header1.xml",
+    Buffer.from(`<w:hdr ${WORD_NS}><w:p><w:del w:id="1"><w:r><w:delText>Removed Header</w:delText></w:r></w:del></w:p></w:hdr>`),
+  );
+  const deletedNotice = buildDocxReviewMarkdown(
+    XLSX.CFB.write(zipDeleted, { fileType: "zip", type: "buffer" }) as Buffer,
+  );
+  assert.match(deletedNotice, /1 pending tracked change in Word/);
+  assert.doesNotMatch(deletedNotice, /Removed Header/);
+
+  const zipDup = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(
+    zipDup,
+    "/word/_rels/document.xml.rels",
+    Buffer.from(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      `<Relationship Id="rIdH1" Type="${REL_BASE}/header" Target="header1.xml"/>` +
+      `<Relationship Id="rIdH2" Type="${REL_BASE}/header" Target="header2.xml"/></Relationships>`,
+    ),
+  );
+  XLSX.CFB.utils.cfb_add(
+    zipDup,
+    "/word/document.xml",
+    Buffer.from(
+      `<w:document ${WORD_NS}><w:body>` +
+      '<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr></w:pPr><w:r><w:t>S1</w:t></w:r></w:p>' +
+      '<w:sectPr><w:headerReference w:type="default" r:id="rIdH2"/></w:sectPr></w:body></w:document>',
+    ),
+  );
+  XLSX.CFB.utils.cfb_add(
+    zipDup,
+    "/word/header1.xml",
+    Buffer.from(`<w:hdr ${WORD_NS}><w:p><w:r><w:t>Confidential</w:t></w:r></w:p></w:hdr>`),
+  );
+  XLSX.CFB.utils.cfb_add(
+    zipDup,
+    "/word/header2.xml",
+    Buffer.from(`<w:hdr ${WORD_NS}><w:p><w:del w:id="2"><w:r><w:delText>Draft </w:delText></w:r></w:del><w:r><w:t>Confidential</w:t></w:r></w:p></w:hdr>`),
+  );
+  const dupNotice = buildDocxReviewMarkdown(
+    XLSX.CFB.write(zipDup, { fileType: "zip", type: "buffer" }) as Buffer,
+  );
+  assert.match(dupNotice, /### Header \(default\), sections 1-2\s+Confidential/);
+  assert.match(dupNotice, /1 pending tracked change in Word/);
+  assert.doesNotMatch(dupNotice, /Draft/);
+});
+
+test("extractXmlText drops w:moveFrom, nested w:del > w:ins, and deleted whitespace", () => {
+  const xml = `
+    <w:hdr>
+      <w:p>
+        <w:r><w:t>Keep </w:t></w:r>
+        <w:moveFrom w:id="1"><w:r><w:t>MovedAway</w:t></w:r></w:moveFrom>
+        <w:moveTo w:id="2"><w:r><w:t>MovedHere</w:t></w:r></w:moveTo>
+        <w:del w:id="3"><w:ins w:id="4"><w:r><w:t>NestedDeleted</w:t></w:r></w:ins><w:r><w:tab/></w:r></w:del>
+      </w:p>
+    </w:hdr>
+  `;
+  assert.equal(extractXmlText(xml), "Keep MovedHere");
 });
 
 test("extractXmlText keeps real tabs but not tab stops", () => {
@@ -760,17 +794,31 @@ test("extractXmlText does not repeat text box content from mc:Fallback", () => {
   assert.equal(extractXmlText(xml), "Box");
 });
 
-test("extractDocxSections ignores old properties inside sectPrChange", () => {
+test("extractDocxSections ignores old properties inside sectPrChange and pPrChange", () => {
   const xml = `
-    <w:sectPr>
-      <w:headerReference w:type="default" r:id="rId1"/>
-      <w:titlePg/>
-      <w:sectPrChange w:id="1">
+    <w:document>
+      <w:body>
+        <w:p>
+          <w:pPr>
+            <w:pPrChange w:id="2">
+              <w:pPr>
+                <w:sectPr><w:headerReference w:type="default" r:id="rIdDeletedBreak"/></w:sectPr>
+              </w:pPr>
+            </w:pPrChange>
+          </w:pPr>
+          <w:r><w:t>Body</w:t></w:r>
+        </w:p>
         <w:sectPr>
-          <w:headerReference w:type="default" r:id="rIdOld"/>
+          <w:headerReference w:type="default" r:id="rId1"/>
+          <w:titlePg/>
+          <w:sectPrChange w:id="1">
+            <w:sectPr>
+              <w:headerReference w:type="default" r:id="rIdOld"/>
+            </w:sectPr>
+          </w:sectPrChange>
         </w:sectPr>
-      </w:sectPrChange>
-    </w:sectPr>
+      </w:body>
+    </w:document>
   `;
 
   assert.deepEqual(extractDocxSections(xml), [
@@ -824,8 +872,9 @@ test("saving a DOCX with its tracked change accepted rebuilds the prepared text 
     const derived = DOCX_SPEC.derivedNote(source);
     const before = fs.readFileSync(derived, "utf8");
     assert.match(before, /InternalOnly/);
-    assert.match(before, /- Deleted: OldQuote/);
-    assert.match(before, /- Inserted: NewQuote/);
+    assert.match(before, /## Review notice/);
+    assert.match(before, /2 pending tracked changes in Word/);
+    assert.doesNotMatch(before, /OldQuote/);
 
     // 2. Word saves the accepted version over the same file. The source is
     // now newer than the prepared text, so it must count as stale.
@@ -844,7 +893,7 @@ test("saving a DOCX with its tracked change accepted rebuilds the prepared text 
     assert.match(after, /InternalOnly/);
     assert.match(after, /FooterOnly/);
     assert.doesNotMatch(after, /OldQuote/);
-    assert.doesNotMatch(after, /Pending revisions/);
+    assert.doesNotMatch(after, /Review notice/);
 
     // The original file is never touched by preparation.
     assert.deepEqual(fs.readFileSync(source), originalBytes);
@@ -887,6 +936,26 @@ test("prepared DOCX text from before headers, footers and revisions were added i
     closeStateDb();
     if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
     else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("buildDocxReviewMarkdown reads XML parts from disk without inflating large media entries", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-docx-media-"));
+  try {
+    const base = wordDocx({ body: PENDING_PRICE_PARAGRAPH });
+    const zip = XLSX.CFB.read(base, { type: "buffer" });
+    // Entry larger than the per-XML-entry cap (8 MiB): review extraction must
+    // skip `word/media/*` instead of inflating or rejecting the archive.
+    XLSX.CFB.utils.cfb_add(zip, "/word/media/huge.bin", Buffer.alloc(9 * 1024 * 1024, 0x41));
+    const filePath = path.join(root, "with-media.docx");
+    fs.writeFileSync(filePath, XLSX.CFB.write(zip, { fileType: "zip", type: "buffer" }) as Buffer);
+
+    const review = buildDocxReviewMarkdown(filePath);
+    assert.match(review, /### Header \(default\), section 1\s+InternalOnly/);
+    assert.match(review, /2 pending tracked changes in Word/);
+    assert.doesNotMatch(review, /OldQuote/);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
