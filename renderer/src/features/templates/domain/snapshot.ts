@@ -8,8 +8,8 @@ export const ONBOARDING_FOCUS_SNAPSHOT: readonly TemplateFocusOption[] = [
     icon: 'folder',
   },
   {
-    id: 'research-data',
-    label: 'Research & data',
+    id: 'research-analysis',
+    label: 'Research & analysis',
     icon: 'search',
   },
   {
@@ -33,9 +33,9 @@ export const ONBOARDING_FOCUS_SNAPSHOT: readonly TemplateFocusOption[] = [
     icon: 'briefcase',
   },
   {
-    id: 'client-reports',
-    label: 'Client work & reports',
-    icon: 'file-text',
+    id: 'client-work',
+    label: 'Client work',
+    icon: 'users',
   },
   {
     id: 'product-systems',
@@ -57,7 +57,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     name: 'File Organizer',
     onboarding: {
       primary: ['organizing-files'],
-      secondary: ['research-data', 'studying', 'client-reports', 'product-systems'],
+      secondary: ['research-analysis', 'studying', 'client-work', 'product-systems'],
       keywords: [
         'organize',
         'folder',
@@ -84,7 +84,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     id: 'research-analyst',
     name: 'Research Analyst',
     onboarding: {
-      primary: ['research-data'],
+      primary: ['research-analysis'],
       secondary: ['studying', 'organizing-files', 'product-systems'],
       keywords: [
         'research',
@@ -214,29 +214,17 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Make any draft—blog post, essay, report, or email—read like a real person wrote it while keeping your voice intact.\n\n1. Humanize in place: open your draft and click "Humanize this draft" to get clean, natural edits right inside the document so you can review every change with Keep / Undo.\n\n2. Spot what feels stiff: ask for feedback first when you want to see which lines sound robotic or bloated before rewriting.',
+      'Turn rough call notes and emails into clear decisions, action lists, pre-call briefs, and client-ready weekly updates.\n\n1. Log notes: paste call notes, transcripts, or emails in chat. Your coordinator saves a recap in meetings/ and updates tracker.md at the project root.\n\n2. Prep for calls: click "Prep client brief" to pull open actions, recent decisions, and unresolved questions into a one-page agenda.\n\n3. Draft updates: click "Draft weekly update" to turn verified progress into a send-ready update under updates/.',
     author: null,
     authorUrl: null,
-    category: 'writing',
-    description:
-      'Remove stiff AI phrasing and filler directly in your draft for Keep / Undo review.',
-    dir: 'humanizer',
-    id: 'humanizer',
-    name: 'Humanizer',
+    category: 'clients',
+    description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
+    dir: 'client-coordinator',
+    id: 'client-coordinator',
+    name: 'Client Coordinator',
     onboarding: {
-      secondary: ['social-content', 'creative-writing', 'job-search', 'client-reports'],
-      keywords: [
-        'humanize',
-        'humanizer',
-        'ai',
-        'tone',
-        'polish',
-        'edit',
-        'fluff',
-        'rewrite',
-        'natural',
-        'draft',
-      ],
+      primary: ['client-work'],
+      keywords: ['client', 'clients', 'meeting', 'call', 'brief', 'agency', 'operations'],
     },
     screenshot: null,
     sourceUrl: null,
@@ -269,69 +257,6 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Run real script-backed analysis on local CSVs, spreadsheets, and logs—never guesswork.\n\n1. Sanity-check your data: open a table and click "Spot weird numbers" to catch missing values, duplicates, outliers, and unit mismatches fast.\n\n2. Compute exact answers: ask questions or cross-check tables in chat, with clear definitions and optional scripts or briefs saved in analysis/ at the project root.',
-    author: null,
-    authorUrl: null,
-    category: 'data',
-    description: 'Spot data issues and calculate verified numbers from local tables and CSVs.',
-    dir: 'data-analyst',
-    id: 'data-analyst',
-    name: 'Data Analyst',
-    onboarding: {
-      primary: ['research-data'],
-      secondary: ['client-reports'],
-      keywords: [
-        'data',
-        'csv',
-        'excel',
-        'spreadsheet',
-        'numbers',
-        'metrics',
-        'analysis',
-        'table',
-        'logs',
-      ],
-    },
-    screenshot: null,
-    sourceUrl: null,
-  },
-  {
-    about:
-      'Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into report-drafter/templates/ (or share one in chat), and keep your raw inputs anywhere in the project.\n\n2. Confirm the first report: click "Draft from template" to produce one report first, flag missing items as [MISSING], and approve the layout.\n\n3. Run the batch: once approved, generate the remaining reports and a check-summary.md under reports/ at the project root.',
-    author: null,
-    authorUrl: null,
-    category: 'documents',
-    description: 'Draft and verify consistent reports from your templates and raw project files.',
-    dir: 'report-drafter',
-    id: 'report-drafter',
-    name: 'Report Drafter',
-    onboarding: {
-      primary: ['client-reports'],
-      secondary: ['research-data'],
-      keywords: ['report', 'reports', 'proposal', 'proposals', 'batch', 'update', 'documents'],
-    },
-    screenshot: null,
-    sourceUrl: null,
-  },
-  {
-    about:
-      'Turn rough call notes and emails into clear decisions, action lists, pre-call briefs, and client-ready weekly updates.\n\n1. Log notes: paste call notes, transcripts, or emails in chat. Your coordinator saves a recap in meetings/ and updates tracker.md at the project root.\n\n2. Prep for calls: click "Prep client brief" to pull open actions, recent decisions, and unresolved questions into a one-page agenda.\n\n3. Draft updates: click "Draft weekly update" to turn verified progress into a send-ready update under updates/.',
-    author: null,
-    authorUrl: null,
-    category: 'clients',
-    description: 'Track client decisions, open actions, meeting briefs, and weekly updates.',
-    dir: 'client-coordinator',
-    id: 'client-coordinator',
-    name: 'Client Coordinator',
-    onboarding: {
-      primary: ['client-reports'],
-      keywords: ['client', 'clients', 'meeting', 'call', 'brief', 'agency', 'operations'],
-    },
-    screenshot: null,
-    sourceUrl: null,
-  },
-  {
-    about:
       'Turn messy requirements into clear architecture plans, explicit trade-offs, and a living decision log.\n\n1. Stress-test a proposal: open any design doc and click "Stress-test this" to surface hidden assumptions, edge cases, and likely failure modes.\n\n2. Lock in decisions: save concise design plans in plans/ and settled choices in context/decisions.md at the project root so conclusions never get lost in chat.',
     author: null,
     authorUrl: null,
@@ -352,35 +277,6 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
         'software',
         'engineering',
         'product',
-      ],
-    },
-    screenshot: null,
-    sourceUrl: null,
-  },
-  {
-    about:
-      'Verify any document against explicit rules before submission or sign-off.\n\n1. Add your rules: drop a checklist, policy, contract, or grading rubric into standard-reviewer/rules/ (or point to one in your project).\n\n2. Run a review: open your draft and click "Check against the rules" for a clear Pass, Fail, and Missing breakdown with exact citations and minimal fix suggestions.',
-    author: null,
-    authorUrl: null,
-    category: 'documents',
-    description:
-      'Check documents line by line against checklists, policies, contracts, or rubrics.',
-    dir: 'standard-reviewer',
-    id: 'standard-reviewer',
-    name: 'Standard Reviewer',
-    onboarding: {
-      primary: ['client-reports'],
-      secondary: ['studying'],
-      keywords: [
-        'rules',
-        'checklist',
-        'compliance',
-        'rubric',
-        'contract',
-        'policy',
-        'standard',
-        'audit',
-        'regulation',
       ],
     },
     screenshot: null,

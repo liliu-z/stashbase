@@ -6,8 +6,8 @@
       "icon": "folder"
     },
     {
-      "id": "research-data",
-      "label": "Research & data",
+      "id": "research-analysis",
+      "label": "Research & analysis",
       "icon": "search"
     },
     {
@@ -31,9 +31,9 @@
       "icon": "briefcase"
     },
     {
-      "id": "client-reports",
-      "label": "Client work & reports",
-      "icon": "file-text"
+      "id": "client-work",
+      "label": "Client work",
+      "icon": "users"
     },
     {
       "id": "product-systems",
