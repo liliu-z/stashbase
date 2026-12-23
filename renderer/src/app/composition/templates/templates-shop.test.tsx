@@ -155,7 +155,9 @@ describe('Templates shop and Create project', () => {
 
     await user.click(within(page).getByRole('button', { name: 'Add to existing project' }));
     const menu = await screen.findByRole('menu', { name: 'Add to existing project' });
-    await user.click(within(menu).getByRole('menuitem', { name: new RegExp(RESEARCH_FOLDER.name) }));
+    await user.click(
+      within(menu).getByRole('menuitem', { name: new RegExp(RESEARCH_FOLDER.name) }),
+    );
 
     await waitFor(() =>
       expect(addModule).toHaveBeenCalledWith(
@@ -166,9 +168,14 @@ describe('Templates shop and Create project', () => {
     );
     expect(create).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(lifecycle.enterFolder).toHaveBeenCalledWith(RESEARCH_FOLDER.path, expect.any(AbortSignal)),
+      expect(lifecycle.enterFolder).toHaveBeenCalledWith(
+        RESEARCH_FOLDER.path,
+        expect.any(AbortSignal),
+      ),
     );
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull(),
+    );
   });
 
   it('adds a template directly into the current project when browsing Templates inside a folder', async () => {
@@ -200,7 +207,9 @@ describe('Templates shop and Create project', () => {
       ),
     );
     expect(create).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull(),
+    );
   });
 
   it('keeps the Templates detail open and shows an error when adding to the current project fails', async () => {

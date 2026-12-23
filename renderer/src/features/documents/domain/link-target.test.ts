@@ -90,12 +90,12 @@ describe('document link navigation', () => {
   });
 
   it('resolves project-relative asset paths while rejecting remote, data, escaping, and external-file targets', () => {
-    expect(resolveDocumentAsset('../assets/cover%20one.png?raw=1#gh-dark-mode-only', owner)).toEqual(
-      {
-        folderPath: '/project/notes',
-        path: 'assets/cover one.png',
-      },
-    );
+    expect(
+      resolveDocumentAsset('../assets/cover%20one.png?raw=1#gh-dark-mode-only', owner),
+    ).toEqual({
+      folderPath: '/project/notes',
+      path: 'assets/cover one.png',
+    });
     expect(resolveDocumentAsset('./chart.svg', owner)).toEqual({
       folderPath: '/project/notes',
       path: 'guides/chart.svg',

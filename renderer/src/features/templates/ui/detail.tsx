@@ -141,10 +141,7 @@ export function TemplateEntryPage({
             <div className="flex flex-col gap-3 text-body leading-relaxed text-foreground">
               {aboutBlocks(entry.about).map((block) =>
                 block.kind === 'paragraph' ? (
-                  <p
-                    className={cn('m-0', block.aside && 'text-muted-foreground')}
-                    key={block.key}
-                  >
+                  <p className={cn('m-0', block.aside && 'text-muted-foreground')} key={block.key}>
                     {block.text}
                   </p>
                 ) : (

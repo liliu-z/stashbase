@@ -43,7 +43,7 @@ describe('Markdown local image resolution', () => {
     ].join('\n');
 
     const { editor, root } = await mountEditor(markdown);
-    const images = [...root.querySelectorAll<HTMLImageElement>('img')];
+    const images = [...root.querySelectorAll<HTMLImageElement>('img')]; // dom-contract: ProseMirror rendered image DOM
     const byAlt = new Map(images.map((image) => [image.alt, image]));
 
     expect(byAlt.get('Website')?.getAttribute('src')).toBe(
@@ -59,7 +59,7 @@ describe('Markdown local image resolution', () => {
 
     // Remote image renders as an inline placeholder pill instead of a broken <img>.
     expect(byAlt.has('Remote')).toBe(false);
-    const remote = root.querySelector<HTMLElement>('span[data-markdown-image="remote"]');
+    const remote = root.querySelector<HTMLElement>('span[data-markdown-image="remote"]'); // dom-contract: ProseMirror remote image placeholder DOM
     expect(remote?.textContent).toBe('Remote');
     expect(remote?.getAttribute('data-markdown-src')).toBe(
       'https://img.shields.io/badge/release.svg',
@@ -83,8 +83,8 @@ describe('Markdown local image resolution', () => {
       '![Diagram](./chart.png "System diagram")\n\n![Release](https://img.shields.io/badge/release.svg "Latest")\n',
     );
     const view = editor.editor.action((ctx) => ctx.get(editorViewCtx));
-    const rendered = root.querySelector('img');
-    const remote = root.querySelector('span[data-markdown-image="remote"]');
+    const rendered = root.querySelector('img'); // dom-contract: ProseMirror rendered image DOM
+    const remote = root.querySelector('span[data-markdown-image="remote"]'); // dom-contract: ProseMirror remote image placeholder DOM
     expect(rendered).not.toBeNull();
     expect(remote).not.toBeNull();
     if (!rendered || !remote) throw new Error('Expected rendered images');
@@ -117,14 +117,15 @@ describe('Markdown local image resolution', () => {
       '  <img alt="StashBase workspace" src="assets/readme/product-preview.png" />',
       '</picture>',
     ].join('\n');
-    const imgBlock = '<img src="assets/readme/diagram.svg" alt="Diagram" width="480" onerror="alert(1)" />';
+    const imgBlock =
+      '<img src="assets/readme/diagram.svg" alt="Diagram" width="480" onerror="alert(1)" />';
     const markdown = `${pictureBlock}\n\n${imgBlock}\n`;
 
     const { editor, root } = await mountEditor(markdown, 'README.md');
 
-    const picture = root.querySelector('picture');
+    const picture = root.querySelector('picture'); // dom-contract: ProseMirror HTML picture block DOM
     expect(picture).not.toBeNull();
-    const sources = [...(picture?.querySelectorAll('source') ?? [])];
+    const sources = [...(picture?.querySelectorAll('source') ?? [])]; // dom-contract: ProseMirror HTML picture source children
     expect(sources).toHaveLength(2);
     expect(sources[0]?.getAttribute('media')).toBe('(prefers-color-scheme: dark)');
     expect(sources[0]?.getAttribute('srcset')).toBe(
@@ -134,13 +135,13 @@ describe('Markdown local image resolution', () => {
     expect(sources[1]?.getAttribute('srcset')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/product-preview.png',
     );
-    const pictureImg = picture?.querySelector('img');
+    const pictureImg = picture?.querySelector('img'); // dom-contract: ProseMirror HTML picture fallback img
     expect(pictureImg?.getAttribute('src')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/product-preview.png',
     );
     expect(pictureImg?.getAttribute('alt')).toBe('StashBase workspace');
 
-    const standaloneImg = [...root.querySelectorAll('img')].find((el) => el.alt === 'Diagram');
+    const standaloneImg = [...root.querySelectorAll('img')].find((el) => el.alt === 'Diagram'); // dom-contract: ProseMirror rendered image DOM
     expect(standaloneImg?.getAttribute('src')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/diagram.svg',
     );
@@ -190,11 +191,11 @@ describe('Markdown local image resolution', () => {
     ].join('\n');
 
     const { editor, root } = await mountEditor(markdown, 'README.md');
-    expect(root.querySelector('picture')).toBeNull();
-    expect(root.querySelector('img')).toBeNull();
-    expect(root.querySelector('script')).toBeNull();
+    expect(root.querySelector('picture')).toBeNull(); // dom-contract: ProseMirror must not render remote picture tags
+    expect(root.querySelector('img')).toBeNull(); // dom-contract: ProseMirror must not render remote img tags
+    expect(root.querySelector('script')).toBeNull(); // dom-contract: ProseMirror must not render script tags
 
-    const pills = [...root.querySelectorAll<HTMLElement>('.stashbase-remote-image')];
+    const pills = [...root.querySelectorAll<HTMLElement>('.stashbase-remote-image')]; // dom-contract: ProseMirror remote image placeholder pills
     expect(pills.map((pill) => pill.textContent)).toEqual(['Remote banner', 'cdn.example.com']);
     expect(root.textContent).toContain('../../escape.png');
 

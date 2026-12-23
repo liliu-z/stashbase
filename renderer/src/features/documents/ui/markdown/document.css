@@ -292,7 +292,11 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   display: contents;
 }
 
-.markdown-crepe .milkdown .ProseMirror .stashbase-html-image.ProseMirror-selectednode :is(img, .stashbase-remote-image) {
+.markdown-crepe
+  .milkdown
+  .ProseMirror
+  .stashbase-html-image.ProseMirror-selectednode
+  :is(img, .stashbase-remote-image) {
   outline: 2px solid var(--crepe-color-primary);
 }
 

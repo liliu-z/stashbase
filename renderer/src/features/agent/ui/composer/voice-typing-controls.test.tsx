@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
@@ -6,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createVoiceTyping } from '@/features/agent/application/voice-typing';
 import { expectNoA11yViolations } from '@/test/axe';
 import { speechFixture } from '@/test/fakes/speech';
+import { withQueryClient } from '@/test/query';
 import { StoryFrame } from '@/test/story-canvas';
 
 import { VoiceTypingControls, VoiceTypingMic } from './voice-typing-controls';
@@ -106,12 +106,10 @@ describe('VoiceTypingControls', () => {
     });
     voice.store.setState({ phase: 'idle', error: 'No speech detected.' });
 
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <StoryFrame size="default">
-          <VoiceTypingMic voice={voice} />
-        </StoryFrame>
-      </QueryClientProvider>,
+    withQueryClient(
+      <StoryFrame size="default">
+        <VoiceTypingMic voice={voice} />
+      </StoryFrame>,
     );
 
     expect((await screen.findByRole('status')).textContent).toBe('No speech detected.');
