@@ -552,6 +552,87 @@ export async function assertProjectFolderAvailableAsync(absPath: string): Promis
   }
 }
 
+/** Whether `absPath` is currently a registered project root. */
+export function isRegisteredProjectRoot(absPath: string): boolean {
+  let target: string;
+  try {
+    target = filesystemPath.identity(absPath);
+  } catch {
+    return false;
+  }
+  try {
+    return (readConfig().recentFolders ?? []).some((member) => {
+      if (typeof member?.path !== 'string' || !member.path.trim()) return false;
+      try {
+        return filesystemPath.identity(member.path) === target;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the user has already started an interactive chat turn in `absPath`. */
+export function hasProjectFirstChatStarted(absPath: string): boolean {
+  let target: string;
+  try {
+    target = filesystemPath.identity(absPath);
+  } catch {
+    return false;
+  }
+  try {
+    return (readConfig().firstChatStartedScopes ?? []).some((scope) => {
+      if (typeof scope !== 'string' || !scope.trim()) return false;
+      try {
+        return filesystemPath.identity(scope) === target;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Record that the user has started their first interactive chat turn in a
+ *  registered project, so subsequent new chats do not repeat the first-chat
+ *  setup offer. Safe no-op for unregistered paths or already-recorded roots. */
+export function markProjectFirstChatStarted(absPath: string): void {
+  if (!isRegisteredProjectRoot(absPath) || hasProjectFirstChatStarted(absPath)) return;
+  let normalized: string;
+  let target: string;
+  try {
+    normalized = filesystemPath.absolute(absPath);
+    target = filesystemPath.identity(normalized);
+  } catch {
+    return;
+  }
+  try {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = readConfigStrict();
+      const revision = JSON.stringify(snapshot);
+      const scopes = (snapshot.firstChatStartedScopes ?? []).filter(
+        (scope): scope is string => typeof scope === 'string' && scope.trim().length > 0,
+      );
+      if (scopes.some((scope) => {
+        try { return filesystemPath.identity(scope) === target; }
+        catch { return false; }
+      })) {
+        return;
+      }
+      const current = readConfigStrict();
+      if (JSON.stringify(current) !== revision) continue;
+      current.firstChatStartedScopes = [...scopes, normalized];
+      writeConfigStrict(current);
+      return;
+    }
+  } catch (err) {
+    log.warn('failed to persist firstChatStartedScopes:', err);
+  }
+}
+
 /** Forget membership and its app-owned Agent preferences and scheduled-task
  *  switches without deleting source files. */
 export async function removeRecentAsync(absPath: string): Promise<void> {
@@ -565,13 +646,21 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
       storedFolderPathEqualsAsync(entry.scope, target)));
     const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
       storedFolderPathEqualsAsync(entry?.scope, target)));
+    const firstChatMatches = await Promise.all((snapshot.firstChatStartedScopes ?? []).map(scope =>
+      storedFolderPathEqualsAsync(scope, target)));
     const current = readConfigStrict();
     if (JSON.stringify(current) !== revision) continue;
     const filtered = list.filter((_, index) => !matches[index]);
-    if (filtered.length === list.length && !preferenceMatches.some(Boolean) && !scheduleMatches.some(Boolean)) return;
+    if (
+      filtered.length === list.length &&
+      !preferenceMatches.some(Boolean) &&
+      !scheduleMatches.some(Boolean) &&
+      !firstChatMatches.some(Boolean)
+    ) return;
     current.recentFolders = filtered;
     if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
     if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
+    if (firstChatMatches.some(Boolean)) current.firstChatStartedScopes = current.firstChatStartedScopes!.filter((_, index) => !firstChatMatches[index]);
     writeConfigStrict(current);
     return;
   }

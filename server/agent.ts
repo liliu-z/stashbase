@@ -69,7 +69,6 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger, errorMessage } from './log.ts';
 import { getCurrentFolder, runWithWindowId } from './folder.ts';
-import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { ensureClaudeFolderTrust } from './agent-rules.ts';
 import { isAgentAccessMode, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
@@ -280,7 +279,7 @@ export class AgentSession extends AgentSessionBase {
           systemPrompt: {
             type: 'preset',
             preset: 'claude_code',
-            append: composeAgentRuntimeInstructions(),
+            append: this.sessionRuntimeInstructions(cwd, { resumed: Boolean(resume) }),
           },
           // Resuming a past session loads its conversation history so the
           // user can continue it. The transcript itself is rendered from

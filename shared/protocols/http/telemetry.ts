@@ -317,6 +317,14 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     elapsed_ms: z.number().nonnegative().optional(),
     ...correlation,
   }).strict(),
+  z.object({
+    event: z.literal('project_setup'),
+    stage: z.enum(['offered', 'completed']),
+    runtime,
+    turn_id: z.string().uuid().optional(),
+    had_claude_md: z.boolean().optional(),
+    trigger: z.enum(['first_chat', 'later_chat']).optional(),
+  }).strict(),
   z.object({ event: z.literal('agent_turn_started'), runtime, turn_id: z.string().uuid().optional(),
     source: z.enum(['renderer', 'host']).optional() }).strict(),
   z.object({

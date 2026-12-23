@@ -4,6 +4,7 @@
  *
  * One owner manages:
  * - live attribution registration/unregistration and diagnostic context,
+ * - shared runtime instructions and first-chat project setup latching/telemetry,
  * - safe WebSocket JSON event sending with runtime error reporting,
  * - classified turn errors and fatal session exits (including native bootstrap
  *   failure notification),
@@ -14,6 +15,12 @@ import { randomUUID } from 'node:crypto';
 import { AGENT_SESSION_CLOSE, clampAgentServerEvent, type AgentServerEvent } from '../shared/agent-protocol.ts';
 import { resolveSessionBinding, type AgentSessionTermination } from './agent-contract.ts';
 import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
+import {
+  composeAgentRuntimeInstructions,
+  hasRootClaudeFile,
+  projectSetupInstructionMode,
+  type ProjectSetupInstructionMode,
+} from './agent-runtime-instructions.ts';
 import { simulatedTurnFailureScript, type AgentTurnFailureSimulation } from './agent-runtime-paths.ts';
 import {
   registerAttributedAgentSession,
@@ -31,8 +38,17 @@ import {
   observeAgentPermission,
   reportAgentRuntimeError,
 } from './error-reporting.ts';
-import { getCurrentFolder, normalizeWindowId } from './folder.ts';
+import { getCurrentFolder, markProjectFirstChatStarted, normalizeWindowId } from './folder.ts';
 import { isNativeAgentId } from './native-agents.ts';
+import { telemetry } from './telemetry.ts';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const firstChatOfferedSockets = new WeakSet<AgentRuntimeSocket>();
+
+/** Whether this live panel socket injected the first-chat project setup offer. */
+export function socketOfferedProjectSetup(ws: AgentRuntimeSocket): boolean {
+  return firstChatOfferedSockets.has(ws);
+}
 
 export abstract class AgentSessionBase implements AttributedAgentSession {
   readonly agentId: AttributedAgentId;
@@ -41,6 +57,8 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
   protected readonly ws: AgentRuntimeSocket;
   protected cwd: string | null = null;
   protected closed = false;
+  private latchedSetupMode: ProjectSetupInstructionMode | null = null;
+  private setupOfferReported = false;
 
   constructor(
     agentId: AttributedAgentId,
@@ -83,10 +101,45 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
     return resolveSessionBinding({ folder: explicitFolder, currentFolder: getCurrentFolder() }).cwd;
   }
 
+  protected sessionRuntimeInstructions(
+    cwd = this.cwd ?? undefined,
+    options?: { resumed?: boolean },
+  ): string {
+    if (options?.resumed) {
+      const mode = cwd ? projectSetupInstructionMode(cwd) : 'none';
+      return composeAgentRuntimeInstructions(cwd, {
+        setupMode: mode === 'first-chat' ? 'on-demand' : mode,
+      });
+    }
+    if (cwd && this.latchedSetupMode === null) {
+      this.latchedSetupMode = projectSetupInstructionMode(cwd);
+    }
+    return composeAgentRuntimeInstructions(cwd, {
+      setupMode: this.latchedSetupMode ?? 'none',
+    });
+  }
+
   protected beginDiagnosticTurn(
     telemetryTurnId: string | undefined,
     meta?: Parameters<typeof beginAgentDiagnosticTurn>[2],
   ): void {
+    if (this.cwd) {
+      if (this.latchedSetupMode === null) {
+        this.latchedSetupMode = projectSetupInstructionMode(this.cwd);
+      }
+      if (this.latchedSetupMode === 'first-chat' && !this.setupOfferReported) {
+        this.setupOfferReported = true;
+        firstChatOfferedSockets.add(this.ws);
+        telemetry.capture({
+          event: 'project_setup',
+          stage: 'offered',
+          runtime: this.agentId,
+          ...(telemetryTurnId && UUID_RE.test(telemetryTurnId) ? { turn_id: telemetryTurnId } : {}),
+          had_claude_md: hasRootClaudeFile(this.cwd),
+        });
+      }
+      markProjectFirstChatStarted(this.cwd);
+    }
     beginAgentDiagnosticTurn(this.ws, telemetryTurnId, meta);
   }
 

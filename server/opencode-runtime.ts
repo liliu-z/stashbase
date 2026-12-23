@@ -24,7 +24,10 @@ import type { Config as NativeConfig } from '@opencode-ai/sdk/v2/types';
 import { PROJECT_APPROVAL_TIMEOUT_MS } from './agent-project-approval.ts';
 import { getHostedAccountSession } from './app-config.ts';
 import { ensureMcpLauncher } from './agent-mcp.ts';
-import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
+import {
+  composeAgentRuntimeInstructions,
+  projectModuleInstructionsFingerprint,
+} from './agent-runtime-instructions.ts';
 import { agentCliPath } from './agent-cli.ts';
 import { appDataRoot } from './local-data.ts';
 import { logger } from './log.ts';
@@ -239,7 +242,7 @@ export function buildOpenCodeConfig(
   profiles: readonly HostedAgentProfile[] = [],
   directory?: string,
 ): Config & Pick<NativeConfig, 'skills'> {
-  const runtimeInstructions = composeAgentRuntimeInstructions();
+  const runtimeInstructions = composeAgentRuntimeInstructions(directory);
   // Disabling native upward config discovery also disables its instruction-file
   // lookup. Preserve the native filename precedence inside this project, passing
   // the path so OpenCode still owns reading and presenting the instructions.
@@ -304,7 +307,7 @@ export function buildOpenCodeConfig(
     },
     agent: {
       'stashbase-auto': {
-        description: 'Auto mode: allows ordinary project reads, searches, writes, and routine in-project commands; asks before deletion/move, external or sensitive paths, network/remote writes, or protected directory access with per-chat memory.',
+        description: 'Auto mode: allows non-sensitive local reads/searches, ordinary in-project writes, and routine in-project commands; asks before deletion/move, sensitive paths, external writes, network/remote writes, or protected directory access with per-chat memory.',
         mode: 'primary',
         prompt: runtimeInstructions,
       },
@@ -606,6 +609,9 @@ function startupKey(context: OpenCodeContext): string {
     // Instruction contents are read natively at prompt time. Its selected
     // path is process configuration and must still be the project's first.
     ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md'].find((name) => fs.existsSync(path.join(context.directory, name))),
+    // Top-level `<dir>/AGENTS.md` modules are inlined into the agent prompt at
+    // process config time; invalidate any spare when modules change on disk.
+    projectModuleInstructionsFingerprint(context.directory),
   ]);
 }
 
@@ -652,13 +658,14 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
   })();
 
   function warmNext(): void {
-    if (closed || !getHostedAccountSession() || warmSlot.refresh(key)) return;
+    const nextKey = startupKey(context);
+    if (closed || !getHostedAccountSession() || warmSlot.refresh(nextKey)) return;
     const nextId = crypto.randomUUID();
     const nextRuntime = new OpenCodeRuntime({
       STASHBASE_WINDOW_ID: context.windowId, STASHBASE_AGENT_SESSION_ID: nextId,
     }, true, nextId, () => profiles, 'prewarm');
     const next: PreparedOpenCode = {
-      key, windowId: context.windowId, directory: context.directory,
+      key: nextKey, windowId: context.windowId, directory: context.directory,
       attributionId: nextId, profiles, runtime: nextRuntime,
       ready: Promise.resolve(), close: (reason) => nextRuntime.close(reason),
     };

@@ -29,7 +29,6 @@ import {
   getFolderPreparationPolicy,
   setFolderPreparationPolicy,
 } from './preparation-policy.ts';
-import { dismissShortcutSuggestion } from './prompt-shortcuts.ts';
 import { closeStateDb } from './state-db.ts';
 import {
   externalVolumeRoot,
@@ -152,7 +151,6 @@ test('prune-missing removes deleted projects, cleans derived notes/blobs/partial
   markFailed(nestedPdf, 'nested failure');
   setFolderPreparationPolicy(missing, 'approved');
   setFolderPreparationPolicy(healthy, 'approved');
-  dismissShortcutSuggestion(missing, 'setup-instructions');
 
   const manifestBefore = JSON.parse(fs.readFileSync(path.join(derivedDir(), 'manifest.json'), 'utf8')) as Record<string, { sourceAbs: string; contentHash?: string }>;
   const blobFor = (src: string) => {

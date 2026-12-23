@@ -23,7 +23,6 @@ import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
-import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import {
   isAgentAccessMode,
@@ -592,7 +591,9 @@ export class CodexSession extends AgentSessionBase {
       approvalsReviewer: access.approvalsReviewer,
       sandbox: access.sandbox,
       // Native project instructions remain alongside the shared app policy.
-      developerInstructions: composeAgentRuntimeInstructions(),
+      developerInstructions: this.sessionRuntimeInstructions(cwd, {
+        resumed: Boolean(this.resumeThreadId),
+      }),
     };
     const result = await this.request(
       this.resumeThreadId ? 'thread/resume' : 'thread/start',

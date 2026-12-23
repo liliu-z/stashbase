@@ -110,6 +110,10 @@ export interface AppConfigFile {
    *  run went. The tasks themselves live in the project's `.schedules.json`;
    *  `scheduled-tasks.ts` owns this record's shape. */
   scheduledTasks?: Array<{ scope: string; tasks?: Record<string, unknown> }>;
+  /** Registered project scopes where the user has already started an
+   *  interactive Agent chat turn, so the first-chat setup offer is injected
+   *  at most once per project. */
+  firstChatStartedScopes?: string[];
   /** The directory the last template or GitHub copy was created in, where the
    * next one starts. A memory rather than a preference: losing it only
    * returns the next copy to the folder home. */

@@ -254,6 +254,7 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
     assert.equal((await post('/events', envelope({ event: 'agent_turn_started', runtime: 'codex', prompt: 'private' }))).status, 400);
     assert.equal((await post('/events', envelope({ event: 'agent_turn_started', runtime: 'codex', source: 'host' }))).status, 400);
     assert.equal((await post('/events', envelope({ event: 'project_folder_scope', stage: 'inspect', outcome: 'clear' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_setup', stage: 'offered', runtime: 'stashbase', had_claude_md: false }))).status, 400);
     assert.equal((await post('/events', { ...envelope({ event: 'app_opened' }), userId: 'injected' })).status, 400);
     assert.equal((await post('', { enabled: false, installationId: 'injected' }, 'PUT')).status, 400);
     const request = envelope({ event: 'app_opened' });
@@ -1749,6 +1750,26 @@ test('agent_turn_friction redacts credentials and secrets in reason', async (t) 
     const reason = String(friction.body.properties.reason ?? '');
     assert.doesNotMatch(reason, /sk-secret|topsecret|pass123/);
     assert.match(reason, /\[credential\]/);
+  } finally {
+    f.service.close();
+  }
+});
+
+test('project_setup captures host offered and completed funnel stages without private paths', async () => {
+  const f = fixture();
+  try {
+    const turnId = crypto.randomUUID();
+    f.service.capture({ event: 'project_setup', stage: 'offered', runtime: 'stashbase', turn_id: turnId, had_claude_md: true });
+    f.service.capture({ event: 'project_setup', stage: 'completed', runtime: 'stashbase', turn_id: turnId, trigger: 'first_chat' });
+    await f.service.flush();
+    const events = f.sent.filter(({ body }) => body.event === 'project_setup');
+    assert.equal(events.length, 2);
+    assert.equal(events[0]?.body.properties.stage, 'offered');
+    assert.equal(events[0]?.body.properties.had_claude_md, true);
+    assert.equal(events[0]?.body.properties.turn_id, turnId);
+    assert.equal(events[1]?.body.properties.stage, 'completed');
+    assert.equal(events[1]?.body.properties.trigger, 'first_chat');
+    assert.equal(events[1]?.body.properties.turn_id, turnId);
   } finally {
     f.service.close();
   }
