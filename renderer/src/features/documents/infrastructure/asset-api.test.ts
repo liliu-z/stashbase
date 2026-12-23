@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { DocumentAssetError, ImagePreviewError } from '@/features/documents/application/ports';
 import type { HttpClient } from '@/platform/http/client';
+import { externalSource } from '@/shared/domain/external-source';
 
 import { createDocumentAssetAdapter } from './asset-api';
 
@@ -168,5 +169,22 @@ describe('document asset API', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ kind: 'invalid-response' } satisfies Partial<ImagePreviewError>);
+  });
+
+  it('builds synchronous folder-scoped asset URLs and rejects external or invalid sources', () => {
+    const api = createDocumentAssetAdapter(
+      { request: vi.fn(async () => ({ body: null, status: 204 })) },
+      'http://127.0.0.1:8090',
+    );
+
+    expect(
+      api.assetUrl?.({ folderPath: '/project/archive', path: 'assets/readme/cover #1.png' }),
+    ).toBe(
+      'http://127.0.0.1:8090/asset/__folder/%252Fproject%252Farchive/assets/readme/cover%20%231.png',
+    );
+    expect(
+      api.assetUrl?.(externalSource('grant-token-abcdefghijklmn', '/tmp/photo.png')),
+    ).toBeNull();
+    expect(api.assetUrl?.({ folderPath: '', path: 'a.png' })).toBeNull();
   });
 });

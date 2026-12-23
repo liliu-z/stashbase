@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 import { externalSource } from '@/shared/domain/external-source';
 
-import { resolveDocumentLink } from './link-target';
+import { resolveDocumentAsset, resolveDocumentLink } from './link-target';
 
 const owner = { folderPath: '/project/notes', path: 'guides/current.md' };
 
@@ -87,5 +87,38 @@ describe('document link navigation', () => {
       kind: 'phrase',
       phrase: 'rising tides',
     });
+  });
+
+  it('resolves project-relative asset paths while rejecting remote, data, escaping, and external-file targets', () => {
+    expect(resolveDocumentAsset('../assets/cover%20one.png?raw=1#gh-dark-mode-only', owner)).toEqual(
+      {
+        folderPath: '/project/notes',
+        path: 'assets/cover one.png',
+      },
+    );
+    expect(resolveDocumentAsset('./chart.svg', owner)).toEqual({
+      folderPath: '/project/notes',
+      path: 'guides/chart.svg',
+    });
+
+    for (const raw of [
+      '',
+      '#section',
+      'https://img.shields.io/badge/test.svg',
+      'http://example.com/a.png',
+      'data:image/png;base64,AAAA',
+      'blob:http://127.0.0.1/123',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      '/abs/image.png',
+      '//cdn.example.com/a.png',
+      '../../outside.png',
+      '..%2F..%2Foutside.png',
+    ]) {
+      expect(resolveDocumentAsset(raw, owner), raw).toBeNull();
+    }
+
+    const external = externalSource('grant-token-abcdefghijklmn', '/Users/reader/Desktop/notes.md');
+    expect(resolveDocumentAsset('sibling.png', external)).toBeNull();
   });
 });

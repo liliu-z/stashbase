@@ -25,6 +25,7 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
 import type { MarkdownViewMode } from '@/features/documents/domain/document';
 import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
+import { resolveDocumentAsset } from '@/features/documents/domain/link-target';
 import type { DocumentHeading } from '@/features/documents/domain/outline';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
@@ -37,6 +38,7 @@ import { writeToClipboard } from '@/shared/ui/clipboard';
 import { watchMarkdownChanges } from './changes';
 import { DocumentExportMenu } from './export-menu';
 import { DocumentExportResultDialog } from './export-result-dialog';
+import { localImages } from './images';
 import { listItemSemantics } from './list-items';
 import { math } from './math';
 import { createMermaidPortalRegistry, MermaidBlockPortals, mermaidBlocks } from './mermaid-blocks';
@@ -90,6 +92,8 @@ export interface MarkdownDocumentProps {
   navigation: DocumentNavigationRuntime;
   readingControl?: ReactNode;
   readOnly: boolean;
+  /** Resolve a project-scoped asset reference into a renderable local URL. */
+  resolveAssetUrl?: ((source: SourceReference) => string | null) | undefined;
   /** The review the document runtime holds, and what this surface reports
    *  back to it. */
   revision: RevisionBinding;
@@ -118,6 +122,7 @@ export function MarkdownDocument({
   navigation,
   readingControl,
   readOnly,
+  resolveAssetUrl,
   revision,
   source,
   tabId,
@@ -129,6 +134,7 @@ export function MarkdownDocument({
   const holdEditsRef = useRef(holdEdits);
   const changesRef = useRef<ReturnType<typeof watchMarkdownChanges> | null>(null);
   const readOnlyRef = useRef(readOnly);
+  const imageResolverRef = useRef({ resolveAssetUrl, source });
   const valueRef = useRef(value);
   const activeRef = useRef(active);
   const observedValueRef = useRef(value);
@@ -194,6 +200,7 @@ export function MarkdownDocument({
   onChangeRef.current = onChange;
   holdEditsRef.current = holdEdits;
   readOnlyRef.current = readOnly;
+  imageResolverRef.current = { resolveAssetUrl, source };
   valueRef.current = value;
 
   useEffect(() => {
@@ -228,7 +235,15 @@ export function MarkdownDocument({
       .addFeature(table)
       .addFeature(codeMirror, { copyText: 'Copy code', languages })
       .addFeature(math)
-      .addFeature(mermaidBlocks(mermaidRegistry));
+      .addFeature(mermaidBlocks(mermaidRegistry))
+      .addFeature(
+        localImages((rawSrc) => {
+          const { resolveAssetUrl: toUrl, source: owner } = imageResolverRef.current;
+          if (!toUrl) return null;
+          const target = resolveDocumentAsset(rawSrc, owner);
+          return target ? toUrl(target) : null;
+        }),
+      );
     editor.editor.config((ctx) =>
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,

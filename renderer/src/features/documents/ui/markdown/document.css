@@ -272,6 +272,74 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   line-height: inherit;
 }
 
+/* Tailwind preflight turns `img` into `display: block`; keep Markdown images
+   inline so badge rows and inline figures stay on their line while still
+   scaling within the prose measure. */
+.markdown-crepe .milkdown .ProseMirror img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+
+.markdown-crepe .milkdown .ProseMirror .stashbase-html-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.markdown-crepe .milkdown .ProseMirror .stashbase-html-image picture {
+  display: contents;
+}
+
+.markdown-crepe .milkdown .ProseMirror .stashbase-html-image.ProseMirror-selectednode :is(img, .stashbase-remote-image) {
+  outline: 2px solid var(--crepe-color-primary);
+}
+
+/* Remote images are intentionally not fetched by the local desktop CSP;
+   render them as a quiet inline pill instead of a broken-image icon. */
+.markdown-crepe .milkdown .ProseMirror .stashbase-remote-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 20px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  border-radius: 4px;
+  background: var(--markdown-inline-code);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption, 12px);
+  font-weight: 500;
+  line-height: 18px;
+  text-decoration: none;
+  vertical-align: bottom;
+}
+
+.markdown-crepe .milkdown .ProseMirror .stashbase-remote-image::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: currentcolor;
+  opacity: 0.72;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+.markdown-crepe .milkdown .ProseMirror a:hover .stashbase-remote-image {
+  border-color: color-mix(in oklab, var(--foreground) 24%, transparent);
+  color: var(--foreground);
+}
+
+.markdown-crepe .milkdown .ProseMirror .stashbase-remote-image.ProseMirror-selectednode {
+  outline: 2px solid var(--crepe-color-primary);
+  outline-offset: 1px;
+}
+
 /* Math remains editable source text in the editor model. Its matching
    widget is the visible formula, which lets a Math toggle preserve selection
    and undo history instead of rebuilding the editor. */

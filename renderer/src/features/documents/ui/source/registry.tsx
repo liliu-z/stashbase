@@ -70,6 +70,7 @@ const markdown = viewerEntry({
   icon: constantIcon(FileText),
   outline: true,
   services: [
+    'assetApi',
     'exportApi',
     'navigation',
     'onAskAgent',

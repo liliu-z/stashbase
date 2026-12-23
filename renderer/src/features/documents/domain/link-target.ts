@@ -106,3 +106,12 @@ export function resolveDocumentLink(rawHref: string, owner: SourceReference): Do
     source: { folderPath: owner.folderPath, path: resolved.join('/') },
   };
 }
+
+/** Resolve one untrusted relative asset reference against its owning document's project scope. */
+export function resolveDocumentAsset(
+  rawUrl: string,
+  owner: SourceReference,
+): SourceReference | null {
+  const target = resolveDocumentLink(rawUrl, owner);
+  return target.kind === 'source' ? target.source : null;
+}

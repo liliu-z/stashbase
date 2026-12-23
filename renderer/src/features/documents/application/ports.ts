@@ -155,6 +155,7 @@ export interface MediaDocumentAsset {
 export type DocumentAsset = DocxDocumentAsset | MediaDocumentAsset | SourceDocumentAsset;
 
 export interface DocumentAssetPort {
+  assetUrl?(source: SourceReference): string | null;
   load(source: SourceReference, signal: AbortSignal): Promise<DocumentAsset>;
   loadImagePreview?(url: string, signal: AbortSignal): Promise<Blob>;
 }
