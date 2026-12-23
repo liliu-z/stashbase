@@ -122,7 +122,7 @@ export function AgentRuntimesPanel({
               busy={runtimes.busy(stashbaseRuntime.id)}
               descriptionOverride={
                 stashbaseNeedsSignIn && account.signInPending
-                  ? 'Finish signing in to StashBase in your browser.'
+                  ? 'Complete sign-in in your browser.'
                   : undefined
               }
               extra={

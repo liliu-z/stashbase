@@ -52,8 +52,8 @@ export function AccountRow({ account }: { account: AccountViewModel }) {
           ? account.account.email
           : undefined
         : account.signInPending
-          ? 'Finish signing in to StashBase in your browser.'
-          : 'Sign in for free agent credits every month.';
+          ? 'Complete sign-in in your browser.'
+          : 'Sign in for free Agent credits every month.';
   return (
     <SettingsRow
       as="li"

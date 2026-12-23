@@ -133,7 +133,7 @@ export function AccountEmailDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent initialFocus={choice ? 'panel' : 'first'}>
+      <DialogContent className="max-w-[360px] px-8" initialFocus={choice ? 'panel' : 'first'}>
         <DialogHeader className="text-center">
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

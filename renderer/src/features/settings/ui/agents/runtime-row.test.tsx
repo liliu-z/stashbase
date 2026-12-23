@@ -90,7 +90,7 @@ describe('RuntimeRow', () => {
     // The wait is said in the detail line; the button keeps its action's name.
     expect(screen.getByText('Finish signing in to Codex in your browser.')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Sign in' })).toHaveProperty('disabled', true);
-    await user.click(screen.getByRole('button', { name: 'Open sign-in page' }));
+    await user.click(screen.getByRole('button', { name: 'Open in browser' }));
     expect(onOpenSignIn).toHaveBeenCalledWith(url);
     expect(screen.getByRole('button', { name: 'Copy link' })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

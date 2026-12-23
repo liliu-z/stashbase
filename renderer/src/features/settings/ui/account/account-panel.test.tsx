@@ -85,7 +85,7 @@ describe('AccountPanel', () => {
     // Closing the dialog immediately stops waiting so Account returns to ready.
     await user.click(await screen.findByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
+    expect(screen.queryByText('Complete sign-in in your browser.')).toBeNull();
     const readyButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Sign in' });
     expect(readyButtons).toHaveLength(1);
     expect(readyButtons[0]?.disabled).toBe(false);

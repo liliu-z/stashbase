@@ -222,7 +222,7 @@ describe('first-send Agent access', () => {
     await waitFor(() =>
       expect(step.textContent).toBe('Finish signing in to Codex in your browser.'),
     );
-    expect(dialog.getByRole('button', { name: 'Open sign-in page' })).not.toBeNull();
+    expect(dialog.getByRole('button', { name: 'Open in browser' })).not.toBeNull();
     expect(port.connect).not.toHaveBeenCalled();
     codex = CODEX_AGENT;
     await waitFor(() => expect(port.connect).toHaveBeenCalledOnce(), { timeout: 3000 });
@@ -311,7 +311,7 @@ it('opens the sign-in page the runtime printed, for a browser that did not open'
   );
   expect(screen.getByText('1m 15s')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Copy link' })).not.toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Open in browser' }));
   expect(onOpenSignIn).toHaveBeenCalledWith('https://claude.example.com/oauth/authorize?state=1');
 });
 

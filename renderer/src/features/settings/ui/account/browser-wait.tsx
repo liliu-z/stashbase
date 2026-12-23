@@ -30,7 +30,7 @@ export function BrowserWait({
           className="size-5 text-muted-foreground motion-safe:animate-spin"
         />
         <p className="text-body font-medium text-foreground" role="status">
-          Finish signing in to StashBase in your browser.
+          Complete sign-in in your browser
         </p>
         {url && <SignInPageLink url={url} onOpen={onOpen} />}
       </div>

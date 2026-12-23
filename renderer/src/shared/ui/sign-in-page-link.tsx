@@ -41,9 +41,9 @@ export function SignInPageLink({
   const { copied, copy } = useClipboardCopy(url);
   return (
     <p className={cn('text-caption text-muted-foreground', className)}>
-      Need the sign-in page?{' '}
+      Didn&apos;t open?{' '}
       <button className={INLINE_ACTION_CLASS} onClick={() => onOpen(url)} type="button">
-        Open sign-in page
+        Open in browser
       </button>
       {' · '}
       <button

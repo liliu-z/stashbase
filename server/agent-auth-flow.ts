@@ -344,7 +344,7 @@ interface ClaudeBrowserCapture {
 /** Provide a `BROWSER` launcher for Claude sign-in unless the reader set their
  * own non-empty `BROWSER`, plus a per-attempt temp file that captures the real
  * browser-callback URL for desktop `shell.openExternal` handoff and UI
- * recovery (`Open sign-in page` / `Copy link`). */
+ * recovery (`Open in browser` / `Copy link`). */
 function prepareClaudeBrowserCapture(
   clientOpensBrowserRequested = false,
   platform: NodeJS.Platform = process.platform,

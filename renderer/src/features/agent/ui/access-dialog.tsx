@@ -40,7 +40,7 @@ function gateCopy(
   if (agent === DEFAULT_AGENT_ID)
     return {
       action: 'Sign in',
-      description: 'Runs on free monthly agent credits.',
+      description: 'Runs on free monthly Agent credits.',
       title: 'Sign in to use the StashBase Agent',
       waiting: null,
     };

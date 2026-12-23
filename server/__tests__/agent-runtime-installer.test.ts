@@ -892,7 +892,7 @@ test('the printed sign-in page reaches the status while the browser step runs', 
   assert.ok(codexStatus.signInAttempt?.id);
   assert.deepEqual(codexStatus, {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    message: 'Complete sign-in in your browser.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
     signInCommand: 'codex login',
     signInAttempt: { id: codexStatus.signInAttempt.id },
@@ -918,7 +918,7 @@ test('reauthentication after an expired login omits signInCommand while keeping 
   assert.ok(claudeStatus.signInAttempt?.id);
   assert.deepEqual(claudeStatus, {
     phase: 'authenticating',
-    message: 'Finish signing in to Claude in your browser — Claude may ask you to sign in again or click Authorize, and it can take a few minutes to connect.',
+    message: 'Complete sign-in in your browser — Claude may ask you to sign in again or click Authorize.',
     signInUrl: 'https://claude.ai/oauth/authorize?state=2',
     signInAttempt: { id: claudeStatus.signInAttempt.id, clientOpensBrowser: true },
   });
@@ -952,7 +952,7 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    message: 'Complete sign-in in your browser.',
     signInCommand: 'codex login',
     signInAttempt: { id: checking.signInAttempt.id },
   });
@@ -1018,7 +1018,7 @@ test('Antigravity sign-in tells the reader what to do while the runtime waits', 
   try {
     const status = coordinator.status('antigravity');
     assert.equal(status.phase, 'authenticating');
-    assert.equal(status.message, 'Finish signing in to Antigravity in your browser. Switch to the browser if it stays in the background.');
+    assert.equal(status.message, 'Complete sign-in in your browser.');
     assert.equal(status.signInUrl, undefined);
   } finally {
     finish();

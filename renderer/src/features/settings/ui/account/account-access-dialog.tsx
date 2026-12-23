@@ -38,7 +38,9 @@ export function AccountAccessDialog({
     ? 'Verify that you can receive sign-in codes at your account email.'
     : emailFallback
       ? 'Google sign-in could not finish. Sign in with an email code to continue.'
-      : 'Sign in to get free Agent credits every month.';
+      : launch
+        ? 'Sign in to get free Agent credits every month.'
+        : 'Get free Agent credits every month.';
   const skipAction = launch && (
     <Button
       className="mt-1 w-full"
