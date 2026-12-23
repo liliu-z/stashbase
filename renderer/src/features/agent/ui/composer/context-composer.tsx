@@ -368,6 +368,7 @@ export function AgentContextComposer({
           editor={mentionEditorSlot({
             chipPaths,
             appendSnapshot: voiceState.insertion,
+            draftOwner: session,
             listbox: panel.binding,
             onMentionAdded,
             onMentionPathsChange: setChippedPaths,

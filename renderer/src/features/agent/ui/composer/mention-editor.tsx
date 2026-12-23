@@ -68,6 +68,9 @@ export interface MentionEditorHandle {
 export interface MentionEditorProps {
   appendSnapshot?: { before: string; after: string } | null | undefined;
   ctx: InputMessageEditorContext;
+  /** Whose draft this is, when one mounted editor serves several in turn, as
+   *  Chat does. Undo starts over whenever it changes. */
+  draftOwner?: object;
   /** Paths whose `@path` runs in an externally supplied value become chips. */
   chipPaths: readonly string[];
   /** Per-path state shown as a dot in the chip; absent means ready. */
@@ -103,6 +106,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       chipPaths,
       appendSnapshot,
       ctx,
+      draftOwner,
       listbox,
       onMentionAdded,
       onMentionPathsChange,
@@ -132,6 +136,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     appendRef.current = appendSnapshot;
     const dismissedRef = useRef(false);
     const suppressOwner = useRef(false);
+    const undoOwner = useRef(draftOwner);
+    const undoHistory = useRef(new Compartment());
     const editable = useRef(new Compartment());
     const placeholderCompartment = useRef(new Compartment());
     const attributes = useRef(new Compartment());
@@ -250,7 +256,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         parent: host,
         state: EditorState.create({
           extensions: [
-            history(),
+            undoHistory.current.of(history()),
             invertedEffects.of((transaction) =>
               transaction.effects.flatMap((effect) => {
                 if (effect.is(addMention)) return [removeMention.of(effect.value)];
@@ -429,7 +435,12 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       // The skill is projected after the value so a re-synced document keeps
       // the armed token, whichever of the two changed.
       projectSkill(view, skill);
-    }, [appendSnapshot, chipPaths, ctx.value, skill]);
+      if (undoOwner.current === draftOwner) return;
+      undoOwner.current = draftOwner;
+      // Removing the extension drops its recorded edits; adding it starts over.
+      view.dispatch({ effects: undoHistory.current.reconfigure([]) });
+      view.dispatch({ effects: undoHistory.current.reconfigure(history()) });
+    }, [appendSnapshot, chipPaths, ctx.value, draftOwner, skill]);
 
     return (
       <div
