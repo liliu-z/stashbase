@@ -15,7 +15,9 @@ export const INLINE_ELEMENTS = 'a|abbr|acronym|b|bdi|bdo|big|cite|code|data|del|
 const INLINE_MARKUP = new RegExp(`^<(?:/?(?:${INLINE_ELEMENTS})[\\s/>]|!--.*-->$)`, 'is');
 
 const BLOCK_BREAK_TAG = /^<\s*(?:br\s*\/?|\/\s*(?:p|div|section|article|li|tr|h[1-6])\s*)>$/i;
-const TOKEN_OR_BREAK = /<[^>]+>|\r\n|\r|\n/g;
+/** A whole comment, a tag, or a line break. As in browsers, `<` only opens markup
+ *  before a letter, `/`, `!` or `?`, so `p < 0.05` stays text. */
+const TOKEN_OR_BREAK = /<!--[\s\S]*?-->|<[a-z/!?][^>]*>|\r\n|\r|\n/gi;
 
 export interface HtmlPlaintextWithLines {
   /** Extracted visible text, identical to `htmlToPlaintext(html)`. */
@@ -145,17 +147,18 @@ function extractBodyLines(
  */
 export function htmlToPlaintextWithLines(html: string): HtmlPlaintextWithLines {
   const lineStarts = buildLineStarts(html);
-  const tokenRe = /<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>|<h([1-6])\b[^>]*>([\s\S]*?)<\/h\2\s*>/gi;
+  // Comments come first so a heading or script inside one is not picked up.
+  const tokenRe = /<!--[\s\S]*?-->|<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>|<h([1-6])\b[^>]*>([\s\S]*?)<\/h\2\s*>/gi;
 
   const indexableSegments: RawSegment[] = [];
   const out: ExtractedLine[] = [];
   let indexableCursor = 0;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(html))) {
-    const [, skipTag, level, headingInner] = m;
+    const [, , level, headingInner] = m;
     indexableSegments.push({ text: html.slice(indexableCursor, m.index), offset: indexableCursor });
     indexableCursor = m.index + m[0].length;
-    if (skipTag) continue;
+    if (!level) continue;
     const bodyLines = extractBodyLines(indexableSegments, lineStarts);
     indexableSegments.length = 0;
     if (bodyLines.length > 0) {
