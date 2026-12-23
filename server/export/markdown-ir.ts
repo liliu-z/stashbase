@@ -50,6 +50,7 @@ export class MarkdownExportComplexityError extends Error {
 }
 
 const BR_HTML_TAG = /^<br\s*\/?>$/iu;
+const HTML_COMMENT = /<!--[\s\S]*?-->/gu;
 const MATH_CODE_LANG = /^(?:math|latex)$/iu;
 
 /** Extract optional leading YAML frontmatter (`--- ... ---`), keeping body intact. */
@@ -188,6 +189,7 @@ function splitInlineMath(text: string): ExportMarkdownNode[] {
 
 /** Normalize AST nodes:
  *  - Convert `<br>` / `<br/>` raw HTML nodes into proper `break` nodes.
+ *  - Drop HTML comments: they are the writer's private notes, not document text.
  *  - Convert fenced `math` / `latex` code blocks into display `math` nodes.
  *  - Convert standalone `$$...$$` paragraphs and inline math into `math` nodes.
  */
@@ -206,6 +208,10 @@ function normalizeNode(node: ExportMarkdownNode): ExportMarkdownNode {
   for (const child of node.children) {
     if (child.type === 'text' && child.value) {
       nextChildren.push(...splitInlineMath(child.value));
+    } else if (child.type === 'html' && child.value?.includes('<!--')) {
+      // An HTML block can hold a comment and visible text on the same line.
+      const visible = child.value.replace(HTML_COMMENT, '').trim();
+      if (visible) nextChildren.push(normalizeNode({ ...child, value: visible }));
     } else {
       nextChildren.push(normalizeNode(child));
     }

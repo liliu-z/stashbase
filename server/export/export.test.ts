@@ -242,6 +242,49 @@ test('PDF HTML export renders inline task checkboxes, <br> in tables, KaTeX Math
   });
 });
 
+test('DOCX and PDF exports leave out HTML comments and keep the text around them', async () => {
+  const input = {
+    sourcePath: 'proposal.md',
+    name: 'proposal.md',
+    markdown: [
+      '# Proposal',
+      '',
+      '<!-- PRIVATE block note -->',
+      '',
+      '<!-- PRIVATE note over',
+      '',
+      'several lines -->',
+      '',
+      '<!-- PRIVATE lead --> Text after a note',
+      '',
+      'Price is 500<!-- PRIVATE margin --> euros.',
+      '',
+      '- <!-- PRIVATE item --> First item',
+      '',
+      '| Item | Cost |',
+      '| - | - |',
+      '| Design<!-- PRIVATE cell --> | 200 |',
+      '',
+      'Keep <kbd>Ctrl</kbd> and `<!-- shown code -->`.',
+    ].join('\n'),
+  };
+
+  const { bytes } = await exportMarkdownToDocx(input);
+  const docXml = readZipEntries(bytes).get('word/document.xml')!.toString('utf8');
+  const { html } = await exportMarkdownToPdfHtml(input);
+
+  for (const output of [docXml, html]) {
+    assert.ok(!output.includes('PRIVATE'), 'comments stay out of the export');
+    assert.ok(!output.includes('several lines'), 'multi-line comments stay out of the export');
+    const text = output.replace(/<[^>]+>/gu, '');
+    for (const kept of ['Text after a note', 'Price is 500 euros.', 'First item', 'Design']) {
+      assert.ok(text.includes(kept), `keeps "${kept}"`);
+    }
+    assert.ok(text.includes('&lt;kbd&gt;Ctrl&lt;/kbd&gt;'), 'other raw HTML is unchanged');
+    assert.ok(text.includes('&lt;!-- shown code --&gt;'), 'a comment shown as code is kept');
+  }
+});
+
 test('export classifies >20MP images as too-large-skipped, blocks path traversal, and supports external standalone Markdown', async () => {
   await withRegisteredProject(async (projectDir) => {
     const over20MpPng = Buffer.from(TINY_PNG);
