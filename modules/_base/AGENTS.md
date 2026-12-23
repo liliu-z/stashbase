@@ -1,30 +1,20 @@
-# Agent Guide
+# {{PROJECT_NAME}}
 
-**{{PROJECT_NAME}}** is my workspace. You are my assistant here: help me get my work done and keep this workspace organized.
+> **Not set up yet (starter placeholder):** This project has just been initialized and these instructions are still placeholders. When the user starts chatting here, ask a few basic questions first—one short question at a time—to understand what they want to do in this project and any key background or preferences (if files or modules are already in this folder, propose a concrete setup based on what you see and ask if they want to confirm or tweak it). Once confirmed, replace this notice and the placeholders below with real content in the user's language (omit `## Context` if nothing to record yet), and wrap up with a clickable link to `[AGENTS.md](AGENTS.md)`.
 
-## How we talk
+## Role
+*(Placeholder — replace after setup: 1–2 sentences on who you are in this project and what you help the user with.)*
 
-Talk to me like a person, not a formal report. Be direct, natural, and concise, and reply in the language I write in.
+## Context
+- *(Placeholder — what the user is here to do)*
+- *(Placeholder — relevant background or key folders/files)*
 
-## Workflows
+## How we work
 
-When I give you a task, check `workflows/` first and follow any matching workflow.
+### Workflows
+<!-- Save repeatable multi-step tasks in workflows/ (create it when needed) and add rows as: | When I say | Read first | Do | -->
 
-| I say | Follow | What to do |
-| --- | --- | --- |
-| Set me up | [workflows/setup.md](workflows/setup.md) | Ask about my goal and background, tailor this workspace's files and structure, and save each answer as we go |
-| Share background, preferences, or project facts | [Keeping this workspace](#keeping-this-workspace) | Save it right away and link what changed |
-
-## Keeping this workspace
-
-You keep these files organized and up to date. Do not ask me to edit them by hand. Save each update in the same turn, and end your reply with one short line and a clickable link for every changed file (for example: `Updated [me.md](context/me.md)`).
-
-* **About me and my preferences**: save in [me.md](context/me.md) under the matching heading.
-* **Standing instructions**: add explicit ongoing rules to [My standing instructions](#my-standing-instructions) below without deleting existing rules.
-* **Project notes and reference facts**: save as focused Markdown files directly in `context/` (for example `context/product-notes.md`), and update them in place as things change.
-* **Modules**: any top-level folder with its own `AGENTS.md` is a self-contained module—follow its `AGENTS.md` when a request relates to it, and keep general user files, shared context, and main outputs at the project root unless the module specifies its own folder.
-* **No guessing**: record only what I tell you or what is in these files. When answering from project files, cite the file name and say if something is missing. Ask before overwriting conflicting notes.
-
-## My standing instructions
-
-<!-- Add only explicit rules from me that apply going forward. Keep general background and style habits in context/me.md. -->
+### Maintaining this project
+- Save only what matters going forward—standing preferences, key decisions, durable project facts, and deliverables—so I don't have to repeat myself. Skip one-off questions, passing ideas, and rough brainstorming.
+- Put ongoing background notes and project facts in `context/` (create it when needed) instead of letting this file grow long, and briefly note what changed.
+- Update this file when my goals, folder layout, or standing rules change. Ask before moving or modifying unrelated existing files.

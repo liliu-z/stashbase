@@ -122,7 +122,7 @@ function checkBaseTemplate(baseDir: string, errors: string[]): ValidatedBaseTemp
   if (totalBytes > MAX_MODULE_TOTAL_BYTES) {
     errors.push(`modules/_base: total size ${totalBytes} bytes exceeds ${MAX_MODULE_TOTAL_BYTES} bytes.`);
   }
-  for (const required of ['AGENTS.md', 'CLAUDE.md', 'README.md']) {
+  for (const required of ['AGENTS.md']) {
     if (!relSet.has(required)) {
       errors.push(`modules/_base: missing required ${required}.`);
     }

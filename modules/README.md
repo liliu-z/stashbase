@@ -10,26 +10,19 @@ When a user creates a project with one or more modules, StashBase builds a share
 
 ```text
 my-project/
-├── AGENTS.md           # Shared project rules
-├── CLAUDE.md           # `@AGENTS.md`
-├── README.md           # Project Guide
-├── context/            # Shared across all modules (me.md + any reference notes)
-├── workflows/
-│   └── setup.md        # Shared setup flow
+├── AGENTS.md           # Shared project rules (starter placeholders until set up)
 └── linkedin-ghostwriter/ # Self-contained module folder at root
     ├── AGENTS.md       # Automatically scanned and loaded at session start
     ├── .shortcuts.json # Module prompt shortcuts (hidden by default)
-    ├── context/        # Module-specific context
-    ├── workflows/      # Module-specific workflows
-    └── ...
+    └── ...             # Optional module-specific files created as needed
 ```
 
-- **Two-tier context:** Shared background and general style belong in the project's top-level `context/me.md` (and any other reference notes in `context/`). Module-specific rules, audience, and material live inside `<dir>/context/` and take precedence for that module's work.
+- **Two-tier context:** Shared background and reference notes live in `context/` at the project root (created on demand when first saved). Module-specific rules, audience, and material live inside `<dir>/` and take precedence for that module's work.
 - **Pure user files:** `module.json` and `cover.png` are used for Templates display and assembly only—they are not copied into the user's project.
 
 ## Shared Starter Shell (`modules/_base/`)
 
-The default files for every newly created project (`AGENTS.md`, `CLAUDE.md`, `README.md`, `context/me.md`, `workflows/setup.md`, and any optional empty directories listed in `base.json`) live in `modules/_base/` and are published alongside modules in `modules.json`. Merging updates to `modules/_base/` updates new projects automatically without an app release, while offline project creation falls back to the built-in copy.
+The default starter file for every newly created project (`AGENTS.md`, plus optional shared shortcuts or empty directories in `base.json`) lives in `modules/_base/` and is published alongside modules in `modules.json`. Merging updates to `modules/_base/` updates new projects automatically without an app release, while offline project creation falls back to the built-in copy. `context/` and `workflows/` are created on demand when the first file is saved there.
 
 Supported placeholders inside `modules/_base/` text files:
 
@@ -44,16 +37,15 @@ Each module lives at `modules/<id>/`:
 | `module.json` | Yes | Manifest describing the module for Templates and project assembly |
 | `AGENTS.md` | Yes | Agent rules and workflow routing for this module |
 | `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Templates cover image (≤ 512 KB, not copied to user projects) |
-| `workflows/setup.md` | Optional | Module-specific setup questions (skip general identity already in `context/me.md`) |
 | `index.html` | Optional | Interactive HTML entry page |
-| `context/`, `workflows/`, etc. | Optional | Ordinary Markdown folders for this module's work |
+| Additional `.md`/data folders | Optional | Ordinary Markdown files or subfolders when a module needs them |
 
 ### Path Convention Inside `<dir>/AGENTS.md`
 
 StashBase scans top-level `<dir>/AGENTS.md` files at session start and loads them alongside root project instructions across all runtimes. Because modules stay completely self-contained (deleting `<dir>/` removes the module's instructions and shortcuts with zero residue), keep every path unambiguous across all runtimes:
 
-- Write module paths with the module folder prefix: `<dir>/workflows/setup.md`, `<dir>/context/strategy.md`.
-- Reference shared project context at the project root: `context/me.md` and `context/`.
+- Write module paths with the module folder prefix: `<dir>/past-posts/`, `<dir>/plan.md`.
+- Reference shared project context at the project root: `context/` (never assuming it is pre-populated).
 
 ### `module.json` Schema
 
@@ -81,7 +73,7 @@ StashBase scans top-level `<dir>/AGENTS.md` files at session start and loads the
 ## Guidelines for Pull Requests
 
 1. **Stay atomic and composable:** Focus on one reusable capability (e.g., drafting posts, tracking papers, reviewing proposals) rather than a monolithic profession bundle. Open an issue first if you want to check scope before writing.
-2. **Respect the two-tier context model:** Never re-ask the user's general identity if `context/me.md` already has it; store module-specific rules inside `<dir>/context/`.
+2. **Respect the two-tier context model:** Keep module-specific notes inside `<dir>/` and treat root `context/` as optional shared context (never assume it is pre-populated).
 3. **Keep files lightweight:**
    - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
    - No hidden files (no `.gitkeep`), no symlinks, no binaries/PDFs/videos, and total module size ≤ 1 MB.
@@ -100,4 +92,4 @@ STASHBASE_LOCAL_MODULES_DIR="$PWD/modules" pnpm dev
 
 ### Prompt shortcuts
 
-Shared workspace shortcuts from `_base/base.json` (such as `Set me up`) are written to the new project's root `.shortcuts.json`. Each module's `shortcuts` (up to 30 entries) are written into its own `<dir>/.shortcuts.json` during both new-project creation and adding a template to an existing project, so deleting a module folder removes its shortcuts cleanly without touching the project root. StashBase merges root and top-level module `.shortcuts.json` files when loading shortcuts and routes edits/deletes back to the owning file. Keep shared workspace prompts in `_base/base.json` and put only module-specific shortcuts in each module. Keep hidden files out of module directories. Supply entries such as `{"label":"Post ideas","prompt":"What should I post?"}`. Both `id` and `prompt` are optional. A missing prompt follows the label. Omit `shortcuts` to use `quickPrompts` (long prompts keep their full text behind a shortened label). Use `"shortcuts":[]` to opt out.
+Optional shared workspace shortcuts from `_base/base.json` (empty by default) are written to the new project's root `.shortcuts.json` when non-empty. Each module's `shortcuts` (up to 30 entries) are written into its own `<dir>/.shortcuts.json` during both new-project creation and adding a template to an existing project, so deleting a module folder removes its shortcuts cleanly without touching the project root. StashBase merges root and top-level module `.shortcuts.json` files when loading shortcuts and routes edits/deletes back to the owning file. Keep hidden files out of module directories. Supply entries such as `{"label":"Post ideas","prompt":"What should I post?"}`. Both `id` and `prompt` are optional. A missing prompt follows the label. Omit `shortcuts` to use `quickPrompts` (long prompts keep their full text behind a shortened label). Use `"shortcuts":[]` to opt out.
