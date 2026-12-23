@@ -1211,6 +1211,17 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal(config.permission?.external_directory, 'ask');
   assert.equal(config.agent?.['stashbase-auto']?.mode, 'primary');
   assert.equal(config.agent?.['stashbase-turbo']?.mode, 'primary');
+  const turboPermission = config.agent?.['stashbase-turbo']?.permission as Record<string, unknown> | undefined;
+  // Wildcard allow in Turbo would override OpenCode's default-denied tools
+  // (question, plan_enter, plan_exit) and change the model tool list on mode switch.
+  assert.equal(turboPermission?.['*'], undefined);
+  assert.equal(turboPermission?.bash, 'allow');
+  assert.equal(turboPermission?.stashbase_delete_file, 'allow');
+  assert.equal(turboPermission?.edit, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).task, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).question, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).plan_enter, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).plan_exit, 'deny');
   assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, undefined);
   assert.equal((config.permission as Record<string, unknown>).stashbase_edit_file, undefined);
   assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, undefined);

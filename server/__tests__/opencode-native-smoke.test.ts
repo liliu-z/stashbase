@@ -366,10 +366,16 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(actionFor('stashbase-auto', 'stashbase_delete_file'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'stashbase_create_interactive_note'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'external_directory'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'question'), 'deny');
+  assert.equal(actionFor('stashbase-auto', 'plan_enter'), 'deny');
+  assert.equal(actionFor('stashbase-auto', 'plan_exit'), 'deny');
   assert.equal(actionFor('stashbase-turbo', 'bash'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'stashbase_delete_file'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'edit'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'task'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'question'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'plan_enter'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'plan_exit'), 'deny');
   stage = 'external read';
   const subscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const events: Event[] = [];
@@ -715,12 +721,21 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await runPanelTurn(false, `Overwrite ${externalOutput}.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Revised external draft', 'rejection must preserve the external file');
   allowPermission = true;
+  const requestBeforeTurbo = gatewayRequests.at(-1);
   socket.request({ t: 'set-mode', mode: 'turbo' });
   const turboStart = socket.events.length;
+  const callsBeforeTurbo = gatewayRequests.length;
   nextTool = { name: 'write', arguments: JSON.stringify({ filePath: externalOutput, content: 'Turbo external write' }) };
   await runPanelTurn(false, `Update ${externalOutput} in Turbo.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Turbo external write');
   assert.equal(socket.events.slice(turboStart).filter(event => event.t === 'permission').length, 0, 'Turbo must skip approval cards');
+  const turboRequest = gatewayRequests[callsBeforeTurbo];
+  assert.deepEqual(turboRequest?.tools, requestBeforeTurbo?.tools, 'switching Auto -> Turbo must keep the model tool list identical for prompt caching');
+  assert.deepEqual(
+    (turboRequest?.messages as Array<{ role?: string }> | undefined)?.filter(message => message.role === 'system'),
+    (requestBeforeTurbo?.messages as Array<{ role?: string }> | undefined)?.filter(message => message.role === 'system'),
+    'switching Auto -> Turbo must keep system instructions identical for prompt caching',
+  );
 
   socket.request({ t: 'set-mode', mode: 'auto' });
   stage = 'empty response recovery';
@@ -730,6 +745,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   emptyAfterTool = true;
   await runPanelTurn();
   assert.equal(gatewayRequests.length - callsBeforeRecovery, 3, 'write, empty continuation, recovered continuation');
+  assert.deepEqual(gatewayRequests[callsBeforeRecovery]?.tools, turboRequest?.tools, 'switching Turbo -> Auto must keep the model tool list identical for prompt caching');
   const recoveryEvents = socket.events.slice(recoveryStart) as Array<{ t: string; delta?: string; isError?: boolean }>;
   assert.equal(recoveryEvents.filter(event => event.t === 'tool-result').length, 1, 'recovery must not execute the write again');
   assert.ok(recoveryEvents.some(event => event.t === 'text' && event.delta?.includes('probe ok')));

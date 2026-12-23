@@ -246,7 +246,7 @@ export function buildOpenCodeConfig(
   const instruction = directory && ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md']
     .map((name) => path.resolve(directory, name)).find((file) => fs.existsSync(file));
   const defaultModel = defaultHostedAgentProfile(profiles)?.id ?? model.model;
-  const permission = {
+  const autoAskPermissions = {
     // Native edit/write/patch tools handle text edits both inside and outside the
     // project; handlePermission allows ordinary in-project writes, blocks
     // protected directories, and asks for external paths.
@@ -262,8 +262,15 @@ export function buildOpenCodeConfig(
     stashbase_move_file: 'ask',
     stashbase_delete_file: 'ask',
     stashbase_create_interactive_note: 'ask',
-    // Keep Default on one native agent for the project.
+  } as const;
+  const permission = {
+    ...autoAskPermissions,
+    // Keep Default on one native agent for the project, and keep OpenCode's
+    // unsupported interactive/mode-switch tools disabled in both modes.
     task: 'deny',
+    question: 'deny',
+    plan_enter: 'deny',
+    plan_exit: 'deny',
   } as NonNullable<Config['permission']> & Record<string, 'ask' | 'allow' | 'deny'>;
   return {
     autoupdate: false,
@@ -306,11 +313,14 @@ export function buildOpenCodeConfig(
         mode: 'primary',
         prompt: runtimeInstructions,
         permission: {
-          '*': 'allow',
+          // Allow only the Auto-gated rules instead of `'*': 'allow'`, so
+          // OpenCode's default-denied tools (`question`, `plan_enter`,
+          // `plan_exit`) stay excluded in both modes and mode switches keep
+          // the model tool list identical for prompt caching.
+          ...Object.fromEntries(Object.keys(autoAskPermissions).map((name) => [name, 'allow'])),
           // Keep native edits routed through handlePermission solely to block
           // protected directories (.git, .stashbase) without ever prompting.
           edit: 'ask',
-          task: 'deny',
         } as typeof permission,
       },
     },
