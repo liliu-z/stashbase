@@ -83,8 +83,8 @@ describe('Markdown local image resolution', () => {
       '![Diagram](./chart.png "System diagram")\n\n![Release](https://img.shields.io/badge/release.svg "Latest")\n',
     );
     const view = editor.editor.action((ctx) => ctx.get(editorViewCtx));
-    const rendered = root.querySelector('img');
-    const remote = root.querySelector('span[data-markdown-image="remote"]');
+    const rendered = root.querySelector('img'); // dom-contract: the image element's own attributes are what copy and paste reads back.
+    const remote = root.querySelector('span[data-markdown-image="remote"]'); // dom-contract: the editor publishes this attribute on remote placeholders.
     expect(rendered).not.toBeNull();
     expect(remote).not.toBeNull();
     if (!rendered || !remote) throw new Error('Expected rendered images');
@@ -117,14 +117,15 @@ describe('Markdown local image resolution', () => {
       '  <img alt="StashBase workspace" src="assets/readme/product-preview.png" />',
       '</picture>',
     ].join('\n');
-    const imgBlock = '<img src="assets/readme/diagram.svg" alt="Diagram" width="480" onerror="alert(1)" />';
+    const imgBlock =
+      '<img src="assets/readme/diagram.svg" alt="Diagram" width="480" onerror="alert(1)" />';
     const markdown = `${pictureBlock}\n\n${imgBlock}\n`;
 
     const { editor, root } = await mountEditor(markdown, 'README.md');
 
-    const picture = root.querySelector('picture');
+    const picture = root.querySelector('picture'); // dom-contract: <picture> has no role; the browser picks a theme source from this element.
     expect(picture).not.toBeNull();
-    const sources = [...(picture?.querySelectorAll('source') ?? [])];
+    const sources = [...(picture?.querySelectorAll('source') ?? [])]; // dom-contract: <source> has no role; its media and srcset choose the theme image.
     expect(sources).toHaveLength(2);
     expect(sources[0]?.getAttribute('media')).toBe('(prefers-color-scheme: dark)');
     expect(sources[0]?.getAttribute('srcset')).toBe(
@@ -134,13 +135,13 @@ describe('Markdown local image resolution', () => {
     expect(sources[1]?.getAttribute('srcset')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/product-preview.png',
     );
-    const pictureImg = picture?.querySelector('img');
+    const pictureImg = picture?.querySelector('img'); // dom-contract: the fallback image must stay inside its <picture>.
     expect(pictureImg?.getAttribute('src')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/product-preview.png',
     );
     expect(pictureImg?.getAttribute('alt')).toBe('StashBase workspace');
 
-    const standaloneImg = [...root.querySelectorAll('img')].find((el) => el.alt === 'Diagram');
+    const standaloneImg = [...root.querySelectorAll('img')].find((el) => el.alt === 'Diagram'); // dom-contract: the rendered element shows which source attributes survive.
     expect(standaloneImg?.getAttribute('src')).toBe(
       'http://127.0.0.1:8090/asset/__folder/%252Fproject/assets/readme/diagram.svg',
     );
@@ -190,9 +191,9 @@ describe('Markdown local image resolution', () => {
     ].join('\n');
 
     const { editor, root } = await mountEditor(markdown, 'README.md');
-    expect(root.querySelector('picture')).toBeNull();
-    expect(root.querySelector('img')).toBeNull();
-    expect(root.querySelector('script')).toBeNull();
+    expect(root.querySelector('picture')).toBeNull(); // dom-contract: no <picture> element may be created from remote or unsafe HTML.
+    expect(root.querySelector('img')).toBeNull(); // dom-contract: an <img> element would load the remote or escaping file.
+    expect(root.querySelector('script')).toBeNull(); // dom-contract: script elements have no role and must never reach the page.
 
     const pills = [...root.querySelectorAll<HTMLElement>('.stashbase-remote-image')];
     expect(pills.map((pill) => pill.textContent)).toEqual(['Remote banner', 'cdn.example.com']);

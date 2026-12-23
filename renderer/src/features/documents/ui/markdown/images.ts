@@ -300,7 +300,9 @@ export function localImages(resolveImageSrc: ResolveMarkdownImageSrc) {
               resolveImageSrc,
             );
             if (rendered) return rendered;
-            return base.toDOM ? base.toDOM(node) : ['span', { 'data-type': 'html', 'data-value': raw }, raw];
+            return base.toDOM
+              ? base.toDOM(node)
+              : ['span', { 'data-type': 'html', 'data-value': raw }, raw];
           },
         };
       });

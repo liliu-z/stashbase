@@ -24,8 +24,8 @@ import { startMarkdownEditorCreation } from '@/features/documents/application/ma
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
 import type { MarkdownViewMode } from '@/features/documents/domain/document';
-import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
 import { resolveDocumentAsset } from '@/features/documents/domain/link-target';
+import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
 import type { DocumentHeading } from '@/features/documents/domain/outline';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
