@@ -128,3 +128,36 @@ test('composeAgentRuntimeInstructions injects first-chat setup offer once for re
   await removeRecentAsync(root);
   assert.equal(hasProjectFirstChatStarted(root), false);
 });
+
+test('composeAgentRuntimeInstructions injects root AGENTS.md only when requested and not already imported by CLAUDE.md', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'runtime-root-agents-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  await fs.writeFile(path.join(root, 'AGENTS.md'), '\uFEFF# My Project\n\n## Role\nHelp with research.\n', 'utf8');
+
+  // Default (non-Claude) runtimes read root AGENTS.md natively and do not duplicate it.
+  const defaultInstructions = composeAgentRuntimeInstructions(root);
+  assert.doesNotMatch(defaultInstructions, /<project_instructions path="AGENTS\.md">/u);
+
+  // Claude requests root AGENTS.md injection when no CLAUDE.md exists.
+  const claudeWithoutClaudeMd = composeAgentRuntimeInstructions(root, { includeRootAgentsMd: true });
+  assert.match(claudeWithoutClaudeMd, /<project_instructions path="AGENTS\.md">/u);
+  assert.match(claudeWithoutClaudeMd, /Help with research\./u);
+
+  // If CLAUDE.md exists without `@AGENTS.md`, still inject root AGENTS.md.
+  await fs.writeFile(path.join(root, 'CLAUDE.md'), '# Extra Claude notes\n', 'utf8');
+  const claudeWithSeparateClaudeMd = composeAgentRuntimeInstructions(root, { includeRootAgentsMd: true });
+  assert.match(claudeWithSeparateClaudeMd, /<project_instructions path="AGENTS\.md">/u);
+
+  // If CLAUDE.md already imports `@AGENTS.md`, skip injection to avoid duplicating it.
+  await fs.writeFile(path.join(root, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+  const claudeWithImport = composeAgentRuntimeInstructions(root, { includeRootAgentsMd: true });
+  assert.doesNotMatch(claudeWithImport, /<project_instructions path="AGENTS\.md">/u);
+
+  // Oversized root AGENTS.md degrades to a read-on-demand pointer.
+  await fs.rm(path.join(root, 'CLAUDE.md'));
+  await fs.writeFile(path.join(root, 'AGENTS.md'), `${'a'.repeat(17 * 1024)}\n`, 'utf8');
+  const claudeOversized = composeAgentRuntimeInstructions(root, { includeRootAgentsMd: true });
+  assert.match(claudeOversized, /<project_instructions path="AGENTS\.md" status="read_on_demand">/u);
+  assert.doesNotMatch(claudeOversized, /a{100}/u);
+});

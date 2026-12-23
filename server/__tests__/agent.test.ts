@@ -104,6 +104,39 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
   assert.equal(appended, composeAgentRuntimeInstructions());
 });
 
+test("Claude injects root AGENTS.md when no CLAUDE.md imports it", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-root-agents-'));
+  t.after(() => {
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(folder, 'AGENTS.md'), '# Project\n\n## Role\nHelp edit drafts.\n', 'utf8');
+
+  let appended = '';
+  const ws = new FakeAgentWebSocket();
+  const session = new AgentSession(
+    ws as unknown as WebSocket,
+    'claude-root-agents-window',
+    undefined,
+    undefined,
+    'auto',
+    undefined,
+    undefined,
+    ((request: { options: { systemPrompt?: { append?: string } } }) => {
+      appended = request.options.systemPrompt?.append ?? '';
+      return fakeClaudeQuery();
+    }) as never,
+    () => '/fake/claude',
+    undefined,
+    folder,
+  );
+  t.after(() => session.dispose());
+
+  session.begin();
+  await settle();
+  assert.match(appended, /<project_instructions path="AGENTS\.md">/u);
+  assert.match(appended, /Help edit drafts\./u);
+});
+
 interface TurnEvent {
   t: string;
   state?: string;

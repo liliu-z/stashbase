@@ -124,6 +124,68 @@ const SKIP_MODULE_DIRS = new Set(['node_modules', '__pycache__', 'venv']);
 const MAX_MODULE_DIRS = 20;
 const MAX_MODULE_FILE_BYTES = 4 * 1024;
 const MAX_MODULE_TOTAL_BYTES = 16 * 1024;
+const MAX_ROOT_AGENTS_BYTES = 16 * 1024;
+const CLAUDE_AT_AGENTS_RE = /(?:^|\s)@(?:\.\/)?AGENTS\.md(?:\s|$)/m;
+
+function claudeFileReferencesAgentsMd(realRoot: string): boolean {
+  const candidate = path.join(realRoot, 'CLAUDE.md');
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(candidate);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.size > 64 * 1024) return false;
+  try {
+    const realCandidate = fs.realpathSync(candidate);
+    if (!filesystemPath.contains(realRoot, realCandidate)) return false;
+    const raw = fs.readFileSync(candidate, 'utf8');
+    return CLAUDE_AT_AGENTS_RE.test(raw.startsWith('\uFEFF') ? raw.slice(1) : raw);
+  } catch {
+    return false;
+  }
+}
+
+/** Loads root `AGENTS.md` for runtimes that do not read it natively (Claude Code).
+ * Skips injection when `CLAUDE.md` already imports `@AGENTS.md`. */
+function formatRootAgentsInstructions(projectRoot: string): string | null {
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(projectRoot);
+  } catch {
+    return null;
+  }
+  if (claudeFileReferencesAgentsMd(realRoot)) return null;
+
+  const candidate = path.join(realRoot, 'AGENTS.md');
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(candidate);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return null;
+  try {
+    const realCandidate = fs.realpathSync(candidate);
+    if (!filesystemPath.contains(realRoot, realCandidate)) return null;
+  } catch {
+    return null;
+  }
+
+  if (stat.size > MAX_ROOT_AGENTS_BYTES) {
+    return '<project_instructions path="AGENTS.md" status="read_on_demand">\nRead `AGENTS.md` at the project root and follow its instructions.\n</project_instructions>';
+  }
+
+  let raw: string;
+  try {
+    raw = fs.readFileSync(candidate, 'utf8');
+  } catch {
+    return null;
+  }
+  const trimmed = (raw.startsWith('\uFEFF') ? raw.slice(1) : raw).trim();
+  if (!trimmed) return null;
+  return `<project_instructions path="AGENTS.md">\n${trimmed}\n</project_instructions>`;
+}
 
 interface DiscoveredModuleInstructions {
   readonly absPath: string;
@@ -256,8 +318,10 @@ export function projectModuleInstructionsFingerprint(projectRoot: string): strin
  * quiet on-demand guide on later chats until root `AGENTS.md` exists). */
 export function composeAgentRuntimeInstructions(
   projectRoot?: string,
-  options?: { setupMode?: ProjectSetupInstructionMode },
+  options?: { setupMode?: ProjectSetupInstructionMode; includeRootAgentsMd?: boolean },
 ): string {
+  const rootInstructions =
+    projectRoot && options?.includeRootAgentsMd ? formatRootAgentsInstructions(projectRoot) : null;
   const moduleInstructions = projectRoot ? formatProjectModuleInstructions(projectRoot) : null;
   const setupMode =
     options?.setupMode ?? (projectRoot ? projectSetupInstructionMode(projectRoot) : 'none');
@@ -265,6 +329,7 @@ export function composeAgentRuntimeInstructions(
     STASHBASE_AGENT_ROLE,
     STASHBASE_AGENT_RUNTIME_POLICY,
     STASHBASE_MATH_FORMATTING,
+    rootInstructions,
     moduleInstructions,
     formatProjectSetupInstructions(setupMode),
   ].filter(Boolean).join('\n\n');

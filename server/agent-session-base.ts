@@ -105,10 +105,13 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
     cwd = this.cwd ?? undefined,
     options?: { resumed?: boolean },
   ): string {
+    // Claude Code only loads CLAUDE.md natively; inject root AGENTS.md when needed.
+    const includeRootAgentsMd = this.agentId === 'claude';
     if (options?.resumed) {
       const mode = cwd ? projectSetupInstructionMode(cwd) : 'none';
       return composeAgentRuntimeInstructions(cwd, {
         setupMode: mode === 'first-chat' ? 'on-demand' : mode,
+        includeRootAgentsMd,
       });
     }
     if (cwd && this.latchedSetupMode === null) {
@@ -116,6 +119,7 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
     }
     return composeAgentRuntimeInstructions(cwd, {
       setupMode: this.latchedSetupMode ?? 'none',
+      includeRootAgentsMd,
     });
   }
 
