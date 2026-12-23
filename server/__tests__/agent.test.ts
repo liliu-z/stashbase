@@ -457,7 +457,10 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   for (const name of ['Write', 'Edit', 'MultiEdit']) {
     const input = { file_path: path.join(external, 'requested.txt'), content: 'External draft' };
     const pending = canUseTool(name, input, { signal: new AbortController().signal, toolUseID: `external-${name}` });
-    for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === `external-${name}`); attempt++) await settle();
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && !permissionEvents().some(event => event.toolUseId === `external-${name}`)) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     const approval = permissionEvents().at(-1);
     assert.equal(approval.toolUseId, `external-${name}`, 'external native writes ask instead of receiving a project grant');
     const allow = name !== 'MultiEdit';

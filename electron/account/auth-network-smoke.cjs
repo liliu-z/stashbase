@@ -44,14 +44,23 @@ app.whenReady().then(async () => {
   const oauthSession = session.fromPartition('auth-network-smoke-oauth', { cache: false });
   const proxyConfig = { mode: 'pac_script', pacScript: `http://127.0.0.1:${pac.address().port}/proxy.pac` };
   await Promise.all([authSession.setProxy(proxyConfig), oauthSession.setProxy(proxyConfig)]);
-  // Wait for Chromium's network service to finish fetching the PAC script before
-  // `oauthSession.closeAllConnections()` runs on the first OAuth request; closing
-  // sockets mid-fetch triggers ERR_MANDATORY_PROXY_CONFIGURATION_FAILED on Windows.
-  const resolved = await Promise.all([
-    authSession.resolveProxy('https://api.stashbase.ai'),
-    oauthSession.resolveProxy('https://api.stashbase.ai'),
-  ]);
-  assert.deepEqual(resolved, [`PROXY 127.0.0.1:${proxyPort}`, `PROXY 127.0.0.1:${proxyPort}`]);
+  // Wait for Chromium's network service to finish fetching and applying the PAC
+  // script on both partitions before `oauthSession.closeAllConnections()` runs
+  // on the first OAuth request; closing sockets mid-fetch triggers
+  // ERR_MANDATORY_PROXY_CONFIGURATION_FAILED on Windows, while an immediate
+  // single `resolveProxy` call can still return DIRECT on macOS.
+  const expectedProxy = `PROXY 127.0.0.1:${proxyPort}`;
+  const proxyDeadline = Date.now() + 5_000;
+  let resolved = ['', ''];
+  while (Date.now() < proxyDeadline) {
+    resolved = await Promise.all([
+      authSession.resolveProxy('https://api.stashbase.ai'),
+      oauthSession.resolveProxy('https://api.stashbase.ai'),
+    ]);
+    if (resolved[0] === expectedProxy && resolved[1] === expectedProxy) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(resolved, [expectedProxy, expectedProxy]);
   let oauthReconnects = 0;
   bridge = await createAuthNetworkBridge({ fetch: (url, init) => {
     destinations.push(String(url));
