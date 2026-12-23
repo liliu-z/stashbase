@@ -24,9 +24,8 @@ import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.t
 import { filesystemPath } from './filesystem-path.ts';
 import {
   classifyProjectNativeWrite,
-  isAllowedTransientAttachmentRead,
-  isOrdinaryProjectRead,
-  isOrdinaryTempRead,
+  isAllowedAgentDirRead,
+  isAllowedAgentFileRead,
   isProtectedProjectWriteTarget,
   isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
@@ -520,10 +519,21 @@ export class OpenCodePanelSession extends AgentSessionBase {
     // ask for the tool permission before touching the file. Leave the decision
     // to that second gate when the preflight belongs to the same call and exact
     // target so external file access shows one approval card instead of two.
-    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List' || isNativeWrite)) {
+    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List' || item.name === 'Glob' || item.name === 'Grep' || isNativeWrite)) {
       const metadata = native.metadata ?? {};
       const actual = metadata.filepath;
-      const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+      const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
+      if ((item.name === 'List' || item.name === 'Glob' || item.name === 'Grep')) {
+        const dirTarget = actual ?? metadata.parentDir ?? requestedRaw;
+        const owner = this.permissionReview;
+        const allowedDir = await isAllowedAgentDirRead(dirTarget, this.cwd, this.nativeCwd);
+        if (owner.signal.aborted || this.permissionReview !== owner || this.closed || !this.turnInFlight()) return;
+        if (allowedDir) {
+          observe('local_allow');
+          await this.replyPermission(item.id, true);
+          return;
+        }
+      }
       if ((item.name === 'Read' || isNativeWrite) && native.tool?.callID && typeof requestedRaw === 'string' && requestedRaw && typeof actual === 'string') {
         const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.nativeCwd, requestedRaw);
         const owner = this.permissionReview;
@@ -572,16 +582,24 @@ export class OpenCodePanelSession extends AgentSessionBase {
       ? this.externalReadTargets.get(item.toolUseId) : undefined;
     if (externalReadTarget) {
       this.externalReadTargets.delete(item.toolUseId);
-      // OpenCode uses the path from its preflight. Rechecking a link's current
-      // landing could authorize a different file from the one it will open.
+      // OpenCode uses the path from its preflight. Check that exact target so
+      // non-sensitive external reads auto-allow while sensitive paths stay gated.
       item = { ...item, input: { ...item.input, filePath: externalReadTarget } };
+      const owner = this.permissionReview;
+      const allowedRead = await isAllowedAgentFileRead(externalReadTarget, this.cwd, this.nativeCwd);
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      if (allowedRead) {
+        observe('local_allow');
+        await this.replyPermission(item.id, true);
+        return;
+      }
     } else if (!isExternalPreflight && ['Read', 'List', 'Glob', 'Grep'].includes(item.name)) {
       const owner = this.permissionReview;
       const explicitTarget = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
       const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.nativeCwd);
-      const allowedRead = await isOrdinaryProjectRead(target, this.nativeCwd)
-        || await isOrdinaryTempRead(target, this.nativeCwd)
-        || (item.name === 'Read' && isAllowedTransientAttachmentRead(target, this.cwd));
+      const allowedRead = item.name === 'Read'
+        ? await isAllowedAgentFileRead(target, this.cwd, this.nativeCwd)
+        : await isAllowedAgentDirRead(target, this.cwd, this.nativeCwd);
       if (allowedRead) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');

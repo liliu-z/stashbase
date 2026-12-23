@@ -13,9 +13,8 @@ import type { AgentAccessMode } from './agent-contract.ts';
 import { isFailedToolStatus, type ToolFailureEvidence } from './agent-tool-failure.ts';
 import {
   classifyProjectNativeWrite,
+  isAllowedAgentDirRead,
   isAllowedAgentFileRead,
-  isOrdinaryProjectRead,
-  isOrdinaryTempRead,
   isProtectedProjectWriteTarget,
   isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
@@ -630,7 +629,7 @@ export interface AntigravityPermissionOutcome {
 }
 
 /** What the chat's mode lets a tool call do without asking the reader.
- * - Auto allows ordinary project and `/tmp` reads/searches, ordinary project
+ * - Auto allows non-sensitive local file reads and searches, ordinary project
  *   writes, routine shell commands (guarded against deletion/destructive ops,
  *   credentials, privilege/network/install CLIs, and protected dirs), and
  *   query-free public web reads; everything else asks (with coarse per-chat memory).
@@ -674,7 +673,7 @@ export async function antigravityToolDecisionDetail(
     case 'search': {
       if (tool.paths.length === 0) return { decision: 'ask', reason: 'outside_project' };
       for (const target of tool.paths) {
-        if (!await isOrdinaryProjectRead(target, cwd) && !await isOrdinaryTempRead(target, cwd)) {
+        if (!await isAllowedAgentDirRead(target, cwd)) {
           return { decision: 'ask', reason: isSensitiveAgentReadPath(target) ? 'sensitive_read' : 'outside_project' };
         }
       }

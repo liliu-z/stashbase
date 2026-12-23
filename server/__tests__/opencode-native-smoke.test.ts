@@ -659,21 +659,37 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.doesNotMatch(JSON.stringify(gatewayRequests.slice(protectedCalls)), /PRIVATE_FIXTURE_VALUE/);
   allowPermission = true;
 
-  stage = 'one decision per external native read';
+  stage = 'non-sensitive external read auto-allows and sensitive external read prompts once';
   const externalRead = path.join(outside, 'other-reference.txt');
   const externalAlias = path.join(fixtureRoot, 'references');
   fs.symlinkSync(outside, externalAlias, DIRECTORY_LINK);
+  fs.writeFileSync(externalRead, 'EXTERNAL_FIXTURE_AUTO_ALLOWED');
+  const externalAutoStart = socket.events.length;
+  nextTool = { name: 'read', arguments: JSON.stringify({ filePath: externalRead }) };
+  await runPanelTurn(false, `Read ${externalRead}.`);
+  assert.equal(
+    socket.events.slice(externalAutoStart).filter(event => event.t === 'permission').length,
+    0,
+    'non-sensitive external reads auto-allow in Auto mode',
+  );
+  assert.equal(
+    (socket.events.slice(externalAutoStart) as Array<{ t: string; content?: string; isError?: boolean }>)
+      .some(event => event.t === 'tool-result' && !event.isError && event.content?.includes('EXTERNAL_FIXTURE_AUTO_ALLOWED')),
+    true,
+  );
+
+  const externalSecret = path.join(outside, '.env');
   for (const allow of [true, false]) {
     const start = socket.events.length;
     const calls: number = gatewayRequests.length;
-    const content = allow ? 'EXTERNAL_FIXTURE_ALLOWED' : 'EXTERNAL_FIXTURE_DENIED';
-    fs.writeFileSync(externalRead, content);
+    const content = allow ? 'EXTERNAL_SECRET_ALLOWED' : 'EXTERNAL_SECRET_DENIED';
+    fs.writeFileSync(externalSecret, content);
     allowPermission = allow;
-    const filePath = allow ? externalRead : path.join(externalAlias, path.basename(externalRead));
+    const filePath = allow ? externalSecret : path.join(externalAlias, path.basename(externalSecret));
     nextTool = { name: 'read', arguments: JSON.stringify({ filePath }) };
     await runPanelTurn(false, `Read ${filePath}.`);
     const decisions = socket.events.slice(start).filter(event => event.t === 'permission');
-    assert.equal(decisions.length, 1, 'each external read needs its own decision, once');
+    assert.equal(decisions.length, 1, 'each sensitive external read needs its own decision, once');
     const result = socket.events.slice(start) as Array<{ t: string; content?: string; isError?: boolean }>;
     assert.equal(result.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(content)), allow);
     assert.equal(JSON.stringify(gatewayRequests.slice(calls)).includes(content), allow);

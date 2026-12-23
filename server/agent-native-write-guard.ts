@@ -4,9 +4,8 @@
  * in-project and external native writes flow through normal session permissions. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
 import {
+  isAllowedAgentDirRead,
   isAllowedAgentFileRead,
-  isOrdinaryProjectRead,
-  isOrdinaryTempRead,
   isProtectedProjectWriteTarget,
 } from './agent-file-permissions.ts';
 
@@ -111,11 +110,11 @@ export async function isOrdinaryClaudeRead(name: string, input: Record<string, u
   if (typeof target !== 'string') return false;
   return name === 'Read'
     ? isAllowedAgentFileRead(target, project, cwd)
-    : (await isOrdinaryProjectRead(target, project, cwd)) || (await isOrdinaryTempRead(target, project, cwd));
+    : isAllowedAgentDirRead(target, project, cwd);
 }
 
-/** Protect sensitive and external reads in Auto mode even when Claude's native
- * approval mode would skip canUseTool. Skipped entirely in Turbo mode. */
+/** Protect sensitive reads in Auto mode even when Claude's native approval mode
+ * would skip canUseTool. Skipped entirely in Turbo mode. */
 export function projectNativeReadGuard(
   project: string,
   requireApproval: (toolId: string, cwd: string) => void,

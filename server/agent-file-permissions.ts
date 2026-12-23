@@ -28,7 +28,7 @@ export async function isOrdinaryProjectRead(target: unknown, folder: string | nu
 
 /** True for an exact live transient chat attachment uploaded for `folder`.
  *  Use ONLY for read-only file-inspection tools (never shell writes/cd/exec). */
-export function isAllowedTransientAttachmentRead(target: unknown, folder: string | null): boolean {
+function isAllowedTransientAttachmentRead(target: unknown, folder: string | null): boolean {
   if (!folder || typeof target !== 'string' || !target.trim()) return false;
   if (target.split(/[\\/]/).includes('..')) return false;
   if (!filesystemPath.isAbsolute(target)) return false;
@@ -65,9 +65,7 @@ export async function isOrdinaryTempRead(target: unknown, folder: string | null,
     if (!inTemp) return false;
 
     // Never bypass project-bound transient attachment isolation.
-    const attachments = await realLandingPathAsync(attachRoot());
-    if (attachments && await filesystemPath.containsAsync(attachments, landing)) return false;
-    if (await filesystemPath.containsAsync(attachRoot(), abs)) return false;
+    if (await isInsideAttachmentRoot(abs, landing)) return false;
 
     // Never silently read another registered StashBase project that happens to live under temp.
     const registered = registeredRootForAbs(abs) ?? registeredRootForAbs(landing);
@@ -85,13 +83,58 @@ export async function isOrdinaryTempRead(target: unknown, folder: string | null,
   }
 }
 
-/** True for ordinary non-sensitive reads inside the bound project, system temp
- *  scratch space (`/tmp`), OR an exact live transient chat attachment uploaded
- *  for that bound project. */
+async function isInsideAttachmentRoot(abs: string, landing: string | null): Promise<boolean> {
+  const attachments = await realLandingPathAsync(attachRoot());
+  return (await filesystemPath.containsAsync(attachRoot(), abs))
+    || Boolean(attachments && landing && await filesystemPath.containsAsync(attachments, landing));
+}
+
+interface ResolvedNonSensitiveRead {
+  readonly abs: string;
+  readonly inAttachmentRoot: boolean;
+  readonly landing: string | null;
+}
+
+async function resolveNonSensitiveLocalRead(
+  target: unknown,
+  folder: string | null,
+  cwd: string | null,
+): Promise<ResolvedNonSensitiveRead | null> {
+  if (typeof target !== 'string' || !target.trim()) return null;
+  const base = cwd ?? folder;
+  if (!base && !filesystemPath.isAbsolute(target)) return null;
+  try {
+    const abs = base ? filesystemPath.absolute(target, base) : filesystemPath.absolute(target);
+    if (isSensitiveAgentReadPath(abs)) return null;
+    const landing = await realLandingPathAsync(abs);
+    if (landing && isSensitiveAgentReadPath(landing)) return null;
+    return {
+      abs,
+      inAttachmentRoot: await isInsideAttachmentRoot(abs, landing),
+      landing,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** True for any non-sensitive local file read (lexical and symlink landing),
+ *  while keeping sensitive credential paths and other projects' private
+ *  transient chat attachments gated behind explicit approval. */
 export async function isAllowedAgentFileRead(target: unknown, folder: string | null, cwd = folder): Promise<boolean> {
-  return (await isOrdinaryProjectRead(target, folder, cwd))
-    || isAllowedTransientAttachmentRead(target, folder)
-    || (await isOrdinaryTempRead(target, folder, cwd));
+  const resolved = await resolveNonSensitiveLocalRead(target, folder, cwd);
+  if (!resolved) return false;
+  if (!resolved.inAttachmentRoot) return true;
+  return isAllowedTransientAttachmentRead(resolved.abs, folder)
+    || Boolean(resolved.landing && isAllowedTransientAttachmentRead(resolved.landing, folder));
+}
+
+/** True for any non-sensitive local directory search/listing (lexical and
+ *  symlink landing), excluding sensitive credential paths and StashBase's
+ *  private transient-attachment store. */
+export async function isAllowedAgentDirRead(target: unknown, folder: string | null, cwd = folder): Promise<boolean> {
+  const resolved = await resolveNonSensitiveLocalRead(target, folder, cwd);
+  return Boolean(resolved && !resolved.inAttachmentRoot);
 }
 
 /** Whether a file-change grant remains entirely inside the opened folder. */
