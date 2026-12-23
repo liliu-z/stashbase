@@ -109,25 +109,15 @@ describe('Agent workspace', () => {
     expect(screen.queryByRole('button', { name: /^Crew\b/u })).toBeNull();
   });
 
-  it('cycles the blank composer through the three requests, and Tab takes the one showing', async () => {
-    const port = idleAgentSessionPort();
-    const { runtime } = renderWorkspace(port);
+  it('shows the quiet Ask, write, or edit placeholder in an empty chat', async () => {
+    const { port } = agentSessionPort();
+    renderWorkspace(port);
     await screen.findByText('What’s on your mind?');
     await agentGateLifted();
 
-    // Taking a suggestion fills the draft without starting a turn.
-    expect(screen.getByText('Brainstorm ideas from my notes')).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /Build/u })).toBeNull();
-
-    const field = screen.getByRole('textbox', { name: 'Message' });
-    await userEvent.click(field);
-    await userEvent.keyboard('{Tab}');
-
-    expect(draftOf(runtime)).toBe('Brainstorm ideas from my notes');
-    // Filled, not sent: the visible request stays the reader's to edit, so
-    // what the Agent receives is still exactly what the transcript records.
+    expect(screen.getByText('Ask, write, or edit…')).not.toBeNull();
+    expect(screen.queryByText('Brainstorm ideas from my notes')).toBeNull();
     expect(port.connect).not.toHaveBeenCalled();
-    expectFocused(field);
   });
 
   it('keeps the empty canvas quiet and puts provider choice in the composer', async () => {

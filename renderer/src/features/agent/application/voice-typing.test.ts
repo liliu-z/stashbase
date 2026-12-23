@@ -175,4 +175,30 @@ describe('conversation dictation', () => {
     await waitFor(() => expect(runtime.store.getState().draft).toBe('A dictated idea.'));
     expect(runtime.store.getState().draftLocked).toBe(false);
   });
+
+  it('auto-clears no-speech notice after a short pause and clears immediately when typing', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = speechFixture('');
+      const runtime = session(fixture);
+      await dictation(runtime).start();
+      await dictation(runtime).stop();
+      expect(dictation(runtime).store.getState().error).toBe('No speech detected.');
+
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(dictation(runtime).store.getState().error).toBe('No speech detected.');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dictation(runtime).store.getState().error).toBeNull();
+
+      await dictation(runtime).start();
+      await dictation(runtime).stop();
+      expect(dictation(runtime).store.getState().error).toBe('No speech detected.');
+
+      runtime.setDraft('Typing clears it');
+      expect(dictation(runtime).store.getState().error).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

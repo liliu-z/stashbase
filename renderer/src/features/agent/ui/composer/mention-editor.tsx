@@ -235,17 +235,6 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (!ctxRef.current.disabled) ctxRef.current.submit(options);
         return true;
       };
-      // Tab on an empty field takes the placeholder as the draft when the
-      // composer says it is a request, and only then: a hint is not a draft.
-      const acceptPlaceholder = (target: EditorView) => {
-        const field = ctxRef.current;
-        if (!field.acceptPlaceholder || field.disabled || target.state.doc.length > 0) return false;
-        target.dispatch({
-          changes: { from: 0, insert: field.placeholder },
-          selection: { anchor: field.placeholder.length },
-        });
-        return true;
-      };
       const view = new EditorView({
         parent: host,
         state: EditorState.create({
@@ -276,7 +265,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
               { key: 'Enter', run: () => runListboxKey('Enter') || submit() },
               { key: 'Alt-Enter', run: () => submit({ queue: true }) },
               { key: 'Shift-Enter', run: insertNewline },
-              { key: 'Tab', run: (target) => runListboxKey('Tab') || acceptPlaceholder(target) },
+              { key: 'Tab', run: () => runListboxKey('Tab') },
               { key: 'Escape', run: () => runListboxKey('Escape') },
               { key: 'Backspace', run: (target) => deleteMentionSelection(target, true) },
               { key: 'Delete', run: (target) => deleteMentionSelection(target, false) },

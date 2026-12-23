@@ -14,6 +14,7 @@ import { Elevated } from '@/components/ui/elevated';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { VoiceTypingRuntime } from '@/features/agent/application/voice-typing';
 import { useShape } from '@/lib/shape-context';
+import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { voiceModelQueryKey, type VoiceModelState } from '@/shared/domain/voice-typing';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -48,6 +49,9 @@ function micTooltip(state: VoiceModelState | undefined): string {
 export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
   const cache = useQueryClient();
   const shape = useShape();
+  const notice = useStore(voice.store, (snapshot) =>
+    snapshot.phase === 'idle' ? snapshot.error : null,
+  );
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [commandError, setCommandError] = useState<string | null>(null);
@@ -85,19 +89,30 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
 
   if (ready || unsupported || !state) {
     return (
-      <Tooltip content={micTooltip(state)} side="top">
-        <span className="inline-flex">
-          <Button
-            aria-label="Dictate in English"
-            disabled={!ready}
-            onClick={() => void voice.start()}
-            size="icon-compact"
-            variant="ghost"
-          >
-            <Mic />
-          </Button>
-        </span>
-      </Tooltip>
+      <>
+        <Tooltip
+          content={notice ?? micTooltip(state)}
+          side="top"
+          {...(notice ? { className: 'max-w-64 whitespace-normal', forceOpen: true } : {})}
+        >
+          <span className="inline-flex">
+            <Button
+              aria-label="Dictate in English"
+              disabled={!ready}
+              onClick={() => void voice.start()}
+              size="icon-compact"
+              variant="ghost"
+            >
+              <Mic />
+            </Button>
+          </span>
+        </Tooltip>
+        {notice && (
+          <span className="sr-only" role="status" aria-live="polite">
+            {notice}
+          </span>
+        )}
+      </>
     );
   }
 
@@ -222,6 +237,7 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
 export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
   const state = useStore(voice.store);
   const reducedMotion = useReducedMotion();
+  const sizeClasses = useSize();
   const stopButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     stopButton.current?.focus();
@@ -235,17 +251,22 @@ export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
         ? 'Recording'
         : state.phase === 'processing'
           ? 'Transcribing…'
-          : 'Recording needs attention';
+          : (state.error ?? 'Recording needs attention');
   const bars = Array.from({ length: 40 }, (_, index) => {
     const level = reducedMotion
       ? (state.levels.at(-1) ?? 0)
       : (state.levels[index - (40 - state.levels.length)] ?? 0);
-    const height = Math.max(2, Math.min(28, level * 28));
-    return `M${index * 4 + 2},${16 - height / 2}v${height}`;
+    const height = Math.max(2, Math.min(20, level * 20));
+    return `M${index * 4 + 2},${12 - height / 2}v${height}`;
   }).join(' ');
   return (
-    <div className="flex flex-wrap items-center gap-3 px-1 py-1">
-      <span aria-live="polite" role="status" className="text-caption text-muted-foreground">
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-2',
+        sizeClasses.nestedControl,
+      )}
+    >
+      <span aria-live="polite" role="status" className="min-w-0 text-caption text-muted-foreground">
         {label}
       </span>
       {state.phase === 'recording' && (
@@ -259,22 +280,32 @@ export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
         </span>
       )}
       {state.phase === 'recording' && (
-        <svg aria-hidden viewBox="0 0 160 32" className="h-8 min-w-12 flex-1 text-muted-foreground">
+        <svg aria-hidden viewBox="0 0 160 24" className="h-6 min-w-12 flex-1 text-muted-foreground">
           <path d={bars} stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
       )}
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
         {recording ? (
-          <Button
-            key="stop"
-            ref={stopButton}
-            aria-label="Stop recording"
-            size="icon-compact"
-            variant="primary"
-            onClick={() => void voice.stop()}
-          >
-            <Square fill="currentColor" />
-          </Button>
+          <>
+            <Button
+              key="cancel-recording"
+              size="compact"
+              variant="tertiary"
+              onClick={() => void voice.cancel()}
+            >
+              Cancel
+            </Button>
+            <Button
+              key="stop"
+              ref={stopButton}
+              aria-label="Stop recording"
+              size="icon-compact"
+              variant="primary"
+              onClick={() => void voice.stop()}
+            >
+              <Square fill="currentColor" />
+            </Button>
+          </>
         ) : state.phase === 'processing' ? (
           <Button
             key="cancel"

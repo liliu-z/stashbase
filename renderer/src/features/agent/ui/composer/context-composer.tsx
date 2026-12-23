@@ -73,7 +73,6 @@ export interface AgentContextComposerProps {
   /** Present when the runtime can take a follow-up into the running turn. */
   onSteer?: ((text: string) => void) | undefined;
   placeholder: string;
-  placeholderIsPrompt?: boolean;
   queue: QueuedMessage[];
   rightSlot?: ReactNode;
   sendable?: boolean;
@@ -111,7 +110,6 @@ export function AgentContextComposer({
   onSend,
   onSteer,
   placeholder,
-  placeholderIsPrompt = false,
   queue,
   rightSlot,
   sendable = true,
@@ -124,7 +122,6 @@ export function AgentContextComposer({
   const voiceState = useStore(
     voice?.store ?? noVoice,
     useShallow((voiceSnapshot) => ({
-      error: voiceSnapshot.error,
       insertion: voiceSnapshot.insertion,
       locked: voiceSnapshot.phase !== 'idle',
     })),
@@ -337,11 +334,6 @@ export function AgentContextComposer({
         }}
       >
         {!locked && <MentionRowsListbox id={listboxId} panel={panel} />}
-        {voiceState.error && (
-          <FailureLine className="m-0 px-3 pt-2" tone="capability">
-            {voiceState.error}
-          </FailureLine>
-        )}
         {!attachments && uploads.length > 0 && (
           <FailureLine className="m-0 px-3 pt-2" tone="input">
             This agent cannot use these uploads. Remove them or choose another agent.
@@ -398,7 +390,6 @@ export function AgentContextComposer({
           onStop={onStop}
           onValueChange={session.setDraft}
           placeholder={placeholder}
-          placeholderIsPrompt={placeholderIsPrompt}
           previewSlot={
             !locked && tileValidations.length > 0 ? (
               <div aria-label="Attached context" className="contents" role="list">

@@ -70,7 +70,31 @@ export function createVoiceTyping(options: {
   let unsent = false;
   let unsentBaseline: string | null = null;
   let cleanupId: string | null = null;
+  let errorTimer: ReturnType<typeof setTimeout> | undefined;
   const current = (operation: Operation) => active === operation && !options.signal.aborted;
+  const clearErrorTimer = () => {
+    clearTimeout(errorTimer);
+    errorTimer = undefined;
+  };
+  store.subscribe((state, prev) => {
+    if (
+      state.phase === 'idle' &&
+      state.error &&
+      (state.error !== prev.error || prev.phase !== 'idle')
+    ) {
+      clearErrorTimer();
+      const message = state.error;
+      const timeoutMs = message === 'No speech detected.' ? 3_000 : 6_000;
+      errorTimer = setTimeout(() => {
+        errorTimer = undefined;
+        if (store.getState().phase === 'idle' && store.getState().error === message) {
+          store.setState({ error: null });
+        }
+      }, timeoutMs);
+    } else if (!state.error || state.phase !== 'idle') {
+      clearErrorTimer();
+    }
+  });
 
   async function cleanup(id: string) {
     cleanupId = id;
@@ -228,6 +252,9 @@ export function createVoiceTyping(options: {
     store,
     ports: options.ports,
     draftChanged() {
+      if (store.getState().phase === 'idle' && store.getState().error) {
+        store.setState({ error: null });
+      }
       if (!options.getDraft() || options.getDraft() === unsentBaseline) {
         unsent = false;
         unsentBaseline = null;
@@ -361,6 +388,7 @@ export function createVoiceTyping(options: {
   options.signal.addEventListener(
     'abort',
     () => {
+      clearErrorTimer();
       void runtime.cancel();
     },
     { once: true },
