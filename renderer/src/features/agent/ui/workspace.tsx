@@ -223,10 +223,11 @@ function ChatWorkspace({
     !state.draftLocked &&
     state.delivery !== 'unknown' &&
     !preferencesUnavailable
-      ? (primary: boolean, blockId?: string) => (
+      ? (primary: boolean, blockId?: string, surface: 'inline' | 'dialog' = 'inline') => (
           <StashBaseOffer
             creditLabel={creditOffer.label}
             primary={primary}
+            surface={surface}
             newChat={!agentSessionIsUnstarted(active.store.getState())}
             onChoose={() => {
               const switched = access.open
@@ -509,7 +510,14 @@ function ChatWorkspace({
         agent={access.agent}
         alternative={
           access.open &&
-          offer?.(access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused))
+          offer?.(
+            access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused),
+            undefined,
+            'dialog',
+          )
+        }
+        alternativePrimary={
+          access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused)
         }
         needsSignIn={access.needsSignIn}
         needsProviderReset={access.needsProviderReset}

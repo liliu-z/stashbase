@@ -174,6 +174,7 @@ export function AgentAccessDialog({
   onConfirm,
   onCancel,
   alternative,
+  alternativePrimary = false,
   onOpenSignIn,
   onCopySignInLink,
   onCopySignInCommand,
@@ -190,6 +191,7 @@ export function AgentAccessDialog({
   onConfirm(): void;
   onCancel(): void;
   alternative?: ReactNode;
+  alternativePrimary?: boolean;
   onOpenSignIn(url: string): void;
   onCopySignInLink?: (() => void) | undefined;
   onCopySignInCommand?: (() => void) | undefined;
@@ -228,9 +230,9 @@ export function AgentAccessDialog({
       <DialogContent
         initialFocus="panel"
         width={showDetails || (failure && needsProviderReset) ? 'wide' : 'narrow'}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain"
       >
-        <DialogHeader>
+        <DialogHeader className="pr-8">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
@@ -295,11 +297,17 @@ export function AgentAccessDialog({
           <Button onClick={onCancel} variant="tertiary">
             {showFailureState ? 'Cancel' : 'Not now'}
           </Button>
-          <Button loading={working} onClick={() => onConfirm()} variant="primary">
+          <Button
+            loading={working}
+            onClick={() => onConfirm()}
+            variant={!working && alternative && alternativePrimary ? 'tertiary' : 'primary'}
+          >
             {showFailureState ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>
-        {!working && alternative}
+        {!working && alternative && (
+          <div className="mt-4 border-t border-border/60 pt-4">{alternative}</div>
+        )}
       </DialogContent>
     </Dialog>
   );

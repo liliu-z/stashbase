@@ -311,7 +311,7 @@ it('hands a native draft to account sign-in without sending it or changing the p
   typeInto(composer, text);
   await user.click(screen.getByRole('button', { name: 'Send' }));
   const gate = within(await screen.findByRole('dialog', { name: 'Connect Codex' }));
-  expect(gate.getByText('Sign in for free monthly credits.')).not.toBeNull();
+  expect(gate.queryByText('Sign in for free monthly credits.')).toBeNull();
   await user.click(gate.getByRole('button', { name: 'Try StashBase Agent' }));
   const account = within(await screen.findByRole('dialog', { name: 'Sign in to StashBase' }));
   await user.click(account.getByRole('button', { name: 'Continue with Google' }));
@@ -391,7 +391,7 @@ it.each([
     expect(Boolean(gate.queryByRole('button', { name: 'Try StashBase Agent' }))).toBe(
       label !== null,
     );
-    expect(gate.queryByText(/credits? left$/u)?.textContent ?? null).toBe(label);
+    expect(gate.queryByText(/credits? left$/u)).toBeNull();
     expect(gate.queryByText(/free monthly credits/i)).toBeNull();
     await user.click(gate.getByRole('button', { name: 'Not now' }));
     expect(screen.queryByRole('dialog')).toBeNull();
