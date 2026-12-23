@@ -1,12 +1,9 @@
 name: Upstream compatibility audit
 
 on:
-  # Off-peak daily schedule: 23:37 UTC (07:37 CST / mid-to-late afternoon US Pacific).
-  # Runs ahead of the global 00:00 UTC midnight cron backlog (which frequently delays
-  # or drops scheduled workflows), before the Asia workday starts, and staggered away
-  # from release-channels.yml (`17 */6 * * *`) and crash-spike (`12,42 * * * *`).
-  schedule:
-    - cron: '37 23 * * *'
+  # Triggered daily at 23:37 UTC (07:37 CST) via workflow_dispatch by Cloudflare
+  # Cron (`scripts/cloudflare-cron/wrangler.toml`) to avoid GitHub Actions
+  # `on.schedule` multi-hour delays.
   workflow_call:
     inputs:
       only:
@@ -18,6 +15,11 @@ on:
     inputs:
       only:
         description: Comma-separated runtimes to audit (empty audits all)
+        required: false
+        default: ''
+        type: string
+      trigger_source:
+        description: Optional trigger label override (e.g. schedule when dispatched by Cloudflare Cron)
         required: false
         default: ''
         type: string
@@ -194,5 +196,5 @@ jobs:
             --agents audit-artifacts/upstream-agents.json \
             --external-result "${{ needs.external-surfaces.result }}" \
             --agents-result "${{ needs.upstream-agents.result }}" \
-            --event "${{ github.event_name }}" \
+            --event "${{ inputs.trigger_source || github.event_name }}" \
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

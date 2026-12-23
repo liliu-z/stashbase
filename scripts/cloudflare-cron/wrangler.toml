@@ -1,0 +1,17 @@
+name = "stashbase-github-cron"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[vars]
+GITHUB_REPO = "liliu-z/stashbase"
+GITHUB_REF = "main"
+
+[triggers]
+crons = [
+  "37 23 * * *",
+  "12,42 * * * *",
+]
+
+[observability]
+enabled = true

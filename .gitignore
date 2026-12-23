@@ -62,3 +62,7 @@ native/transcription/build.nosync/
 
 # Isolated development profiles may contain local account sessions.
 .local/ui-debug/
+
+# Cloudflare Wrangler local dev state and secrets.
+.wrangler/
+.dev.vars

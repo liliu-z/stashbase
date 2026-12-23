@@ -1,10 +1,9 @@
 name: PostHog crash spike escalation
 
 on:
-  # Check every 30 minutes at off-peak minutes (:12, :42), staggered from the
-  # daily health patrol (23:47 UTC) and upstream audit (23:37 UTC).
-  schedule:
-    - cron: '12,42 * * * *'
+  # Triggered every 30 minutes (:12, :42) via workflow_dispatch by Cloudflare
+  # Cron (`scripts/cloudflare-cron/wrangler.toml`) to avoid GitHub Actions
+  # `on.schedule` dropped/delayed runs.
   workflow_dispatch:
     inputs:
       window_minutes:

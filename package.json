@@ -90,7 +90,7 @@
     "test:agent:native": "node --import tsx --test server/__tests__/agent-native-smoke.test.ts",
     "test:opencode:native": "node --import tsx --test server/__tests__/opencode-native-smoke.test.ts",
     "test:mcp": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/mcp-http-settings.test.ts server/__tests__/mcp-http-service.test.ts server/__tests__/mcp-http-transport.test.ts server/__tests__/shutdown-cleanup.test.ts",
-    "test:release-gate": "node --test scripts/require-green-ci.test.mjs scripts/select-release-tag.test.mjs scripts/notify-upstream-audit-feishu.test.mjs scripts/posthog-crash-spike-alert.test.mjs scripts/posthog-alert-masking.test.mjs",
+    "test:release-gate": "node --test scripts/require-green-ci.test.mjs scripts/select-release-tag.test.mjs scripts/notify-upstream-audit-feishu.test.mjs scripts/posthog-crash-spike-alert.test.mjs scripts/posthog-alert-masking.test.mjs scripts/cloudflare-cron/worker.test.mjs",
     "test:package-inputs": "node --test scripts/packaging/inputs.test.mjs scripts/packaging/extractor-component.test.mjs scripts/packaging/native-cache.test.mjs scripts/packaging/extractor-release.test.mjs",
     "test:icons": "node --test scripts/icons/encode.test.mjs",
     "test:macos-signing": "node --test scripts/macos-release-contract.test.mjs scripts/apple-ticket.test.cjs",
