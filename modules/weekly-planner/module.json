@@ -3,7 +3,7 @@
   "name": "Weekly Planner",
   "category": "planning",
   "description": "Stay on top of weekly priorities, progress, and reviews.",
-  "about": "Add a simple weekly rhythm to any project or personal workspace.\n\n1. Start the week: click \"Plan my week\" to review carryover items and pick 3 to 5 clear priorities saved in weeks/ at the project root.\n\n2. Wrap up Friday: click \"Weekly review\" to log what shipped, spot what blocked you, and carry forward only what still matters.",
+  "about": "1. Click \"Plan my week\" to review open items. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click \"Weekly review\" at the end of the week. It logs what got done, notes blockers, and carries over what's left.",
   "dir": "weekly-planner",
   "order": 10,
   "shortcuts": [

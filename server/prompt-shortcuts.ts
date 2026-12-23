@@ -1,124 +1,22 @@
-import fsSync from 'node:fs';
+import crypto from 'node:crypto';
+import type fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   SHORTCUTS_FILE_NAME,
   SHORTCUT_LIMITS,
-  isProjectInstructionFileName,
   shortcutIdSchema,
   type ShortcutWire,
-  type ShortcutSuggestionWire,
   type ShortcutDraftWire,
   type ProjectShortcutsWire,
 } from '../shared/protocols/http/prompt-shortcuts.ts';
-import { writeFileAtomic } from './atomic-write.ts';
 import { saveFileContent } from './file-save.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { runWithFolderRoot } from './folder.ts';
-import { appDataRoot } from './local-data.ts';
+import { registeredFolderRootsAsync, runWithFolderRoot } from './folder.ts';
 import { errorCode, logger } from './log.ts';
-import { fileChanged, readTextSnapshotAsync } from './text-file-transaction.ts';
+import { fileChanged, readTextSnapshotAsync, type TextSnapshot } from './text-file-transaction.ts';
 
 const log = logger('prompt-shortcuts');
-
-const PROJECT_MEMORY_SUGGESTION: ShortcutSuggestionWire = {
-  id: 'set-up-project-memory',
-  label: 'Set up project memory',
-  prompt: [
-    'Look through this folder to understand what this project is for, then create a concise `AGENTS.md` tailored to it:',
-    '1. Briefly state what this project is about, your role and responsibilities here, and how we should work together.',
-    "2. Include clear rules so I don't have to repeat myself—save project background, facts, and preferences in `context/`, save repeatable workflows in `workflows/`, and record explicit ongoing rules in `AGENTS.md` (linking any files you update).",
-    '',
-    "Save `AGENTS.md` directly without modifying existing project files, and only create `context/` or `workflows/` when saving the first file there (don't leave empty folders behind). In chat, keep your reply brief with a clickable link to `AGENTS.md` so I can review it directly—don't paste the full file—and ask 1–2 short follow-up questions only if anything is unclear.",
-  ].join('\n'),
-};
-
-type DismissedSuggestionsMap = Record<string, string[]>;
-
-let dismissedCachePath: string | null = null;
-let dismissedCache: DismissedSuggestionsMap | null = null;
-
-function dismissedSuggestionsFilePath(): string {
-  return path.join(appDataRoot(), 'state', 'dismissed-shortcut-suggestions.json');
-}
-
-function folderSuggestionKey(folderPath: string): string {
-  return filesystemPath.identity(filesystemPath.absolute(folderPath));
-}
-
-function loadDismissedSuggestions(): DismissedSuggestionsMap {
-  const file = dismissedSuggestionsFilePath();
-  if (dismissedCache && dismissedCachePath === file) return dismissedCache;
-  const loaded: DismissedSuggestionsMap = {};
-  try {
-    if (fsSync.existsSync(file)) {
-      const parsed: unknown = JSON.parse(fsSync.readFileSync(file, 'utf8'));
-      if (isRecord(parsed)) {
-        for (const [key, value] of Object.entries(parsed)) {
-          if (!Array.isArray(value)) continue;
-          const ids = Array.from(
-            new Set(value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)),
-          );
-          if (ids.length > 0) loaded[key] = ids;
-        }
-      }
-    }
-  } catch (error) {
-    log.warn('failed to read dismissed shortcut suggestions store:', error);
-  }
-  dismissedCachePath = file;
-  dismissedCache = loaded;
-  return loaded;
-}
-
-function saveDismissedSuggestions(next: DismissedSuggestionsMap): void {
-  const file = dismissedSuggestionsFilePath();
-  try {
-    writeFileAtomic(file, JSON.stringify(next, null, 2));
-    dismissedCachePath = file;
-    dismissedCache = next;
-  } catch (error) {
-    log.warn('failed to save dismissed shortcut suggestions store:', error);
-  }
-}
-
-function isSuggestionDismissed(folderPath: string, suggestionId: string): boolean {
-  const ids = loadDismissedSuggestions()[folderSuggestionKey(folderPath)];
-  return Array.isArray(ids) && ids.includes(suggestionId);
-}
-
-export function dismissShortcutSuggestion(folderPath: string, suggestionId: string): void {
-  const key = folderSuggestionKey(folderPath);
-  const current = loadDismissedSuggestions();
-  const existing = current[key] ?? [];
-  if (existing.includes(suggestionId)) return;
-  saveDismissedSuggestions({
-    ...current,
-    [key]: [...existing, suggestionId],
-  });
-}
-
-export function clearDismissedShortcutSuggestions(folderPath: string): void {
-  const key = folderSuggestionKey(folderPath);
-  const current = loadDismissedSuggestions();
-  if (!(key in current)) return;
-  const next = { ...current };
-  delete next[key];
-  saveDismissedSuggestions(next);
-}
-
-async function hasRootInstructionFileAsync(folderPath: string): Promise<boolean> {
-  try {
-    const entries = await fs.readdir(folderPath, { withFileTypes: true });
-    return entries.some(
-      (entry) =>
-        (entry.isFile() || entry.isSymbolicLink()) && isProjectInstructionFileName(entry.name),
-    );
-  } catch {
-    // Unreadable or unavailable roots must not surface write-oriented suggestions.
-    return true;
-  }
-}
 
 export interface ParsedShortcuts {
   problem: string | null;
@@ -249,20 +147,157 @@ export function parseShortcutsFile(content: string | null): ParsedShortcuts {
   };
 }
 
+const SKIP_SHORTCUT_MODULE_DIRS = new Set(['node_modules', '__pycache__', 'venv']);
+const MAX_SHORTCUT_MODULE_DIRS = 20;
+
+interface LoadedShortcutFile {
+  readonly parsed: ParsedShortcuts;
+  readonly relPath: string;
+  readonly snapshot: TextSnapshot;
+}
+
+interface ResolvedShortcutOwner {
+  readonly file: LoadedShortcutFile | null;
+  readonly indexInFile: number;
+  readonly rawId: string;
+  readonly shortcut: ShortcutWire;
+}
+
+interface LoadedProjectShortcuts {
+  readonly moduleFiles: LoadedShortcutFile[];
+  readonly owners: Map<string, ResolvedShortcutOwner>;
+  readonly rootParsed: ParsedShortcuts;
+  readonly rootSnapshot: TextSnapshot | null;
+  readonly shortcuts: ShortcutWire[];
+  readonly version: string | null;
+}
+
+async function nestedProjectIdentitiesAsync(realRoot: string): Promise<Set<string>> {
+  const rootIdentity = await filesystemPath.identityAsync(realRoot);
+  const nested = new Set<string>();
+  try {
+    for (const root of await registeredFolderRootsAsync()) {
+      const identity = await filesystemPath.identityAsync(root);
+      if (identity !== rootIdentity) nested.add(identity);
+    }
+  } catch {
+    /* Tests or uninitialized configs simply have no nested registered projects. */
+  }
+  return nested;
+}
+
+async function discoverModuleShortcutFilesAsync(folderPath: string): Promise<LoadedShortcutFile[]> {
+  let realRoot: string;
+  try {
+    realRoot = await fs.realpath(folderPath);
+  } catch {
+    return [];
+  }
+
+  let entries: fsSync.Dirent[];
+  try {
+    entries = await fs.readdir(realRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const nestedProjects = await nestedProjectIdentitiesAsync(realRoot);
+  const dirs = entries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        !SKIP_SHORTCUT_MODULE_DIRS.has(entry.name.toLowerCase()),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const files: LoadedShortcutFile[] = [];
+  for (const entry of dirs) {
+    if (files.length >= MAX_SHORTCUT_MODULE_DIRS) break;
+    const dirAbs = path.join(realRoot, entry.name);
+    if (nestedProjects.has(await filesystemPath.identityAsync(dirAbs))) continue;
+    const candidate = path.join(dirAbs, SHORTCUTS_FILE_NAME);
+    const stat = await fs.lstat(candidate).catch(() => null);
+    if (!stat?.isFile()) continue;
+    const realCandidate = await fs.realpath(candidate).catch(() => null);
+    if (!realCandidate || !(await filesystemPath.containsAsync(realRoot, realCandidate))) continue;
+    const relPath = `${entry.name}/${SHORTCUTS_FILE_NAME}`;
+    try {
+      const snapshot = await readTextSnapshotAsync(relPath);
+      if (!snapshot) continue;
+      const parsed = parseShortcutsFile(snapshot.content);
+      if (parsed.problem !== null) {
+        log.warn(`ignoring invalid module shortcuts file ${relPath} in ${folderPath}: ${parsed.problem}`);
+        continue;
+      }
+      files.push({ parsed, relPath, snapshot });
+    } catch (error) {
+      log.warn(`could not read module shortcuts file ${relPath} in ${folderPath}:`, error);
+    }
+  }
+  return files;
+}
+
+function compositeShortcutsVersion(
+  rootSnapshot: TextSnapshot | null,
+  moduleFiles: readonly LoadedShortcutFile[],
+): string | null {
+  if (moduleFiles.length === 0) return rootSnapshot?.version ?? null;
+  const payload = JSON.stringify([
+    [SHORTCUTS_FILE_NAME, rootSnapshot?.version ?? null],
+    ...moduleFiles.map((file) => [file.relPath, file.snapshot.version]),
+  ]);
+  return `v2:${crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32)}`;
+}
+
+async function loadProjectShortcutsInRoot(folderPath: string): Promise<LoadedProjectShortcuts> {
+  const rootSnapshot = await readTextSnapshotAsync(SHORTCUTS_FILE_NAME);
+  const rootParsed = parseShortcutsFile(rootSnapshot?.content ?? null);
+  const moduleFiles = await discoverModuleShortcutFilesAsync(folderPath);
+
+  const takenIds = new Set<string>(rootParsed.shortcuts.map((item) => item.id));
+  const owners = new Map<string, ResolvedShortcutOwner>();
+  const moduleShortcuts: ShortcutWire[] = [];
+
+  for (const file of moduleFiles) {
+    file.parsed.shortcuts.forEach((item, indexInFile) => {
+      const exposedId = takenIds.has(item.id) ? shortcutIdFromLabel(item.id, takenIds) : item.id;
+      takenIds.add(exposedId);
+      const shortcut: ShortcutWire = exposedId === item.id ? item : { ...item, id: exposedId };
+      moduleShortcuts.push(shortcut);
+      owners.set(exposedId, { file, indexInFile, rawId: item.id, shortcut });
+    });
+  }
+
+  const rootFile: LoadedShortcutFile | null = rootSnapshot
+    ? { parsed: rootParsed, relPath: SHORTCUTS_FILE_NAME, snapshot: rootSnapshot }
+    : null;
+  rootParsed.shortcuts.forEach((item, indexInFile) => {
+    owners.set(item.id, { file: rootFile, indexInFile, rawId: item.id, shortcut: item });
+  });
+
+  return {
+    moduleFiles,
+    owners,
+    rootParsed,
+    rootSnapshot,
+    shortcuts: [...moduleShortcuts, ...rootParsed.shortcuts],
+    version: compositeShortcutsVersion(rootSnapshot, moduleFiles),
+  };
+}
+
 export async function readProjectShortcuts(folderPath: string): Promise<ProjectShortcutsWire> {
   try {
-    const snapshot = await runWithFolderRoot(folderPath, () =>
-      readTextSnapshotAsync(SHORTCUTS_FILE_NAME),
+    const loaded = await runWithFolderRoot(folderPath, () =>
+      loadProjectShortcutsInRoot(folderPath),
     );
-    const { shortcuts, problem } = parseShortcutsFile(snapshot?.content ?? null);
-    const suggestions =
-      snapshot === null &&
-      problem === null &&
-      !isSuggestionDismissed(folderPath, PROJECT_MEMORY_SUGGESTION.id) &&
-      !(await hasRootInstructionFileAsync(folderPath))
-        ? [PROJECT_MEMORY_SUGGESTION]
-        : [];
-    return { folderPath, shortcuts, suggestions, problem, version: snapshot?.version ?? null };
+    const { rootParsed, shortcuts, version } = loaded;
+    return {
+      folderPath,
+      shortcuts,
+      problem: rootParsed.problem,
+      version,
+    };
   } catch (error) {
     if (errorCode(error) !== 'FOLDER_NOT_FOUND') {
       log.warn(`could not read ${SHORTCUTS_FILE_NAME} in ${folderPath}:`, error);
@@ -270,7 +305,6 @@ export async function readProjectShortcuts(folderPath: string): Promise<ProjectS
     return {
       folderPath,
       shortcuts: [],
-      suggestions: [],
       problem: 'Could not read .shortcuts.json.',
       version: null,
     };
@@ -283,34 +317,69 @@ export async function changeShortcut(
   change: ShortcutDraftWire | string,
 ) {
   await runWithFolderRoot(folderPath, async () => {
-    const current = await readTextSnapshotAsync(SHORTCUTS_FILE_NAME);
-    if ((current?.version ?? null) !== baseVersion) throw fileChanged(current?.version ?? null);
-    const { entries, shortcuts, root, problem } = parseShortcutsFile(current?.content ?? null);
-    if (problem)
-      throw Object.assign(new Error(problem), { status: 409, code: 'INVALID_SHORTCUT_FILE' });
+    const loaded = await loadProjectShortcutsInRoot(folderPath);
+    if (loaded.version !== baseVersion) throw fileChanged(loaded.version);
+
     const id = typeof change === 'string' ? change : change.id;
-    const index = shortcuts.findIndex((item) => item.id === id);
-    if (id && index < 0) throw fileChanged(baseVersion);
-    if (typeof change === 'string') entries.splice(index, 1);
-    else {
-      if (!id && entries.length >= SHORTCUT_LIMITS.shortcuts)
-        throw Object.assign(new Error('Shortcut limit reached.'), {
-          status: 400,
-          code: 'SHORTCUT_LIMIT',
+    if (id) {
+      const owner = loaded.owners.get(id);
+      if (!owner || !owner.file) throw fileChanged(loaded.version);
+      const { file, indexInFile, rawId } = owner;
+      if (file.parsed.problem) {
+        throw Object.assign(new Error(file.parsed.problem), {
+          status: 409,
+          code: 'INVALID_SHORTCUT_FILE',
         });
-      const old = entries[index];
-      const item = {
-        ...(isRecord(old) ? old : {}),
-        ...change,
-        id: id ?? shortcutIdFromLabel(change.label, new Set(shortcuts.map((item) => item.id))),
-      };
-      if (change.prompt === undefined) delete item.prompt;
-      entries[index < 0 ? entries.length : index] = item;
+      }
+      const entries = [...file.parsed.entries];
+      if (typeof change === 'string') {
+        entries.splice(indexInFile, 1);
+      } else {
+        const old = entries[indexInFile];
+        const item = {
+          ...(isRecord(old) ? old : {}),
+          ...change,
+          id: rawId,
+        };
+        if (change.prompt === undefined) delete item.prompt;
+        entries[indexInFile] = item;
+      }
+      await saveFileContent(
+        file.relPath,
+        `${JSON.stringify({ ...file.parsed.root, shortcuts: entries }, null, 2)}\n`,
+        { baseVersion: file.snapshot.version },
+      );
+      return;
     }
+
+    if (typeof change === 'string') throw fileChanged(loaded.version);
+    if (loaded.rootParsed.problem) {
+      throw Object.assign(new Error(loaded.rootParsed.problem), {
+        status: 409,
+        code: 'INVALID_SHORTCUT_FILE',
+      });
+    }
+    if (
+      loaded.rootParsed.entries.length >= SHORTCUT_LIMITS.shortcuts ||
+      loaded.shortcuts.length >= SHORTCUT_LIMITS.shortcuts
+    ) {
+      throw Object.assign(new Error('Shortcut limit reached.'), {
+        status: 400,
+        code: 'SHORTCUT_LIMIT',
+      });
+    }
+    const entries = [...loaded.rootParsed.entries];
+    const takenIds = new Set(loaded.shortcuts.map((item) => item.id));
+    const item = {
+      ...change,
+      id: shortcutIdFromLabel(change.label, takenIds),
+    };
+    if (change.prompt === undefined) delete item.prompt;
+    entries.push(item);
     await saveFileContent(
       SHORTCUTS_FILE_NAME,
-      JSON.stringify({ ...root, shortcuts: entries }, null, 2) + '\n',
-      { baseVersion: baseVersion ?? 'absent' },
+      `${JSON.stringify({ ...loaded.rootParsed.root, shortcuts: entries }, null, 2)}\n`,
+      { baseVersion: loaded.rootSnapshot?.version ?? 'absent' },
     );
   });
 }

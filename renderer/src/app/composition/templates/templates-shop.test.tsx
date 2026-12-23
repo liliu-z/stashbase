@@ -1,7 +1,8 @@
 /**
  * J13 at the renderer composition boundary: browsing pluggable modules from
- * Welcome ("Use in new project") and from inside an open project ("Add to this
- * project"), and creating a clean project with only Project name and Location.
+ * Welcome and from inside an open project (both offering "Add to existing
+ * project" and "Use in new project"), and creating a clean project with only
+ * Project name and Location.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -67,6 +68,7 @@ function harness({
     updatedFiles: ['AGENTS.md'],
   }));
   const snapshot = projectRegistrySnapshot();
+  const lifecycle = projectLifecycle();
   const dependencies = appDependencies({
     templates: templatesPort({
       loadIndex: vi.fn(async () => ({ modules })),
@@ -77,7 +79,7 @@ function harness({
         files: filesApi({
           load: vi.fn(async () => listing([], existingFolders)),
         }),
-        lifecycle: projectLifecycle(),
+        lifecycle,
         project: projectApi({
           load: vi.fn(async () => ({
             ...snapshot,
@@ -96,7 +98,7 @@ function harness({
       <App dependencies={dependencies} />
     </Providers>,
   );
-  return { addModule, create, openExternal };
+  return { addModule, create, lifecycle, openExternal };
 }
 
 describe('Templates shop and Create project', () => {
@@ -108,22 +110,19 @@ describe('Templates shop and Create project', () => {
     expect(screen.queryByRole('dialog', { name: 'Templates' })).toBeNull();
     await waitFor(() => {
       fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
-      expect(
-        within(screen.getByRole('dialog', { name: 'Templates' })).getByRole('heading', {
-          name: 'LinkedIn Posts',
-        }),
-      ).not.toBeNull();
+      expect(screen.getByRole('dialog', { name: 'LinkedIn Posts' })).not.toBeNull();
     });
 
-    const page = screen.getByRole('dialog', { name: 'Templates' });
-    expect(within(page).getByRole('heading', { name: 'About' })).not.toBeNull();
+    const page = screen.getByRole('dialog', { name: 'LinkedIn Posts' });
+    expect(within(page).getByText('Draft LinkedIn posts in your voice.')).not.toBeNull();
     expect(within(page).getByText('Why I made this.')).not.toBeNull();
     expect(within(page).queryByText(/Contributed by/u)).toBeNull();
 
+    expect(within(page).getByRole('button', { name: 'Add to existing project' })).not.toBeNull();
     await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
     expect(
-      within(dialog).getByText('Copy this template into a local folder on your computer.'),
+      within(dialog).getByText('Create a new project folder with this template included.'),
     ).not.toBeNull();
     expect(
       within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Project name' }).value,
@@ -146,6 +145,32 @@ describe('Templates shop and Create project', () => {
     );
   });
 
+  it('copies a template into an existing registered project from Welcome and opens it', async () => {
+    const { addModule, create, lifecycle } = harness({ folderOpen: false });
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: /LinkedIn Posts/u });
+    fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
+
+    await user.click(within(page).getByRole('button', { name: 'Add to existing project' }));
+    const menu = await screen.findByRole('menu', { name: 'Add to existing project' });
+    await user.click(within(menu).getByRole('menuitem', { name: new RegExp(RESEARCH_FOLDER.name) }));
+
+    await waitFor(() =>
+      expect(addModule).toHaveBeenCalledWith(
+        RESEARCH_FOLDER.path,
+        'linkedin-posts',
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(create).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(lifecycle.enterFolder).toHaveBeenCalledWith(RESEARCH_FOLDER.path, expect.any(AbortSignal)),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull());
+  });
+
   it('adds a template directly into the current project when browsing Templates inside a folder', async () => {
     const { addModule, create } = harness({
       existingFolders: ['paper-wiki'],
@@ -155,17 +180,18 @@ describe('Templates shop and Create project', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
     const shelf = await screen.findByRole('dialog', { name: 'Templates' });
-    expect(within(shelf).getByText('Add a template to this project.')).not.toBeNull();
+    expect(within(shelf).getByText('Modular folders with agent instructions.')).not.toBeNull();
 
     // Templates whose folder already exists in this project show an Added indicator.
     const paperCard = within(shelf).getByRole('button', { name: /Paper Wiki/u });
     expect(within(paperCard).getByText('Added')).not.toBeNull();
 
     await user.click(within(shelf).getByRole('button', { name: /LinkedIn Posts/u }));
-    const page = await screen.findByRole('dialog', { name: 'Templates' });
-    expect(within(page).queryByRole('button', { name: 'Use in new project' })).toBeNull();
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
+    expect(within(page).getByRole('button', { name: 'Use in new project' })).not.toBeNull();
+    expect(within(page).queryByRole('button', { name: 'Add to existing project' })).toBeNull();
 
-    await user.click(within(page).getByRole('button', { name: 'Add to this project' }));
+    await user.click(within(page).getByRole('button', { name: 'Add to current project' }));
     await waitFor(() =>
       expect(addModule).toHaveBeenCalledWith(
         RESEARCH_FOLDER.path,
@@ -174,7 +200,7 @@ describe('Templates shop and Create project', () => {
       ),
     );
     expect(create).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Templates' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull());
   });
 
   it('keeps the Templates detail open and shows an error when adding to the current project fails', async () => {
@@ -191,15 +217,15 @@ describe('Templates shop and Create project', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
     await user.click(await screen.findByRole('button', { name: /LinkedIn Posts/u }));
-    const page = await screen.findByRole('dialog', { name: 'Templates' });
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
 
-    await user.click(within(page).getByRole('button', { name: 'Add to this project' }));
+    await user.click(within(page).getByRole('button', { name: 'Add to current project' }));
     expect(
       await within(page).findByText('A folder for this template already exists in this project.'),
     ).not.toBeNull();
-    expect(screen.getByRole('dialog', { name: 'Templates' })).not.toBeNull();
+    expect(screen.getByRole('dialog', { name: 'LinkedIn Posts' })).not.toBeNull();
 
-    await user.click(within(page).getByRole('button', { name: 'Add to this project' }));
+    await user.click(within(page).getByRole('button', { name: 'Add to current project' }));
     expect(
       await within(page).findByText('This template could not be added to the project.'),
     ).not.toBeNull();

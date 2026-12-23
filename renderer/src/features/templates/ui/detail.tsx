@@ -1,8 +1,10 @@
 /** One Template entry's page, and the section frame its spec sheet is built
  *  from. The reasoning behind the order of the page sits on the component. */
-import { ArrowLeft, Check } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Folder } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { DropdownContent, DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
+import { MenuItem } from '@/components/ui/menu-item';
 import type { TemplateEntry } from '@/features/templates/domain/entry';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
@@ -72,7 +74,10 @@ function StepText({ text }: { text: string }) {
     if (match.index > from) parts.push(text.slice(from, match.index));
     parts.push(
       <span
-        className={cn('bg-foreground/[0.07] px-1.5 py-0.5 whitespace-nowrap', shape.chip)}
+        className={cn(
+          'inline-block border border-border bg-surface-3 px-2.5 py-1 align-baseline text-caption leading-none font-medium whitespace-nowrap text-foreground/90',
+          shape.circle,
+        )}
         key={match.index}
       >
         {match[1] ?? match[2]}
@@ -84,109 +89,89 @@ function StepText({ text }: { text: string }) {
   return parts;
 }
 
-/** A section of the spec sheet: one quiet label over one artifact. */
-function Section({
-  children,
-  className,
-  label,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  label: string;
-}) {
-  return (
-    <section className={cn('flex min-w-0 flex-col gap-2', className)}>
-      <h4 className="m-0 text-caption font-medium tracking-wide text-muted-foreground uppercase">
-        {label}
-      </h4>
-      {children}
-    </section>
-  );
+export interface TemplateTargetProject {
+  readonly added?: boolean | undefined;
+  readonly current?: boolean | undefined;
+  readonly description?: string | undefined;
+  readonly name: string;
+  readonly path: string;
 }
+
+const NO_EXISTING_PROJECTS: readonly TemplateTargetProject[] = [];
 
 /** Details show one cover and the project introduction. Local acquisition
  * and window allocation belong to the shared project-entry flow. */
 export function TemplateEntryPage({
-  actionLabel = 'Use in new project',
-  added = false,
-  copying,
+  adding = false,
+  creating = false,
   entry,
+  existingProjects = NO_EXISTING_PROJECTS,
   failure = null,
+  onAddToProject,
   onBack,
-  onCopy,
+  onCreateProject,
   onOpenExternal,
 }: {
-  actionLabel?: string;
-  added?: boolean;
-  copying: boolean;
+  adding?: boolean;
+  creating?: boolean;
   entry: TemplateEntry;
+  existingProjects?: readonly TemplateTargetProject[] | undefined;
   failure?: string | null;
+  onAddToProject?: ((entry: TemplateEntry, projectPath: string) => void) | undefined;
   onBack(): void;
-  onCopy(entry: TemplateEntry): void;
+  onCreateProject(entry: TemplateEntry): void;
   onOpenExternal?: ((href: string) => void) | undefined;
 }) {
+  const currentProject = existingProjects.find((project) => project.current) ?? null;
+  const canAddToExisting = Boolean(onAddToProject && existingProjects.length > 0);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* The website's order: the name across the top, then the cover on the
-       * left and the introduction beside it, so one template reads the same
-       * in both places. */}
-      <div className="mb-6 min-w-0 shrink-0">
-        <h3 className="m-0 text-title font-semibold tracking-tight text-foreground">
-          {entry.name}
-        </h3>
-        <p className="m-0 mt-1.5 text-body leading-relaxed text-muted-foreground">
-          {entry.description}
-        </p>
-      </div>
-
       <div
         className={cn(
-          'grid min-h-0 flex-1 content-start gap-8 overflow-y-auto',
-          '@2xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,1fr)] @2xl:overflow-hidden',
+          'grid min-h-0 flex-1 content-start items-start gap-6 overflow-y-auto',
+          '@xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]',
         )}
       >
-        <div className="min-w-0 @2xl:min-h-0">
+        <div className="min-w-0">
           <TemplateScreenshot name={entry.name} screenshot={entry.screenshot} />
         </div>
 
-        <div className="scroll-fade flex min-w-0 flex-col gap-5 [--scroll-fade-size:1.25rem] @2xl:min-h-0 @2xl:overflow-y-auto">
-          <Section label="About">
-            {entry.about ? (
-              <div className="flex flex-col gap-3 text-body leading-relaxed text-foreground">
-                {aboutBlocks(entry.about).map((block) =>
-                  block.kind === 'paragraph' ? (
-                    <p
-                      className={cn('m-0', block.aside && 'text-muted-foreground')}
-                      key={block.key}
-                    >
-                      {block.text}
-                    </p>
-                  ) : (
-                    <ol
-                      className="m-0 flex list-none flex-col gap-2 p-0 [counter-reset:step]"
-                      key={block.key}
-                    >
-                      {block.steps.map((step) => (
-                        <li
-                          className="relative pl-6 [counter-increment:step] before:absolute before:left-0 before:text-muted-foreground before:tabular-nums before:content-[counter(step)'.']"
-                          key={step.key}
-                        >
-                          {step.lead ? <span className="font-medium">{step.lead}: </span> : null}
-                          <StepText text={step.text} />
-                        </li>
-                      ))}
-                    </ol>
-                  ),
-                )}
-              </div>
-            ) : (
-              <p className="m-0 text-body leading-relaxed text-muted-foreground">
-                The introduction for this template isn’t published yet.
-              </p>
-            )}
-          </Section>
+        <div className="flex min-w-0 flex-col gap-3">
+          {entry.about ? (
+            <div className="flex flex-col gap-3 text-body leading-relaxed text-foreground">
+              {aboutBlocks(entry.about).map((block) =>
+                block.kind === 'paragraph' ? (
+                  <p
+                    className={cn('m-0', block.aside && 'text-muted-foreground')}
+                    key={block.key}
+                  >
+                    {block.text}
+                  </p>
+                ) : (
+                  <ol
+                    className="m-0 flex list-none flex-col gap-2 p-0 [counter-reset:step]"
+                    key={block.key}
+                  >
+                    {block.steps.map((step) => (
+                      <li
+                        className="relative pl-6 [counter-increment:step] before:absolute before:left-0 before:text-muted-foreground before:tabular-nums before:content-[counter(step)'.']"
+                        key={step.key}
+                      >
+                        {step.lead ? <span className="font-medium">{step.lead}: </span> : null}
+                        <StepText text={step.text} />
+                      </li>
+                    ))}
+                  </ol>
+                ),
+              )}
+            </div>
+          ) : (
+            <p className="m-0 text-body leading-relaxed text-muted-foreground">
+              The introduction for this template isn’t published yet.
+            </p>
+          )}
           {entry.author && (
-            <p className="m-0 pt-2 text-caption text-muted-foreground">
+            <p className="m-0 pt-1 text-caption text-muted-foreground">
               Contributed by{' '}
               {entry.authorUrl ? (
                 <a
@@ -219,7 +204,7 @@ export function TemplateEntryPage({
         </FailureLine>
       )}
 
-      <div className="mt-4 flex shrink-0 items-center justify-between gap-4 border-t border-border pt-4">
+      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
         <div className="flex min-w-0 items-center gap-3">
           <Button
             className="shrink-0 px-1.5"
@@ -231,20 +216,84 @@ export function TemplateEntryPage({
             All templates
           </Button>
         </div>
-        {added ? (
-          <Button className="shrink-0" disabled leadingIcon={Check} variant="tertiary">
-            Added to project
-          </Button>
-        ) : (
-          <Button
-            className="shrink-0"
-            loading={copying}
-            onClick={() => onCopy(entry)}
-            variant="primary"
-          >
-            {actionLabel}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
+          {currentProject ? (
+            <>
+              <Button
+                className="shrink-0"
+                disabled={adding}
+                loading={creating}
+                onClick={() => onCreateProject(entry)}
+                variant="tertiary"
+              >
+                Use in new project
+              </Button>
+              {currentProject.added ? (
+                <Button className="shrink-0" disabled leadingIcon={Check} variant="tertiary">
+                  Added to project
+                </Button>
+              ) : (
+                <Button
+                  className="shrink-0"
+                  disabled={!onAddToProject || creating}
+                  loading={adding}
+                  onClick={() => onAddToProject?.(entry, currentProject.path)}
+                  variant="primary"
+                >
+                  Add to current project
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {canAddToExisting ? (
+                <DropdownMenu disabled={adding || creating}>
+                  <DropdownTrigger
+                    render={
+                      <Button
+                        className="shrink-0"
+                        disabled={creating}
+                        loading={adding}
+                        trailingIcon={ChevronDown}
+                        variant="tertiary"
+                      >
+                        Add to existing project
+                      </Button>
+                    }
+                  />
+                  <DropdownContent align="end" className="max-h-72 min-w-60 overflow-y-auto">
+                    {existingProjects.map((project) => {
+                      const description = project.added ? 'Already added' : project.description;
+                      return (
+                        <MenuItem
+                          {...(description ? { description } : {})}
+                          disabled={Boolean(project.added) || adding || creating}
+                          icon={project.added ? Check : Folder}
+                          key={project.path}
+                          label={project.name}
+                          onSelect={() => onAddToProject?.(entry, project.path)}
+                        />
+                      );
+                    })}
+                  </DropdownContent>
+                </DropdownMenu>
+              ) : (
+                <Button className="shrink-0" disabled variant="tertiary">
+                  Add to existing project
+                </Button>
+              )}
+              <Button
+                className="shrink-0"
+                disabled={adding}
+                loading={creating}
+                onClick={() => onCreateProject(entry)}
+                variant="primary"
+              >
+                Use in new project
+              </Button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

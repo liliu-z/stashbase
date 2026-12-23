@@ -10,14 +10,15 @@ When a user creates a project with one or more modules, StashBase builds a share
 
 ```text
 my-project/
-├── AGENTS.md           # Shared rules + `@<dir>/AGENTS.md` links for each module
+├── AGENTS.md           # Shared project rules
 ├── CLAUDE.md           # `@AGENTS.md`
-├── README.md           # Unified Project Guide (lists installed modules)
+├── README.md           # Project Guide
 ├── context/            # Shared across all modules (me.md + any reference notes)
 ├── workflows/
-│   └── setup.md        # Shared setup, then chains each module's setup
-└── linkedin-ghostwriter/ # Example module laid out directly at root
-    ├── AGENTS.md
+│   └── setup.md        # Shared setup flow
+└── linkedin-ghostwriter/ # Self-contained module folder at root
+    ├── AGENTS.md       # Automatically scanned and loaded at session start
+    ├── .shortcuts.json # Module prompt shortcuts (hidden by default)
     ├── context/        # Module-specific context
     ├── workflows/      # Module-specific workflows
     └── ...
@@ -33,8 +34,6 @@ The default files for every newly created project (`AGENTS.md`, `CLAUDE.md`, `RE
 Supported placeholders inside `modules/_base/` text files:
 
 - `{{PROJECT_NAME}}` — the new project's folder name
-- `{{MODULES_SECTION}}` — `@<dir>/AGENTS.md` links in `AGENTS.md`, or the installed modules list in `README.md`
-- `{{MODULE_SETUP_SECTION}}` — chained module setup links in `workflows/setup.md`
 
 ## Module Structure
 
@@ -51,7 +50,7 @@ Each module lives at `modules/<id>/`:
 
 ### Path Convention Inside `<dir>/AGENTS.md`
 
-Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes like Claude inline `<dir>/AGENTS.md` directly into root `AGENTS.md` while other runtimes read `<dir>/AGENTS.md` on demand. To keep every path unambiguous across all runtimes:
+StashBase scans top-level `<dir>/AGENTS.md` files at session start and loads them alongside root project instructions across all runtimes. Because modules stay completely self-contained (deleting `<dir>/` removes the module's instructions and shortcuts with zero residue), keep every path unambiguous across all runtimes:
 
 - Write module paths with the module folder prefix: `<dir>/workflows/setup.md`, `<dir>/context/strategy.md`.
 - Reference shared project context at the project root: `context/me.md` and `context/`.
@@ -101,12 +100,4 @@ STASHBASE_LOCAL_MODULES_DIR="$PWD/modules" pnpm dev
 
 ### Prompt shortcuts
 
-Project creation merges shared workspace shortcuts from `_base/base.json`
-(such as `Set me up`) followed by the selected modules' `shortcuts` in selection
-order, up to 30 entries, into the new project's root `.shortcuts.json`. Keep
-shared workspace prompts in `_base/base.json` and put only module-specific
-shortcuts in each module. Keep hidden files out of module directories. Supply
-entries such as `{"label":"Post ideas","prompt":"What should I post?"}`. Both
-`id` and `prompt` are optional. A missing prompt follows the label. Omit
-`shortcuts` to use `quickPrompts` (long prompts keep their full text behind a
-shortened label). Use `"shortcuts":[]` to opt out.
+Shared workspace shortcuts from `_base/base.json` (such as `Set me up`) are written to the new project's root `.shortcuts.json`. Each module's `shortcuts` (up to 30 entries) are written into its own `<dir>/.shortcuts.json` during both new-project creation and adding a template to an existing project, so deleting a module folder removes its shortcuts cleanly without touching the project root. StashBase merges root and top-level module `.shortcuts.json` files when loading shortcuts and routes edits/deletes back to the owning file. Keep shared workspace prompts in `_base/base.json` and put only module-specific shortcuts in each module. Keep hidden files out of module directories. Supply entries such as `{"label":"Post ideas","prompt":"What should I post?"}`. Both `id` and `prompt` are optional. A missing prompt follows the label. Omit `shortcuts` to use `quickPrompts` (long prompts keep their full text behind a shortened label). Use `"shortcuts":[]` to opt out.

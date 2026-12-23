@@ -44,10 +44,7 @@ it('uses the refreshed module for an already-open detail and create action', asy
     sourceUrl: null,
   };
   await act(async () => publish([updated]));
-  const detail = screen.getByRole('dialog', { name: 'Templates' });
-  await waitFor(() =>
-    expect(within(detail).getByRole('heading', { name: 'Updated LinkedIn Module' })).toBeTruthy(),
-  );
+  const detail = await screen.findByRole('dialog', { name: 'Updated LinkedIn Module' });
   fireEvent.click(within(detail).getByRole('button', { name: 'Use in new project' }));
   expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ id: updated.id, dir: updated.dir }));
 });

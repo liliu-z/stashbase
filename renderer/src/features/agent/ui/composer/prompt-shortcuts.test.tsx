@@ -29,12 +29,6 @@ function setup() {
     })),
     save: vi.fn(),
     remove: vi.fn(),
-    dismissSuggestion: vi.fn(async () => ({
-      version: null,
-      problem: null,
-      shortcuts: [],
-      suggestions: [],
-    })),
   };
   return { port, generation: 1, folder: 'First', disabled: false, insert: vi.fn() };
 }
@@ -288,50 +282,6 @@ it('explains empty and full collections and advances arrow navigation from edit 
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 30' }));
   await user.keyboard('{Home}');
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 1' }));
-});
-
-it('renders built-in suggestions in the empty-chat grid without mixing them into the shortcuts popover', async () => {
-  const props = setup();
-  const user = userEvent.setup();
-  props.port.read.mockResolvedValue({
-    version: null,
-    problem: null,
-    shortcuts: [],
-    suggestions: [
-      {
-        id: 'set-up-project-memory',
-        label: 'Set up project memory',
-        prompt: 'Draft AGENTS.md for this folder.',
-      },
-    ],
-  });
-  withQueryClient(
-    <>
-      <ShortcutGrid {...props} />
-      <ShortcutButton {...props} />
-    </>,
-  );
-
-  const pill = await screen.findByRole('button', { name: 'Set up project memory' });
-  await user.click(pill);
-  expect(props.insert).toHaveBeenCalledWith('Draft AGENTS.md for this folder.');
-
-  await user.click(screen.getByRole('button', { name: 'Shortcuts' }));
-  expect(await screen.findByText('No shortcuts in this project yet.')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Edit Set up project memory' })).toBeNull();
-
-  await user.keyboard('{Escape}');
-  props.insert.mockClear();
-  await user.click(screen.getByRole('button', { name: 'Dismiss Set up project memory' }));
-  expect(props.insert).not.toHaveBeenCalled();
-  expect(props.port.dismissSuggestion).toHaveBeenCalledWith(
-    'First',
-    'set-up-project-memory',
-    expect.any(AbortSignal),
-  );
-  await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Set up project memory' })).toBeNull(),
-  );
 });
 
 it('collapses large shortcut grids behind an inline toggle and resets when the project changes', async () => {

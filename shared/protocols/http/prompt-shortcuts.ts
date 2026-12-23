@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 export const SHORTCUTS_FILE_NAME = '.shortcuts.json';
 
-const PROJECT_INSTRUCTION_FILE_NAMES = new Set(['agents.md', 'claude.md', 'context.md']);
-
-export function isProjectInstructionFileName(relativePath: string): boolean {
+/** Matches root `.shortcuts.json` and top-level module `<dir>/.shortcuts.json`. */
+export function isShortcutsFilePath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/gu, '/');
-  if (normalized.includes('/')) return false;
-  return PROJECT_INSTRUCTION_FILE_NAMES.has(normalized.toLowerCase());
+  if (normalized === SHORTCUTS_FILE_NAME) return true;
+  const parts = normalized.split('/');
+  return parts.length === 2 && Boolean(parts[0]) && !parts[0]!.startsWith('.') && parts[1] === SHORTCUTS_FILE_NAME;
 }
 
 export const SHORTCUT_LIMITS = {
@@ -45,20 +45,11 @@ const shortcutSchema = z
   })
   .strip();
 
-const shortcutSuggestionSchema = z
-  .object({
-    id: z.string().min(1),
-    label: z.string(),
-    prompt: z.string(),
-  })
-  .strip();
-
 export const projectShortcutsSchema = z
   .object({
     folderPath,
     problem: z.string().nullable(),
     shortcuts: z.array(shortcutSchema),
-    suggestions: z.array(shortcutSuggestionSchema).optional(),
     version: z.string().nullable(),
   })
   .strip();
@@ -79,17 +70,8 @@ export const shortcutDeleteRequestSchema = z
   })
   .strict();
 
-export const shortcutSuggestionDismissRequestSchema = z
-  .object({
-    folderPath,
-    suggestionId: shortcutIdSchema,
-  })
-  .strict();
-
 export type ShortcutDraftWire = z.infer<typeof shortcutDraftSchema>;
 
 export type ShortcutWire = z.infer<typeof shortcutSchema>;
-
-export type ShortcutSuggestionWire = z.infer<typeof shortcutSuggestionSchema>;
 
 export type ProjectShortcutsWire = z.infer<typeof projectShortcutsSchema>;

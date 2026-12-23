@@ -41,7 +41,6 @@ function storyPort(collection: Collection): ShortcutsPort {
       shortcuts = shortcuts.filter((row) => row.id !== id);
       return read();
     },
-    dismissSuggestion: async () => read(),
   };
 }
 

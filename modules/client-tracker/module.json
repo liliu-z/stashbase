@@ -3,7 +3,7 @@
   "name": "Client Tracker",
   "category": "clients",
   "description": "Keep client notes, decisions, and updates in one place.",
-  "about": "Keep client commitments, decisions, meeting recaps, and weekly status updates grounded in one place.\n\n1. Capture meetings: paste raw call notes to update tracker.md in place and save dated recaps in meetings/ at the project root.\n\n2. Prep and report: click \"Prep client brief\" before a call or \"Draft weekly update\" to summarize real progress in updates/.",
+  "about": "1. Paste your raw call notes into chat. The agent updates tracker.md and saves a dated recap in meetings/.\n\n2. Click \"Prep client brief\" before a call. Click \"Draft weekly update\" for a progress summary in updates/.",
   "dir": "client-tracker",
   "order": 9,
   "shortcuts": [

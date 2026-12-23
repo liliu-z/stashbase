@@ -38,7 +38,6 @@ import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedUnderFolder, flushDerivedManifestAsync } from '../derived-store.ts';
 import { clearFolderPreparationPolicy } from '../preparation-policy.ts';
-import { clearDismissedShortcutSuggestions } from '../prompt-shortcuts.ts';
 import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
   projectAddModuleRequestSchema,
@@ -102,8 +101,6 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   try { await flushDerivedManifestAsync(); }
   catch (err: unknown) { log.warn(`derived manifest flush failed for ${abs}:`, err); }
   forgetFolderTurnChanges(abs, retainedRoots);
-  try { clearDismissedShortcutSuggestions(abs); }
-  catch (err: unknown) { log.warn(`shortcut-suggestion cleanup failed for ${abs}:`, err); }
   try { clearFolderPreparationPolicy(abs); }
   catch (err: unknown) { log.warn(`preparation-policy cleanup failed for ${abs}:`, err); }
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).

@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SHORTCUTS_FILE_NAME, SHORTCUT_LIMITS, type ShortcutDraftWire } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { SCHEDULE_FILE_NAME, SCHEDULED_TASK_LIMITS } from '../shared/protocols/http/scheduled-tasks.ts';
-import { parseShortcutsFile, shortcutIdFromLabel } from './prompt-shortcuts.ts';
+import { shortcutIdFromLabel } from './prompt-shortcuts.ts';
 import { parseScheduleFile } from './scheduled-tasks.ts';
 import {
   moduleDirIssue,
@@ -145,83 +145,26 @@ const productionDeps: StarterProjectDeps = {
   syncFolder: (abs) => syncFolderNow(abs, { reason: 'create_project', fresh: true }),
 };
 
-function renderAgentsModuleBullet(mod: ModuleManifest): string {
-  return `* **${mod.name}** — ${mod.description} @${mod.dir}/AGENTS.md`;
-}
-
-function renderAgentsModulesSection(modules: readonly ModuleManifest[]): string {
-  if (modules.length === 0) return '';
-  return `
-## Modules
-
-Each module below lives in its own folder with its own \`AGENTS.md\`. If a module's file is not already expanded in context, read it when my request relates to that module. Shared background lives in [context/me.md](context/me.md) and \`context/\`; module-specific context and rules live inside each module's folder and take precedence for that module's work.
-
-${modules.map(renderAgentsModuleBullet).join('\n')}
-`;
-}
-
-function renderReadmeModuleEntry(mod: ModuleManifest): string {
-  const entryLink = `[${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`;
-  const prompts = mod.quickPrompts?.length
-    ? `\n  Try saying: ${mod.quickPrompts.map((p) => `\`"${p}"\``).join(' · ')}`
-    : '';
-  return `* **${mod.name}** (\`${mod.dir}/\`) — ${mod.description}\n  Guide: ${entryLink}${prompts}`;
-}
-
-function renderReadmeModulesSection(modules: readonly ModuleManifest[]): string {
-  if (modules.length === 0) return '';
-  return `
-## Modules in this project
-
-${modules.map(renderReadmeModuleEntry).join('\n\n')}
-`;
-}
-
-function renderModuleSetupBullet(mod: ModuleManifest): string {
-  return `* **${mod.name}**: [${mod.dir}/${mod.setup}](../${mod.dir}/${mod.setup})`;
-}
-
-function renderModuleSetupSection(modules: readonly ModuleManifest[]): string {
-  const setupModules = modules.filter((mod) => Boolean(mod.setup));
-  if (setupModules.length === 0) return '';
-  return `
-## Set up installed modules
-
-After saving your shared context above, walk through each installed module's setup flow in order, skipping anything already answered in [me.md](../context/me.md):
-
-${setupModules.map(renderModuleSetupBullet).join('\n')}
-`;
-}
-
 function renderBaseTemplateText(
   relativePath: string,
   raw: string,
   projectName: string,
-  modules: readonly ModuleManifest[],
 ): string {
   const normalized = relativePath.replace(/\\/g, '/');
   if (normalized === 'context/me.md') {
     return raw;
   }
-  const agentsModules = renderAgentsModulesSection(modules);
-  const readmeModules = renderReadmeModulesSection(modules);
-  const moduleSetup = renderModuleSetupSection(modules);
-  const modulesValue = normalized === 'AGENTS.md' ? agentsModules : readmeModules;
 
-  let rendered = raw
+  // Strip legacy placeholder tokens so older live CDN `_base/` archives stay
+  // clean alongside self-contained modules.
+  return raw
     .replaceAll('{{PROJECT_NAME}}', projectName)
-    .replaceAll('{{MODULES_SECTION}}', modulesValue)
-    .replaceAll('{{MODULE_SETUP_SECTION}}', moduleSetup);
-
-  // If a published `_base/AGENTS.md` omitted the placeholder, still ensure
-  // selected modules are `@`-linked so module assembly never silently breaks.
-  if (normalized === 'AGENTS.md' && agentsModules && !raw.includes('{{MODULES_SECTION}}')) {
-    rendered = `${rendered.trimEnd()}\n${agentsModules}`;
-  }
-  return rendered.replace(/\n{3,}/g, '\n\n');
+    .replaceAll('{{MODULES_SECTION}}', '')
+    .replaceAll('{{MODULE_SETUP_SECTION}}', '')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
-function starterAgentsMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
+function starterAgentsMd(projectName: string): string {
   const raw = `# Agent Guide
 
 **{{PROJECT_NAME}}** is my workspace. You are my assistant here: help me get my work done and keep this workspace organized.
@@ -246,13 +189,14 @@ You keep these files organized and up to date. Do not ask me to edit them by han
 * **About me and my preferences**: save in [me.md](context/me.md) under the matching heading.
 * **Standing instructions**: add explicit ongoing rules to [My standing instructions](#my-standing-instructions) below without deleting existing rules.
 * **Project notes and reference facts**: save as focused Markdown files directly in \`context/\` (for example \`context/product-notes.md\`), and update them in place as things change.
+* **Modules**: any top-level folder with its own \`AGENTS.md\` is a self-contained module—follow its \`AGENTS.md\` when a request relates to it, and keep general user files, shared context, and main outputs at the project root unless the module specifies its own folder.
 * **No guessing**: record only what I tell you or what is in these files. When answering from project files, cite the file name and say if something is missing. Ask before overwriting conflicting notes.
-{{MODULES_SECTION}}
+
 ## My standing instructions
 
 <!-- Add only explicit rules from me that apply going forward. Keep general background and style habits in context/me.md. -->
 `;
-  return renderBaseTemplateText('AGENTS.md', raw, projectName, modules);
+  return renderBaseTemplateText('AGENTS.md', raw, projectName);
 }
 
 const STARTER_CLAUDE_MD = '@AGENTS.md\n';
@@ -268,7 +212,7 @@ Say **"Set me up"** in chat to fill this in together, or edit it anytime.
 ## Avoid
 `;
 
-function starterSetupMd(modules: readonly ModuleManifest[] = []): string {
+function starterSetupMd(): string {
   const raw = `# Set Me Up
 
 Tailor this workspace to my goal. Ask **one short question at a time**, and skip anything I already answered.
@@ -291,29 +235,29 @@ Save each answer in the same turn before asking the next question:
 * If my goal calls for a clear folder or repeatable workflow, set it up cleanly and note it in [AGENTS.md](../AGENTS.md#workflows).
 * Ask before replacing anything that conflicts with existing notes.
 * End your reply with the next question and a clickable link for each changed file.
-{{MODULE_SETUP_SECTION}}
+
 ## Wrap up
 
 Once setup is saved, say you are ready and ask what I want to work on first. When I mention a task I do repeatedly, offer to save a workflow for it in \`workflows/\` and add it to [AGENTS.md](../AGENTS.md#workflows).
 `;
-  return renderBaseTemplateText('workflows/setup.md', raw, '', modules);
+  return renderBaseTemplateText('workflows/setup.md', raw, '');
 }
 
-function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
+function starterReadmeMd(projectName: string): string {
   const raw = `# {{PROJECT_NAME}}
 
 ## Start here
 
 1. Drop any files you want to work with into this folder and start chatting—or pick a shortcut below the input box.
 2. Say **"Set me up"** anytime if you want your agent to ask a few quick questions and save your background in [context/me.md](context/me.md).
-{{MODULES_SECTION}}
+
 ## Files in this project
 
 * **[AGENTS.md](AGENTS.md)**: Rules your agent follows here (\`CLAUDE.md\` points here too).
 * **[context/me.md](context/me.md)**: About you, your preferences, and things to avoid.
 * **[workflows/setup.md](workflows/setup.md)**: The setup steps for "Set me up". Put reusable workflows in \`workflows/\`.
 `;
-  return renderBaseTemplateText('README.md', raw, projectName, modules);
+  return renderBaseTemplateText('README.md', raw, projectName);
 }
 
 const DEFAULT_BASE_SHORTCUTS: readonly ShortcutDraftWire[] = [
@@ -342,22 +286,31 @@ function moduleShortcutDrafts(mod: ModuleManifest): ShortcutDraftWire[] {
   );
 }
 
-function buildMergedShortcutsJson(
-  baseShortcuts: readonly ShortcutDraftWire[],
-  modules: readonly ModuleManifest[],
-): string | null {
-  const moduleDrafts = modules.flatMap<ShortcutDraftWire>(moduleShortcutDrafts);
-  const drafts = [...moduleDrafts, ...baseShortcuts].slice(0, SHORTCUT_LIMITS.shortcuts);
-  if (!drafts.length) return null;
-  const reserved = new Set(drafts.flatMap(item => item.id ? [item.id] : []));
+function buildShortcutsJson(drafts: readonly ShortcutDraftWire[]): string | null {
+  const bounded = drafts.slice(0, SHORTCUT_LIMITS.shortcuts);
+  if (!bounded.length) return null;
+  const reserved = new Set(bounded.flatMap((item) => (item.id ? [item.id] : [])));
   const used = new Set<string>();
-  const shortcuts = drafts.map(item => {
+  const shortcuts = bounded.map((item) => {
     const id = item.id && !used.has(item.id) ? item.id : shortcutIdFromLabel(item.label, reserved);
     used.add(id);
     reserved.add(id);
     return { ...item, id };
   });
-  return JSON.stringify({ shortcuts }, null, 2) + '\n';
+  return `${JSON.stringify({ shortcuts }, null, 2)}\n`;
+}
+
+async function writeModuleShortcutsIfNeeded(
+  manifest: ModuleManifest,
+  moduleDir: PublishedEntry,
+  ancestors: PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<void> {
+  const modShortcuts = buildShortcutsJson(moduleShortcutDrafts(manifest));
+  if (!modShortcuts) return;
+  const modShortcutsDst = path.join(moduleDir.path, SHORTCUTS_FILE_NAME);
+  if (await publishedPathExists(modShortcutsDst)) return;
+  await writePublishedFile(modShortcutsDst, modShortcuts, moduleDir, ancestors, onReplaced);
 }
 
 function buildMergedSchedulesJson(
@@ -453,7 +406,6 @@ async function writeStagedBaseTemplate(
   root: PublishedEntry,
   dirMap: Map<string, PublishedEntry>,
   projectName: string,
-  manifests: readonly ModuleManifest[],
   signal: AbortSignal,
   rel = '',
 ): Promise<void> {
@@ -471,7 +423,7 @@ async function writeStagedBaseTemplate(
     const src = path.join(current, entry.name);
     if (entry.isDirectory()) {
       await ensurePublishedDirectoryPath(root, entryRel, dirMap, [], onReplaced);
-      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, signal, entryRel);
+      await writeStagedBaseTemplate(base, root, dirMap, projectName, signal, entryRel);
     } else if (entry.isFile()) {
       const parent = rel
         ? await ensurePublishedDirectoryPath(root, rel, dirMap, [], onReplaced)
@@ -480,7 +432,7 @@ async function writeStagedBaseTemplate(
       const chain = ancestorChain(root, rel, dirMap);
       if (TEMPLATE_TEXT_EXTS.has(path.extname(entry.name).toLowerCase())) {
         const raw = await fs.promises.readFile(src, 'utf8');
-        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests);
+        const rendered = renderBaseTemplateText(entryRel, raw, projectName);
         await writePublishedFile(dst, rendered, parent, chain, onReplaced);
       } else {
         await copyPublishedFile(src, dst, parent, chain, onReplaced);
@@ -651,13 +603,13 @@ export async function createStarterProject(
         new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
 
       if (stagedBase) {
-        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, signal);
+        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, signal);
       } else {
         const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
         const contextDir = await ensurePublishedDirectoryPath(root, 'context', dirMap, [], onReplaced);
-        await writePublishedFile(path.join(root.path, 'AGENTS.md'), starterAgentsMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'AGENTS.md'), starterAgentsMd(trimmed), root, [root], onReplaced);
         await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
-        await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed), root, [root], onReplaced);
         await writePublishedFile(
           path.join(contextDir.path, 'me.md'),
           STARTER_ME_MD,
@@ -665,11 +617,11 @@ export async function createStarterProject(
           [root, contextDir],
           onReplaced,
         );
-        await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
+        await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
       const baseShortcuts = stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS;
-      const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
+      const shortcutsJson = buildShortcutsJson(baseShortcuts);
       if (shortcutsJson) {
         await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
       }
@@ -688,6 +640,13 @@ export async function createStarterProject(
           onReplaced,
           onCreateCancelled,
           signal,
+        );
+        const modDir = await ensurePublishedDirectoryPath(root, mod.manifest.dir, dirMap, [], onReplaced);
+        await writeModuleShortcutsIfNeeded(
+          mod.manifest,
+          modDir,
+          ancestorChain(root, mod.manifest.dir, dirMap),
+          onReplaced,
         );
       }
 
@@ -731,133 +690,6 @@ export async function createStarterProject(
     .catch((err: unknown) => log.warn(`createStarterProject: background sync failed for ${target}:`, err));
 
   return { path: target, modules: moduleIds };
-}
-
-/** Appends a block to the end of an existing `## Heading` section (right before
- *  the next `## ` heading or EOF), preserving clean Markdown spacing. */
-function appendToMarkdownSection(
-  content: string,
-  headingPattern: RegExp,
-  addition: string,
-  separator: '\n' | '\n\n',
-): string | null {
-  const match = headingPattern.exec(content);
-  if (!match) return null;
-  const afterHeading = match.index + match[0].length;
-  const rest = content.slice(afterHeading);
-  const nextHeading = /\n## [^\n]*/u.exec(rest);
-  const sectionEnd = nextHeading ? afterHeading + nextHeading.index : content.length;
-  const before = content.slice(0, sectionEnd).trimEnd();
-  const after = content.slice(sectionEnd).replace(/^\n+/, '');
-  return after ? `${before}${separator}${addition}\n\n${after}` : `${before}${separator}${addition}\n`;
-}
-
-/** Inserts a whole `## ...` section directly before an anchor heading. */
-function insertBeforeMarkdownHeading(
-  content: string,
-  anchorPattern: RegExp,
-  section: string,
-): string | null {
-  const match = anchorPattern.exec(content);
-  if (!match) return null;
-  const before = content.slice(0, match.index).trimEnd();
-  const after = content.slice(match.index);
-  const normalized = section.trim();
-  return before ? `${before}\n\n${normalized}\n\n${after}` : `${normalized}\n\n${after}`;
-}
-
-function mergeModuleIntoAgentsMd(content: string, mod: ModuleManifest): string {
-  if (content.includes(`@${mod.dir}/AGENTS.md`)) return content;
-  const bullet = renderAgentsModuleBullet(mod);
-  const inExistingSection = appendToMarkdownSection(content, /^## Modules[ \t]*$/m, bullet, '\n');
-  if (inExistingSection !== null) return inExistingSection;
-  const section = renderAgentsModulesSection([mod]);
-  const beforeStanding = insertBeforeMarkdownHeading(
-    content,
-    /^## My standing instructions[ \t]*$/m,
-    section,
-  );
-  if (beforeStanding !== null) return beforeStanding;
-  const trimmed = content.trimEnd();
-  return trimmed ? `${trimmed}\n\n${section.trim()}\n` : `${section.trim()}\n`;
-}
-
-function minimalAgentsMd(mod: ModuleManifest): string {
-  return `# Agent Guide
-
-## Modules
-
-Each module below lives in its own folder with its own \`AGENTS.md\`. If a module's file is not already expanded in context, read it when my request relates to that module.
-
-${renderAgentsModuleBullet(mod)}
-`;
-}
-
-function mergeModuleIntoReadmeMd(content: string, mod: ModuleManifest): string {
-  if (content.includes(`${mod.dir}/AGENTS.md`)) return content;
-  const entry = renderReadmeModuleEntry(mod);
-  const inExistingSection = appendToMarkdownSection(
-    content,
-    /^## Modules in this project[ \t]*$/m,
-    entry,
-    '\n\n',
-  );
-  if (inExistingSection !== null) return inExistingSection;
-  const beforeFiles = insertBeforeMarkdownHeading(
-    content,
-    /^## Files in this project[ \t]*$/m,
-    renderReadmeModulesSection([mod]),
-  );
-  return beforeFiles ?? content;
-}
-
-function mergeModuleIntoSetupMd(content: string, mod: ModuleManifest): string {
-  if (!mod.setup) return content;
-  if (content.includes(`${mod.dir}/${mod.setup}`)) return content;
-  const bullet = renderModuleSetupBullet(mod);
-  const inExistingSection = appendToMarkdownSection(
-    content,
-    /^## Set up installed modules[ \t]*$/m,
-    bullet,
-    '\n',
-  );
-  if (inExistingSection !== null) return inExistingSection;
-  const beforeWrapUp = insertBeforeMarkdownHeading(
-    content,
-    /^## Wrap up[ \t]*$/m,
-    renderModuleSetupSection([mod]),
-  );
-  return beforeWrapUp ?? content;
-}
-
-function mergeModuleIntoShortcutsJson(
-  existingContent: string | null,
-  mod: ModuleManifest,
-): string | null {
-  const drafts = moduleShortcutDrafts(mod);
-  if (drafts.length === 0) return null;
-  if (existingContent === null) {
-    return buildMergedShortcutsJson([], [mod]);
-  }
-  const parsed = parseShortcutsFile(existingContent);
-  if (parsed.problem !== null) return null;
-  const usedIds = new Set(parsed.shortcuts.map((item) => item.id));
-  const existingKeys = new Set(parsed.shortcuts.map((item) => `${item.label}\0${item.prompt}`));
-  const entries = [...parsed.entries];
-  let added = 0;
-  for (const draft of drafts) {
-    if (entries.length >= SHORTCUT_LIMITS.shortcuts) break;
-    const effectivePrompt = draft.prompt ?? draft.label;
-    const key = `${draft.label}\0${effectivePrompt}`;
-    if (existingKeys.has(key)) continue;
-    const id = draft.id && !usedIds.has(draft.id) ? draft.id : shortcutIdFromLabel(draft.label, usedIds);
-    usedIds.add(id);
-    existingKeys.add(key);
-    entries.push({ ...draft, id });
-    added += 1;
-  }
-  if (added === 0) return null;
-  return `${JSON.stringify({ ...parsed.root, shortcuts: entries }, null, 2)}\n`;
 }
 
 function mergeModuleIntoSchedulesJson(
@@ -904,13 +736,13 @@ async function hasConflictingRootEntry(folderRoot: string, dirName: string): Pro
 
 /**
  * Adds a single pluggable template module into an existing registered project
- * folder without overwriting any existing files or directories.
+ * folder as a self-contained top-level directory without modifying root
+ * `AGENTS.md`, `README.md`, or `.shortcuts.json`.
  *
- * Publishes `<folderRoot>/<mod.dir>/` atomically via the publication ledger
- * (rolling back only owned entries on failure/cancellation), then merges
- * companion metadata (`AGENTS.md`, `CLAUDE.md` when absent, starter `README.md`
- * and `workflows/setup.md`, `.shortcuts.json`, and `.schedules.json`) through
- * ordinary versioned text transactions.
+ * Publishes `<folderRoot>/<mod.dir>/` (including `<mod.dir>/.shortcuts.json`
+ * when the module defines shortcuts) atomically via the publication ledger,
+ * rolling back only owned entries on failure/cancellation. Deleting the module
+ * folder leaves no dangling root instructions or shortcuts behind.
  */
 export async function addModuleToProject(
   input: {
@@ -1013,6 +845,7 @@ export async function addModuleToProject(
           onCancelled,
           signal,
         );
+        await writeModuleShortcutsIfNeeded(manifest, moduleRoot, [moduleRoot], onReplaced);
         if (signal.aborted) throw onCancelled();
       } catch (err: unknown) {
         await rollbackPublishedEntry(moduleRoot);
@@ -1034,84 +867,8 @@ export async function addModuleToProject(
     });
 
     const updatedFiles: string[] = [];
-    await runWithFolderRoot(folderRoot, async () => {
-      const saveOptional = async (
-        relPath: string,
-        nextContent: string,
-        baseVersion: string,
-      ) => {
-        try {
-          const saved = await saveTextFileContent(relPath, nextContent, { baseVersion });
-          if (saved.changed) updatedFiles.push(relPath);
-        } catch (err: unknown) {
-          log.warn(`addModuleToProject: could not update ${relPath} in ${folderRoot}:`, err);
-        }
-      };
-
-      try {
-        const agentsSnap = await readTextSnapshotAsync('AGENTS.md');
-        if (!agentsSnap) {
-          await saveOptional('AGENTS.md', minimalAgentsMd(manifest), 'absent');
-          const claudeExists = await fs.promises
-            .lstat(path.join(folderRoot, 'CLAUDE.md'))
-            .then(() => true, () => false);
-          if (!claudeExists) {
-            await saveOptional('CLAUDE.md', STARTER_CLAUDE_MD, 'absent');
-          }
-        } else {
-          const merged = mergeModuleIntoAgentsMd(agentsSnap.content, manifest);
-          if (merged !== agentsSnap.content) {
-            await saveOptional('AGENTS.md', merged, agentsSnap.version);
-          }
-        }
-      } catch (err: unknown) {
-        log.warn(`addModuleToProject: could not read AGENTS.md in ${folderRoot}:`, err);
-      }
-
-      try {
-        const readmeSnap = await readTextSnapshotAsync('README.md');
-        if (readmeSnap) {
-          const merged = mergeModuleIntoReadmeMd(readmeSnap.content, manifest);
-          if (merged !== readmeSnap.content) {
-            await saveOptional('README.md', merged, readmeSnap.version);
-          }
-        }
-      } catch (err: unknown) {
-        log.warn(`addModuleToProject: could not read README.md in ${folderRoot}:`, err);
-      }
-
-      if (manifest.setup) {
-        try {
-          const setupSnap = await readTextSnapshotAsync('workflows/setup.md');
-          if (setupSnap) {
-            const merged = mergeModuleIntoSetupMd(setupSnap.content, manifest);
-            if (merged !== setupSnap.content) {
-              await saveOptional('workflows/setup.md', merged, setupSnap.version);
-            }
-          }
-        } catch (err: unknown) {
-          log.warn(`addModuleToProject: could not read workflows/setup.md in ${folderRoot}:`, err);
-        }
-      }
-
-      try {
-        const shortcutsSnap = await readTextSnapshotAsync(SHORTCUTS_FILE_NAME);
-        const mergedShortcuts = mergeModuleIntoShortcutsJson(
-          shortcutsSnap?.content ?? null,
-          manifest,
-        );
-        if (mergedShortcuts !== null) {
-          await saveOptional(
-            SHORTCUTS_FILE_NAME,
-            mergedShortcuts,
-            shortcutsSnap?.version ?? 'absent',
-          );
-        }
-      } catch (err: unknown) {
-        log.warn(`addModuleToProject: could not read ${SHORTCUTS_FILE_NAME} in ${folderRoot}:`, err);
-      }
-
-      if (manifest.schedules?.length) {
+    if (manifest.schedules?.length) {
+      await runWithFolderRoot(folderRoot, async () => {
         try {
           const schedulesSnap = await readTextSnapshotAsync(SCHEDULE_FILE_NAME);
           const mergedSchedules = mergeModuleIntoSchedulesJson(
@@ -1119,17 +876,16 @@ export async function addModuleToProject(
             manifest,
           );
           if (mergedSchedules !== null) {
-            await saveOptional(
-              SCHEDULE_FILE_NAME,
-              mergedSchedules,
-              schedulesSnap?.version ?? 'absent',
-            );
+            const saved = await saveTextFileContent(SCHEDULE_FILE_NAME, mergedSchedules, {
+              baseVersion: schedulesSnap?.version ?? 'absent',
+            });
+            if (saved.changed) updatedFiles.push(SCHEDULE_FILE_NAME);
           }
         } catch (err: unknown) {
-          log.warn(`addModuleToProject: could not read ${SCHEDULE_FILE_NAME} in ${folderRoot}:`, err);
+          log.warn(`addModuleToProject: could not update ${SCHEDULE_FILE_NAME} in ${folderRoot}:`, err);
         }
-      }
-    });
+      });
+    }
 
     deps.noteTreeChanged();
     void Promise.resolve()

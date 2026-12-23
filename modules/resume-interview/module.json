@@ -3,7 +3,7 @@
   "name": "Resume & Interview",
   "category": "career",
   "description": "Tailor resumes to any role and practice mock interviews.",
-  "about": "Keep your master background in one folder and tailor applications without fabricating experience.\n\n1. Tailor for a role: drop in or open a job description and click \"Tailor my resume\" to rewrite bullets and cover letters in applications/ at the project root.\n\n2. Practice interviews: click \"Run a mock interview\" to answer realistic questions one at a time with direct, actionable feedback.",
+  "about": "1. Drop in a job description and click \"Tailor my resume\". The agent writes a tailored resume and cover letter in applications/.\n\n2. Click \"Run a mock interview\" to practice one question at a time. You get direct feedback after each answer.",
   "dir": "resume-interview",
   "order": 5,
   "shortcuts": [

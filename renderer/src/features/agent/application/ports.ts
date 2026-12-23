@@ -168,11 +168,6 @@ export interface ShortcutsPort {
     shortcutId: string,
     signal: AbortSignal,
   ): Promise<ProjectShortcuts>;
-  dismissSuggestion(
-    folder: string,
-    suggestionId: string,
-    signal: AbortSignal,
-  ): Promise<ProjectShortcuts>;
 }
 
 /** `conflict`: the task file changed since it was read. `invalid-file`: the

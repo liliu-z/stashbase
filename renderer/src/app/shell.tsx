@@ -28,17 +28,22 @@ import {
   useFolderStatus,
 } from '@/features/preparation/public';
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
+import type { TemplateTargetProject } from '@/features/templates/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
+  CreateProjectDialog,
+  displayFolderPath,
+  folderName,
+  FolderScopeDialog,
+  isTemporaryFolderPath,
+  parentFolderPath,
   ProjectWelcome,
   refreshFolderListing,
-  useProjectEntry,
-  useProjectEntryReceiver,
-  FolderScopeDialog,
-  CreateProjectDialog,
   useFiles,
   useHiddenFiles,
   useProject,
+  useProjectEntry,
+  useProjectEntryReceiver,
   useWorkspace,
   useWorkspaceSession,
 } from '@/features/workspace/public';
@@ -283,30 +288,57 @@ function WorkspaceWindow() {
     }
     return dirs;
   }, [activeFolder, listing]);
+  const existingProjects = useMemo<TemplateTargetProject[]>(() => {
+    const home = project?.homeDirectory ?? '';
+    const seen = new Set<string>();
+    const list: TemplateTargetProject[] = [];
+    if (activeFolder) {
+      seen.add(activeFolder.path);
+      list.push({
+        current: true,
+        description: 'Current project',
+        name: activeFolder.name,
+        path: activeFolder.path,
+      });
+    }
+    for (const item of project?.projects ?? []) {
+      if (seen.has(item.path) || isTemporaryFolderPath(item.path)) continue;
+      seen.add(item.path);
+      const parent = parentFolderPath(item.path);
+      list.push({
+        description: home ? displayFolderPath(parent, home) : parent,
+        name: folderName(item.path),
+        path: item.path,
+      });
+    }
+    return list;
+  }, [activeFolder, project]);
   const handleAddTemplate = useCallback(
-    async (mod: { readonly id: string }, signal: AbortSignal) => {
-      const targetFolderPath = activeFolderRef.current?.path;
-      if (!targetFolderPath) return;
+    async (mod: { readonly id: string }, targetFolderPath: string, signal: AbortSignal) => {
       const added = await workspaceDeps.adapters.createProject.addModule(
         targetFolderPath,
         mod.id,
         signal,
       );
-      if (signal.aborted || activeFolderRef.current?.path !== targetFolderPath) return;
-      refreshFolder(queryClient, targetFolderPath, {
-        documents: added.updatedFiles.map((filePath) => ({
-          folderPath: targetFolderPath,
-          path: filePath,
-        })),
-        listing: true,
-        scheduledTasks: true,
-        search: true,
-        status: true,
-      });
-      void refreshPromptShortcuts(queryClient, targetFolderPath);
-      workspace?.revealPath(added.dir);
+      if (signal.aborted) return;
+      if (activeFolderRef.current?.path === targetFolderPath) {
+        refreshFolder(queryClient, targetFolderPath, {
+          documents: added.updatedFiles.map((filePath) => ({
+            folderPath: targetFolderPath,
+            path: filePath,
+          })),
+          listing: true,
+          scheduledTasks: true,
+          search: true,
+          status: true,
+        });
+        void refreshPromptShortcuts(queryClient, targetFolderPath);
+        workspace?.revealPath(added.dir);
+      } else {
+        entry.select(targetFolderPath);
+      }
     },
-    [queryClient, workspace, workspaceDeps.adapters.createProject],
+    [entry, queryClient, workspace, workspaceDeps.adapters.createProject],
   );
   const handleBeforeBrowseTemplates = useCallback(() => {
     const targetFolderPath = activeFolderRef.current?.path;
@@ -319,6 +351,7 @@ function WorkspaceWindow() {
     activeFolder?.path ?? null,
     {
       addedDirs: installedModuleDirs,
+      existingProjects,
       onAddToProject: handleAddTemplate,
       onBeforeBrowse: handleBeforeBrowseTemplates,
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),

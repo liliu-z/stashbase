@@ -4,7 +4,7 @@ import type { TemplateEntry } from './entry';
 export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   {
     about:
-      'Turn messy local folders into a clear layout without losing track of where anything went.\n\n1. Plan before moving: click "Organize this folder" to review a clear move, rename, and cleanup plan before any file is touched.\n\n2. Keep it tidy over time: if your folder already has a clean structure or README.md, your organizer fits new files right into it and keeps README.md up to date.',
+      '1. Click "Organize this folder". The agent reviews your files and suggests a cleaner layout. Nothing moves until you approve.\n\n2. When you add new files later, ask the agent to sort them into your folders. It also updates README.md.',
     author: null,
     authorUrl: null,
     category: 'organization',
@@ -17,7 +17,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn dense local documents—PDFs, spreadsheets, Word docs, contracts, or papers—into clear answers you can verify.\n\n1. Get a quick brief: open any file or folder and click "Brief me" for a one-page summary with key points, numbers, and conflicts.\n\n2. Verify every claim: ask questions across multiple files with page, heading, or sheet citations, and save clean summaries or comparison tables to notes/ at the project root.',
+      '1. Open a file or folder and click "Brief me". The agent summarizes the key points, numbers, and any contradictions.\n\n2. Ask questions across your files and get cited answers. You can also ask it to save summaries to notes/.',
     author: null,
     authorUrl: null,
     category: 'documents',
@@ -30,7 +30,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn lecture slides, textbooks, and notes into active one-on-one practice.\n\n1. Active recall: open your notes and click "Quiz me" to practice one question at a time with instant grading and hints before full answers.\n\n2. Track weak spots: missed concepts are logged in study-tutor/gaps.md and cleared once you nail them.',
+      '1. Open your slides or notes and click "Quiz me". The agent asks one question at a time, gives hints, and grades your answers.\n\n2. The agent tracks topics you miss in study-tutor/gaps.md. It clears them once you get them right.',
     author: null,
     authorUrl: null,
     category: 'learning',
@@ -43,7 +43,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Create and organize a living story world for novels, scripts, or game settings without losing track of canon.\n\n1. Shape your world around an idea: click "Update story world" and drop in a premise, character, twist, or rule change. Your agent creates or updates world/ and flags any affected canon.\n\n2. Keep lore consistent: ask to flesh out factions, timelines, or chapters—every new detail stays synced in world/ at the project root.',
+      '1. Click "Update story world" and share a character, event, or rule change. The agent updates world/ and flags any conflicts.\n\n2. Ask it to flesh out factions, timelines, or chapters. It draws from your existing notes in world/.',
     author: null,
     authorUrl: null,
     category: 'writing',
@@ -56,7 +56,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Keep your master background in one folder and tailor applications without fabricating experience.\n\n1. Tailor for a role: drop in or open a job description and click "Tailor my resume" to rewrite bullets and cover letters in applications/ at the project root.\n\n2. Practice interviews: click "Run a mock interview" to answer realistic questions one at a time with direct, actionable feedback.',
+      '1. Drop in a job description and click "Tailor my resume". The agent writes a tailored resume and cover letter in applications/.\n\n2. Click "Run a mock interview" to practice one question at a time. You get direct feedback after each answer.',
     author: null,
     authorUrl: null,
     category: 'career',
@@ -69,7 +69,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Take any rough idea—a product, feature, side project, or workflow—from scattered thoughts to clear requirements and a complete plan.\n\n1. Share your idea: click "Plan from an idea" and describe what you want to build or do. Your agent clarifies open questions and organizes the requirements first.\n\n2. Write the plan: once the requirements look right, the agent writes the full plan in plans/ and logs settled choices in context/decisions.md at the project root.',
+      '1. Click "Plan from an idea" and describe what you want to build. The agent asks clarifying questions and drafts the requirements first.\n\n2. Once the requirements look right, it saves the full plan in plans/. Key decisions go into context/decisions.md.',
     author: null,
     authorUrl: null,
     category: 'planning',
@@ -82,7 +82,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn a rough idea, lesson, or work update into a LinkedIn post that sounds like you—without corporate fluff or forced hooks.\n\n1. Start with any idea: click "Draft a post" or share a quick thought in chat. Your ghostwriter drafts a clean, grounded post right away.\n\n2. Match your voice: drop 2 or 3 past posts into linkedin-ghostwriter/past-posts/ (or paste them in chat) so future drafts follow your rhythm and framing.\n\n3. Save when ready: ask to save drafts under linkedin-ghostwriter/posts/ whenever you want to iterate across sessions.',
+      '1. Click "Draft a post" or share a rough idea. The agent writes a LinkedIn post based on your notes.\n\n2. Drop a few past posts into linkedin-ghostwriter/past-posts/. The agent uses them to match your writing style.\n\n3. Ask the agent to save drafts in linkedin-ghostwriter/posts/ when you want to keep revising.',
     author: null,
     authorUrl: null,
     category: 'writing',
@@ -95,7 +95,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn rough ideas and working notes into clear long-form writing without losing your voice.\n\n1. Align on the outline: click "Draft an article" and share a topic or angle. Your editor proposes a tight outline first before writing the full piece.\n\n2. Write and reuse: save finished drafts to articles/ at the project root (or your existing writing folder) and adapt them cleanly for other formats when needed.',
+      '1. Click "Draft an article" and share a topic. The agent proposes an outline first, then writes the full draft.\n\n2. Ask it to save finished drafts in articles/. You can also have it adapt a piece into a newsletter.',
     author: null,
     authorUrl: null,
     category: 'writing',
@@ -108,7 +108,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Keep client commitments, decisions, meeting recaps, and weekly status updates grounded in one place.\n\n1. Capture meetings: paste raw call notes to update tracker.md in place and save dated recaps in meetings/ at the project root.\n\n2. Prep and report: click "Prep client brief" before a call or "Draft weekly update" to summarize real progress in updates/.',
+      '1. Paste your raw call notes into chat. The agent updates tracker.md and saves a dated recap in meetings/.\n\n2. Click "Prep client brief" before a call. Click "Draft weekly update" for a progress summary in updates/.',
     author: null,
     authorUrl: null,
     category: 'clients',
@@ -121,7 +121,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Add a simple weekly rhythm to any project or personal workspace.\n\n1. Start the week: click "Plan my week" to review carryover items and pick 3 to 5 clear priorities saved in weeks/ at the project root.\n\n2. Wrap up Friday: click "Weekly review" to log what shipped, spot what blocked you, and carry forward only what still matters.',
+      '1. Click "Plan my week" to review open items. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click "Weekly review" at the end of the week. It logs what got done, notes blockers, and carries over what\'s left.',
     author: null,
     authorUrl: null,
     category: 'planning',
@@ -134,7 +134,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Keep your training routine, nutrition goals, and workout logs in one place so every adjustment reflects your real progress.\n\n1. Set your plan: click "Build my plan" to share your goals, equipment, schedule, and eating habits. Your coach saves your baseline and routine under fitness-tracker/.\n\n2. Log and adapt: click "Log a session" after a workout or check-in to track progress and adjust upcoming sessions around fatigue or busy weeks.',
+      '1. Click "Build my plan" and share your goals, schedule, and equipment. The agent saves your plan under fitness-tracker/.\n\n2. Click "Log a session" after a workout. It records what you did and adjusts upcoming sessions.',
     author: null,
     authorUrl: null,
     category: 'lifestyle',
@@ -147,7 +147,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      'Turn raw reading material into a compounding, interlinked knowledge base that your agent maintains for you.\n\n1. Drop in sources: add articles, papers, PDFs, or rough notes to your folder and click "Update wiki" to compile them into cross-linked pages under wiki/ and update wiki/index.md.\n\n2. Compound over time: ask questions across your wiki with citations, and fold useful new synthesis straight back into your pages.',
+      '1. Drop articles, papers, or notes into your project and click "Update wiki". The agent compiles them into linked pages in wiki/.\n\n2. Ask questions across your wiki and get cited answers. You can also ask it to fold new notes into existing pages.',
     author: null,
     authorUrl: null,
     category: 'knowledge',

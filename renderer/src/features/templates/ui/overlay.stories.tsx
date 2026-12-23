@@ -3,7 +3,22 @@ import { useState } from 'react';
 
 import type { TemplateEntry } from '@/features/templates/domain/entry';
 
+import type { TemplateTargetProject } from './detail';
 import { TemplatesOverlay } from './overlay';
+
+const EXISTING_PROJECTS: TemplateTargetProject[] = [
+  {
+    current: true,
+    description: 'Current project',
+    name: 'Research Notes',
+    path: '/Users/writer/Documents/StashBase/Research Notes',
+  },
+  {
+    description: '~/Documents/StashBase',
+    name: 'Client Work',
+    path: '/Users/writer/Documents/StashBase/Client Work',
+  },
+];
 
 const ENTRIES: TemplateEntry[] = [
   {
@@ -36,12 +51,12 @@ const ENTRIES: TemplateEntry[] = [
 
 function ShopPreview({
   addedDirs,
-  mode = 'create-project',
+  existingProjects = EXISTING_PROJECTS,
   opened = false,
   unpublished = false,
 }: {
   addedDirs?: ReadonlySet<string>;
-  mode?: 'create-project' | 'add-to-project';
+  existingProjects?: readonly TemplateTargetProject[];
   opened?: boolean;
   unpublished?: boolean;
 }) {
@@ -50,15 +65,15 @@ function ShopPreview({
   return (
     <TemplatesOverlay
       addedDirs={addedDirs}
-      copying={false}
       entries={ENTRIES}
       entry={entry}
-      mode={mode}
+      existingProjects={existingProjects}
+      onAddToProject={() => undefined}
       onBack={() => {
         setEntry(null);
       }}
       onClose={() => undefined}
-      onCopy={() => undefined}
+      onCreateProject={() => undefined}
       onOpen={setEntry}
       open
     />
@@ -67,7 +82,7 @@ function ShopPreview({
 
 const meta = {
   component: ShopPreview,
-  parameters: { controls: { disable: true }, fluidCanvas: { minHeight: '52rem', width: '84rem' } },
+  parameters: { controls: { disable: true }, fluidCanvas: { minHeight: '44rem', width: '60rem' } },
   title: 'Templates/Shop',
 } satisfies Meta<typeof ShopPreview>;
 
@@ -77,14 +92,22 @@ type Story = StoryObj<typeof meta>;
 /** The shelf: every card one target, opening one module. */
 export const Shelf: Story = {};
 
-/** One module's page: cover, description, introduction, and Use in new project. */
-export const EntryPage: Story = { args: { opened: true } };
+/** One module's page from Welcome: Add to existing project dropdown and Use in new project. */
+export const EntryPage: Story = {
+  args: {
+    existingProjects: EXISTING_PROJECTS.map((project) => ({
+      description: project.description,
+      name: project.name,
+      path: project.path,
+    })),
+    opened: true,
+  },
+};
 
-/** Inside an open project: adding a template into the current folder. */
+/** Inside an open project: direct Add to current project alongside Use in new project. */
 export const AddToProject: Story = {
   args: {
     addedDirs: new Set(['type-reference']),
-    mode: 'add-to-project',
     opened: true,
   },
 };

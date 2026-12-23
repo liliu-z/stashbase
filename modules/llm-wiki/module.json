@@ -3,7 +3,7 @@
   "name": "LLM Wiki",
   "category": "knowledge",
   "description": "Turn articles, papers, and notes into a personal wiki.",
-  "about": "Turn raw reading material into a compounding, interlinked knowledge base that your agent maintains for you.\n\n1. Drop in sources: add articles, papers, PDFs, or rough notes to your folder and click \"Update wiki\" to compile them into cross-linked pages under wiki/ and update wiki/index.md.\n\n2. Compound over time: ask questions across your wiki with citations, and fold useful new synthesis straight back into your pages.",
+  "about": "1. Drop articles, papers, or notes into your project and click \"Update wiki\". The agent compiles them into linked pages in wiki/.\n\n2. Ask questions across your wiki and get cited answers. You can also ask it to fold new notes into existing pages.",
   "dir": "llm-wiki",
   "order": 12,
   "shortcuts": [

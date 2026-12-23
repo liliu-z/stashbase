@@ -20,7 +20,7 @@ Save each answer in the same turn before asking the next question:
 * If my goal calls for a clear folder or repeatable workflow, set it up cleanly and note it in [AGENTS.md](../AGENTS.md#workflows).
 * Ask before replacing anything that conflicts with existing notes.
 * End your reply with the next question and a clickable link for each changed file.
-{{MODULE_SETUP_SECTION}}
+
 ## Wrap up
 
 Once setup is saved, say you are ready and ask what I want to work on first. When I mention a task I do repeatedly, offer to save a workflow for it in `workflows/` and add it to [AGENTS.md](../AGENTS.md#workflows).

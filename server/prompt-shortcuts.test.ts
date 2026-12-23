@@ -9,8 +9,6 @@ import { runWithFolderRoot } from './folder.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
 import {
   changeShortcut,
-  clearDismissedShortcutSuggestions,
-  dismissShortcutSuggestion,
   parseShortcutsFile,
   readProjectShortcuts,
 } from './prompt-shortcuts.ts';
@@ -151,60 +149,65 @@ test('UTF-8 BOM shortcut files can be read and edited without losing their BOM',
   await assert.rejects(changeShortcut(root, initial.version, 'draft'), { code: 'FILE_CHANGED' });
 });
 
-test('surfaces a built-in project memory suggestion only when both .shortcuts.json and root instructions are absent', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-suggestion-'));
+test('merges top-level module .shortcuts.json files, routes edits back to the owning file, and drops cleanly on folder removal', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-modules-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  // Nested instruction files do not count as a root project instruction file.
-  await fs.mkdir(path.join(root, 'notes'));
-  await fs.writeFile(path.join(root, 'notes', 'AGENTS.md'), '# nested\n');
+  await fs.writeFile(
+    path.join(root, '.shortcuts.json'),
+    JSON.stringify({ shortcuts: [{ id: 'set-me-up', label: 'Set me up' }] }, null, 2),
+  );
+  await fs.mkdir(path.join(root, 'alpha-mod'));
+  await fs.writeFile(
+    path.join(root, 'alpha-mod', '.shortcuts.json'),
+    JSON.stringify({ shortcuts: [{ id: 'draft', label: 'Draft alpha', prompt: 'Write alpha' }] }, null, 2),
+  );
+  await fs.mkdir(path.join(root, 'beta-mod'));
+  await fs.writeFile(
+    path.join(root, 'beta-mod', '.shortcuts.json'),
+    JSON.stringify({ shortcuts: [{ id: 'draft', label: 'Draft beta' }] }, null, 2),
+  );
+  // Broken module shortcut files are ignored without blocking valid root/module shortcuts.
+  await fs.mkdir(path.join(root, 'broken-mod'));
+  await fs.writeFile(path.join(root, 'broken-mod', '.shortcuts.json'), '{not-json');
 
   const initial = await readProjectShortcuts(root);
-  assert.deepEqual(initial.shortcuts, []);
-  assert.equal(initial.version, null);
   assert.equal(initial.problem, null);
-  assert.equal(initial.suggestions?.length, 1);
-  assert.equal(initial.suggestions?.[0]?.id, 'set-up-project-memory');
-  assert.equal(initial.suggestions?.[0]?.label, 'Set up project memory');
-  assert.match(initial.suggestions?.[0]?.prompt ?? '', /AGENTS\.md/u);
-  assert.doesNotMatch(initial.suggestions?.[0]?.prompt ?? '', /CLAUDE\.md/u);
-  assert.match(initial.suggestions?.[0]?.prompt ?? '', /context\//u);
-  assert.match(initial.suggestions?.[0]?.prompt ?? '', /workflows\//u);
-  // Reading suggestions never creates `.shortcuts.json` or any other file.
-  assert.deepEqual(await fs.readdir(root), ['notes']);
+  assert.deepEqual(
+    initial.shortcuts.map((item) => [item.id, item.label]),
+    [
+      ['draft', 'Draft alpha'],
+      ['draft-2', 'Draft beta'],
+      ['set-me-up', 'Set me up'],
+    ],
+  );
 
-  // Any root instruction file (case-insensitive) suppresses the built-in suggestion.
-  for (const name of ['AGENTS.md', 'claude.md', 'CONTEXT.md']) {
-    const file = path.join(root, name);
-    await fs.writeFile(file, '# instructions\n');
-    assert.deepEqual((await readProjectShortcuts(root)).suggestions, []);
-    await fs.rm(file);
-  }
-  assert.equal((await readProjectShortcuts(root)).suggestions?.length, 1);
+  // Editing a module shortcut updates only that module's .shortcuts.json.
+  await changeShortcut(root, initial.version, { id: 'draft-2', label: 'Draft beta updated' });
+  const betaRaw = JSON.parse(await fs.readFile(path.join(root, 'beta-mod', '.shortcuts.json'), 'utf8'));
+  assert.deepEqual(betaRaw.shortcuts, [{ id: 'draft', label: 'Draft beta updated' }]);
+  const rootRaw = JSON.parse(await fs.readFile(path.join(root, '.shortcuts.json'), 'utf8'));
+  assert.deepEqual(rootRaw.shortcuts, [{ id: 'set-me-up', label: 'Set me up' }]);
 
-  // An explicit `.shortcuts.json` — even an empty list — opts out of the built-in suggestion.
-  await fs.writeFile(path.join(root, '.shortcuts.json'), JSON.stringify({ shortcuts: [] }));
-  assert.deepEqual((await readProjectShortcuts(root)).suggestions, []);
-});
+  // Stale composite version is rejected.
+  await assert.rejects(changeShortcut(root, initial.version, 'draft'), { code: 'FILE_CHANGED' });
 
-test('dismissing a built-in suggestion persists per project in app data without touching the folder', async (t) => {
-  const projectA = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-a-'));
-  const projectB = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-dismiss-b-'));
-  t.after(async () => {
-    clearDismissedShortcutSuggestions(projectA);
-    clearDismissedShortcutSuggestions(projectB);
-    await fs.rm(projectA, { recursive: true, force: true });
-    await fs.rm(projectB, { recursive: true, force: true });
-  });
+  // Creating a new shortcut writes to root and avoids colliding with module shortcut IDs.
+  const afterEdit = await readProjectShortcuts(root);
+  await changeShortcut(root, afterEdit.version, { label: 'Draft' });
+  const afterCreate = await readProjectShortcuts(root);
+  assert.ok(afterCreate.shortcuts.some((item) => item.id === 'draft-3' && item.label === 'Draft'));
 
-  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
-  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
+  // Deleting a module shortcut updates only that module's file.
+  await changeShortcut(root, afterCreate.version, 'draft');
+  const alphaRaw = JSON.parse(await fs.readFile(path.join(root, 'alpha-mod', '.shortcuts.json'), 'utf8'));
+  assert.deepEqual(alphaRaw.shortcuts, []);
 
-  dismissShortcutSuggestion(projectA, 'set-up-project-memory');
-  assert.deepEqual((await readProjectShortcuts(projectA)).suggestions, []);
-  assert.deepEqual(await fs.readdir(projectA), []);
-  assert.equal((await readProjectShortcuts(projectB)).suggestions?.length, 1);
-
-  clearDismissedShortcutSuggestions(projectA);
-  assert.equal((await readProjectShortcuts(projectA)).suggestions?.length, 1);
+  // Deleting the module folder removes its shortcuts cleanly without touching root.
+  await fs.rm(path.join(root, 'beta-mod'), { recursive: true, force: true });
+  const afterFolderDelete = await readProjectShortcuts(root);
+  assert.deepEqual(
+    afterFolderDelete.shortcuts.map((item) => item.label),
+    ['Set me up', 'Draft'],
+  );
 });
