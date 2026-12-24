@@ -305,7 +305,7 @@
     "@modelcontextprotocol/sdk": "^1.21.0",
     "@types/express": "^4.17.21",
     "@types/multer": "^2.2.0",
-    "@types/node": "^22.10.5",
+    "@types/node": "^24.19.5",
     "@types/sanitize-html": "^2.16.1",
     "@types/ws": "^8.18.1",
     "@vscode/ripgrep": "1.18.0",
