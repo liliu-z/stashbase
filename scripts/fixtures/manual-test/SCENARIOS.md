@@ -28,7 +28,7 @@ Start with [the run plan](PLAYBOOK.md). Each check can use a fresh fixture copy 
 | ODS | `NS-UT-2609` | Rail expenses row 2. Read the Utrecht to Amsterdam reimbursement of €19.80. |
 | Excel and Dutch CSV | `MS-2609-B` | Fees row 3 and payment export line 3. See [Client files](#client-files). |
 | Subtitles in B | `Zoë shares her screen` | Rough SRT line 7 and final VTT line 8 |
-| Image | `chart-ocr-token` | Reprocess `assets/chart.png` explicitly, then check the hit |
+| Image | *(original preview only)* | Open `assets/chart.png` directly (zoom/lightbox works; no background OCR queue entry; Agents inspect via native vision) |
 | Audio/video recording (`.wav`, `.mp3`, `.m4a`, `.mp4`, …) | `<spoken phrase>` | Click **Transcribe** in `MediaDocument`, search `<spoken phrase>`, open at `timestampMs`, and re-transcribe or move/rename cleanly |
 
 - **Tool parity · local.** For the affected source, compare the UI destination with `search_project` and `read_file(offset)`. Verify raw source lines for text/HTML, extracted lines plus `pdfPage` for PDF or `sheet` and `sheetRow` for XLSX. Image OCR is searchable even when direct image reading is unsupported.

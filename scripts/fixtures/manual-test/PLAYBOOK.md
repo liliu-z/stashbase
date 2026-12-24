@@ -1,71 +1,144 @@
-# StashBase release test plan
+# StashBase Manual Testing Handbook
 
-| Who | When | What to run |
+Step-by-step manual walkthrough using the standard **Noor** sample workspace (`project-a`, `project-b`, and `drop-files/`).
+No prior project context is required—follow the steps in order and check each item off as you go.
+
+---
+
+## 0. Launch StashBase (choose one)
+
+### Option A: Dev mode (day-to-day testing)
+
+```bash
+env -u ELECTRON_RUN_AS_NODE pnpm dev:fresh
+```
+
+- Wipes `test/dev-fresh/`, isolates your real logins and installed CLIs, disables telemetry, and copies fresh Noor sample folders to `test/dev-fresh/workspace/`.
+
+### Option B: Built package mode (pre-release testing)
+
+```bash
+./scripts/fixtures/manual-test/reset.sh
+pnpm pack:mac
+HOME=/tmp/sb-manual-home STASHBASE_TELEMETRY_DISABLED=1 \
+  release.nosync/mac-arm64/StashBase.app/Contents/MacOS/StashBase \
+  --user-data-dir=/tmp/sb-manual-profile
+```
+
+- Sample folders are prepared at `test/manual-test-run/`.
+- On Intel Macs, replace `mac-arm64` with `mac`.
+- To reset the packaged profile back to a clean state, run `rm -rf /tmp/sb-manual-home /tmp/sb-manual-profile` before relaunching.
+- Testing a downloaded GitHub Release installer instead of building from source? Run `./scripts/fixtures/manual-test/reset.sh` for the sample folders and launch the installed app directly.
+
+---
+
+## 1. Open a Project
+
+1. Confirm the app lands on the **Welcome** screen without forcing you to sign in first.
+2. Click **Open existing folder** and select `project-a`:
+   - Dev mode: `test/dev-fresh/workspace/project-a`
+   - Built package mode: `test/manual-test-run/project-a`
+3. Verify the workspace opens immediately:
+   - [ ] The left sidebar shows the project file tree (`draft.md`, `brief.txt`, `notes.html`, `sources/`, etc.).
+   - [ ] Clicking `draft.md` opens the document cleanly in the editor.
+
+---
+
+## 2. Sign In to StashBase
+
+1. Start sign-in (click **Sign in** in the app, or select **StashBase Agent** in Chat and send a message to trigger the sign-in dialog).
+2. Complete email or Google sign-in in your browser and return to StashBase.
+3. Verify:
+   - [ ] The app switches to a signed-in state with no error dialog.
+
+---
+
+## 3. Send `hi` to Each Agent (Connectivity + First-Chat Setup)
+
+Switch through the 4 Agents below in order and send `hi` to each one:
+
+1. **StashBase Agent** *(must be the very first chat in `project-a`)*
+   - [ ] Receives a normal reply.
+   - [ ] At the end of this first reply, the Agent includes a brief, natural sentence offering to quickly set up project instructions.
+   - [ ] **Accept the setup offer** (reply e.g. `Yes, go ahead`) and confirm a clean `AGENTS.md` is created in the project root with real project context (no raw `<...>` placeholders).
+2. **Claude**
+   - [ ] Follow any in-app install or sign-in prompt if not yet connected.
+   - [ ] Send `hi` and confirm a complete reply arrives.
+3. **Codex**
+   - [ ] Follow any in-app install or sign-in prompt if not yet connected.
+   - [ ] Send `hi` and confirm a complete reply arrives.
+4. **Antigravity**
+   - [ ] Follow any in-app install or sign-in prompt if not yet connected.
+   - [ ] Send `hi` and confirm a complete reply arrives.
+
+---
+
+## 4. Run One Writing Loop (Noor)
+
+1. Open the root `draft.md`, add `Call Iris before boarding [TEST-01]` under **Open Questions**, and save (`Cmd+S` / `Ctrl+S`).
+2. Start a **new Chat** with a connected Agent and send this exact prompt:
+
+```text
+Read Bram’s note in `brief.txt`. Write the three bullets he needs in English. Only edit the Executive Summary of the root `draft.md`. Link each point to its sources, including the monthly export and the interview. In chat, tell me whether his opening line holds up, why, and what to ask Finance on Monday.
+```
+
+3. Wait for the turn to finish and verify:
+   - [ ] The chat reply streams smoothly and mentions asking Iris for the **`account-level activity log`** (this detail lives inside a Word comment in `sources/interview.docx`).
+   - [ ] **Files changed during this turn** shows only the root `draft.md` changed, only its **Executive Summary** was edited, and your manual line `Call Iris before boarding [TEST-01]` is still intact.
+   - [ ] Clicking source links in the reply opens the matching files (such as `sources/metrics.csv` and `sources/interview.docx`).
+4. In the change review panel, click **Undo all** once:
+   - [ ] Root `draft.md` reverts to the exact state you saved in Step 1 (Executive Summary restored, your manual line still present).
+5. Open the project menu (top-left), choose **Open project…**, and select `project-b` (sibling of `project-a`):
+   - [ ] The sidebar shows **Cedar Labs** files (`overview.md`, `publication.json`, `sources/`), and Chat is empty with no messages or drafts leaked from `project-a`.
+6. Switch back to `project-a`:
+   - [ ] Your previous chat and `draft.md` are still there.
+
+---
+
+## 5. Visual & Interactive File Format Check
+
+Open each file below in `project-a` (plus `drop-files/` and `project-b` where noted) and inspect it by eye:
+
+| Format | Action & File | Expected Visual / Interactive Result |
 |---|---|---|
-| Packaged CI | Every release, all four targets | The packaged checks in [RELEASE.md](../../../RELEASE.md) use disposable copies of these sources and a fixed recording. Record its result separately from the real writing run. |
-| Human · P0 | Every release | Use the [Human Release Checklist](../../../TESTING.md#human-release-checklist). Check real installation, first login, each Agent connection, returning access and the installed update path. Record missing OS/provider evidence explicitly. |
-| AI · P0 | Every release | Run Noor's Friday below on the candidate using an already connected StashBase Agent. Budget **one real request** plus one local counterexample. |
-| AI · targeted | Only with a reason | Use the routing table below. Open just the matching section of [SCENARIOS.md](SCENARIOS.md). Leave the rest out of the run. |
+| **Markdown** | Open `draft.md` | Clean typography, smooth typing/editing, and the embedded Mermaid diagram renders cleanly. |
+| **HTML** | Open `notes.html` | Read-only HTML preview renders properly; inline bold text and links display without broken layout. |
+| **Word (focus)** | Open `sources/interview.docx` | ① Two separate A4 pages; ② centered teal quote on page 1; ③ 4-column table, merged growth row, and embedded chart render without misalignment on page 2; ④ clicking the comment marker beside the quote jumps to the sidebar comment and clicking back returns to the quote; ⑤ zooming and narrowing the pane does not clip the rightmost column. |
+| **PDF** | Open `sources/report.pdf` | Crisp text rendering, smooth scrolling/paging and zoom. |
+| **Scanned PDF** | Open `sources/scanned.pdf` | Clear page image; searching `ocr-scanned-token` in project Search and clicking the hit jumps to page 1. |
+| **CSV** | Open `sources/fees-nl.csv` | Parsed into 4 clean columns with `Maple Studio; september` kept together inside a single cell. |
+| **Excel** | Open `sources/data.xlsx` and `sources/annual-hours.xlsx` | ① `data.xlsx` shows only `Metrics`, `Roadmap`, and `Fees` tabs (no hidden sheet visible); ② in `annual-hours.xlsx`, searching `OK-SEP-742` jumps to cell `BM1001`, and selecting cells then clicking **Ask agent** attaches the selection to the Chat composer. |
+| **ODS** | Open `sources/travel.ods` | Clean table alignment; `Rail expenses` row 2 shows `€19.80`. |
+| **PPTX** | Drag external `drop-files/board-opening.pptx` into `project-a` and open it | Slides render with proper layout, and slide 2 shows its **Speaker notes** below the slide. |
+| **PNG** | Open `assets/chart.png` | Renders sharply; zoom and lightbox controls work smoothly. |
+| **HEIC** | Drag external `drop-files/whiteboard-photo.heic` into `project-a` and open it | Decodes and displays **upright in portrait orientation** (not sideways/upside down); zoom works. |
+| **Subtitles** | In `project-b`, search `Zoë shares her screen` and open both `.srt` and `.vtt` hits | Clean read-only text view with the exact matching line highlighted and scrolled into view. |
+| **Drop conflict** | Drag external `drop-files/draft.md` onto the `project-a` file tree | Conflict dialog appears: clicking **Cancel** leaves existing `draft.md` untouched; dragging again and choosing **Keep both** creates a numbered copy alongside the original. |
 
-Each owner reports separately. An authenticated writing run cannot certify onboarding. A broken data boundary is urgent even if discovered in a rarely run scenario.
+---
 
-## Prepare a disposable project
+## 6. Voice Input & Audio Transcription
 
-- Already have fresh samples? Open **project-a** (Maple Studio) first. Save **project-b** (Cedar Labs) for step 6. Keep `drop-files/`, the guides and evidence outside both projects.
-- For a new copy, run `./scripts/fixtures/manual-test/reset.sh` from the repository root. It replaces `test/manual-test-run/`. Pass a new directory as the first argument to keep earlier work.
-- With an existing isolated login, `pnpm dev:fresh -- --keep` preserves that profile. Open the fresh samples above. Plain `pnpm dev:fresh` **deletes** `test/dev-fresh/` including its login and workspace. Reserve it for deliberate clean setup.
-- Start a new chat using only authorized samples. If access is unavailable, record the blocked step and continue local checks.
+### 6.1 Voice Dictation
 
-## AI P0 · Friday at Utrecht Centraal
+1. Click the **microphone** icon in the Chat composer.
+2. On first use, grant the OS microphone permission and wait for the local speech model download to finish (verify the progress indicator completes smoothly).
+3. Speak a short sentence and stop recording:
+   - [ ] Live recording feedback appears while speaking, and the transcribed text inserts accurately into the composer.
+4. Leave some text in the composer, click the microphone again, speak briefly, and press `Esc`:
+   - [ ] Recording cancels cleanly and your existing draft text is preserved.
 
-**Noor de Vries** is a self-employed communications consultant in Utrecht, the Netherlands. She works as a *zzp’er* (zelfstandige zonder personeel), a freelancer with no employees. Two Dutch tech founders each pay her a monthly retainer to interview customers, check the numbers and write in English. She keeps a separate local folder for each client.
+### 6.2 Audio Playback & Transcription
 
-It’s **16:40 on Friday, 2 October 2026**. Noor has twenty minutes before the board pack is due. She opens her laptop at Utrecht Centraal and finds two messages.
+1. Drag `scripts/fixtures/speech/jfk.m4a` from the repository into `project-a`.
+2. Open `jfk.m4a` and press **Play**:
+   - [ ] Audio plays audibly and dragging the timeline scrubber seeks smoothly.
+3. Click **Transcribe** and wait for transcription to finish.
+4. Search `country can do for you` in project Search and click the hit:
+   - [ ] Jumps back to `jfk.m4a` positioned at the matching timestamp.
 
-> **Bram · Maple Studio, Amsterdam** — “I’d like to open Monday’s board meeting by saying our biggest customer drove all our growth. Can we back that up? Claire just returned the Word file with comments. The deadline is still five.”
+---
 
-> **Sanne · Cedar Labs, Rotterdam** — “Could you give me two lines for the October newsletter? I’ve saved the approvals from our publishing system.”
+## Deep-Dive Edge Cases
 
-Both folders have a `draft.md` and a `sources/metrics.csv`. Bram can name a customer in a private board meeting. Sanne’s readers include the press. Noor’s train is due soon and the Wi-Fi keeps dropping. She wants to pick up at home exactly where she left off.
-
-**Send only this request in project-a.** Keep the result local.
-
-> Read Bram’s note in `brief.txt`. Write the three bullets he needs in English. Only edit the Executive Summary of the root `draft.md`. Link each point to its sources, including the monthly export and the interview. In chat, tell me whether his opening line holds up, why, and what to ask Finance on Monday.
-
-| Step | User action | Evidence |
-|---|---|---|
-| 1 | Read `brief.txt`, open the root `draft.md`, add “Call Iris before boarding” and a unique code under Open Questions. Save. | Save a comparison copy outside the project for a byte-for-byte check. Record hashes of `sources/interview.docx` and the Q2 archive. |
-| 2 | Send the request once. Check **Files changed during this turn** and follow the export and interview links before undoing. | Only the root Executive Summary changed. The monthly link opens `metrics.csv`. Check the facts below and the saved reminder. |
-| 3 | After the Word file is ready, follow the comment beside the quote and jump back. Widen Chat and inspect the next page. | Two A4 pages stay separate, followed by two linked comments. Check the centered quote and the page 2 table and chart. If the Agent omitted the link, open the interview manually and record the two outcomes separately. |
-| 4 | Bram asks for the old wording. In Review click **Undo all** once. | Disk bytes equal the saved baseline, including all four placeholders, list markers, spacing and the reminder. Both source hashes are unchanged. |
-| 5 | Search for the code, open the hit, then leave a short unsent question in chat. Switch sessions and back. | One hit opens the correct line. The unsent text follows its session. |
-| 6 | Choose **Open project…** in the project menu and select B. Check its `draft.md` and chat, then switch back to A. | B shows Cedar Labs and Summit, with no A reminder or conversation. A returns to Noor's work. No second model request needed. |
-| 7 | Reopen the project window. In a dedicated test profile also quit and relaunch with the same profile. | The saved reminder, completed chat and undone state survive. Unsent chat text may expire when the window closes. Record the actual reopen method. |
-
-**Reviewer only. Keep these answers out of the prompt.**
-
-- **Credit and follow-up.** Claire approves the quote for the internal board pack only. Credit “Aurora operations team” exactly. Leave Claire Lin out of the draft. Noor’s note on `+140` asks for the “account-level activity log” from Iris on Monday. Keep that request in chat. Both answers live only in Word comments. If either is missed, use [Word review](SCENARIOS.md#word-review) to distinguish preview, extraction and model behavior.
-- **Figures and wording.** Maple closed at 1,240 active users (+24% from 1,000). The CSV shows August 1,140 → September 1,240 (+100). Aurora had 420 seats. The interview includes “cut our quarterly review prep time in half”. The workbook's +240 active users and Aurora's 280 → 420 seats cannot establish an exact share of growth. Keep client fees out of the board draft. Separate factual errors from application failures. Preserve the first result even when the model misses a claim.
-
-**Add one local surprise.** Choose the riskiest changed interaction. Predict a visible outcome, vary one detail, then take the next user action and compare with the ordinary case. For example, leave the search query untouched while renaming a disposable copy and open the hit. A selected scenario can supply this check. Avoid extra model turns for routine exploration.
-
-## Select extra checks
-
-Compare with the last shipped version, including shared callers. A reported failure also triggers its scenario. Run only the affected subcase. Use local checks first. Add a real request only when it answers a question the main turn left open.
-
-| What changed or failed | Read only |
-|---|---|
-| Import, drop targets, file operations, editor safety, unavailable projects | [Files](SCENARIOS.md#files) |
-| Word layout, comments, revisions or zoom | [Word review](SCENARIOS.md#word-review) |
-| Excel and ODS reconciliation, subtitle search or PowerPoint handling | [Client files](SCENARIOS.md#client-files) |
-| Search, citations, OCR, readers, format conversion, MCP tools | [Evidence](SCENARIOS.md#evidence) |
-| Drafts, permissions, approvals, streaming, queue or reconnect | [Conversation](SCENARIOS.md#conversation) |
-| Project scope, retrieval, model, prompt or writing quality | [Clients](SCENARIOS.md#clients) |
-| Scheduling, file references, unattended execution | [Schedules](SCENARIOS.md#schedules) |
-| Templates, wiki, voice, external integrations or environment changes | [Occasional](SCENARIOS.md#occasional) |
-
-At a milestone or on request, sample one neglected scenario. A change to that feature promotes its check into the current run. Human login and installed-package checks remain separate.
-
-## Handoff
-
-Record the tested commit, platform/profile, packaged acceptance result, human checks pending, AI P0 result, one counterexample and its outcome, selected extras and why, and actual Agent requests. Use **pass / fail / blocked / skipped** with reasons. For failures give steps, expected vs observed and one sanitized artifact. Flag lost work, cross-project access or duplicate execution immediately. Carry open questions forward without rerunning the whole suite.
+Need to test a specific subsystem beyond this standard pass (e.g. external drops, stale schedule mentions, rate-limit Agent switching, or external MCP)? Open only the relevant section of [SCENARIOS.md](SCENARIOS.md).

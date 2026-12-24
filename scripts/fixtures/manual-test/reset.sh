@@ -25,9 +25,6 @@ mkdir -p "$TARGET_DIR"
 cp -R "$SCRIPT_DIR/template/." "$TARGET_DIR/"
 for guide in PLAYBOOK SCENARIOS; do
   cp "$SCRIPT_DIR/$guide.md" "$TARGET_DIR/$guide.md"
-  if [ -f "$SCRIPT_DIR/$guide.zh.md" ]; then
-    cp "$SCRIPT_DIR/$guide.zh.md" "$TARGET_DIR/$guide.zh.md"
-  fi
 done
 printf 'stashbase-manual-test-workspace\n' > "$TARGET_DIR/$SENTINEL"
 

@@ -61,21 +61,21 @@ pnpm test:speech:native --download
 
 ## Real Agent Onboarding
 
-`pnpm check` uses controlled ports and does not prove real OAuth, installer delivery, or provider availability. For explicit interactive provider verification:
+`pnpm check` uses controlled ports and does not prove real OAuth, installer delivery, or provider availability. For explicit interactive sign-in and Agent onboarding verification, launch a fresh isolated profile:
 
 ```bash
-pnpm verify:onboarding --agent codex   # or: stashbase, claude, antigravity
+env -u ELECTRON_RUN_AS_NODE pnpm dev:fresh
 ```
 
-- Builds the app and opens a persistent private profile under `profiling.nosync/onboarding/` (excluding discovered host CLIs and home credentials). Pass `--fresh` to archive the prior profile and start clean; pass `--built` only to reuse outputs built from the same unchanged checkout.
-- Open the printed empty folder, connect/sign in through the app UI, send a short prompt, require a visible completed reply (not merely a Ready badge), then close and reopen to verify login reuse.
+- Opens a clean isolated profile under `test/dev-fresh/` (excluding discovered host CLIs and home credentials, with telemetry disabled) and copies fresh Noor samples to `test/dev-fresh/workspace/`. Pass `-- --keep` to relaunch the same profile without wiping login state.
+- Follow Steps 1–3 of [PLAYBOOK.md](scripts/fixtures/manual-test/PLAYBOOK.md) to open `project-a`, sign in to StashBase, and send `hi` to StashBase Agent, Claude, Codex, and Antigravity.
 - Key starting conditions to exercise when onboarding/install/auth code changes:
   - No CLI and no sign-in → install in-app, authorize, complete first reply.
   - Working CLI, signed out → reuse installation, sign in, send held draft once.
   - Broken launcher → Connect detects executability and repairs via official installer without clobbering unrelated config.
-  - Existing account and current CLI → reconnect without another login, including after relaunch.
+  - Existing account and current CLI → reconnect without another login, including after relaunch (`pnpm dev:fresh -- --keep`).
   - Failed download / cancelled browser login → clear recovery state, preserved draft, never Ready without verification.
-- `--fresh` resets app/home state, not the OS keychain or browser session; true first-use verification requires a clean OS user or VM.
+- `pnpm dev:fresh` resets app/home state, not the OS keychain or browser session; true first-use verification requires a clean OS user or VM.
 
 ## Product Acceptance and Release Verification
 
@@ -101,5 +101,5 @@ If a check fails, keep the candidate unpublished, attach sanitized evidence, and
 
 ## Specialized Checks
 
-- **Upstream Agent CLI & external dependency drift:** follow [scripts/upstream-agents-check.md](scripts/upstream-agents-check.md) and run `pnpm verify:upstream-agents` (add `--live` for signed-in canaries) plus `pnpm verify:external-surfaces`. Runs daily in `.github/workflows/upstream-audit.yml` and automatically before release drafting.
+- **Upstream Agent CLI & external dependency drift:** follow [scripts/upstream-agents-check.md](scripts/upstream-agents-check.md) and run `pnpm verify:upstream-agents` (add `--live` for signed-in canaries) plus `pnpm verify:external-surfaces`. Runs daily in `.github/workflows/upstream-audit.yml` and as an advisory parallel check during releases.
 - **Performance profiling:** run the matching scenario before and after a change and report compared ranges; see [scripts/profiling/README.md](scripts/profiling/README.md).
