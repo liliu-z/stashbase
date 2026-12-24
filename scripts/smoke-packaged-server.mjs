@@ -646,6 +646,62 @@ async function smokeElectronMainDependencies(electronBin, appRoot, resourcesPath
   console.log('[smoke] packaged Electron main dependencies load from app.asar');
 }
 
+async function smokePackagedWindow(electronBin, home, resourcesPath) {
+  const reportFile = path.join(home, 'gui-smoke-report.json');
+  const userDataDir = path.join(home, 'gui-smoke-profile');
+  const guiPort = 18_000 + Math.floor(Math.random() * 20_000);
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    STASHBASE_TELEMETRY_DISABLED: '1',
+    STASHBASE_WINDOW_SMOKE_REPORT: reportFile,
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  const electronArgs = [
+    `--user-data-dir=${userDataDir}`,
+    `--port=${guiPort}`,
+  ];
+  if (process.platform === 'linux' && process.env.CI === 'true') {
+    electronArgs.unshift('--no-sandbox');
+  }
+
+  let command = electronBin;
+  let args = electronArgs;
+  if (process.platform === 'linux' && !process.env.DISPLAY) {
+    command = 'xvfb-run';
+    args = ['-a', electronBin, ...electronArgs];
+  }
+
+  const run = await runProcess(command, args, {
+    cwd: resourcesPath,
+    env,
+    timeoutMs: 35_000,
+  });
+  if (run.code !== 0) {
+    const reportDetail = fs.existsSync(reportFile) ? `\nreport=${fs.readFileSync(reportFile, 'utf8')}` : '';
+    throw new Error(
+      `packaged GUI window smoke exited abnormally: code=${run.code ?? run.signal}${reportDetail}\n${run.output.slice(-4_000)}`,
+    );
+  }
+  if (!fs.existsSync(reportFile)) {
+    throw new Error(`packaged GUI window smoke exited 0 without writing report\n${run.output.slice(-4_000)}`);
+  }
+  const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+  if (!report.ok || !report.preloadReady || !(report.rootChildCount > 0) || !String(report.url || '').startsWith('app://renderer/')) {
+    throw new Error(`packaged GUI window smoke reported invalid state: ${JSON.stringify(report)}`);
+  }
+  // Confirm the owned server exited cleanly with the window (no orphan listener).
+  const stillUp = await requestOk(guiPort, 500);
+  if (stillUp) {
+    throw new Error(`packaged GUI window quit left an orphan server listening on :${guiPort}`);
+  }
+  console.log(`[smoke] packaged GUI window mounted (${report.url}, root children=${report.rootChildCount}) and quit cleanly`);
+}
+
 async function smoke(appPath, home) {
   const layout = packagedLayout(appPath);
   const { resourcesPath, appRoot, electronBin } = layout;
@@ -672,6 +728,7 @@ async function smoke(appPath, home) {
   assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
 
   await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
+  await smokePackagedWindow(electronBin, home, resourcesPath);
   const openCodeProbe = await runProcess(openCodeBin, ['--version'], { timeoutMs: 10_000 });
   if (openCodeProbe.code !== 0 || openCodeProbe.output.trim() !== '1.18.19') {
     throw new Error(`unexpected packaged OpenCode version: exit=${openCodeProbe.code} output=${openCodeProbe.output.trim()}`);
@@ -803,7 +860,13 @@ async function smoke(appPath, home) {
         throw new Error(`Packaged stdio MCP could not read the host project: ${JSON.stringify(projects)}`);
       }
       return await acceptProject({
-        api, mcp, folder: smokeFolderRoot,
+        api,
+        rawApi: (method, url, body, timeout = 15_000) => requestJson(port, url, timeout, {
+          method,
+          body,
+          headers: { 'x-stashbase-window-id': 'packaged-smoke' },
+        }),
+        mcp, folder: smokeFolderRoot,
         async checkAsset(name) {
           const asset = await requestBytes(port, '/asset/__window/packaged-smoke/' + encodePath(name), 10_000);
           assert.equal(asset.statusCode, 200, name);
@@ -841,7 +904,7 @@ try {
   // Do not forward provider credentials, developer overrides or signing keys.
   // Preserve baseline Windows OS paths required by PowerShell/.NET/WinRT.
   for (const key of Object.keys(process.env)) {
-    if (!/^(PATH|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC|SYSTEMDRIVE|TEMP|TMP|TMPDIR|LANG|LC_ALL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|ALLUSERSPROFILE|PSMODULEPATH|PUBLIC)$/i.test(key))
+    if (!/^(PATH|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC|SYSTEMDRIVE|TEMP|TMP|TMPDIR|LANG|LC_ALL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|ALLUSERSPROFILE|PSMODULEPATH|PUBLIC|CI|DISPLAY|XAUTHORITY)$/i.test(key))
       delete process.env[key];
   }
   process.env.STASHBASE_TELEMETRY_DISABLED = '1';

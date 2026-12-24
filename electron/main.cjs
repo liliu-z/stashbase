@@ -98,6 +98,76 @@ process.on('uncaughtExceptionMonitor', (error) => nativeDiagnostics.record(error
 const mainWindows = new Set();
 const windowRegistry = createWindowRegistry({ platform: process.platform });
 const replacementWindowCapabilities = new WeakMap();
+let windowSmokeProbeAttached = false;
+
+function attachWindowSmokeProbe(win) {
+  const reportPath = process.env.STASHBASE_WINDOW_SMOKE_REPORT;
+  if (!reportPath || windowSmokeProbeAttached) return;
+  windowSmokeProbeAttached = true;
+
+  let settled = false;
+  let timer = null;
+  const finish = (payload, exitCode) => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+    try {
+      fs.writeFileSync(reportPath, JSON.stringify(payload, null, 2), 'utf8');
+    } catch (error) {
+      console.error('[electron] Failed to write window smoke report:', error);
+    }
+    if (exitCode === 0) app.quit();
+    else app.exit(exitCode);
+  };
+
+  timer = setTimeout(() => {
+    finish({ ok: false, error: 'Timed out waiting for packaged window mount' }, 1);
+  }, 20_000);
+  timer.unref();
+
+  process.once('uncaughtException', (error) => {
+    finish({ ok: false, error: `uncaughtException: ${error?.message || String(error)}` }, 1);
+  });
+  win.webContents.once('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    finish({
+      ok: false,
+      error: `did-fail-load (${errorCode}): ${errorDescription}`,
+      url: validatedURL,
+    }, 1);
+  });
+  win.webContents.once('render-process-gone', (_event, details) => {
+    finish({ ok: false, error: `render-process-gone: ${details?.reason || 'unknown'}` }, 1);
+  });
+  win.webContents.once('did-finish-load', async () => {
+    const deadline = Date.now() + 10_000;
+    while (!settled && !win.isDestroyed() && Date.now() < deadline) {
+      try {
+        const snapshot = await win.webContents.executeJavaScript(`(() => ({
+          url: location.href,
+          rootChildCount: document.getElementById('root')?.childElementCount ?? 0,
+          preloadReady: Boolean(
+            window.stashbase
+            && typeof window.stashbase.project === 'object'
+            && typeof window.stashbase.windowLifecycle === 'object'
+            && typeof window.stashbase.runtime === 'object'
+          ),
+        }))()`, true);
+        if (snapshot && snapshot.rootChildCount > 0 && snapshot.preloadReady) {
+          finish({ ok: true, ...snapshot }, 0);
+          return;
+        }
+      } catch (error) {
+        if (win.isDestroyed()) break;
+        finish({ ok: false, error: `executeJavaScript failed: ${error?.message || String(error)}` }, 1);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    if (!settled) {
+      finish({ ok: false, error: 'Renderer loaded but #root did not mount or preload bridge was missing' }, 1);
+    }
+  });
+}
 let mainWindowCapabilities = [];
 let replacementWindowLifecycle = null;
 let replacementAppearance = null;
@@ -742,6 +812,7 @@ async function createWindow({ reopensProject = false } = {}) {
   // created for by claiming it over the project bridge, so dev and packaged
   // windows load the same document and there is one answer to "how does a
   // window learn its folder" rather than two.
+  attachWindowSmokeProbe(win);
   win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL);
   // Claim the warning once across windows when a reader opens a window.
   const showPreparationStorageWarning = () => {

@@ -68,7 +68,7 @@ jobs:
         run: pnpm dist:linux
 
       - name: Verify packaged Linux workflows
-        run: node scripts/smoke-packaged-server.mjs
+        run: xvfb-run -a node scripts/smoke-packaged-server.mjs
 
       - name: Upload Linux packages to release
         env:

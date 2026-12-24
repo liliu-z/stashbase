@@ -56,7 +56,7 @@ async function dictate(api, folder) {
   }
 }
 
-export async function acceptProject({ api, mcp, folder, checkAsset, fetchAsset }) {
+export async function acceptProject({ api, rawApi, mcp, folder, checkAsset, fetchAsset }) {
   const failures = [];
   async function check(label, run) {
     try {
@@ -206,6 +206,60 @@ export async function acceptProject({ api, mcp, folder, checkAsset, fetchAsset }
       await follow(query, file, { page });
     });
   }
+
+  await check('HTML cross-tag search and BOM/CRLF', async () => {
+    const htmlFile = 'notes.html';
+    const src = path.join(samples, 'project-a', htmlFile);
+    const dest = path.join(folder, htmlFile);
+    fs.copyFileSync(src, dest);
+    const raw = fs.readFileSync(dest);
+    assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'notes.html fixture must keep UTF-8 BOM');
+    assert.ok(raw.toString('utf8').includes('\r\n'), 'notes.html fixture must keep CRLF');
+    await follow('beta-html-keyword', htmlFile, {});
+    const crossTagUi = await search('quarterly business review');
+    assert.ok(crossTagUi.files.some(f => normalize(f.path) === htmlFile), 'UI search missed cross-tag HTML phrase');
+    const crossTagAgent = await agentSearch('quarterly business review');
+    assert.ok(crossTagAgent.hits.some(h => normalize(h.path) === htmlFile), 'search_project missed cross-tag HTML phrase');
+  });
+
+  await check('Cascade rename rewrites Markdown and HTML links', async () => {
+    for (const rel of ['draft.md', 'references.md', 'workflows/weekly-review.md', 'archive/draft.md']) {
+      const dest = path.join(folder, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(samples, 'project-a', rel), dest);
+    }
+    const archiveBefore = fs.readFileSync(path.join(folder, 'archive/draft.md'));
+    await api('PATCH', '/api/files/draft.md', { new_name: 'q3-draft.md', cascade: true });
+    assert.ok(fs.existsSync(path.join(folder, 'q3-draft.md')));
+    assert.ok(!fs.existsSync(path.join(folder, 'draft.md')));
+
+    const references = fs.readFileSync(path.join(folder, 'references.md'), 'utf8');
+    assert.match(references, /\[Working copy for Bram\]\((?:\.\/)?q3-draft\.md\)/u);
+    assert.match(references, /\[Copy for my final proofread\]\((?:\.\/)?q3-draft\.md\)/u);
+    assert.match(references, /\(\.\/archive\/draft\.md\)/u);
+
+    const workflow = fs.readFileSync(path.join(folder, 'workflows/weekly-review.md'), 'utf8');
+    assert.match(workflow, /\(\.\.\/q3-draft\.md\)/u);
+
+    const htmlRaw = fs.readFileSync(path.join(folder, 'notes.html'));
+    assert.deepEqual([...htmlRaw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'Cascade rename dropped UTF-8 BOM in notes.html');
+    const htmlText = htmlRaw.toString('utf8');
+    assert.ok(htmlText.includes('\r\n'), 'Cascade rename dropped CRLF in notes.html');
+    assert.match(htmlText, /href="(?:\.\/)?q3-draft\.md"/u, 'Cascade rename missed HTML link in notes.html');
+    assert.deepEqual(fs.readFileSync(path.join(folder, 'archive/draft.md')), archiveBefore, 'archive/draft.md must stay untouched');
+  });
+
+  await check('Original image preview without background OCR', async () => {
+    const imgFile = 'assets/chart.png';
+    const dest = path.join(folder, imgFile);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(samples, 'project-a', imgFile), dest);
+    await checkAsset(imgFile);
+    if (rawApi) {
+      const reprocess = await rawApi('POST', '/api/files/reprocess', { path: imgFile });
+      assert.equal(reprocess.statusCode, 415, `Expected 415 for non-convertible image reprocess, got ${reprocess.statusCode}`);
+    }
+  });
 
   await check('PowerPoint slides and speaker notes', async () => {
     const file = 'board-opening.pptx';
