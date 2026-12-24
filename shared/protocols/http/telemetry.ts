@@ -263,6 +263,18 @@ export interface ErrorContext {
   runtime?: z.infer<typeof runtime>;
 }
 
+const templateIdSchema = z.string().min(1).max(200).regex(/^[a-z0-9][a-z0-9-]*$/);
+const entrySurfaceSchema = z.enum(['welcome', 'sidebar']);
+const projectEntryActionSchema = z.enum(['open_folder', 'new_project']);
+const projectEntryActionOutcomeSchema = z.enum(['started', 'cancelled']);
+const templateInteractionActionSchema = z.enum([
+  'browse_opened',
+  'template_opened',
+  'create_project_started',
+  'create_project_cancelled',
+  'add_to_project_started',
+]);
+
 /** Strict field allowlist. The Node collection owner additionally redacts every
  * diagnostic; schema validation alone is not a privacy boundary. */
 export const telemetryEventSchema = z.discriminatedUnion('event', [
@@ -271,6 +283,18 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('app_active'), mode: z.enum(['welcome', 'documents', 'chat']) }).strict(),
   z.object({ event: z.literal('document_engaged'), activity: z.enum(['read', 'edit']),
     format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'pptx', 'image', 'audio', 'generic']) }).strict(),
+  z.object({
+    event: z.literal('project_entry_action'),
+    surface: entrySurfaceSchema,
+    action: projectEntryActionSchema,
+    outcome: projectEntryActionOutcomeSchema,
+  }).strict(),
+  z.object({
+    event: z.literal('template_interaction'),
+    surface: entrySurfaceSchema,
+    action: templateInteractionActionSchema,
+    template_id: templateIdSchema.optional(),
+  }).strict(),
   z.object({
     event: z.literal('account_sign_in_prompt'),
     entry: accountLoginEntrySchema,
@@ -301,7 +325,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('subscription_observed'), plan: z.enum(['free', 'plus', 'pro', 'other']),
     paid: z.boolean(), cancel_at_period_end: z.boolean() }).strict(),
   z.object({ event: z.literal('template_download_completed'),
-    template_id: z.string().min(1).max(200).regex(/^[a-z0-9][a-z0-9-]*$/),
+    template_id: templateIdSchema,
     operation_id: z.string().uuid(),
   }).strict(),
   z.object({ event: z.literal('project_entry_result'), ...correlation, outcome }).strict(),
@@ -575,8 +599,10 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'project_entry_action', 'template_interaction', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
+  && (value.event !== 'template_interaction'
+    || (value.action === 'browse_opened' ? value.template_id === undefined : value.template_id !== undefined))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));
 export const rendererTelemetryRequestSchema = z.object({

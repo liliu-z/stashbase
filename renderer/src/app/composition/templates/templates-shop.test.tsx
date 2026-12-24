@@ -69,7 +69,10 @@ function harness({
   }));
   const snapshot = projectRegistrySnapshot();
   const lifecycle = projectLifecycle();
+  const recordUsage = vi.fn();
+  const chooseFolder = vi.fn(async () => ({ status: 'cancelled' as const }));
   const dependencies = appDependencies({
+    recordUsage,
     templates: templatesPort({
       loadIndex: vi.fn(async () => ({ modules })),
     }),
@@ -91,6 +94,10 @@ function harness({
     },
   });
   dependencies.project.api = dependencies.workspace.adapters.project;
+  dependencies.project.folderPicker = {
+    ...dependencies.project.folderPicker,
+    chooseFolder,
+  };
   const openExternal = vi.fn(async () => true);
   dependencies.documents.openExternal = openExternal;
   render(
@@ -98,7 +105,7 @@ function harness({
       <App dependencies={dependencies} />
     </Providers>,
   );
-  return { addModule, create, lifecycle, openExternal };
+  return { addModule, chooseFolder, create, lifecycle, openExternal, recordUsage };
 }
 
 describe('Templates shop and Create project', () => {
@@ -281,5 +288,104 @@ describe('Templates shop and Create project', () => {
     expect(within(shelf).getByText(/Contributed by/u)).not.toBeNull();
     await user.click(within(shelf).getByRole('link', { name: 'Alex Chen' }));
     expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
+  });
+
+  it('records welcome Open, New, and Template clicks plus cancellations in telemetry', async () => {
+    const { recordUsage } = harness({ folderOpen: false });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Open a project' }));
+    await waitFor(() =>
+      expect(recordUsage).toHaveBeenCalledWith({
+        event: 'project_entry_action',
+        surface: 'welcome',
+        action: 'open_folder',
+        outcome: 'cancelled',
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Create a project' }));
+    const createDialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    await user.click(within(createDialog).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Paper Wiki/u }));
+    const detail = await screen.findByRole('dialog', { name: 'Paper Wiki' });
+    await user.click(within(detail).getByRole('button', { name: 'Use in new project' }));
+    const templateCreateDialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    await user.click(within(templateCreateDialog).getByRole('button', { name: 'Cancel' }));
+
+    const tracked = recordUsage.mock.calls
+      .map(([event]) => event)
+      .filter(
+        (event) =>
+          event.event === 'project_entry_action' || event.event === 'template_interaction',
+      );
+    expect(tracked).toEqual([
+      { event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'started' },
+      {
+        event: 'project_entry_action',
+        surface: 'welcome',
+        action: 'open_folder',
+        outcome: 'cancelled',
+      },
+      { event: 'project_entry_action', surface: 'welcome', action: 'new_project', outcome: 'started' },
+      {
+        event: 'project_entry_action',
+        surface: 'welcome',
+        action: 'new_project',
+        outcome: 'cancelled',
+      },
+      {
+        event: 'template_interaction',
+        surface: 'welcome',
+        action: 'template_opened',
+        template_id: 'paper-wiki',
+      },
+      {
+        event: 'template_interaction',
+        surface: 'welcome',
+        action: 'create_project_started',
+        template_id: 'paper-wiki',
+      },
+      {
+        event: 'template_interaction',
+        surface: 'welcome',
+        action: 'create_project_cancelled',
+        template_id: 'paper-wiki',
+      },
+    ]);
+  });
+
+  it('records sidebar Templates browsing, template open, and add-to-project telemetry inside a folder', async () => {
+    const { recordUsage } = harness({ folderOpen: true });
+    const user = userEvent.setup();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
+    const shelf = await screen.findByRole('dialog', { name: 'Templates' });
+    await user.click(within(shelf).getByRole('button', { name: /LinkedIn Posts/u }));
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
+    await user.click(within(page).getByRole('button', { name: 'Add to current project' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'LinkedIn Posts' })).toBeNull(),
+    );
+
+    const tracked = recordUsage.mock.calls
+      .map(([event]) => event)
+      .filter((event) => event.event === 'template_interaction');
+    expect(tracked).toEqual([
+      { event: 'template_interaction', surface: 'sidebar', action: 'browse_opened' },
+      {
+        event: 'template_interaction',
+        surface: 'sidebar',
+        action: 'template_opened',
+        template_id: 'linkedin-posts',
+      },
+      {
+        event: 'template_interaction',
+        surface: 'sidebar',
+        action: 'add_to_project_started',
+        template_id: 'linkedin-posts',
+      },
+    ]);
   });
 });

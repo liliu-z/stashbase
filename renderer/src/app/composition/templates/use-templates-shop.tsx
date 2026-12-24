@@ -29,6 +29,14 @@ export interface TemplatesShopCommand {
   surfaces: ReactNode;
 }
 
+export type TemplateInteractionEvent =
+  | { readonly surface: 'welcome' | 'sidebar'; readonly action: 'browse_opened' }
+  | {
+      readonly surface: 'welcome' | 'sidebar';
+      readonly action: 'template_opened' | 'create_project_started' | 'add_to_project_started';
+      readonly templateId: string;
+    };
+
 export interface TemplatesShopOptions {
   /** Lowercase top-level folder names already present in the open project. */
   readonly addedDirs?: ReadonlySet<string> | undefined;
@@ -40,6 +48,8 @@ export interface TemplatesShopOptions {
     | undefined;
   /** Called right when the user opens the Templates overlay. */
   readonly onBeforeBrowse?: (() => void) | undefined;
+  /** Reports user-initiated Templates catalog and detail interactions. */
+  readonly onInteraction?: ((event: TemplateInteractionEvent) => void) | undefined;
   /** Opens contributor links externally. */
   readonly onOpenExternal?: ((href: string) => void) | undefined;
 }
@@ -59,7 +69,15 @@ export function useTemplatesShop(
   const existingProjects = options?.existingProjects;
   const onAddToProject = options?.onAddToProject;
   const onBeforeBrowse = options?.onBeforeBrowse;
+  const onInteraction = options?.onInteraction;
   const onOpenExternal = options?.onOpenExternal;
+
+  const activePathRef = useRef(activePath);
+  activePathRef.current = activePath;
+  const onInteractionRef = useRef(onInteraction);
+  onInteractionRef.current = onInteraction;
+  const currentSurface = (): 'welcome' | 'sidebar' =>
+    activePathRef.current ? 'sidebar' : 'welcome';
 
   const [prevActivePath, setPrevActivePath] = useState(activePath);
   const [open, setOpen] = useState(false);
@@ -107,6 +125,11 @@ export function useTemplatesShop(
   const handleAddToProject = useCallback(
     (selected: TemplateEntry, projectPath: string) => {
       if (!onAddToProject || addingSignalRef.current) return;
+      onInteractionRef.current?.({
+        surface: activePathRef.current ? 'sidebar' : 'welcome',
+        action: 'add_to_project_started',
+        templateId: selected.id,
+      });
       const signal = signalFor('add');
       addingSignalRef.current = signal;
       setAdding(true);
@@ -139,6 +162,11 @@ export function useTemplatesShop(
         entries={shelfEntries}
         recovery={templates.recovery}
         onOpen={(next) => {
+          onInteractionRef.current?.({
+            surface: 'welcome',
+            action: 'template_opened',
+            templateId: next.id,
+          });
           setEntryId(next.id);
           setAddFailure(null);
           setOpen(true);
@@ -148,6 +176,10 @@ export function useTemplatesShop(
     ),
     browse: useCallback(() => {
       onBeforeBrowse?.();
+      onInteractionRef.current?.({
+        surface: activePathRef.current ? 'sidebar' : 'welcome',
+        action: 'browse_opened',
+      });
       setAddFailure(null);
       setOpen(true);
       refresh();
@@ -174,9 +206,22 @@ export function useTemplatesShop(
           setOpen(false);
           setEntryId(null);
         }}
-        onCreateProject={onUseModule}
+        onCreateProject={(selected) => {
+          if (pending) return;
+          onInteractionRef.current?.({
+            surface: currentSurface(),
+            action: 'create_project_started',
+            templateId: selected.id,
+          });
+          onUseModule(selected);
+        }}
         onOpen={(next) => {
           cancelAdd();
+          onInteractionRef.current?.({
+            surface: currentSurface(),
+            action: 'template_opened',
+            templateId: next.id,
+          });
           setEntryId(next.id);
         }}
         onOpenExternal={onOpenExternal}

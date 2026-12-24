@@ -309,4 +309,68 @@ describe('shared project entry', () => {
       { outcome: 'open_anyway', warningKind: 'large-folder' },
     ]);
   });
+
+  it('reports open/new starts and single-shot cancellations without confusing scope retries or successes', async () => {
+    const events: unknown[] = [];
+    const chooseFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'cancelled' as const })
+      .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person' })
+      .mockResolvedValueOnce({ status: 'cancelled' as const });
+    const inspectFolder = vi.fn().mockResolvedValueOnce({ warning: { kind: 'broad-root' as const } });
+    const enterFolder = vi.fn(async () => {});
+    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
+
+    const { result } = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker({ chooseFolder }),
+          projectLifecycle({ enterFolder }),
+          createProjectApi({ create }),
+          { inspectFolder },
+          undefined,
+          (event) => events.push(event),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+
+    // Direct Open cancelled in OS folder picker.
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+
+    // Open -> broad-root warning -> chooseAnother -> cancelled in picker should NOT emit a second open_folder cancel.
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
+    act(() => result.current.folderWarningDialog.chooseAnother());
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+
+    // New project opened and dismissed via both request.cancel() and close() emits cancelled once.
+    act(() => result.current.create());
+    act(() => {
+      result.current.createDialog.request.cancel();
+      result.current.createDialog.close();
+    });
+
+    // Template create dialog dismissed reports template_create cancelled once.
+    act(() => result.current.createWithModules(['paper-wiki'], 'Paper Wiki'));
+    act(() => {
+      result.current.createDialog.request.cancel();
+      result.current.createDialog.close();
+    });
+
+    // Successful New project creation emits started only (never cancelled).
+    await openCreateWithName(result, 'Finished');
+    act(() => result.current.createDialog.request.submit());
+    await waitFor(() => expect(result.current.createDialog.open).toBe(false));
+
+    expect(events).toEqual([
+      { kind: 'open_folder', outcome: 'started' },
+      { kind: 'open_folder', outcome: 'cancelled' },
+      { kind: 'open_folder', outcome: 'started' },
+      { kind: 'new_project', outcome: 'started' },
+      { kind: 'new_project', outcome: 'cancelled' },
+      { kind: 'template_create', outcome: 'cancelled', templateId: 'paper-wiki' },
+      { kind: 'new_project', outcome: 'started' },
+    ]);
+  });
 });

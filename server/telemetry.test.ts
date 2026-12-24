@@ -275,6 +275,30 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
     assert.deepEqual(await (await post('/events', dialogDecision)).json(), { status: 'accepted' });
     await f.service.flush();
     assert.equal(f.sent.at(-1)?.body.event, 'project_folder_scope');
+
+    // Welcome/sidebar project entry actions and Templates interactions are renderer-owned allowlisted facts.
+    assert.equal((await post('/events', envelope({ event: 'template_interaction', surface: 'sidebar', action: 'browse_opened', template_id: 'paper-wiki' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'template_interaction', surface: 'welcome', action: 'template_opened' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'template_interaction', surface: 'welcome', action: 'template_opened', template_id: '../secret' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'started', path: '/tmp' }))).status, 400);
+    const entryAction = envelope({ event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'cancelled' });
+    assert.deepEqual(await (await post('/events', entryAction)).json(), { status: 'accepted' });
+    const templateBrowse = envelope({ event: 'template_interaction', surface: 'sidebar', action: 'browse_opened' });
+    assert.deepEqual(await (await post('/events', templateBrowse)).json(), { status: 'accepted' });
+    const templateOpen = envelope({ event: 'template_interaction', surface: 'welcome', action: 'template_opened', template_id: 'paper-wiki' });
+    assert.deepEqual(await (await post('/events', templateOpen)).json(), { status: 'accepted' });
+    await f.service.flush();
+    assert.deepEqual(f.sent.slice(-3).map((item) => ({
+      event: item.body.event,
+      surface: item.body.properties.surface,
+      action: item.body.properties.action,
+      outcome: item.body.properties.outcome,
+      template_id: item.body.properties.template_id,
+    })), [
+      { event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'cancelled', template_id: undefined },
+      { event: 'template_interaction', surface: 'sidebar', action: 'browse_opened', outcome: undefined, template_id: undefined },
+      { event: 'template_interaction', surface: 'welcome', action: 'template_opened', outcome: undefined, template_id: 'paper-wiki' },
+    ]);
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);
     assert.equal(f.config().telemetry?.enabled, false);

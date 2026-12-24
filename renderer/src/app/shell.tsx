@@ -262,6 +262,12 @@ function WorkspaceWindow() {
     newTab,
   });
 
+  const activeFolderRef = useRef(activeFolder);
+  activeFolderRef.current = activeFolder;
+  const entryActionSurfaceRef = useRef<{ open: 'welcome' | 'sidebar'; dialog: 'welcome' | 'sidebar' }>({
+    open: 'welcome',
+    dialog: 'welcome',
+  });
   const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
@@ -269,6 +275,40 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
+    (action) => {
+      if (action.kind === 'open_folder') {
+        const surface =
+          action.outcome === 'started'
+            ? (entryActionSurfaceRef.current.open = activeFolderRef.current ? 'sidebar' : 'welcome')
+            : entryActionSurfaceRef.current.open;
+        dependencies.recordUsage({
+          event: 'project_entry_action',
+          surface,
+          action: 'open_folder',
+          outcome: action.outcome,
+        });
+      } else if (action.kind === 'new_project') {
+        const surface =
+          action.outcome === 'started'
+            ? (entryActionSurfaceRef.current.dialog = activeFolderRef.current
+                ? 'sidebar'
+                : 'welcome')
+            : entryActionSurfaceRef.current.dialog;
+        dependencies.recordUsage({
+          event: 'project_entry_action',
+          surface,
+          action: 'new_project',
+          outcome: action.outcome,
+        });
+      } else {
+        dependencies.recordUsage({
+          event: 'template_interaction',
+          surface: entryActionSurfaceRef.current.dialog,
+          action: 'create_project_cancelled',
+          template_id: action.templateId,
+        });
+      }
+    },
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -278,8 +318,6 @@ function WorkspaceWindow() {
   const showDocuments = useCallback(() => {
     chrome.navigator.selectMode('documents');
   }, [chrome.navigator]);
-  const activeFolderRef = useRef(activeFolder);
-  activeFolderRef.current = activeFolder;
   const installedModuleDirs = useMemo(() => {
     if (!activeFolder || !listing) return undefined;
     const dirs = new Set<string>();
@@ -354,6 +392,25 @@ function WorkspaceWindow() {
       existingProjects,
       onAddToProject: handleAddTemplate,
       onBeforeBrowse: handleBeforeBrowseTemplates,
+      onInteraction: (interaction) => {
+        if (interaction.action === 'browse_opened') {
+          dependencies.recordUsage({
+            event: 'template_interaction',
+            surface: interaction.surface,
+            action: 'browse_opened',
+          });
+          return;
+        }
+        if (interaction.action === 'create_project_started') {
+          entryActionSurfaceRef.current.dialog = interaction.surface;
+        }
+        dependencies.recordUsage({
+          event: 'template_interaction',
+          surface: interaction.surface,
+          action: interaction.action,
+          template_id: interaction.templateId,
+        });
+      },
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),
     },
   );
