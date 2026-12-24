@@ -481,6 +481,25 @@ function installReplacementBoundary() {
       const windowId = windowRegistry.idForWindow(win);
       if (windowId) await requestWindowContextRelease(windowId);
     },
+    rendererRecovery: {
+      canRecover: () => !lifecycleGate.isClosing()
+        && !lifecycleGate.isUpdating()
+        && !process.env.STASHBASE_WINDOW_SMOKE_REPORT,
+      reload: (win) => reloadCrashedWindow(win),
+      promptOnRepeatedCrash: async (win) => {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'error',
+          title: 'StashBase',
+          message: 'This window stopped unexpectedly',
+          detail: 'StashBase reloaded the window automatically, but it stopped again.',
+          buttons: ['Reload Window', 'Close Window'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        return response === 0 ? 'reload' : 'close';
+      },
+    },
     ...ipcBoundary,
   });
   replacementUpdates = updates.registerUpdatesIpc({
@@ -837,6 +856,27 @@ function requestWindowContextRelease(windowId) {
     method: 'DELETE',
     headers: { 'x-stashbase-window-id': windowId },
   });
+}
+
+async function reloadCrashedWindow(win) {
+  if (!isLiveMainWindow(win) || lifecycleGate.isClosing() || lifecycleGate.isUpdating()) return;
+  const windowId = windowRegistry.idForWindow(win);
+  const folder = windowRegistry.folderForWindow(win);
+  if (folder) reopenedProjectWindows.add(win);
+  // Retire stale host sockets and watchers bound to the dead renderer before
+  // the reloaded document claims the same project again.
+  if (windowId) await requestWindowContextRelease(windowId).catch(() => {});
+  if (!isLiveMainWindow(win) || lifecycleGate.isClosing() || lifecycleGate.isUpdating()) return;
+  await serverHost.ensureServer().catch(() => {});
+  if (!isLiveMainWindow(win) || lifecycleGate.isClosing() || lifecycleGate.isUpdating()) return;
+  void win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL).catch((error) => {
+    console.warn(`[electron] Renderer recovery load failed: ${error?.message ?? error}`);
+  });
+  if (folder && projectEntry) {
+    void projectEntry.enterFolder(win, folder).catch((error) => {
+      console.warn(`[electron] Could not reopen ${folder} after renderer recovery: ${error?.message ?? error}`);
+    });
+  }
 }
 
 function releaseWindowContext(windowId) {

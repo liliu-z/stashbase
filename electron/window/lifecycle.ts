@@ -19,14 +19,35 @@ import { authorizeSender, type SenderAuthorization } from '../project/dialog.ts'
 
 export { WINDOW_LIFECYCLE_CAPABILITY };
 
+interface RenderProcessGoneDetails {
+  reason: string;
+  exitCode?: number;
+}
+
 interface LifecycleWebContents {
   id: number;
   isDestroyed(): boolean;
   send(channel: string, payload: unknown): void;
-  on(event: 'did-finish-load' | 'render-process-gone', listener: () => void): void;
+  on(event: 'did-finish-load', listener: () => void): void;
+  on(
+    event: 'render-process-gone',
+    listener: (event: unknown, details?: RenderProcessGoneDetails) => void,
+  ): void;
 }
 
 type LifecycleWindow = BrowserWindow & { webContents: LifecycleWebContents };
+
+export interface RendererCrashRecovery {
+  /** Return false while the app is quitting, updating, or running a smoke probe. */
+  canRecover?(window: BrowserWindow): boolean;
+  /** Reload the crashed renderer and restore its project context. */
+  reload(window: BrowserWindow): Promise<unknown> | unknown;
+  /** Shown when crashes exceed the automatic reload budget within the window. */
+  promptOnRepeatedCrash(
+    window: BrowserWindow,
+    details: { reason: string; exitCode: number },
+  ): Promise<'reload' | 'close' | 'ignore'>;
+}
 
 export interface WindowLifecycleDependencies extends SenderAuthorization {
   ipcMain: Pick<IpcMain, 'handle'>;
@@ -34,19 +55,35 @@ export interface WindowLifecycleDependencies extends SenderAuthorization {
   onCloseBlocked?(): void;
   /** Best-effort host retirement after saves succeed, before sockets disappear. */
   beforeClose?(window: BrowserWindow): Promise<unknown>;
+  /** Optional crash recovery for unexpected renderer exits. */
+  rendererRecovery?: RendererCrashRecovery;
 }
+
+const DEFAULT_MAX_AUTO_RELOADS = 2;
+const DEFAULT_AUTO_RELOAD_WINDOW_MS = 30_000;
 
 export function registerWindowLifecycle(
   dependencies: WindowLifecycleDependencies,
   {
     createRequestId,
     timeoutMs,
-  }: { createRequestId?: () => string; timeoutMs?: number } = {},
+    maxAutoReloads = DEFAULT_MAX_AUTO_RELOADS,
+    autoReloadWindowMs = DEFAULT_AUTO_RELOAD_WINDOW_MS,
+    now = Date.now,
+  }: {
+    createRequestId?: () => string;
+    timeoutMs?: number;
+    maxAutoReloads?: number;
+    autoReloadWindowMs?: number;
+    now?: () => number;
+  } = {},
 ) {
   const loaded = new WeakSet<LifecycleWindow>();
   const approvedClose = new WeakSet<LifecycleWindow>();
   const retiredClose = new WeakSet<LifecycleWindow>();
   const closing = new WeakSet<LifecycleWindow>();
+  const recovering = new WeakSet<LifecycleWindow>();
+  const crashTimestamps = new WeakMap<LifecycleWindow, number[]>();
   const closeDisabled = new WeakMap<LifecycleWindow, boolean>();
   const acks = createAckCoordinator({
     channel: WINDOW_PREPARE_CONTEXT_RELEASE_CHANNEL,
@@ -127,6 +164,56 @@ export function registerWindowLifecycle(
     },
   );
 
+  const recoverCrashedRenderer = (
+    window: LifecycleWindow,
+    details?: RenderProcessGoneDetails,
+  ) => {
+    const recovery = dependencies.rendererRecovery;
+    if (!recovery) return;
+    const reason = details?.reason ?? 'unknown';
+    if (reason === 'clean-exit') return;
+    if (closing.has(window) || retiredClose.has(window) || approvedClose.has(window)) return;
+    if (recovering.has(window)) return;
+    if (window.isDestroyed() || window.webContents.isDestroyed() || !dependencies.isLiveWindow(window)) {
+      return;
+    }
+    if (recovery.canRecover?.(window) === false) return;
+
+    const current = now();
+    const recent = (crashTimestamps.get(window) ?? []).filter(
+      (timestamp) => current - timestamp < autoReloadWindowMs,
+    );
+    recovering.add(window);
+    void (async () => {
+      try {
+        if (recent.length < maxAutoReloads) {
+          recent.push(current);
+          crashTimestamps.set(window, recent);
+          await recovery.reload(window);
+          return;
+        }
+        const action = await recovery.promptOnRepeatedCrash(window, {
+          reason,
+          exitCode: details?.exitCode ?? 0,
+        });
+        if (window.isDestroyed() || !dependencies.isLiveWindow(window)) return;
+        if (closing.has(window) || retiredClose.has(window) || approvedClose.has(window)) return;
+        if (recovery.canRecover?.(window) === false) return;
+        if (action === 'reload') {
+          crashTimestamps.set(window, []);
+          await recovery.reload(window);
+        } else if (action === 'close') {
+          retiredClose.add(window);
+          window.close();
+        }
+      } catch {
+        // Best-effort recovery must not turn a renderer crash into an unhandled rejection.
+      } finally {
+        recovering.delete(window);
+      }
+    })();
+  };
+
   return {
     attach(window: LifecycleWindow) {
       const webContentsId = window.webContents.id;
@@ -155,11 +242,12 @@ export function registerWindowLifecycle(
         loaded.add(window);
         pushFullScreen();
       });
-      window.webContents.on('render-process-gone', () => {
+      window.webContents.on('render-process-gone', (_event, details) => {
         // A gone renderer has already lost its buffers and cannot acknowledge
         // a save barrier. A live but unresponsive renderer still must do so.
         loaded.delete(window);
         acks.settle(webContentsId, true);
+        recoverCrashedRenderer(window, details);
       });
       window.on('close', (event) => {
         if (retiredClose.has(window)) return;

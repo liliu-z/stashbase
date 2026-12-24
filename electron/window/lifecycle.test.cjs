@@ -8,7 +8,15 @@ const {
   registerWindowLifecycle,
 } = require('../../dist/electron/window/lifecycle.cjs');
 
-function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
+function harness({
+  load = true,
+  timeoutMs = 1_000,
+  beforeClose,
+  rendererRecovery,
+  maxAutoReloads,
+  autoReloadWindowMs,
+  now,
+} = {}) {
   const handlers = new Map();
   const windowHandlers = new Map();
   const webContentsHandlers = new Map();
@@ -50,6 +58,7 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
   };
   const dependencies = {
     beforeClose,
+    rendererRecovery,
     onCloseBlocked: () => { blocked += 1; },
     BrowserWindow: { fromWebContents: (candidate) => (candidate === webContents ? window : null) },
     expectedOrigins: new Set(['app://renderer']),
@@ -60,6 +69,9 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
   const lifecycle = registerWindowLifecycle(dependencies, {
     createRequestId: () => `request-${sent.length + 1}`,
     timeoutMs,
+    maxAutoReloads,
+    autoReloadWindowMs,
+    now,
   });
   lifecycle.attach(window);
   const finishLoad = () => webContentsHandlers.get('did-finish-load')();
@@ -73,7 +85,7 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
     blocked: () => blocked,
     event,
     finishLoad,
-    crash: () => webContentsHandlers.get('render-process-gone')(),
+    crash: (details) => webContentsHandlers.get('render-process-gone')({}, details),
     fullscreenSent,
     handlers,
     lifecycle,
@@ -332,4 +344,89 @@ test('a gone renderer releases an outstanding close and a reloaded renderer need
   const request = setup.sent.at(-1)[1];
   await setup.handlers.get('window:context-release-ready')(setup.event, { ...request, ready: false });
   assert.equal(await next, false);
+});
+
+test('an unexpected renderer crash auto-reloads up to its budget, then prompts before reloading or closing', async () => {
+  let clock = 1_000;
+  let reloads = 0;
+  const prompts = [];
+  let nextPromptAction = 'reload';
+  const setup = harness({
+    maxAutoReloads: 2,
+    autoReloadWindowMs: 30_000,
+    now: () => clock,
+    rendererRecovery: {
+      reload: async () => { reloads += 1; },
+      promptOnRepeatedCrash: async (_win, details) => {
+        prompts.push(details);
+        return nextPromptAction;
+      },
+    },
+  });
+
+  // First two crashes within the window auto-reload without interrupting the user.
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 1);
+  assert.equal(prompts.length, 0);
+
+  clock += 5_000;
+  setup.crash({ reason: 'oom', exitCode: -536870904 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 2);
+  assert.equal(prompts.length, 0);
+
+  // Third rapid crash opens the prompt; choosing reload resets the budget.
+  clock += 5_000;
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(prompts[0], { reason: 'crashed', exitCode: 11 });
+  assert.equal(reloads, 3);
+
+  // Crashes spaced beyond the window do not trip the repeated-crash prompt.
+  clock += 40_000;
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 4);
+  assert.equal(prompts.length, 1);
+
+  // Exhaust the budget again and choose Close Window.
+  clock += 1_000;
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 5);
+  nextPromptAction = 'close';
+  clock += 1_000;
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(prompts.length, 2);
+  assert.equal(setup.closeCalls(), 1);
+});
+
+test('clean renderer exits, closing windows, and blocked app phases never trigger crash recovery', async () => {
+  let reloads = 0;
+  let canRecover = true;
+  const setup = harness({
+    rendererRecovery: {
+      canRecover: () => canRecover,
+      reload: async () => { reloads += 1; },
+      promptOnRepeatedCrash: async () => 'reload',
+    },
+  });
+
+  setup.crash({ reason: 'clean-exit', exitCode: 0 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 0);
+
+  canRecover = false;
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 0);
+
+  canRecover = true;
+  setup.lifecycle.approveClose(setup.window);
+  setup.crash({ reason: 'crashed', exitCode: 11 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads, 0);
 });
