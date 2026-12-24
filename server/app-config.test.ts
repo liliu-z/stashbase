@@ -7,11 +7,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   createUpdatePreferencesStore,
+  formatConfigAccessErrorMessage,
+  isTransientWindowsConfigLockError,
   normalizeUpdatePreferences,
   normalizeWorkspacePreferences,
   type AppConfigFile,
 } from './app-config.ts';
+import { isWindowsRenameLockError } from './atomic-write.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { runConfigMutationWithWindowsLockRetry } from './folder.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -369,4 +373,122 @@ test('an old search-by-meaning key stays on disk and is never sent anywhere', ()
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('Windows rename lock detection distinguishes transient rename locks from permission errors', () => {
+  const renameEperm = Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' });
+  const renameEbusy = Object.assign(new Error('EBUSY'), { code: 'EBUSY', syscall: 'rename' });
+  const openEacces = Object.assign(new Error('EACCES'), { code: 'EACCES', syscall: 'open' });
+  const mkdirEperm = Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'mkdir' });
+
+  assert.equal(isWindowsRenameLockError(renameEperm, 'win32'), true);
+  assert.equal(isWindowsRenameLockError(renameEbusy, 'win32'), true);
+  assert.equal(isWindowsRenameLockError(openEacces, 'win32'), false);
+  assert.equal(isWindowsRenameLockError(mkdirEperm, 'win32'), false);
+  assert.equal(isWindowsRenameLockError(renameEperm, 'darwin'), false);
+  assert.equal(isWindowsRenameLockError(renameEperm, 'linux'), false);
+
+  const wrappedLock = Object.assign(new Error('locked', { cause: renameEperm }), { code: 'CONFIG_NOT_WRITABLE' });
+  const wrappedPerm = Object.assign(new Error('denied', { cause: openEacces }), { code: 'CONFIG_NOT_WRITABLE' });
+  assert.equal(isTransientWindowsConfigLockError(wrappedLock, 'win32'), true);
+  assert.equal(isTransientWindowsConfigLockError(wrappedPerm, 'win32'), false);
+  assert.equal(isTransientWindowsConfigLockError(wrappedLock, 'darwin'), false);
+});
+
+test('config access error messages show the Windows folder path and distinguish rename locks', () => {
+  const winDir = 'C:\\Users\\alice\\.stashbase';
+  const renameEperm = Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' });
+  const openEacces = Object.assign(new Error('EACCES'), { code: 'EACCES', syscall: 'open' });
+
+  const lockMsg = formatConfigAccessErrorMessage(renameEperm, { configDir: winDir, platform: 'win32' });
+  assert.match(lockMsg, /C:\\Users\\alice\\\.stashbase/);
+  assert.doesNotMatch(lockMsg, /~\/\.stashbase/);
+  assert.match(lockMsg, /temporarily in use/i);
+
+  const permMsg = formatConfigAccessErrorMessage(openEacces, { configDir: winDir, platform: 'win32' });
+  assert.match(permMsg, /C:\\Users\\alice\\\.stashbase/);
+  assert.doesNotMatch(permMsg, /~\/\.stashbase/);
+  assert.match(permMsg, /write access/i);
+
+  const posixMsg = formatConfigAccessErrorMessage(renameEperm, { configDir: '/Users/alice/.stashbase', platform: 'darwin' });
+  assert.match(posixMsg, /~\/\.stashbase/);
+});
+
+test('runConfigMutationWithWindowsLockRetry retries transient locks, preserves aborts, and fails fast on real errors', async () => {
+  const lockErr = Object.assign(
+    new Error('locked', { cause: Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }) }),
+    { code: 'CONFIG_NOT_WRITABLE' },
+  );
+  const permErr = Object.assign(
+    new Error('denied', { cause: Object.assign(new Error('EACCES'), { code: 'EACCES', syscall: 'open' }) }),
+    { code: 'CONFIG_NOT_WRITABLE' },
+  );
+  const isWinLock = (err: unknown) => isTransientWindowsConfigLockError(err, 'win32');
+
+  // Recovers after transient rename locks, recording backoff delays.
+  const slept: number[] = [];
+  let attempts = 0;
+  const result = await runConfigMutationWithWindowsLockRetry(async () => {
+    attempts += 1;
+    if (attempts < 3) throw lockErr;
+    return 'registered';
+  }, {
+    delaysMs: [500, 1000],
+    isLockError: isWinLock,
+    sleep: async (ms) => { slept.push(ms); },
+  });
+  assert.equal(result, 'registered');
+  assert.equal(attempts, 3);
+  assert.deepEqual(slept, [500, 1000]);
+
+  // Fails fast without sleeping on real directory permission errors.
+  let permAttempts = 0;
+  let permSlept = 0;
+  await assert.rejects(
+    () => runConfigMutationWithWindowsLockRetry(async () => {
+      permAttempts += 1;
+      throw permErr;
+    }, {
+      delaysMs: [500, 1000],
+      isLockError: isWinLock,
+      sleep: async () => { permSlept += 1; },
+    }),
+    (err) => err === permErr,
+  );
+  assert.equal(permAttempts, 1);
+  assert.equal(permSlept, 0);
+
+  // Exhausts retry budget and surfaces the original lock error.
+  let exhaustedAttempts = 0;
+  await assert.rejects(
+    () => runConfigMutationWithWindowsLockRetry(async () => {
+      exhaustedAttempts += 1;
+      throw lockErr;
+    }, {
+      delaysMs: [10, 20],
+      isLockError: isWinLock,
+      sleep: async () => {},
+    }),
+    (err) => err === lockErr,
+  );
+  assert.equal(exhaustedAttempts, 3);
+
+  // Stops immediately when AbortSignal fires during retry wait.
+  const controller = new AbortController();
+  let abortAttempts = 0;
+  await assert.rejects(
+    () => runConfigMutationWithWindowsLockRetry(async () => {
+      abortAttempts += 1;
+      if (abortAttempts === 1) {
+        setTimeout(() => controller.abort(new Error('cancelled')), 5);
+      }
+      throw lockErr;
+    }, {
+      delaysMs: [5_000],
+      isLockError: isWinLock,
+      signal: controller.signal,
+    }),
+    /cancelled/,
+  );
+  assert.equal(abortAttempts, 1);
 });

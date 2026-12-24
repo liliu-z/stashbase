@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from './log.ts';
-import { writeFileAtomic } from './atomic-write.ts';
+import { isWindowsRenameLockError, writeFileAtomic } from './atomic-write.ts';
 import type {
   AppearancePreferences,
   UpdatePreferences,
@@ -177,14 +177,25 @@ export async function readAppConfigAsync(): Promise<AppConfigFile> {
 
 function isConfigAccessError(err: unknown): err is NodeJS.ErrnoException {
   const code = (err as NodeJS.ErrnoException)?.code;
-  return code === 'EACCES' || code === 'EPERM';
+  return code === 'EACCES' || code === 'EPERM' || (process.platform === 'win32' && code === 'EBUSY');
 }
 
-function configAccessError(cause: unknown): Error {
+export function formatConfigAccessErrorMessage(
+  cause: unknown,
+  options: { configDir?: string; platform?: NodeJS.Platform } = {},
+): string {
+  const platform = options.platform ?? process.platform;
+  const configDir = options.configDir ?? CONFIG_DIR;
+  if (platform === 'win32') {
+    if (isWindowsRenameLockError(cause, platform)) {
+      return `StashBase cannot update settings in ${configDir} because the file is temporarily in use (for example by antivirus software). Wait a moment and try again.`;
+    }
+    return `StashBase cannot save settings in ${configDir}. Check that your account has write access to this folder, then try again.`;
+  }
   let message = 'StashBase cannot save settings in ~/.stashbase. Check that your account has write access to this folder, then try again.';
-  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+  if (platform === process.platform && typeof process.getuid === 'function') {
     try {
-      const owner = fs.lstatSync(CONFIG_DIR);
+      const owner = fs.lstatSync(configDir);
       if (owner.uid !== process.getuid()) {
         message = 'StashBase cannot save settings because ~/.stashbase belongs to another account. Quit StashBase, then repair its ownership in Terminal with: sudo chown -R "$(id -un)":"$(id -gn)" ~/.stashbase';
       }
@@ -192,7 +203,22 @@ function configAccessError(cause: unknown): Error {
       // Keep the general access diagnostic when ownership cannot be inspected.
     }
   }
-  const err = new Error(message, { cause }) as Error & { code: string; status: number };
+  return message;
+}
+
+export function isTransientWindowsConfigLockError(
+  err: unknown,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return Boolean(
+    err instanceof Error &&
+    (err as { code?: unknown }).code === 'CONFIG_NOT_WRITABLE' &&
+    isWindowsRenameLockError(err.cause, platform),
+  );
+}
+
+function configAccessError(cause: unknown): Error {
+  const err = new Error(formatConfigAccessErrorMessage(cause), { cause }) as Error & { code: string; status: number };
   err.code = 'CONFIG_NOT_WRITABLE';
   err.status = 500;
   return err;

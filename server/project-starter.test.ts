@@ -348,14 +348,15 @@ test('createStarterProject refuses existing destinations without modifying them'
 test('createStarterProject rolls back cleanly on registration failure', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
+    const rootCause = Object.assign(new Error('config unavailable'), { code: 'CONFIG_NOT_WRITABLE' });
     const { deps: failDeps } = makeDeps(home, {
       register: async () => {
-        throw new Error('config unavailable');
+        throw rootCause;
       },
     });
     await assert.rejects(
       () => createStarterProject({ name: 'Rollback Me' }, failDeps),
-      /config unavailable/,
+      (err: unknown) => err instanceof Error && /config unavailable/.test(err.message) && err.cause === rootCause,
     );
     assert.equal(
       await fs.access(path.join(home, 'Rollback Me')).then(() => true, () => false),

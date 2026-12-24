@@ -71,8 +71,9 @@ export class StarterProjectError extends Error {
     status: number,
     destination?: { directory: boolean; path: string },
     retainedPath?: string,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'StarterProjectError';
     this.code = code;
     this.status = status;
@@ -520,6 +521,9 @@ export async function createStarterProject(
         `Could not create the project folder: ${errorMessage(err)}`,
         'CREATE_FAILED',
         500,
+        undefined,
+        undefined,
+        err,
       );
     }
 
@@ -586,6 +590,9 @@ export async function createStarterProject(
         `Could not create the project folder: ${errorMessage(err)}`,
         'CREATE_FAILED',
         500,
+        undefined,
+        undefined,
+        err,
       );
     }
   } finally {

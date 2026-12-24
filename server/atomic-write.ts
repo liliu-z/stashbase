@@ -15,12 +15,29 @@ function temporarySibling(file: string): string {
 
 const WINDOWS_RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const CHMOD_UNSUPPORTED_CODES = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM']);
-const WINDOWS_RENAME_DELAYS_MS = [20, 50, 100, 200, 400];
+const WINDOWS_RENAME_SYNC_DELAYS_MS = [20, 50, 100, 200, 400];
+const WINDOWS_RENAME_ASYNC_DELAYS_MS = [20, 50, 100, 200, 400, 800, 1000];
 
 function isRetryableWindowsRenameError(err: unknown): boolean {
   if (process.platform !== 'win32') return false;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   return Boolean(code && WINDOWS_RENAME_RETRY_CODES.has(code));
+}
+
+/** True when `err` looks like a transient Windows file-lock failure during
+ *  atomic `rename` (e.g. Defender / AV scanning the newly created temp file
+ *  or holding the target open without `FILE_SHARE_DELETE`). */
+export function isWindowsRenameLockError(
+  err: unknown,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== 'win32') return false;
+  const errno = err as NodeJS.ErrnoException | undefined;
+  return Boolean(
+    errno?.syscall === 'rename' &&
+    errno.code &&
+    WINDOWS_RENAME_RETRY_CODES.has(errno.code),
+  );
 }
 
 function renameSyncWithWindowsRetry(tmp: string, file: string): void {
@@ -30,8 +47,8 @@ function renameSyncWithWindowsRetry(tmp: string, file: string): void {
       fs.renameSync(tmp, file);
       return;
     } catch (err) {
-      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
-      const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
+      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_SYNC_DELAYS_MS.length) throw err;
+      const delay = WINDOWS_RENAME_SYNC_DELAYS_MS[attempt++]!;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
     }
   }
@@ -44,8 +61,8 @@ async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<v
       await fs.promises.rename(tmp, file);
       return;
     } catch (err) {
-      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
-      const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
+      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_ASYNC_DELAYS_MS.length) throw err;
+      const delay = WINDOWS_RENAME_ASYNC_DELAYS_MS[attempt++]!;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }

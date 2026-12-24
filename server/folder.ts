@@ -18,6 +18,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
 import {
+  isTransientWindowsConfigLockError,
   readAppConfig as readConfig,
   readAppConfigAsync as readConfigAsync,
   readAppConfigStrict as readConfigStrict,
@@ -35,6 +36,7 @@ export const WINDOW_ID_HEADER = 'x-stashbase-window-id';
 
 const DEFAULT_WINDOW_ID = 'default';
 const MAX_RETIRED_WINDOW_IDS = 2048;
+const WINDOWS_CONFIG_LOCK_RETRY_DELAYS_MS = [500, 1000];
 const requestWindow = new AsyncLocalStorage<string>();
 const requestFolderRoot = new AsyncLocalStorage<string>();
 const currentFolders = new Map<string, string>();
@@ -348,6 +350,51 @@ export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnaps
   throw folderChangedError();
 }
 
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      try {
+        signal!.throwIfAborted();
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Runs an optimistic-CAS config mutation loop, yielding non-blockingly on
+ *  transient Windows rename locks so concurrent config writes during the wait
+ *  are re-read and preserved on the next attempt. */
+export async function runConfigMutationWithWindowsLockRetry<T>(
+  step: () => Promise<T>,
+  options: {
+    delaysMs?: readonly number[];
+    isLockError?: (err: unknown) => boolean;
+    signal?: AbortSignal;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  } = {},
+): Promise<T> {
+  const delays = options.delaysMs ?? WINDOWS_CONFIG_LOCK_RETRY_DELAYS_MS;
+  const isLockError = options.isLockError ?? isTransientWindowsConfigLockError;
+  const sleep = options.sleep ?? delayWithSignal;
+  let lockRetries = 0;
+  for (;;) {
+    try {
+      return await step();
+    } catch (err) {
+      if (!isLockError(err) || lockRetries >= delays.length) throw err;
+      await sleep(delays[lockRetries++]!, options.signal);
+    }
+  }
+}
+
 /** Prepare every fallible read and response check before the atomic config
  * write and window binding. No asynchronous work follows that commit. */
 export async function openProjectFolder(absPath: string, signal?: AbortSignal): Promise<{
@@ -362,35 +409,37 @@ export async function openProjectFolder(absPath: string, signal?: AbortSignal): 
   windowOpenIntents.set(windowId, version);
   try {
     if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const registration = await prepareProjectRegistration(normalized);
-      const current = await activeProjectFolder(registration.root);
-      const recent = registration.config.recentFolders!;
-      if (!recent.some((member) => member.path === current.path)) {
-        throw new Error('folder is no longer available');
+    return await runConfigMutationWithWindowsLockRetry(async () => {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const registration = await prepareProjectRegistration(normalized);
+        const current = await activeProjectFolder(registration.root);
+        const recent = registration.config.recentFolders!;
+        if (!recent.some((member) => member.path === current.path)) {
+          throw new Error('folder is no longer available');
+        }
+        const snapshot = projectRegistrySnapshotSchema.parse({
+          current,
+          homeDir: os.homedir(),
+          recent,
+        });
+        const previousVersion = windowFolderVersions.get(windowId);
+        const previous = getCurrentFolder();
+        const changed = !previous || !await filesystemPath.equalAsync(previous, current.path);
+        await assertProjectFolderAvailableAsync(normalized);
+        if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
+        await fs.promises.access(normalized, fs.constants.R_OK | fs.constants.X_OK);
+        assertWindowOpen(windowId);
+        if (windowOpenIntents.get(windowId) !== version) throw folderChangedError();
+        if (windowFolderVersions.get(windowId) !== previousVersion) continue;
+        if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
+        signal?.throwIfAborted();
+        writeConfigStrict(registration.config);
+        windowFolderVersions.set(windowId, {});
+        currentFolders.set(windowId, current.path);
+        return { changed, snapshot };
       }
-      const snapshot = projectRegistrySnapshotSchema.parse({
-        current,
-        homeDir: os.homedir(),
-        recent,
-      });
-      const previousVersion = windowFolderVersions.get(windowId);
-      const previous = getCurrentFolder();
-      const changed = !previous || !await filesystemPath.equalAsync(previous, current.path);
-      await assertProjectFolderAvailableAsync(normalized);
-      if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
-      await fs.promises.access(normalized, fs.constants.R_OK | fs.constants.X_OK);
-      assertWindowOpen(windowId);
-      if (windowOpenIntents.get(windowId) !== version) throw folderChangedError();
-      if (windowFolderVersions.get(windowId) !== previousVersion) continue;
-      if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
-      signal?.throwIfAborted();
-      writeConfigStrict(registration.config);
-      windowFolderVersions.set(windowId, {});
-      currentFolders.set(windowId, current.path);
-      return { changed, snapshot };
-    }
-    throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+      throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+    }, { signal });
   } finally {
     if (windowOpenIntents.get(windowId) === version) windowOpenIntents.delete(windowId);
   }
@@ -507,16 +556,18 @@ async function prepareProjectRegistration(normalized: string) {
 /** Async project-creation registration, preserving concurrent config writes. */
 export async function registerProjectFolderAsync(absPath: string, options: { signal?: AbortSignal } = {}): Promise<void> {
   const normalized = filesystemPath.absolute(absPath);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    options.signal?.throwIfAborted();
-    const registration = await prepareProjectRegistration(normalized);
-    await assertProjectFolderAvailableAsync(normalized);
-    if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
-    options.signal?.throwIfAborted();
-    writeConfigStrict(registration.config);
-    return;
-  }
-  throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+  await runConfigMutationWithWindowsLockRetry(async () => {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      options.signal?.throwIfAborted();
+      const registration = await prepareProjectRegistration(normalized);
+      await assertProjectFolderAvailableAsync(normalized);
+      if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
+      options.signal?.throwIfAborted();
+      writeConfigStrict(registration.config);
+      return;
+    }
+    throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+  }, { signal: options.signal });
 }
 
 /** Hold a removal intent until cleanup and membership removal finish. */
@@ -637,35 +688,37 @@ export function markProjectFirstChatStarted(absPath: string): void {
  *  switches without deleting source files. */
 export async function removeRecentAsync(absPath: string): Promise<void> {
   const target = filesystemPath.absolute(absPath);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const snapshot = readConfigStrict();
-    const revision = JSON.stringify(snapshot);
-    const list = (snapshot.recentFolders ?? []).map(currentRecentFolder);
-    const matches = await Promise.all(list.map((value) => storedFolderPathEqualsAsync(value.path, target)));
-    const preferenceMatches = await Promise.all((snapshot.agentPreferences ?? []).map(entry =>
-      storedFolderPathEqualsAsync(entry.scope, target)));
-    const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
-      storedFolderPathEqualsAsync(entry?.scope, target)));
-    const firstChatMatches = await Promise.all((snapshot.firstChatStartedScopes ?? []).map(scope =>
-      storedFolderPathEqualsAsync(scope, target)));
-    const current = readConfigStrict();
-    if (JSON.stringify(current) !== revision) continue;
-    const filtered = list.filter((_, index) => !matches[index]);
-    if (
-      filtered.length === list.length &&
-      !preferenceMatches.some(Boolean) &&
-      !scheduleMatches.some(Boolean) &&
-      !firstChatMatches.some(Boolean)
-    ) return;
-    current.recentFolders = filtered;
-    if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
-    if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
-    if (firstChatMatches.some(Boolean)) current.firstChatStartedScopes = current.firstChatStartedScopes!.filter((_, index) => !firstChatMatches[index]);
-    writeConfigStrict(current);
-    return;
-  }
-  const err = new Error('project membership changed repeatedly; try again');
-  (err as any).code = 'CONFIG_BUSY';
-  (err as any).status = 409;
-  throw err;
+  await runConfigMutationWithWindowsLockRetry(async () => {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const snapshot = readConfigStrict();
+      const revision = JSON.stringify(snapshot);
+      const list = (snapshot.recentFolders ?? []).map(currentRecentFolder);
+      const matches = await Promise.all(list.map((value) => storedFolderPathEqualsAsync(value.path, target)));
+      const preferenceMatches = await Promise.all((snapshot.agentPreferences ?? []).map(entry =>
+        storedFolderPathEqualsAsync(entry.scope, target)));
+      const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
+        storedFolderPathEqualsAsync(entry?.scope, target)));
+      const firstChatMatches = await Promise.all((snapshot.firstChatStartedScopes ?? []).map(scope =>
+        storedFolderPathEqualsAsync(scope, target)));
+      const current = readConfigStrict();
+      if (JSON.stringify(current) !== revision) continue;
+      const filtered = list.filter((_, index) => !matches[index]);
+      if (
+        filtered.length === list.length &&
+        !preferenceMatches.some(Boolean) &&
+        !scheduleMatches.some(Boolean) &&
+        !firstChatMatches.some(Boolean)
+      ) return;
+      current.recentFolders = filtered;
+      if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
+      if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
+      if (firstChatMatches.some(Boolean)) current.firstChatStartedScopes = current.firstChatStartedScopes!.filter((_, index) => !firstChatMatches[index]);
+      writeConfigStrict(current);
+      return;
+    }
+    const err = new Error('project membership changed repeatedly; try again');
+    (err as any).code = 'CONFIG_BUSY';
+    (err as any).status = 409;
+    throw err;
+  });
 }
