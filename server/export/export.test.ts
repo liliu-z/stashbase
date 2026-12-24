@@ -259,6 +259,8 @@ test('DOCX and PDF exports leave out HTML comments and keep the text around them
       '',
       'Price is 500<!-- PRIVATE margin --> euros.',
       '',
+      'Empty<!--> and <!---> comments stay hidden.',
+      '',
       '- <!-- PRIVATE item --> First item',
       '',
       '| Item | Cost |',
@@ -277,9 +279,10 @@ test('DOCX and PDF exports leave out HTML comments and keep the text around them
     assert.ok(!output.includes('PRIVATE'), 'comments stay out of the export');
     assert.ok(!output.includes('several lines'), 'multi-line comments stay out of the export');
     const text = output.replace(/<[^>]+>/gu, '');
-    for (const kept of ['Text after a note', 'Price is 500 euros.', 'First item', 'Design']) {
+    for (const kept of ['Text after a note', 'Price is 500 euros.', 'Empty and  comments stay hidden.', 'First item', 'Design']) {
       assert.ok(text.includes(kept), `keeps "${kept}"`);
     }
+    assert.ok(!output.includes('&lt;!--&gt;') && !output.includes('&lt;!---&gt;'), 'abbreviated comments stay out of the export');
     assert.ok(text.includes('&lt;kbd&gt;Ctrl&lt;/kbd&gt;'), 'other raw HTML is unchanged');
     assert.ok(text.includes('&lt;!-- shown code --&gt;'), 'a comment shown as code is kept');
   }

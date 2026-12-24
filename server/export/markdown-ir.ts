@@ -50,7 +50,7 @@ export class MarkdownExportComplexityError extends Error {
 }
 
 const BR_HTML_TAG = /^<br\s*\/?>$/iu;
-const HTML_COMMENT = /<!--[\s\S]*?-->/gu;
+const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?-->)/gu;
 const MATH_CODE_LANG = /^(?:math|latex)$/iu;
 
 /** Extract optional leading YAML frontmatter (`--- ... ---`), keeping body intact. */
