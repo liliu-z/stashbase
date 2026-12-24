@@ -37,7 +37,9 @@ const AUTH_EXIT_GRACE_MS = 1_500;
 
 const ANSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
 const CODEX_SIGNED_OUT = /\b(?:not (?:logged|signed) in|not authenticated|unauthenticated)\b/i;
-const CODEX_SIGNED_IN_LINE = /^\s*(?:[✓✔•*>-]\s*)?(?:(?:logged|signed) in|authenticated)(?:\b|$)/im;
+const CODEX_SIGNED_IN_LINE =
+  /^\s*(?:[✓✔•*>-]\s*)?(?:(?:logged|signed) in|authenticated|api key configured)(?:\b|$)/im;
+const CODEX_MASKED_API_KEY = /\bapi key configured\s*[-:]\s*\S+/gi;
 const LOGIN_ABORTED_OR_FAILED =
   /\b(?:(?:sign[- ]?in|login|authentication|oauth)\s+(?:was\s+)?(?:cancelled|canceled|aborted|failed|denied|rejected|error)|authentication_error|access_denied)\b/i;
 const ALREADY_SIGNED_IN = /\balready (?:logged|signed) in\b/i;
@@ -154,9 +156,12 @@ export function nativeAgentAuthState(
   const rawClean = `${stdoutClean}\n${stderrClean}`;
   const normalized = rawClean.replace(/\s+/g, ' ').trim();
   const signedOut = CODEX_SIGNED_OUT.test(normalized);
-  const authCheckText = signedOut
+  // Strip any masked API key token (e.g. `sk-***401`) so key fragments never
+  // trip auth-error patterns like `\b401\b`.
+  const authCheckText = (signedOut
     ? normalized.replace(/\b(?:not (?:logged|signed) in|not authenticated|unauthenticated)\b/gi, '')
-    : normalized;
+    : normalized
+  ).replace(CODEX_MASKED_API_KEY, 'API key configured');
   if (classifyAgentTurnFailure(authCheckText) === 'auth-expired') return { state: 'auth-expired' };
   if (signedOut) return { state: 'signed-out' };
   if (result.status === 0 && CODEX_SIGNED_IN_LINE.test(rawClean)) return { state: 'signed-in' };

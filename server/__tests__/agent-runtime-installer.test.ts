@@ -2110,7 +2110,7 @@ test('successful installation is recorded separately from the following sign-in 
 });
 
 test('Claude and Codex auth classification requires explicit positive evidence on exit 0', () => {
-  // Claude: positive JSON evidence (including pretty-printed output, warnings, and paths containing 401).
+  // Claude: positive JSON evidence (including pretty-printed output, warnings, API keys / custom gateways, and paths containing 401).
   assert.deepEqual(
     nativeAgentAuthState('claude', {
       status: 0,
@@ -2123,6 +2123,16 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     }),
     { state: 'signed-in' },
   );
+  for (const apiKeyPayload of [
+    { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' },
+    { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' },
+    { loggedIn: true, authMethod: 'third_party', apiProvider: 'bedrock' },
+  ]) {
+    assert.deepEqual(
+      nativeAgentAuthState('claude', { status: 0, stdout: JSON.stringify(apiKeyPayload), stderr: '' }),
+      { state: 'signed-in' },
+    );
+  }
   assert.deepEqual(
     nativeAgentAuthState('claude', {
       status: 0,
@@ -2160,13 +2170,30 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     assert.deepEqual(nativeAgentAuthState('claude', ambiguous), { state: 'unknown' });
   }
 
-  // Codex: real CLI writes positive status to stderr (or stdout).
+  // Codex: real CLI writes positive status to stderr (or stdout), both legacy
+  // "Logged in" wording and newer "API key configured - sk-..." wording.
   assert.deepEqual(
     nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Logged in using ChatGPT\n' }),
     { state: 'signed-in' },
   );
   assert.deepEqual(
     nativeAgentAuthState('codex', { status: 0, stdout: '✓ Logged in using an API key\n', stderr: '' }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: '',
+      stderr: 'API key configured - sk-teamo***72185\nAuthentication is checked when you send a request.\n',
+    }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: '',
+      stderr: 'API key configured - sk-401***401\nAuthentication is checked when you send a request.\n',
+    }),
     { state: 'signed-in' },
   );
   // Signed-out must never become signed-in even on exit 0.
@@ -2193,6 +2220,7 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     { status: 0, stdout: 'Codex Desktop 1.0.0\n', stderr: '' },
     { status: 0, stdout: 'Usage: codex login\n  status  Show whether you are logged in\n', stderr: '' },
     { status: 1, stdout: '', stderr: 'Logged in using ChatGPT\n' },
+    { status: 1, stdout: '', stderr: 'API key configured - sk-teamo***72185\n' },
   ]) {
     assert.deepEqual(nativeAgentAuthState('codex', ambiguous), { state: 'unknown' });
   }

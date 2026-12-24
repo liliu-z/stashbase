@@ -102,12 +102,16 @@ test('explicit provider reset removes only modelProvider from settings.json whil
   assert.equal(fs.readFileSync(broken, 'utf8'), '{ bad json');
 });
 
-test('the sign-in check tells signed out, refused, and unknown apart', () => {
+test('the sign-in check tells signed out, refused, active API-key/gateway providers, and unknown apart', () => {
   for (const result of [
     { status: 1, stdout: '', stderr: geminiConfigurationFailure },
     { status: 0, stdout: JSON.stringify({ status: 'ERROR', error: geminiConfigurationFailure }), stderr: '' },
-    { status: 2, stdout: '', stderr: "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage" },
   ]) assert.equal(antigravityAuthState(result).state, 'configuration-error');
+  for (const activeNonOAuth of [
+    { status: 2, stdout: '', stderr: "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage" },
+    { status: 2, stdout: '', stderr: 'error: usage is not available with an Enterprise LLM Gateway' },
+    { status: 0, stdout: JSON.stringify({ status: 'ERROR', error: 'usage is not available with an Enterprise LLM Gateway' }), stderr: '' },
+  ]) assert.deepEqual(antigravityAuthState(activeNonOAuth), { state: 'signed-in' });
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS","command":{"name":"usage"}}', stderr: '' }), { state: 'signed-in' });
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS"}', stderr: 'Not signed in' }), { state: 'signed-in' });
   assert.deepEqual(antigravityAuthState({ status: 1, stdout: '', stderr: 'error: authentication required' }), { state: 'signed-out' });
@@ -127,6 +131,44 @@ test('the sign-in check tells signed out, refused, and unknown apart', () => {
     stdout: JSON.stringify({ conversation_id: '', status: 'ERROR', response: '', error: chain }),
     stderr: `error: ${chain}`,
   }), { state: 'refused', reason: refusal });
+});
+
+test('active Gemini API key and Enterprise LLM Gateway pass startup check and configure MCP without forcing provider reset', async (t) => {
+  for (const stderr of [
+    "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage",
+    'error: usage is not available with an Enterprise LLM Gateway',
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-active-key-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const script = path.join(root, 'probe.cjs');
+    fs.writeFileSync(script, `
+const args = process.argv.slice(2);
+if (args[0] === '--version') console.log('1.6.3');
+else if (args[0] === '--help') console.log('Available subcommands:\\n  acp    Start the ACP server\\n  usage  Show account quota usage');
+else if (args[0] === 'usage') { console.error(${JSON.stringify(stderr)}); process.exit(2); }
+else process.exit(1);
+`);
+    const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+    fs.writeFileSync(executable, process.platform === 'win32'
+      ? `@"${process.execPath}" "${script}" %*\r\n`
+      : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+    let configured = 0;
+    const coordinator = new AgentBootstrapCoordinator({
+      resolveExecutable: () => executable,
+      resolveNativeExecutable: () => executable,
+      installRuntime: async () => { throw new Error('Must not reinstall an active API-key/gateway CLI.'); },
+      verifyExecutable: (_id, selected, signal) => verifyAgentExecutable(selected, 'Antigravity', process.env, 5000, signal),
+      isAuthenticated: (_id, selected, signal) => antigravityIsAuthenticated(selected, signal),
+      login: async () => { throw new Error('Must not open browser login for an active API-key/gateway CLI.'); },
+      configureMcp: () => { configured++; },
+      consumeFailure: () => false,
+    });
+    coordinator.connectIfInstalled('antigravity');
+    const status = await coordinator.wait('antigravity');
+    assert.equal(status.phase, 'ready');
+    assert.equal(status.failure, undefined);
+    assert.equal(configured, 1);
+  }
 });
 
 test('exit-0 non-JSON launcher output never fakes Antigravity sign-in and routes IDE shims to Update', async (t) => {
