@@ -12,8 +12,20 @@ import { runGates } from './check-web.mjs';
 test('the CLI flushes long failure diagnostics before exiting through a pipe', () => {
   const preload = `
     import childProcess from 'node:child_process';
+    import { EventEmitter } from 'node:events';
+    import { PassThrough } from 'node:stream';
     import { syncBuiltinESMExports } from 'node:module';
-    childProcess.spawnSync = () => ({ status: 1, stdout: 'x'.repeat(128 * 1024) + '\\nEND-OF-GATE\\n', stderr: '' });
+    childProcess.spawn = () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      queueMicrotask(() => {
+        child.stdout.end('x'.repeat(128 * 1024) + '\\nEND-OF-GATE\\n');
+        child.stderr.end();
+        child.emit('close', 1);
+      });
+      return child;
+    };
     syncBuiltinESMExports();
   `;
   const result = spawnSync(process.execPath, [
@@ -32,14 +44,14 @@ const fakeGates = [
   { name: 'fourth', command: 'node', args: ['-e', 'process.exit(0)'] },
 ];
 
-function collect(list) {
+async function collect(list, options = {}) {
   const lines = [];
-  const results = runGates(list, { log: (line) => lines.push(line), now: () => 0 });
+  const results = await runGates(list, { log: (line) => lines.push(line), now: () => 0, ...options });
   return { lines, results, text: lines.join('\n') };
 }
 
-test('all gates run after failure, and every failure is reported with its output', () => {
-  const { results, lines, text } = collect(fakeGates);
+test('all gates run after failure, and every failure is reported in canonical order', async () => {
+  const { results, lines, text } = await collect(fakeGates);
   assert.deepEqual(
     results.map((result) => [result.name, result.passed]),
     [['first', true], ['second', false], ['third', false], ['fourth', true]],
@@ -50,14 +62,14 @@ test('all gates run after failure, and every failure is reported with its output
   assert.match(text, /----- third -----\nthird broke/);
 });
 
-test('a clean run says so and reports every gate as passed', () => {
-  const { results, text } = collect([fakeGates[0], fakeGates[3]]);
+test('a clean run says so and reports every gate as passed', async () => {
+  const { results, text } = await collect([fakeGates[0], fakeGates[3]]);
   assert.ok(results.every((result) => result.passed));
   assert.match(text, /All 2 renderer gates passed\./);
 });
 
-test('a gate whose command cannot be spawned fails instead of throwing', () => {
-  const { results, text } = collect([
+test('a gate whose command cannot be spawned fails instead of throwing', async () => {
+  const { results, text } = await collect([
     { name: 'missing', command: 'stashbase-no-such-binary', args: [] },
     fakeGates[0],
   ]);
@@ -69,4 +81,29 @@ test('a gate whose command cannot be spawned fails instead of throwing', () => {
     ],
   );
   assert.match(text, /1 of 2 renderer gates failed: missing/);
+});
+
+test('heavy gates start concurrently with fast gates while preserving result order', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const started = [];
+  const list = [
+    { name: 'fast-a', command: 'noop', args: [] },
+    { name: 'heavy-b', command: 'noop', args: [], heavy: true },
+    { name: 'fast-c', command: 'noop', args: [] },
+  ];
+  const { results } = await collect(list, {
+    concurrency: 2,
+    run: async (gate) => {
+      started.push(gate.name);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, gate.heavy ? 25 : 5));
+      active -= 1;
+      return { status: 0, output: '' };
+    },
+  });
+  assert.equal(maxActive, 2);
+  assert.equal(started[0], 'heavy-b');
+  assert.deepEqual(results.map((r) => r.name), ['fast-a', 'heavy-b', 'fast-c']);
 });

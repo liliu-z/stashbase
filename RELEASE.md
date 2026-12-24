@@ -9,7 +9,7 @@ live in [TESTING.md](TESTING.md).
 ```text
 chore: bump to <version> on main → CI push run succeeds
 → Release workflow (.github/workflows/release.yml):
-   ├─ upstream-audit.yml (external surfaces + latest upstream Agent CLIs)
+   ├─ upstream-audit.yml (advisory parallel audit: external surfaces + latest upstream Agent CLIs)
    ├─ creates vX.Y.Z tag + empty draft GitHub Release
    ├─ reuses or publishes immutable PDF/OCR component set
    ├─ parallel macOS (arm64/x64) / Linux / Windows builds + packaged smoke
@@ -54,7 +54,7 @@ pnpm dist:brew --dry-run
 
 ## Source CI and Toolchain
 
-- **Source workflow (`.github/workflows/ci.yml`):** runs `source-build` across macOS (arm64/x64), Windows, and Linux plus `speech-native` (`pnpm test:speech:native --download`, cached pinned model). Linux runs the full `pnpm check:web`, `pnpm test:docs`, `pnpm check:host-architecture`, `pnpm test:icons`, `pnpm test:inventory`, and `pnpm test:release-gate`; macOS/Windows run targeted core renderer checks + `pnpm build:web`.
+- **Source workflow (`.github/workflows/ci.yml`):** classifies changed scopes first (`scripts/ci-change-scope.mjs`, failing safe when diff base is unavailable). Runs `source-build` across macOS (arm64/x64), Windows, and Linux, and runs `speech-native` (`pnpm test:speech:native --download`, cached pinned model) when speech/native/lockfile inputs change. On Linux, renderer/shared changes run the concurrent `pnpm check:web` suite while non-renderer changes (such as server fixes or version-only release bumps) run `pnpm check:unused && pnpm build:web`; Linux always runs `pnpm test:docs`, `pnpm check:host-architecture`, `pnpm test:icons`, `pnpm test:inventory`, and `pnpm test:release-gate`; macOS/Windows run targeted core renderer checks + `pnpm build:web`.
 - **Build-once rule:** each platform builds the renderer and Electron boundary once and reuses them for `pnpm test:electron:smoke:built`. Linux CI may pass `--no-sandbox` under Xvfb; packaged apps never inherit it.
 - **Worker & import checks:** `scripts/packaging/check-built-workers.mjs` verifies emitted imports and worker entries against production deps (keep SheetJS static inside the worker).
 - **Pinned Vite+ toolchain:** version is pinned across `package.json`, `renderer/package.json`, and `pnpm-workspace.yaml`, and verified against `toolchain/vite-plus.json` via `scripts/check-vite-plus-toolchain.mjs`. Task-result caching is disabled in `vite.config.ts` and CI. Regenerate `toolchain/vite-plus.json` from the release itself when upgrading Vite+.

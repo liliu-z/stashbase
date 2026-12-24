@@ -83,8 +83,8 @@ For each new file format or core capability, add or reuse **a realistic sample, 
 
 - **Verify both source and result:** exercise supported actions through the product and Agent tools, checking exact locations, returned content, persisted changes, and hidden-content exclusions (e.g., matching `MS-2609-B` in `sources/data.xlsx` Fees row 3, reading the saved €1,400 subtotal in D4, and confirming `VOID-ALDER-77` stays absent from preview, search, and tool output).
 - **Prove packaging checks catch regressions:** for packaging regressions, verify the check fails on a known-bad package and passes on the fixed candidate.
-- **Automated packaged CI (every release, all 4 targets):** documented in [RELEASE.md](RELEASE.md) (`scripts/packaging/product-acceptance.mjs` runs against disposable Noor fixtures and a fixed audio sample outside the checkout with a clean profile).
-- **AI / manual release rehearsal:** follow [PLAYBOOK.md](scripts/fixtures/manual-test/PLAYBOOK.md) (one real writing run + one local counterexample) and open only triggered sections of [SCENARIOS.md](scripts/fixtures/manual-test/SCENARIOS.md).
+- **Automated packaged CI (every release, all 4 targets):** documented in [RELEASE.md](RELEASE.md) (`scripts/packaging/product-acceptance.mjs` runs against disposable Noor fixtures and a fixed audio sample outside the checkout with a clean profile, alongside a packaged GUI window cold-start smoke).
+- **Manual walkthrough:** follow the step-by-step handbook in [PLAYBOOK.md](scripts/fixtures/manual-test/PLAYBOOK.md) and open targeted sections of [SCENARIOS.md](scripts/fixtures/manual-test/SCENARIOS.md) only when the matching area changed.
 
 ### Human Release Checklist
 
