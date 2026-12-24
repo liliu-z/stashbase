@@ -13,6 +13,15 @@ test('HTML plaintext does not recursively decode escaped entity examples', () =>
   assert.equal(htmlToPlaintextWithLines('<p>&amp;lt; &amp;#65; &lt; &amp; &#65;</p>').text, '&lt; &#65; < & A');
 });
 
+test('HTML plaintext decodes named entities, keeping one output line per source line', () => {
+  assert.deepEqual(htmlToPlaintextWithLines('<p>M&uuml;ller &mdash; caf&eacute;&hellip;</p>\n<p>10&nbsp;kg &copy 2026</p>'), {
+    text: 'Müller — café…\n\n10 kg © 2026', sourceLines: [1, 1, 2],
+  });
+  assert.deepEqual(htmlToPlaintextWithLines('<p>one&NewLine;two&#10;three</p><p>four</p>'), {
+    text: 'one two three\nfour', sourceLines: [1, 1],
+  });
+});
+
 test('HTML plaintext keeps the text after a plain less-than sign', () => {
   assert.equal(
     htmlToPlaintextWithLines('<p>We saw p < 0.05 for the <b>treatment</b> group</p>').text,

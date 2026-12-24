@@ -4,6 +4,7 @@
  * Shared by keyword retrieval, DOCX preparation validation, indexability
  * checks, and agent attachments without pulling in iframe preview chrome.
  */
+import { decodeHTML } from 'entities';
 
 /** Elements inside running text: the reader sees the text on both sides joined
  *  (`<b>Acme</b>, Inc.`). These are HTML's text-level elements, edits and their
@@ -213,28 +214,9 @@ export function htmlToPlaintext(html: string): string {
   return htmlToPlaintextWithLines(html).text;
 }
 
-/** Decode the HTML entities we care about for preview / chunking —
- *  the named-entity short list (`&nbsp;`, `&amp;`, …) plus numeric
- *  refs (`&#8217;`, `&#x2014;`). Not exhaustive (no `&hellip;`, no
- *  full HTML 5 named-entity table) but covers what arxiv / Wikipedia
- *  exports and hand-written notes use in practice. */
+/** Decode character references as browsers do in text, once. No-break spaces
+ *  become plain spaces, and so do encoded line breaks, which would otherwise
+ *  put the text out of step with `sourceLines`. */
 function decodeEntities(text: string): string {
-  // Decode source references once, not references introduced by another one.
-  return text.replace(/&(?:nbsp|amp|lt|gt|quot|apos|#(?:\d+|x[0-9a-f]+));/gi, (entity) => {
-    const name = entity.slice(1, -1).toLowerCase();
-    switch (name) {
-      case 'nbsp': return ' ';
-      case 'amp': return '&';
-      case 'lt': return '<';
-      case 'gt': return '>';
-      case 'quot': return '"';
-      case 'apos': return "'";
-      default: {
-        const code = name.startsWith('#x') ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
-        // Invalid Unicode scalar values render as replacement characters in HTML.
-        if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\uFFFD';
-        return String.fromCodePoint(code);
-      }
-    }
-  });
+  return decodeHTML(text).replace(/[\r\n\u00A0]/g, ' ');
 }
