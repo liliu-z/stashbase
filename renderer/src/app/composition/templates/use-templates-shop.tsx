@@ -29,7 +29,7 @@ export interface TemplatesShopCommand {
   surfaces: ReactNode;
 }
 
-export type TemplateInteractionEvent =
+type TemplateInteractionEvent =
   | { readonly surface: 'welcome' | 'sidebar'; readonly action: 'browse_opened' }
   | {
       readonly surface: 'welcome' | 'sidebar';

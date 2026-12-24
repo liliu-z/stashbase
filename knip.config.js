@@ -4,7 +4,6 @@ import pkg from './package.json' with { type: 'json' };
 /** @type {import('knip').KnipConfig} */
 export default {
   $schema: 'https://unpkg.com/knip@6/schema.json',
-  ignore: ['test/dev-fresh/**'],
   workspaces: {
     '.': {
       entry: [
