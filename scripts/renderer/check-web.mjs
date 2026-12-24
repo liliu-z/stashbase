@@ -72,29 +72,51 @@ export async function runGates(list = gates, options = {}) {
 
   log(`running ${list.length} renderer gates: ${list.map((gate) => gate.name).join(', ')}`);
 
-  // Schedule heavy gates first so long-running suites (coverage, a11y) overlap
-  // with fast static checks instead of sitting in the tail. Results and failure
-  // diagnostics are still reported in the canonical `list` order.
-  const queue = list
-    .map((gate, index) => ({ gate, index }))
-    .sort((a, b) => Number(Boolean(b.gate.heavy)) - Number(Boolean(a.gate.heavy)) || a.index - b.index);
+  // Run at most one heavy gate (coverage, Playwright a11y) at a time so
+  // multi-worker Vitest and headless Chromium never starve each other on
+  // 4-vCPU CI runners, while fast/medium gates overlap in the remaining slots.
+  // Results and failure diagnostics still report in canonical `list` order.
+  const heavyQueue = [];
+  const lightQueue = [];
+  list.forEach((gate, index) => {
+    (gate.heavy ? heavyQueue : lightQueue).push({ gate, index });
+  });
 
   const results = new Array(list.length);
-  const workerCount = Math.max(1, Math.min(concurrency, queue.length));
-  let cursor = 0;
+  const runEntry = async ({ gate, index }) => {
+    const started = now();
+    const outcome = await run(gate, cwd);
+    const passed = outcome.status === 0;
+    results[index] = { name: gate.name, passed, output: outcome.output ?? '' };
+    log(`${passed ? 'pass' : 'FAIL'}  ${gate.name} (${Math.round((now() - started) / 1000)}s)`);
+  };
 
-  async function worker() {
-    while (cursor < queue.length) {
-      const { gate, index } = queue[cursor++];
-      const started = now();
-      const outcome = await run(gate, cwd);
-      const passed = outcome.status === 0;
-      results[index] = { name: gate.name, passed, output: outcome.output ?? '' };
-      log(`${passed ? 'pass' : 'FAIL'}  ${gate.name} (${Math.round((now() - started) / 1000)}s)`);
+  let heavyCursor = 0;
+  let lightCursor = 0;
+  const drainHeavy = async () => {
+    while (heavyCursor < heavyQueue.length) {
+      await runEntry(heavyQueue[heavyCursor++]);
     }
-  }
+  };
+  const drainLight = async () => {
+    while (lightCursor < lightQueue.length) {
+      await runEntry(lightQueue[lightCursor++]);
+    }
+  };
 
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  const workerCount = Math.max(1, Math.min(concurrency, list.length));
+  if (heavyQueue.length === 0) {
+    await Promise.all(Array.from({ length: workerCount }, () => drainLight()));
+  } else if (workerCount === 1) {
+    await drainHeavy();
+    await drainLight();
+  } else {
+    const lightWorkers = Math.max(1, Math.min(workerCount - 1, lightQueue.length));
+    await Promise.all([
+      drainHeavy().then(() => drainLight()),
+      ...Array.from({ length: lightWorkers }, () => drainLight()),
+    ]);
+  }
 
   const failed = results.filter((result) => !result.passed);
   for (const result of failed) {

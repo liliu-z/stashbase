@@ -317,7 +317,9 @@ describe('shared project entry', () => {
       .mockResolvedValueOnce({ status: 'cancelled' as const })
       .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person' })
       .mockResolvedValueOnce({ status: 'cancelled' as const });
-    const inspectFolder = vi.fn().mockResolvedValueOnce({ warning: { kind: 'broad-root' as const } });
+    const inspectFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ warning: { kind: 'broad-root' as const } });
     const enterFolder = vi.fn(async () => {});
     const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
 

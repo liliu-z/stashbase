@@ -264,7 +264,10 @@ function WorkspaceWindow() {
 
   const activeFolderRef = useRef(activeFolder);
   activeFolderRef.current = activeFolder;
-  const entryActionSurfaceRef = useRef<{ open: 'welcome' | 'sidebar'; dialog: 'welcome' | 'sidebar' }>({
+  const entryActionSurfaceRef = useRef<{
+    open: 'welcome' | 'sidebar';
+    dialog: 'welcome' | 'sidebar';
+  }>({
     open: 'welcome',
     dialog: 'welcome',
   });

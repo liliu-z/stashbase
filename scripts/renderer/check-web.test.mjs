@@ -83,27 +83,36 @@ test('a gate whose command cannot be spawned fails instead of throwing', async (
   assert.match(text, /1 of 2 renderer gates failed: missing/);
 });
 
-test('heavy gates start concurrently with fast gates while preserving result order', async () => {
+test('heavy gates start concurrently with fast gates without overlapping each other and preserve result order', async () => {
   let active = 0;
   let maxActive = 0;
+  let activeHeavy = 0;
+  let maxActiveHeavy = 0;
   const started = [];
   const list = [
     { name: 'fast-a', command: 'noop', args: [] },
     { name: 'heavy-b', command: 'noop', args: [], heavy: true },
-    { name: 'fast-c', command: 'noop', args: [] },
+    { name: 'heavy-c', command: 'noop', args: [], heavy: true },
+    { name: 'fast-d', command: 'noop', args: [] },
   ];
   const { results } = await collect(list, {
-    concurrency: 2,
+    concurrency: 3,
     run: async (gate) => {
       started.push(gate.name);
       active += 1;
       maxActive = Math.max(maxActive, active);
+      if (gate.heavy) {
+        activeHeavy += 1;
+        maxActiveHeavy = Math.max(maxActiveHeavy, activeHeavy);
+      }
       await new Promise((resolve) => setTimeout(resolve, gate.heavy ? 25 : 5));
+      if (gate.heavy) activeHeavy -= 1;
       active -= 1;
       return { status: 0, output: '' };
     },
   });
-  assert.equal(maxActive, 2);
+  assert.equal(maxActive, 3);
+  assert.equal(maxActiveHeavy, 1);
   assert.equal(started[0], 'heavy-b');
-  assert.deepEqual(results.map((r) => r.name), ['fast-a', 'heavy-b', 'fast-c']);
+  assert.deepEqual(results.map((r) => r.name), ['fast-a', 'heavy-b', 'heavy-c', 'fast-d']);
 });

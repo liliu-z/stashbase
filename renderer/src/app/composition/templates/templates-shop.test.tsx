@@ -317,18 +317,27 @@ describe('Templates shop and Create project', () => {
     const tracked = recordUsage.mock.calls
       .map(([event]) => event)
       .filter(
-        (event) =>
-          event.event === 'project_entry_action' || event.event === 'template_interaction',
+        (event) => event.event === 'project_entry_action' || event.event === 'template_interaction',
       );
     expect(tracked).toEqual([
-      { event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'started' },
+      {
+        event: 'project_entry_action',
+        surface: 'welcome',
+        action: 'open_folder',
+        outcome: 'started',
+      },
       {
         event: 'project_entry_action',
         surface: 'welcome',
         action: 'open_folder',
         outcome: 'cancelled',
       },
-      { event: 'project_entry_action', surface: 'welcome', action: 'new_project', outcome: 'started' },
+      {
+        event: 'project_entry_action',
+        surface: 'welcome',
+        action: 'new_project',
+        outcome: 'started',
+      },
       {
         event: 'project_entry_action',
         surface: 'welcome',
