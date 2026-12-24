@@ -18,7 +18,7 @@ env -u ELECTRON_RUN_AS_NODE pnpm dev:fresh
 ### Option B: Built package mode (pre-release testing)
 
 ```bash
-./scripts/fixtures/manual-test/reset.sh
+pnpm fixtures:reset
 pnpm pack:mac
 HOME=/tmp/sb-manual-home STASHBASE_TELEMETRY_DISABLED=1 \
   release.nosync/mac-arm64/StashBase.app/Contents/MacOS/StashBase \
@@ -28,7 +28,7 @@ HOME=/tmp/sb-manual-home STASHBASE_TELEMETRY_DISABLED=1 \
 - Sample folders are prepared at `test/manual-test-run/`.
 - On Intel Macs, replace `mac-arm64` with `mac`.
 - To reset the packaged profile back to a clean state, run `rm -rf /tmp/sb-manual-home /tmp/sb-manual-profile` before relaunching.
-- Testing a downloaded GitHub Release installer instead of building from source? Run `./scripts/fixtures/manual-test/reset.sh` for the sample folders and launch the installed app directly.
+- Testing a downloaded GitHub Release installer instead of building from source? Run `pnpm fixtures:reset` for the sample folders and launch the installed app directly. The same command works on macOS, Linux, and Windows.
 
 ---
 
