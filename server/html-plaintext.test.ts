@@ -12,3 +12,42 @@ test('HTML plaintext handles invalid numeric entities without dropping the docum
 test('HTML plaintext does not recursively decode escaped entity examples', () => {
   assert.equal(htmlToPlaintextWithLines('<p>&amp;lt; &amp;#65; &lt; &amp; &#65;</p>').text, '&lt; &#65; < & A');
 });
+
+test('HTML plaintext keeps the text after a plain less-than sign', () => {
+  assert.equal(
+    htmlToPlaintextWithLines('<p>We saw p < 0.05 for the <b>treatment</b> group</p>').text,
+    'We saw p < 0.05 for the treatment group',
+  );
+  assert.equal(htmlToPlaintextWithLines('<p>if x < 5 and y > 3 stop</p>').text, 'if x < 5 and y > 3 stop');
+});
+
+test('HTML plaintext leaves out whole comments, including the markup inside them', () => {
+  const html = [
+    '<p>Visible intro</p>',
+    '<!-- <p>old draft</p>',
+    '<h2>Old heading</h2> -->',
+    '<!--[if gte mso 9]><xml><o:Author>Word author</o:Author></xml><![endif]-->',
+    '<p>Ac<!-- <i>note</i> -->me</p>',
+    '<!--[if !mso]><!--><p>Shown outside Word</p><!--<![endif]-->',
+    '<h2>Real heading</h2>',
+  ].join('\n');
+  const { text, sourceLines } = htmlToPlaintextWithLines(html);
+  const lines = text.split('\n').map((line, index) => [line, sourceLines[index]]).filter(([line]) => line);
+  assert.deepEqual(lines, [
+    ['Visible intro', 1],
+    ['Acme', 5],
+    ['Shown outside Word', 6],
+    ['## Real heading', 7],
+  ]);
+});
+
+test('HTML plaintext handles abbreviated, --!>-closed, heading, and unclosed HTML5 comments', () => {
+  assert.equal(htmlToPlaintextWithLines('<p>a<!--> b</p><p>c --> d</p>').text, 'a b\nc --> d');
+  assert.equal(htmlToPlaintextWithLines('<p>a<!---> b</p><p>c --> d</p>').text, 'a b\nc --> d');
+  assert.equal(
+    htmlToPlaintextWithLines('<p>x</p><!-- a --!><p>visible</p><!-- b -->').text,
+    'x\nvisible',
+  );
+  assert.equal(htmlToPlaintextWithLines('<h2>Ac<!-- note --!>me</h2>').text, '## Acme');
+  assert.equal(htmlToPlaintextWithLines('<p>Before</p><!-- unclosed <p>hidden</p>').text, 'Before');
+});
