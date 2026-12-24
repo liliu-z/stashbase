@@ -134,7 +134,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      '1. Click "Build my plan" and share your goals, schedule, and equipment. The agent saves your plan under fitness-tracker/.\n\n2. Click "Log a session" after a workout. It records what you did and adjusts upcoming sessions.',
+      '1. Click "Build my plan" to set workout and nutrition goals. Your routine and meal plan go in fitness-tracker/plan.md.\n\n2. Click "Plan my meals" for a week of meals, quick alternatives, and a shopping list tailored to your goal, preferences, and budget. You can start here without a workout plan.\n\n3. Click "Log a session" to record a workout, meal, or check-in and review your progress.',
     author: null,
     authorUrl: null,
     category: 'lifestyle',
