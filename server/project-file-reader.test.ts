@@ -261,6 +261,21 @@ test('an older non-UTF-8 export reads decoded and read-only; an old .doc says wh
   assert.equal(crlfWindow.content, 'b\r\nc');
 });
 
+test('reading a line window stays fast when the last line is very long', () => {
+  // Minified JSON and HTML are often one huge line with no final newline.
+  const longLine = 'x'.repeat(100_000);
+  const started = performance.now();
+  const window = applyLineRange(
+    { path: 'data.json', format: 'json', content: `{\n${longLine}`, encoding: 'utf8' },
+    { offset: 2, limit: 1 },
+  );
+  const elapsedMs = performance.now() - started;
+  assert.equal(window.totalLines, 2);
+  assert.equal(window.content, longLine);
+  assert.equal(window.nextOffset, undefined);
+  assert.ok(elapsedMs < 1000, `took ${Math.round(elapsedMs)} ms`);
+});
+
 test('read_file waits briefly for a small unprepared DOCX and returns extracted Markdown directly', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-bounded-wait-'));
   t.after(async () => {
