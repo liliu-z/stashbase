@@ -40,3 +40,14 @@ test('HTML plaintext leaves out whole comments, including the markup inside them
     ['## Real heading', 7],
   ]);
 });
+
+test('HTML plaintext handles abbreviated, --!>-closed, heading, and unclosed HTML5 comments', () => {
+  assert.equal(htmlToPlaintextWithLines('<p>a<!--> b</p><p>c --> d</p>').text, 'a b\nc --> d');
+  assert.equal(htmlToPlaintextWithLines('<p>a<!---> b</p><p>c --> d</p>').text, 'a b\nc --> d');
+  assert.equal(
+    htmlToPlaintextWithLines('<p>x</p><!-- a --!><p>visible</p><!-- b -->').text,
+    'x\nvisible',
+  );
+  assert.equal(htmlToPlaintextWithLines('<h2>Ac<!-- note --!>me</h2>').text, '## Acme');
+  assert.equal(htmlToPlaintextWithLines('<p>Before</p><!-- unclosed <p>hidden</p>').text, 'Before');
+});
