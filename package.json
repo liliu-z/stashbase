@@ -212,7 +212,7 @@
         "NSMicrophoneUsageDescription": "StashBase uses your microphone for local voice typing when you start a recording."
       },
       "category": "public.app-category.productivity",
-      "minimumSystemVersion": "12.0",
+      "minimumSystemVersion": "13.0",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "notarize": false,
@@ -312,7 +312,7 @@
     "concurrently": "^9.2.1",
     "dependency-cruiser": "18.2.0",
     "docx": "9.4.1",
-    "electron": "^39.8.8",
+    "electron": "^45.8.2",
     "electron-builder": "26.8.1",
     "entities": "6.0.1",
     "esbuild": "^0.28.0",
