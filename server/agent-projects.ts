@@ -8,6 +8,7 @@ import {
   registerProjectFolderAsync,
   validateFolderName,
 } from './folder.ts';
+import { HttpError } from './http.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { syncFolderNow } from './state.ts';
@@ -32,11 +33,8 @@ export type CreateProjectTargetResolution =
   | { ok: true; parent: string; target: string; name: string; owner: string }
   | { ok: false; message: string };
 
-function operationError(message: string, status: number, code?: string): Error {
-  const err = new Error(message) as Error & { status: number; code?: string };
-  err.status = status;
-  if (code) err.code = code;
-  return err;
+function operationError(message: string, status: number, code?: string): HttpError {
+  return new HttpError(message, status, code ?? 'BAD_REQUEST');
 }
 
 /** Request-path target resolution with async mounted-volume identity checks. */
