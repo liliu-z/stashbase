@@ -37,7 +37,8 @@ function pixel(image, x, y) {
 }
 
 /** The SVG rendered on a transparent square canvas of at least MASTER_SIZE. */
-async function rasterise(svg) {
+async function rasterise(svg, inset) {
+  const edge = MASTER_SIZE - 2 * inset;
   const window = new BrowserWindow({
     backgroundColor: "#00000000",
     frame: false,
@@ -48,7 +49,7 @@ async function rasterise(svg) {
     webPreferences: { offscreen: true, sandbox: true },
     width: MASTER_SIZE,
   });
-  const page = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent;overflow:hidden}svg{display:block;width:${MASTER_SIZE}px;height:${MASTER_SIZE}px}</style></head><body>${svg}</body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent;overflow:hidden}body{padding:${inset}px}svg{display:block;width:${edge}px;height:${edge}px}</style></head><body>${svg}</body></html>`;
   await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
   // Two frames: the first paints, the second guarantees the paint is done.
   await window.webContents.executeJavaScript(
@@ -64,8 +65,13 @@ async function rasterise(svg) {
   // A blank or opaque capture would resample into a plausible-looking file,
   // so check one corner outside the rounded plate and one point on the ink.
   const corner = pixel(image, 2, 2);
-  const scale = width / 512;
-  const ink = pixel(image, Math.round(420 * scale), Math.round(260 * scale));
+  const margin = width * inset / MASTER_SIZE;
+  const scale = (width - 2 * margin) / 512;
+  if (inset && (pixel(image, margin - 2, width / 2).a !== 0 ||
+                pixel(image, margin + 2, width / 2).a !== 255)) {
+    throw new Error("unexpected macOS icon margin");
+  }
+  const ink = pixel(image, Math.round(margin + 420 * scale), Math.round(margin + 260 * scale));
   if (corner.a !== 0) throw new Error("the plate's corner is not transparent");
   if (ink.a !== 255 || ink.r > 64 || ink.g > 64 || ink.b > 64) {
     throw new Error(`no ink where the S's right edge should be (${JSON.stringify(ink)})`);
@@ -76,19 +82,20 @@ async function rasterise(svg) {
 async function main() {
   const svg = await readFile(path.join(buildDirectory, "icon.svg"), "utf8");
   const masters = new Map();
-  const masterFor = async (size) => {
+  const masterFor = async (size, inset) => {
     const weights = strokeWeights(size);
-    const key = `${weights.ink}/${weights.frame}`;
-    if (!masters.has(key)) masters.set(key, await rasterise(weightedSvg(svg, weights)));
+    const key = `${inset}/${weights.ink}/${weights.frame}`;
+    if (!masters.has(key)) masters.set(key, await rasterise(weightedSvg(svg, weights), inset));
     return masters.get(key);
   };
   const rasters = new Map();
-  const pngAt = async (size) => {
-    if (!rasters.has(size)) {
-      const master = await masterFor(size);
-      rasters.set(size, master.resize({ height: size, quality: "best", width: size }).toPNG());
+  const pngAt = async (size, inset = 0) => {
+    const key = `${inset}/${size}`;
+    if (!rasters.has(key)) {
+      const master = await masterFor(size, inset);
+      rasters.set(key, master.resize({ height: size, quality: "best", width: size }).toPNG());
     }
-    return rasters.get(size);
+    return rasters.get(key);
   };
 
   await mkdir(path.join(buildDirectory, "icons"), { recursive: true });
@@ -104,8 +111,10 @@ async function main() {
   const icoFrames = [];
   for (const size of ICO_SIZES) icoFrames.push({ png: await pngAt(size), size });
   await writeFile(path.join(buildDirectory, "icon.ico"), encodeIco(icoFrames));
+  // Center an 824 px plate on the 1024 px Dock canvas at every scale.
+  const macInset = 100;
   const icnsEntries = [];
-  for (const [type, size] of ICNS_ENTRIES) icnsEntries.push({ png: await pngAt(size), type });
+  for (const [type, size] of ICNS_ENTRIES) icnsEntries.push({ png: await pngAt(size, macInset), type });
   await writeFile(path.join(buildDirectory, "icon.icns"), encodeIcns(icnsEntries));
   await renderStatusIcons();
 
