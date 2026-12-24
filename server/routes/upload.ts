@@ -26,6 +26,7 @@ import { ensurePrivateTempDir, resolveWritableUnderAsync, sanitizeFilename } fro
 import { detectFormat, isConvertibleSource, isNoteName } from '../format.ts';
 import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
 import { errorMessage, logger } from '../log.ts';
+import { HttpError } from '../http.ts';
 import {
   getCurrentFolder,
   exactRegisteredFolderRootAsync,
@@ -82,17 +83,13 @@ async function resolveUploadFolder(explicitFolder: string): Promise<string> {
     const root = await resolveFolderRootAsync(explicitFolder);
     const memberRoot = await exactRegisteredFolderRootAsync(root);
     if (!memberRoot) {
-      const err = new Error('folder is not in your folders');
-      (err as any).code = 'FOLDER_NOT_FOUND';
-      throw err;
+      throw new HttpError('folder is not in your folders', 400, 'FOLDER_NOT_FOUND');
     }
     return memberRoot;
   }
   const current = getCurrentFolder();
   if (!current) {
-    const err = new Error('no folder open');
-    (err as any).code = 'NO_FOLDER';
-    throw err;
+    throw new HttpError('no folder open', 412, 'NO_FOLDER');
   }
   return current;
 }

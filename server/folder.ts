@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
+import { HttpError } from './http.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
@@ -183,9 +184,7 @@ export async function registeredRootForAbsAsync(abs: string): Promise<string | n
  * Relative references are interpreted beneath the default folder home. */
 export async function resolveFolderRootAsync(ref: string): Promise<string> {
   if (typeof ref !== 'string' || !ref.trim()) {
-    const err = new Error('folder reference required');
-    (err as any).code = 'FOLDER_NOT_FOUND';
-    throw err;
+    throw new HttpError('folder reference required', 400, 'FOLDER_NOT_FOUND');
   }
   const root = filesystemPath.absolute(ref, getFolderHome());
   try {
@@ -193,8 +192,7 @@ export async function resolveFolderRootAsync(ref: string): Promise<string> {
   } catch {
     /* fall through to the not-found error */
   }
-  const err = new Error('folder not found');
-  (err as any).code = 'FOLDER_NOT_FOUND';
+  const err = new HttpError('folder not found', 400, 'FOLDER_NOT_FOUND');
   throw err;
 }
 
@@ -283,9 +281,7 @@ export function getCurrentFolder(): string | null {
 export function requireCurrentFolder(): string {
   const currentFolder = getCurrentFolder();
   if (!currentFolder) {
-    const err = new Error('no folder open');
-    (err as any).code = 'NO_FOLDER';
-    throw err;
+    throw new HttpError('no folder open', 412, 'NO_FOLDER');
   }
   return currentFolder;
 }
@@ -575,10 +571,7 @@ export async function beginProjectFolderRemovalAsync(absPath: string): Promise<(
   const source = filesystemPath.absolute(absPath);
   const key = await filesystemPath.identityAsync(source);
   if ([...removingFolders.keys()].some((root) => filesystemPath.contains(root, key) || filesystemPath.contains(key, root))) {
-    const err = new Error('folder removal is already in progress');
-    (err as any).code = 'FOLDER_REMOVING';
-    (err as any).status = 409;
-    throw err;
+    throw new HttpError('folder removal is already in progress', 409, 'FOLDER_REMOVING');
   }
   removingFolders.set(key, source);
   return () => { removingFolders.delete(key); };
@@ -595,10 +588,7 @@ export async function assertProjectFolderAvailableAsync(absPath: string): Promis
   const requested = filesystemPath.absolute(absPath);
   for (const root of removingFolders.values()) {
     if (await filesystemPath.containsAsync(root, requested)) {
-      const err = new Error('folder removal is in progress');
-      (err as any).code = 'FOLDER_REMOVING';
-      (err as any).status = 409;
-      throw err;
+      throw new HttpError('folder removal is in progress', 409, 'FOLDER_REMOVING');
     }
   }
 }
@@ -716,9 +706,6 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
       writeConfigStrict(current);
       return;
     }
-    const err = new Error('project membership changed repeatedly; try again');
-    (err as any).code = 'CONFIG_BUSY';
-    (err as any).status = 409;
-    throw err;
+    throw new HttpError('project membership changed repeatedly; try again', 409, 'CONFIG_BUSY');
   });
 }

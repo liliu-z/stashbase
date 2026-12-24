@@ -15,6 +15,19 @@ import { getCurrentFolder, runWithFolderRoot, runWithWindowId, WINDOW_ID_HEADER 
 
 const log = logger('http');
 
+/** Typed HTTP error. Throw instead of mutating a plain `Error` with
+ *  `as any` casts. `sendError` reads `.status` and `.code` from it. */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number = 400,
+    public readonly code: string = 'BAD_REQUEST',
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
 /** Standard error envelope: `{ error: string, code?: string }` with an
  *  HTTP status code chosen by the situation. `NO_FOLDER` translates a
  *  thrown `requireCurrentFolder` failure from the files layer into the
