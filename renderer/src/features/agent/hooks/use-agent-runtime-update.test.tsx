@@ -36,7 +36,7 @@ it('updates the runtime, reconnects the conversation on it, and resends the refu
   const catalog = agentCatalogPort([{ ...CLAUDE_AGENT, ready: true }]);
   const onRefresh = vi.fn();
   const hook = renderHook(() => useAgentRuntimeUpdate(session, catalog, onRefresh));
-  expect(hook.result.current.label).toBe('Claude');
+  expect(hook.result.current.label).toBe('Claude Code');
 
   act(() => hook.result.current.update(failure.id));
 

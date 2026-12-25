@@ -30,7 +30,7 @@ const REQUIRED_SHARED_CAPABILITIES = [
 test('every built-in runtime declares the fundamental Shared Agent Contract behavior', () => {
   assert.deepEqual(BUILT_IN_AGENT_ADAPTERS.map((adapter) => [adapter.id, adapter.label]), [
     ['codex', 'Codex'],
-    ['claude', 'Claude'],
+    ['claude', 'Claude Code'],
     ['antigravity', 'Antigravity'],
     ['stashbase', 'StashBase Agent'],
   ]);

@@ -1430,12 +1430,12 @@ echo "Setting up Claude..."
       verifyExecutable: (executable, label) => {
         verified = true;
         assert.equal(executable, installed);
-        assert.equal(label, 'Claude');
+        assert.equal(label, 'Claude Code');
       },
     });
     assert.equal(verified, true);
     assert.ok(updates.some((message) => /Setting up Claude/.test(message)));
-    assert.equal(updates.at(-1), 'Claude installed.');
+    assert.equal(updates.at(-1), 'Claude Code installed.');
   } finally {
     mock.restoreAll();
     if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
@@ -2282,7 +2282,7 @@ process.exit(0);
     assert.equal(await agentIsAuthenticated('claude', executable), true);
 
     fs.writeFileSync(modeFile, 'empty');
-    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude sign-in/);
+    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude Code sign-in/);
   });
 
 test('polling sign-in lets the CLI finish flushing credentials during its exit grace window',

@@ -10,6 +10,7 @@ import { SettingsRow } from '@/features/settings/ui/rows';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
+import { agentPlanHint } from '@/shared/domain/agent-plan';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
@@ -66,6 +67,13 @@ export function RuntimeRow({
    *  recedes; it does not turn red. A failure the reader can act on says so in
    *  its own sentence and offers the action that clears it. */
   const ready = display.stage === 'ready';
+  const showPlanHint =
+    !descriptionOverride &&
+    !ready &&
+    ((runtime.preparation.kind === 'idle' && !runtime.installed) ||
+      (runtime.preparation.kind === 'failed' &&
+        runtime.preparation.failure.refusal === 'authentication-required'));
+  const planHint = showPlanHint ? agentPlanHint(runtime.id) : null;
   const signInUrl =
     runtime.preparation.kind === 'running' ? runtime.preparation.signInUrl : undefined;
   const signInCommand =
@@ -76,7 +84,12 @@ export function RuntimeRow({
   return (
     <SettingsRow
       as="li"
-      detail={<span className="wrap-anywhere whitespace-pre-wrap">{shownDescription}</span>}
+      detail={
+        <span className="wrap-anywhere whitespace-pre-wrap">
+          {shownDescription}
+          {planHint && <span className="mt-0.5 block text-muted-foreground">{planHint}</span>}
+        </span>
+      }
       lead={
         <span
           className={cn(

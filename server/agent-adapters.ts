@@ -47,7 +47,7 @@ export const BUILT_IN_AGENT_ADAPTERS: readonly AgentAdapter[] = [
     history: codexHistoryActions(),
   },
   {
-    id: 'claude', label: 'Claude', vendor: 'Anthropic',
+    id: 'claude', label: 'Claude Code', vendor: 'Anthropic',
     capabilities: { ...SHARED_PANEL_CAPABILITIES, steering: true, titleHint: false },
     attach: attachAgentWebSocket,
     stop: killActiveAgent,

@@ -23,6 +23,7 @@ import { durationLabel } from '@/features/agent/domain/time';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { agentPaidPlanFallback, agentPlanSentence } from '@/shared/domain/agent-plan';
 import { FailureLine } from '@/shared/ui/failure-notice';
 import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
 
@@ -51,16 +52,21 @@ function gateCopy(
       title: `Switch ${label} to Google sign-in`,
       waiting: `Switching ${label} to Google sign-in…`,
     };
+  const planSentence = agentPlanSentence(agent);
   if (needsSignIn)
     return {
       action: 'Sign in',
-      description: 'Opens sign-in in your browser.',
+      description: planSentence
+        ? `Opens sign-in in your browser. ${planSentence}`
+        : 'Opens sign-in in your browser.',
       title: `Sign in to ${label}`,
       waiting: `Checking ${label} sign-in…`,
     };
   return {
     action: 'Connect',
-    description: 'Installs and signs in via your browser.',
+    description: planSentence
+      ? `Installs and signs in via your browser. ${planSentence}`
+      : 'Installs and signs in via your browser.',
     title: `Connect ${label}`,
     waiting: `Connecting ${label}…`,
   };
@@ -175,6 +181,7 @@ export function AgentAccessDialog({
   onCancel,
   alternative,
   alternativePrimary = false,
+  onOpenMcpSettings,
   onOpenSignIn,
   onCopySignInLink,
   onCopySignInCommand,
@@ -192,6 +199,7 @@ export function AgentAccessDialog({
   onCancel(): void;
   alternative?: ReactNode;
   alternativePrimary?: boolean;
+  onOpenMcpSettings?: (() => void) | undefined;
   onOpenSignIn(url: string): void;
   onCopySignInLink?: (() => void) | undefined;
   onCopySignInCommand?: (() => void) | undefined;
@@ -305,8 +313,18 @@ export function AgentAccessDialog({
             {showFailureState ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>
-        {!working && alternative && (
-          <div className="mt-4 border-t border-border/60 pt-4">{alternative}</div>
+        {!working && (alternative || agentPaidPlanFallback(agent)) && (
+          <div className="mt-4 flex flex-col gap-2.5 border-t border-border/60 pt-4">
+            {agentPaidPlanFallback(agent) && (
+              <p className="text-caption text-muted-foreground">{agentPaidPlanFallback(agent)}</p>
+            )}
+            {alternative}
+            {agent === 'claude' && onOpenMcpSettings && (
+              <Button className="w-full" onClick={onOpenMcpSettings} variant="tertiary">
+                Set up MCP for Claude Desktop
+              </Button>
+            )}
+          </div>
         )}
       </DialogContent>
     </Dialog>
