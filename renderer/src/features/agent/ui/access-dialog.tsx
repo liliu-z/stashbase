@@ -1,7 +1,7 @@
 /** The first-send access gate: one question, the action that answers it, and
  *  the way out. */
-import { ChevronRight, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { LoaderCircle } from 'lucide-react';
+import { type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -12,20 +12,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Disclosure } from '@/components/ui/disclosure';
 import {
   agentLabel,
   DEFAULT_AGENT_ID,
   type AgentPreparation,
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
-import { durationLabel } from '@/features/agent/domain/time';
-import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { agentPaidPlanFallback, agentPlanSentence } from '@/shared/domain/agent-plan';
 import { FailureLine } from '@/shared/ui/failure-notice';
 import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
+
+import { SetupElapsed, SetupFailureDetails, useResettableToggle } from './setup-dialog-parts';
 
 function gateCopy(
   agent: AgentId,
@@ -72,19 +71,6 @@ function gateCopy(
   };
 }
 
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <span className="shrink-0 text-muted-foreground tabular-nums">
-      {durationLabel(now - since)}
-    </span>
-  );
-}
-
 function PreparationStatus({
   fallback,
   preparation,
@@ -121,7 +107,7 @@ function PreparationStatus({
         <p className="min-w-0 flex-1 wrap-anywhere text-foreground" role="status">
           {preparation?.note ?? fallback}
         </p>
-        {startedAt !== null && <Elapsed since={startedAt} />}
+        {startedAt !== null && <SetupElapsed since={startedAt} />}
       </div>
       {signInUrl && (
         <SignInPageLink
@@ -205,18 +191,9 @@ export function AgentAccessDialog({
   onCopySignInCommand?: (() => void) | undefined;
   onStopWaiting?: () => void;
 }) {
-  const shape = useShape();
   const copy = gateCopy(agent, needsSignIn, needsProviderReset);
   const label = agentLabel(agent);
-  const detailsKey = `${open ? '1' : '0'}:${failure ?? ''}`;
-  const [prevDetailsKey, setPrevDetailsKey] = useState(detailsKey);
-  const [showDetails, setShowDetails] = useState(false);
-  const detailsId = useId();
-
-  if (prevDetailsKey !== detailsKey) {
-    setPrevDetailsKey(detailsKey);
-    setShowDetails(false);
-  }
+  const [showDetails, toggleDetails] = useResettableToggle(`${open ? '1' : '0'}:${failure ?? ''}`);
 
   const parsedFailure = failure ? parseAccessFailure(failure) : null;
   const showFailureState = Boolean(parsedFailure && !working && !needsProviderReset);
@@ -261,38 +238,11 @@ export function AgentAccessDialog({
               {description}
             </span>
             {parsedFailure.details && (
-              <>
-                <button
-                  aria-controls={detailsId}
-                  aria-expanded={showDetails}
-                  className={focusRing(
-                    cn(
-                      'flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground outline-none hover:text-foreground',
-                      shape.item,
-                    ),
-                  )}
-                  onClick={() => setShowDetails((current) => !current)}
-                  type="button"
-                >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      'size-3.5 transition-transform duration-fast',
-                      showDetails && 'rotate-90',
-                    )}
-                  />
-                  <span>{showDetails ? 'Hide details' : 'Show details'}</span>
-                </button>
-                <Disclosure id={detailsId} open={showDetails}>
-                  <FailureLine
-                    announce={false}
-                    className="wrap-anywhere whitespace-pre-wrap"
-                    tone="capability"
-                  >
-                    {parsedFailure.details}
-                  </FailureLine>
-                </Disclosure>
-              </>
+              <SetupFailureDetails
+                details={parsedFailure.details}
+                expanded={showDetails}
+                onToggle={toggleDetails}
+              />
             )}
           </div>
         )}

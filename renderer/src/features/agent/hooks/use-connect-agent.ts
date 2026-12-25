@@ -45,28 +45,30 @@ export function useConnectAgent({
   const [stoppedAgent, setStoppedAgent] = useState<ExternalAgentId | null>(null);
   const [failure, setFailure] = useState<ConnectAgentFailure | null>(null);
 
-  const connectingRef = useRef<ExternalAgentId | null>(null);
-  const stoppingRef = useRef(false);
-  const preparationRef = useRef<AgentPreparation | null>(null);
-  const catalogRef = useRef(catalog);
-  const onRefreshRef = useRef(onRefresh);
-  catalogRef.current = catalog;
-  onRefreshRef.current = onRefresh;
+  const live = useRef({
+    connecting: null as ExternalAgentId | null,
+    stopping: false,
+    preparation: null as AgentPreparation | null,
+    catalog,
+    onRefresh,
+  });
+  live.current.catalog = catalog;
+  live.current.onRefresh = onRefresh;
 
-  const updatePreparation = useCallback((next: AgentPreparation | null) => {
-    preparationRef.current = next;
+  const setLivePreparation = useCallback((next: AgentPreparation | null) => {
+    live.current.preparation = next;
     setPreparation(next);
   }, []);
 
   const stopBackendSignIn = useCallback(
     (agent: ExternalAgentId, onSettled?: () => void) => {
-      const signInAttemptId = preparationRef.current?.signInAttempt?.id;
+      const signInAttemptId = live.current.preparation?.signInAttempt?.id;
       const stopSignal = requestSignal('stop');
       const stopRequest = signInAttemptId
-        ? catalogRef.current.prepareAgent(agent, 'stop', stopSignal, { signInAttemptId })
-        : catalogRef.current.prepareAgent(agent, 'stop', stopSignal);
+        ? live.current.catalog.prepareAgent(agent, 'stop', stopSignal, { signInAttemptId })
+        : live.current.catalog.prepareAgent(agent, 'stop', stopSignal);
       const done = () => {
-        onRefreshRef.current();
+        live.current.onRefresh();
         onSettled?.();
       };
       void stopRequest.then(done, done);
@@ -75,24 +77,24 @@ export function useConnectAgent({
   );
 
   const close = useCallback(() => {
-    const active = connectingRef.current;
-    const activePreparation = preparationRef.current;
-    const wasStopping = stoppingRef.current;
+    const active = live.current.connecting;
+    const activePreparation = live.current.preparation;
+    const wasStopping = live.current.stopping;
     requestSignal('dialog');
     requestSignal('attempt');
-    connectingRef.current = null;
-    stoppingRef.current = false;
+    live.current.connecting = null;
+    live.current.stopping = false;
     setOpen(false);
     setConnecting(null);
     setStopping(false);
     setStartedAt(null);
     setStoppedAgent(null);
     setFailure(null);
-    updatePreparation(null);
+    setLivePreparation(null);
     if (active && !wasStopping && activePreparation?.step === 'sign-in') {
       stopBackendSignIn(active);
     }
-  }, [requestSignal, stopBackendSignIn, updatePreparation]);
+  }, [requestSignal, setLivePreparation, stopBackendSignIn]);
 
   useEffect(() => {
     return () => {
@@ -106,12 +108,12 @@ export function useConnectAgent({
     setStoppedAgent(null);
     setFailure(null);
     setOpen(true);
-    onRefreshRef.current();
+    live.current.onRefresh();
   }, []);
 
   const connect = useCallback(
     async (id: ExternalAgentId) => {
-      if (connectingRef.current || stoppingRef.current) return;
+      if (live.current.connecting || live.current.stopping) return;
       const dialogSignal = requestSignal('dialog');
       const attemptSignal = requestSignal('attempt');
       const signal = AbortSignal.any([dialogSignal, attemptSignal]);
@@ -120,62 +122,62 @@ export function useConnectAgent({
         (failure?.agent === id && failure.resetProvider) ||
         entry?.setupFailure?.retryAction === 'reset-provider';
 
-      connectingRef.current = id;
+      live.current.connecting = id;
       setConnecting(id);
       setStoppedAgent(null);
       setFailure(null);
       setStartedAt(Date.now());
-      updatePreparation(null);
+      setLivePreparation(null);
 
       try {
-        const connected = await connectAgent(catalogRef.current, id, entry, signal, {
+        const connected = await connectAgent(live.current.catalog, id, entry, signal, {
           ...(shouldResetProvider ? { resetProvider: true as const } : {}),
           onStep: (step) => {
-            if (connectingRef.current === id && !signal.aborted) updatePreparation(step);
+            if (live.current.connecting === id && !signal.aborted) setLivePreparation(step);
           },
         });
         signal.throwIfAborted();
         await onReady(connected, signal);
         signal.throwIfAborted();
-        onRefreshRef.current();
+        live.current.onRefresh();
         await runtime.chooseAgent(id, 'access');
-        if (signal.aborted || connectingRef.current !== id) return;
-        connectingRef.current = null;
+        if (signal.aborted || live.current.connecting !== id) return;
+        live.current.connecting = null;
         setConnecting(null);
         setStartedAt(null);
-        updatePreparation(null);
+        setLivePreparation(null);
         setOpen(false);
       } catch (error) {
         if (signal.aborted) return;
-        connectingRef.current = null;
+        live.current.connecting = null;
         setConnecting(null);
         setStartedAt(null);
-        updatePreparation(null);
+        setLivePreparation(null);
         setFailure({
           agent: id,
           text: agentAccessFailure(error),
           resetProvider:
             error instanceof AgentSetupRefused && error.setup?.retryAction === 'reset-provider',
         });
-        if (error instanceof AgentSetupRefused) onRefreshRef.current();
+        if (error instanceof AgentSetupRefused) live.current.onRefresh();
       }
     },
-    [agents, failure, onReady, requestSignal, runtime, updatePreparation],
+    [agents, failure, onReady, requestSignal, runtime, setLivePreparation],
   );
 
   const stopWaiting = useCallback(() => {
-    const active = connectingRef.current;
-    if (!active || stoppingRef.current) return;
+    const active = live.current.connecting;
+    if (!active || live.current.stopping) return;
     requestSignal('attempt');
-    stoppingRef.current = true;
+    live.current.stopping = true;
     setStopping(true);
     setStartedAt(null);
-    const activePreparation = preparationRef.current;
-    updatePreparation(null);
+    const activePreparation = live.current.preparation;
+    setLivePreparation(null);
     const settle = () => {
-      stoppingRef.current = false;
-      if (connectingRef.current !== active) return;
-      connectingRef.current = null;
+      live.current.stopping = false;
+      if (live.current.connecting !== active) return;
+      live.current.connecting = null;
       setConnecting(null);
       setStopping(false);
       setStoppedAgent(active);
@@ -185,7 +187,7 @@ export function useConnectAgent({
     } else {
       settle();
     }
-  }, [requestSignal, stopBackendSignIn, updatePreparation]);
+  }, [requestSignal, setLivePreparation, stopBackendSignIn]);
 
   const candidates = EXTERNAL_AGENT_ORDER.map((id) =>
     agents.find((agent) => agent.id === id),

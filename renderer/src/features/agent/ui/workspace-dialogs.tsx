@@ -6,12 +6,11 @@ import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspa
 import { DEFAULT_AGENT_ID, type Agent } from '@/features/agent/domain/agent-catalog';
 import type { AgentPreparation } from '@/features/agent/domain/agent-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
-import type { ConnectAgentFailure } from '@/features/agent/hooks/use-connect-agent';
 import type { ExternalAgentId } from '@/shared/domain/agent-plan';
 import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 
 import { AgentAccessDialog } from './access-dialog';
-import { ConnectAgentDialog } from './connect-agent-dialog';
+import { ConnectAgentDialog, type ConnectAgentDialogState } from './connect-agent-dialog';
 
 export interface WorkspaceAccessDialogState {
   agent: AgentId;
@@ -28,15 +27,7 @@ export interface WorkspaceAccessDialogState {
   stopWaiting(): void;
 }
 
-export interface WorkspaceConnectDialogState {
-  open: boolean;
-  candidates: readonly Agent[];
-  connecting: ExternalAgentId | null;
-  stopping: boolean;
-  startedAt: number | null;
-  preparation: AgentPreparation | null;
-  stoppedAgent: ExternalAgentId | null;
-  failure: ConnectAgentFailure | null;
+export interface WorkspaceConnectDialogState extends ConnectAgentDialogState {
   close(): void;
   connect(id: ExternalAgentId): Promise<void>;
   stopWaiting(): void;
@@ -123,14 +114,7 @@ export function AgentWorkspaceDialogs({
       />
       <ConnectAgentDialog
         canUseStashBase={Boolean(!creditOffer || creditOffer.kind !== 'exhausted')}
-        candidates={connectDialog.candidates}
-        connecting={connectDialog.connecting}
-        failure={connectDialog.failure}
-        open={connectDialog.open}
-        preparation={connectDialog.preparation}
-        startedAt={connectDialog.startedAt}
-        stoppedAgent={connectDialog.stoppedAgent}
-        stopping={connectDialog.stopping}
+        state={connectDialog}
         onClose={connectDialog.close}
         onConnect={(id) => void connectDialog.connect(id)}
         onCopySignInCommand={(id) =>

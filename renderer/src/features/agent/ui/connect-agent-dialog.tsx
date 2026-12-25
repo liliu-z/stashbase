@@ -4,8 +4,7 @@
  * in-place installation/sign-in progress and targeted recovery when a user
  * cancels or fails against a subscription wall.
  */
-import { ChevronRight, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -15,9 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Disclosure } from '@/components/ui/disclosure';
 import type { Agent, AgentPreparation } from '@/features/agent/domain/agent-catalog';
-import { durationLabel } from '@/features/agent/domain/time';
 import type { ConnectAgentFailure } from '@/features/agent/hooks/use-connect-agent';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
@@ -28,8 +25,20 @@ import {
   agentPlanHint,
   type ExternalAgentId,
 } from '@/shared/domain/agent-plan';
-import { FailureLine } from '@/shared/ui/failure-notice';
 import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
+
+import { SetupElapsed, SetupFailureDetails, useResettableToggle } from './setup-dialog-parts';
+
+export interface ConnectAgentDialogState {
+  open: boolean;
+  candidates: readonly Agent[];
+  connecting: ExternalAgentId | null;
+  stopping: boolean;
+  startedAt: number | null;
+  preparation: AgentPreparation | null;
+  stoppedAgent: ExternalAgentId | null;
+  failure: ConnectAgentFailure | null;
+}
 
 const MESSAGE_KEPT = 'Your message was kept.';
 
@@ -44,19 +53,6 @@ function parseFailure(message: string): { details: string | null; summary: strin
   };
 }
 
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <span className="shrink-0 text-muted-foreground tabular-nums">
-      {durationLabel(now - since)}
-    </span>
-  );
-}
-
 function rowActionLabel(agent: Agent, failed: boolean, resetProvider: boolean): string {
   if (resetProvider || agent.setupFailure?.retryAction === 'reset-provider') {
     return 'Switch to Google';
@@ -67,14 +63,7 @@ function rowActionLabel(agent: Agent, failed: boolean, resetProvider: boolean): 
 }
 
 export function ConnectAgentDialog({
-  open,
-  candidates,
-  connecting,
-  stopping,
-  startedAt,
-  preparation,
-  stoppedAgent,
-  failure,
+  state,
   canUseStashBase,
   onClose,
   onConnect,
@@ -85,14 +74,7 @@ export function ConnectAgentDialog({
   onCopySignInLink,
   onCopySignInCommand,
 }: {
-  open: boolean;
-  candidates: readonly Agent[];
-  connecting: ExternalAgentId | null;
-  stopping: boolean;
-  startedAt: number | null;
-  preparation: AgentPreparation | null;
-  stoppedAgent: ExternalAgentId | null;
-  failure: ConnectAgentFailure | null;
+  state: ConnectAgentDialogState;
   canUseStashBase: boolean;
   onClose(): void;
   onConnect(id: ExternalAgentId): void;
@@ -103,16 +85,12 @@ export function ConnectAgentDialog({
   onCopySignInLink?: ((agent: ExternalAgentId) => void) | undefined;
   onCopySignInCommand?: ((agent: ExternalAgentId) => void) | undefined;
 }) {
+  const { open, candidates, connecting, stopping, startedAt, preparation, stoppedAgent, failure } =
+    state;
   const shape = useShape();
-  const detailsKey = `${open ? '1' : '0'}:${failure?.agent ?? ''}:${failure?.text ?? ''}`;
-  const [prevDetailsKey, setPrevDetailsKey] = useState(detailsKey);
-  const [showDetails, setShowDetails] = useState(false);
-  const detailsId = useId();
-
-  if (prevDetailsKey !== detailsKey) {
-    setPrevDetailsKey(detailsKey);
-    setShowDetails(false);
-  }
+  const [showDetails, toggleDetails] = useResettableToggle(
+    `${open ? '1' : '0'}:${failure?.agent ?? ''}:${failure?.text ?? ''}`,
+  );
 
   const parsedFailure = failure ? parseFailure(failure.text) : null;
   const fallbackAgent = failure?.agent ?? stoppedAgent;
@@ -202,7 +180,7 @@ export function ConnectAgentDialog({
                               ? `Checking ${agent.label} sign-in…`
                               : `Connecting ${agent.label}…`))}
                       </p>
-                      {startedAt !== null && <Elapsed since={startedAt} />}
+                      {startedAt !== null && <SetupElapsed since={startedAt} />}
                     </div>
                     {signInUrl && (
                       <SignInPageLink
@@ -243,38 +221,11 @@ export function ConnectAgentDialog({
                       {parsedFailure.summary}
                     </p>
                     {parsedFailure.details && (
-                      <>
-                        <button
-                          aria-controls={detailsId}
-                          aria-expanded={showDetails}
-                          className={focusRing(
-                            cn(
-                              'flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground outline-none hover:text-foreground',
-                              shape.item,
-                            ),
-                          )}
-                          onClick={() => setShowDetails((current) => !current)}
-                          type="button"
-                        >
-                          <ChevronRight
-                            aria-hidden
-                            className={cn(
-                              'size-3.5 transition-transform duration-fast',
-                              showDetails && 'rotate-90',
-                            )}
-                          />
-                          <span>{showDetails ? 'Hide details' : 'Show details'}</span>
-                        </button>
-                        <Disclosure id={detailsId} open={showDetails}>
-                          <FailureLine
-                            announce={false}
-                            className="wrap-anywhere whitespace-pre-wrap"
-                            tone="capability"
-                          >
-                            {parsedFailure.details}
-                          </FailureLine>
-                        </Disclosure>
-                      </>
+                      <SetupFailureDetails
+                        details={parsedFailure.details}
+                        expanded={showDetails}
+                        onToggle={toggleDetails}
+                      />
                     )}
                   </div>
                 )}
