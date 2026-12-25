@@ -427,6 +427,26 @@ export async function renameFolderAsync(oldRel: string, newRel: string): Promise
   };
 }
 
+/** Refuse to delete a folder while another Windows program holds one of its
+ *  files open. Deletion goes file by file and cannot be undone, so it would
+ *  stop at that file with the others already gone. Renaming a file to its own
+ *  name changes nothing and fails exactly when deleting it would. */
+export async function assertNoFileInUseAsync(relPath: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const target = await resolveSafeAsync(relPath, 'creatable', 'folder', { writable: true });
+  const entries = await fs.promises.readdir(target, { recursive: true, withFileTypes: true })
+    .catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    try { await fs.promises.rename(file, file); }
+    catch (err: unknown) {
+      if (errorCode(err) !== 'EBUSY') continue;
+      throw new HttpError(`"${entry.name}" is open in another program.`, 409, 'FILE_IN_USE');
+    }
+  }
+}
+
 /** Delete a folder and everything inside it (recursively). The route
  *  layer already prompts the user for confirmation before calling
  *  this, so the confirmation guard lives in the UI. Missing paths return

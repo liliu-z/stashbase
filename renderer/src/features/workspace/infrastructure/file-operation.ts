@@ -43,6 +43,7 @@ export function createFileOperation(client: HttpClient) {
           [
             'companion-links-unreadable',
             'conflict',
+            'entry-in-use',
             'entry-missing',
             'entry-unsupported',
             'rejected',
