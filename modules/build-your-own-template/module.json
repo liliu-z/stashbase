@@ -1,0 +1,18 @@
+{
+  "id": "build-your-own-template",
+  "name": "Build Your Own Template",
+  "category": "custom",
+  "description": "Design a custom AGENTS.md and folder layout around your work.",
+  "about": "1. Click \"Build my template\". The agent looks at any files in your folder first, then asks about your work, repeating task, and expected output—one question at a time.\n\n2. Review the preview of the folder structure and AGENTS.md in chat. Nothing is created until you approve, and your existing files are never overwritten or deleted.",
+  "dir": "build-your-own-template",
+  "order": 13,
+  "shortcuts": [
+    {
+      "id": "build-template",
+      "label": "Build my template"
+    }
+  ],
+  "quickPrompts": [
+    "Build my template"
+  ]
+}
