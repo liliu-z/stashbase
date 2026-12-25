@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
-import { HttpError } from './http.ts';
+import { HttpError } from './http-error.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
@@ -184,7 +184,7 @@ export async function registeredRootForAbsAsync(abs: string): Promise<string | n
  * Relative references are interpreted beneath the default folder home. */
 export async function resolveFolderRootAsync(ref: string): Promise<string> {
   if (typeof ref !== 'string' || !ref.trim()) {
-    throw new HttpError('folder reference required', 400, 'FOLDER_NOT_FOUND');
+    throw new HttpError('folder reference required', 404, 'FOLDER_NOT_FOUND');
   }
   const root = filesystemPath.absolute(ref, getFolderHome());
   try {
@@ -192,8 +192,7 @@ export async function resolveFolderRootAsync(ref: string): Promise<string> {
   } catch {
     /* fall through to the not-found error */
   }
-  const err = new HttpError('folder not found', 400, 'FOLDER_NOT_FOUND');
-  throw err;
+  throw new HttpError('folder not found', 404, 'FOLDER_NOT_FOUND');
 }
 
 /** A request's window id: trimmed, bounded, and `default` when absent. */

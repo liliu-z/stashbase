@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runWithWindowId } from './folder.ts';
-import { fileManagerRevealCommand, requireFolder } from './http.ts';
+import { fileManagerRevealCommand, HttpError, requireFolder, sendError } from './http.ts';
 
 test('Explorer receives the selected path quoted inside its /select switch', () => {
   // Spaces, commas and forward slashes each made Explorer open another folder.
@@ -51,4 +51,35 @@ test('manual reprocess rejects hidden-directory content before scheduling work',
     reprocessFileInFolder('.private/report.pdf'),
     (err: any) => err?.status === 400 && err?.code === 'PATH_NOT_PREPARABLE',
   );
+});
+
+test('HttpError preserves status, optional code, and cause through sendError', () => {
+  const capture = () => {
+    let status = 0;
+    let payload: unknown;
+    const res = {
+      locals: {},
+      status(code: number) { status = code; return this; },
+      json(body: unknown) { payload = body; return this; },
+    };
+    return { res: res as any, result: () => ({ status, payload }) };
+  };
+
+  const bare = new HttpError('missing item', 404);
+  assert.equal(bare.name, 'HttpError');
+  assert.equal(bare.status, 404);
+  assert.equal(bare.code, undefined);
+  const bareOut = capture();
+  sendError(bareOut.res, bare);
+  assert.deepEqual(bareOut.result(), { status: 404, payload: { error: 'missing item' } });
+
+  const rootCause = Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+  const coded = new HttpError('config locked', 500, { code: 'CONFIG_NOT_WRITABLE', cause: rootCause });
+  assert.equal(coded.cause, rootCause);
+  const codedOut = capture();
+  sendError(codedOut.res, coded);
+  assert.deepEqual(codedOut.result(), {
+    status: 500,
+    payload: { error: 'config locked', code: 'CONFIG_NOT_WRITABLE' },
+  });
 });

@@ -6,7 +6,7 @@ import { isPptxPath } from '../shared/file-formats.ts';
 import type { PptxPresentation, PptxPreview, PptxSlide } from '../shared/project-files.ts';
 import { pptxPresentationSchema } from '../shared/protocols/http/files.ts';
 import { fileStatVersion } from './active-file-operations.ts';
-import { HttpError } from './http.ts';
+import { HttpError } from './http-error.ts';
 import { resolveSafe } from './file-paths.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { rasterImageType } from './raster-image.ts';
@@ -259,7 +259,7 @@ export async function readPptxFilePreview(name: string, signal?: AbortSignal): P
     throw error;
   }
   if (!isPptxFile(name)) {
-    throw new HttpError('Presentation previews require a .pptx file.', 415, 'UNSUPPORTED_FORMAT');
+    throw new HttpError('Presentation previews require a .pptx file.', 415);
   }
   const version = fileStatVersion(name) ?? undefined;
   return pptxFilePreviewFromPath(target, name, signal, version);

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { writeFileAtomicAsync } from './atomic-write.ts';
 import { withProjectPathLock } from './project-path-lock.ts';
 import { errorCode } from './log.ts';
-import { HttpError } from './http.ts';
+import { HttpError } from './http-error.ts';
 import { matchNoteStem } from './format.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import {

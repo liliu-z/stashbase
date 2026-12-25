@@ -83,7 +83,7 @@ async function resolveUploadFolder(explicitFolder: string): Promise<string> {
     const root = await resolveFolderRootAsync(explicitFolder);
     const memberRoot = await exactRegisteredFolderRootAsync(root);
     if (!memberRoot) {
-      throw new HttpError('folder is not in your folders', 400, 'FOLDER_NOT_FOUND');
+      throw new HttpError('folder is not in your folders', 404, 'FOLDER_NOT_FOUND');
     }
     return memberRoot;
   }

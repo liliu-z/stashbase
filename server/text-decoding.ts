@@ -1,5 +1,5 @@
 import type { TableEncoding } from '../shared/protocols/http/files.ts';
-import { HttpError } from './http.ts';
+import { HttpError } from './http-error.ts';
 
 /** Strict decoding for source families whose contract requires safe UTF-8. */
 const fatalUtf8 = new TextDecoder('utf-8', { fatal: true });

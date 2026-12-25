@@ -8,7 +8,7 @@ import {
   registerProjectFolderAsync,
   validateFolderName,
 } from './folder.ts';
-import { HttpError } from './http.ts';
+import { HttpError } from './http-error.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { syncFolderNow } from './state.ts';
@@ -34,7 +34,7 @@ export type CreateProjectTargetResolution =
   | { ok: false; message: string };
 
 function operationError(message: string, status: number, code?: string): HttpError {
-  return new HttpError(message, status, code ?? 'BAD_REQUEST');
+  return new HttpError(message, status, code);
 }
 
 /** Request-path target resolution with async mounted-volume identity checks. */

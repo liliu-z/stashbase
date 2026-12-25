@@ -23,7 +23,7 @@ import { turnChangeBefore } from '../turn-changes.ts';
 function historyFor(id: string) {
   const adapter = agentAdapter(id);
   if (!adapter) {
-    throw new HttpError('agent runtime not found', 404, 'NOT_FOUND');
+    throw new HttpError('agent runtime not found', 404);
   }
   return adapter.history;
 }
@@ -32,7 +32,7 @@ function historyFor(id: string) {
 function historyFolderOf(req: express.Request): string {
   const resolved = resolveAgentSessionScope(req.query.scope, req.query.folder, registeredFolderRoots());
   if (!resolved.ok) {
-    throw new HttpError(resolved.message, 400, 'BAD_REQUEST');
+    throw new HttpError(resolved.message, 400);
   }
   return resolved.scope.path;
 }
