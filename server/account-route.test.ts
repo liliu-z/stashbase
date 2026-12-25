@@ -74,9 +74,10 @@ test('mailbox proof accepts only fixed current-account operations and preserves 
   assert.equal((await post({ action: 'send', email: 'other@example.test' })).status, 400);
   assert.equal((await post({ action: 'verify', otp: 'bad' })).status, 400);
   assert.equal((await post({ action: 'send' })).status, 200);
+  assert.deepEqual(config.getHostedAccountSession(), session);
   assert.equal((await post({ action: 'verify', otp: '123456' })).status, 200);
   assert.deepEqual(operations, ['/api/auth/account/email/send', '/api/auth/account/email/verify']);
-  assert.deepEqual(config.getHostedAccountSession(), session);
+  assert.deepEqual(config.getHostedAccountSession(), { ...session, emailVerified: true });
 });
 
 test('OAuth cancel endpoint and access_denied callback record user_cancelled telemetry', async (t) => {

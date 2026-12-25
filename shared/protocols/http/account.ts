@@ -16,6 +16,7 @@ export const hostedAccountStateSchema = z
     avatarUrl: z.string().max(4096).optional(),
     displayName: z.string().max(240).optional(),
     email: z.string().max(320).optional(),
+    emailVerified: z.boolean().optional(),
     generation: accountGenerationSchema.optional(),
     signInPrompt: z.boolean().optional(),
     signedIn: z.boolean(),

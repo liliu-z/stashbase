@@ -125,6 +125,7 @@ function toAccount(wire: HostedAccountStateWire): HostedAccount {
     avatarUrl: wire.avatarUrl ?? null,
     displayName: wire.displayName ?? null,
     email: wire.email ?? null,
+    emailVerified: wire.emailVerified === true,
     ...(wire.generation ? { generation: wire.generation } : {}),
     signInPrompt: wire.signInPrompt === true,
     signedIn: wire.signedIn,

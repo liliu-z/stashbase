@@ -67,6 +67,8 @@ export interface HostedAccountState {
   displayName?: string;
   /** Same-origin renderer endpoint; the provider URL remains Node-only. */
   avatarUrl?: string;
+  /** Whether the account's email address has been verified with the auth service. */
+  emailVerified?: boolean;
 }
 
 export type HostedOAuthProvider = 'google';

@@ -8,6 +8,7 @@ export const SIGNED_OUT = {
   avatarUrl: null,
   displayName: null,
   email: null,
+  emailVerified: false,
   signInPrompt: false,
   signedIn: false,
 } as const;
@@ -45,6 +46,7 @@ export const signedIn: AccountPort = {
     ...SIGNED_OUT,
     signedIn: true,
     email: 'ada@example.com',
+    emailVerified: true,
     generation: STORY_GENERATION,
   }),
   cancelEmail: async () => {},
@@ -60,6 +62,7 @@ export const signedIn: AccountPort = {
     avatarUrl: null,
     displayName: 'Ada Lovelace',
     email: 'ada@example.com',
+    emailVerified: true,
     signInPrompt: false,
     signedIn: true,
     generation: STORY_GENERATION,
@@ -72,6 +75,19 @@ export const signedIn: AccountPort = {
   cancelSignIn: async () => {},
 };
 
+
+export const signedInUnverified: AccountPort = {
+  ...signedIn,
+  load: async () => ({
+    avatarUrl: null,
+    displayName: 'Ada Lovelace',
+    email: 'ada@example.com',
+    emailVerified: false,
+    signInPrompt: false,
+    signedIn: true,
+    generation: STORY_GENERATION,
+  }),
+};
 const FREE: BillingStatus = {
   cancelAtPeriodEnd: false,
   canManage: false,

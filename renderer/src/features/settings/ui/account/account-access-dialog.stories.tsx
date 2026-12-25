@@ -11,11 +11,12 @@ import { emptyReferrals } from './account-story-fixtures';
 const person = {
   signedIn: true,
   email: 'writer@example.com',
+  emailVerified: true,
   displayName: null,
   avatarUrl: null,
   signInPrompt: false,
 };
-const anonymous = { ...person, signedIn: false, email: null };
+const anonymous = { ...person, signedIn: false, email: null, emailVerified: false };
 const port: AccountPort = {
   referrals: emptyReferrals,
   avatar: async () => null,

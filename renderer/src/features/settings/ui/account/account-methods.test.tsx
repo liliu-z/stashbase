@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 
 import { AccountAccessError } from '@/features/settings/application/ports';
 import { useAccountView } from '@/features/settings/hooks/account-context';
-import { accountPort, SIGNED_IN_ACCOUNT } from '@/test/fakes/settings';
+import { accountPort, SIGNED_IN_ACCOUNT, SIGNED_IN_UNVERIFIED_ACCOUNT } from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
 
 import { AccountMethods } from './account-methods';
@@ -139,7 +139,7 @@ it('cancels mailbox proof without disconnecting or clearing the resend cooldown'
 });
 
 it('verifies current-email sign-in in a login-style modal without Google or an inline form', async () => {
-  const { port, user, open } = mount();
+  const { port, user, open } = mount(accountPort(SIGNED_IN_UNVERIFIED_ACCOUNT));
   await user.click(await screen.findByRole('button', { name: 'Verify email' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Verify email sign-in' }));
   expect(dialog.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
@@ -165,7 +165,7 @@ it('verifies current-email sign-in in a login-style modal without Google or an i
   expect(open).not.toHaveBeenCalled();
 });
 it('closing mailbox proof leaves the login session and account methods alone', async () => {
-  const { port, user } = mount();
+  const { port, user } = mount(accountPort(SIGNED_IN_UNVERIFIED_ACCOUNT));
   await user.click(await screen.findByRole('button', { name: 'Verify email' }));
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
   await screen.findByRole('textbox', { name: 'Six-digit code' });
@@ -220,22 +220,37 @@ it('clears a cancelled proof failure from Settings and the next dialog', async (
   expect(screen.queryByRole('alert')).toBeNull();
 });
 it('shows the latest action result after email verification then Google disconnection', async () => {
-  const { user } = mount();
+  const { user } = mount(accountPort(SIGNED_IN_UNVERIFIED_ACCOUNT));
   await user.click(await screen.findByRole('button', { name: 'Verify email' }));
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
   await user.type(await screen.findByRole('textbox', { name: 'Six-digit code' }), '123456');
   await user.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Verify email' }),
   );
-  await screen.findByText('Email verified. You can sign in with email codes.');
+  await screen.findByText('✓ Verified');
+  expect(screen.getByRole('button', { name: 'Verify again' })).not.toBeNull();
   await user.click(screen.getByRole('button', { name: 'Disconnect Google' }));
-  expect(screen.queryByText('Email verified. You can sign in with email codes.')).toBeNull();
+  expect(screen.getByText('✓ Verified')).not.toBeNull();
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
   await user.type(await screen.findByRole('textbox', { name: 'Six-digit code' }), '123456');
   await user.click(screen.getByRole('button', { name: 'Verify and disconnect Google' }));
   await screen.findByText('Google disconnected. You can still sign in with email codes.');
-  await user.click(screen.getByRole('button', { name: 'Verify email' }));
+  await user.click(screen.getByRole('button', { name: 'Verify again' }));
   expect(
     screen.queryByText('Google disconnected. You can still sign in with email codes.'),
   ).toBeNull();
+  expect(screen.getByText('✓ Verified')).not.toBeNull();
+});
+
+it('shows verification confirmation when re-verifying an already-verified account', async () => {
+  const { user } = mount(accountPort(SIGNED_IN_ACCOUNT));
+  await user.click(await screen.findByRole('button', { name: 'Verify again' }));
+  await user.click(screen.getByRole('button', { name: 'Send email code' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Six-digit code' }), '123456');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Verify email' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('status').textContent).toContain('Email verified.');
+  expect(screen.getByText('✓ Verified')).not.toBeNull();
 });

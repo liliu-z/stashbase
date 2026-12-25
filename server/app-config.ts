@@ -53,6 +53,10 @@ export interface HostedAccountSession {
   expiresAt: number;
   userId: string;
   email: string;
+  /** Whether the account's email address has been verified with the auth
+   * service. Forwarded from the cloud session so the renderer can show a
+   * verified badge without an extra round-trip. */
+  emailVerified?: boolean;
   /** Optional display-only Google profile fields. They never participate in
    * authentication, authorization, quota ownership, or source selection. */
   displayName?: string;
@@ -287,6 +291,7 @@ export function getHostedAccountSession(): HostedAccountSession | undefined {
     expiresAt: raw.expiresAt,
     userId: raw.userId,
     email: raw.email,
+    ...(raw.emailVerified === true ? { emailVerified: true } : {}),
     ...(displayName ? { displayName } : {}),
     ...(avatarUrl ? { avatarUrl } : {}),
   };

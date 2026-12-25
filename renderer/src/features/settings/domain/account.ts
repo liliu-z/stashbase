@@ -18,6 +18,8 @@ export interface HostedAccount {
   readonly avatarUrl: string | null;
   readonly displayName: string | null;
   readonly email: string | null;
+  /** Whether the account's email address has been verified with the auth service. */
+  readonly emailVerified: boolean;
   /** Whether the cold-launch sign-in modal should be shown in this run. */
   readonly signInPrompt: boolean;
   readonly signedIn: boolean;

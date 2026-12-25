@@ -9,7 +9,7 @@ import {
   referralPreviewInputSchema,
   referralScopeSchema,
 } from '../../shared/protocols/http/referrals.ts';
-import { getHostedAccountSession } from '../app-config.ts';
+import { getHostedAccountSession, setHostedAccountSession } from '../app-config.ts';
 import {
   HostedApiError,
   assertHostedGeneration,
@@ -252,7 +252,14 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
   app.post('/api/account/email-proof', async (req, res) => {
     const input = emailProofSchema.safeParse(req.body);
     if (!input.success) return res.status(400).json({ error: 'Invalid email verification request.' });
-    try { res.json(await accountOperation(`/account/email/${input.data.action}`, input.data)); }
+    try {
+      const result = await accountOperation(`/account/email/${input.data.action}`, input.data);
+      if (input.data.action === 'verify') {
+        const current = getHostedAccountSession();
+        if (current && !current.emailVerified) setHostedAccountSession({ ...current, emailVerified: true });
+      }
+      res.json(result);
+    }
     catch (error) { res.status(400).json({ error: errorMessage(error) }); }
   });
   app.post('/api/account/link', async (req, res) => {
