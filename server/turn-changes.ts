@@ -113,7 +113,9 @@ interface RecordedTurn {
 
 /** The last scan of each folder, so an unchanged file is not read again on the
  *  next prompt. Each scan builds its own map and replaces this one, so two
- *  sessions scanning the same folder never see each other's half-done work. */
+ *  sessions scanning the same folder never see each other's half-done work. A
+ *  scan that runs out of time adds what it read, so a larger project can finish
+ *  on a later prompt instead of starting over on each one. */
 const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 
 /** Insertion order is end order, which the per-folder retention relies on. */
@@ -137,7 +139,7 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
   const unreadableDirs = new Set<string>();
   let hadReadError = false;
   let bytes = 0;
-  await walkMarkdownSourcesAsync(folder, async (rel, full) => {
+  const scanFile = async (rel: string, full: string): Promise<void> => {
     signal?.throwIfAborted();
     const abs = filesystemPath.join(folder, rel);
     let stat: fs.Stats;
@@ -184,13 +186,22 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
     }
     files.set(abs, file);
     bytes += file.size;
-  }, {
-    signal,
-    onUnreadableDir: (rel) => {
-      unreadableDirs.add(rel);
-      hadReadError = true;
-    },
-  });
+  };
+  try {
+    await walkMarkdownSourcesAsync(folder, scanFile, {
+      signal,
+      onUnreadableDir: (rel) => {
+        unreadableDirs.add(rel);
+        hadReadError = true;
+      },
+    });
+  } catch (err: unknown) {
+    // Every reuse checks mtime and size, so entries from a partial scan are safe.
+    if (signal?.aborted && files.size > 0) {
+      scanCache.set(folder, new Map([...(scanCache.get(folder) ?? []), ...files]));
+    }
+    throw err;
+  }
   const incomplete = hadReadError || unreadableDirs.size > 0;
   if (!incomplete) scanCache.set(folder, files);
   return { files, untracked, unreadableDirs, incomplete };
