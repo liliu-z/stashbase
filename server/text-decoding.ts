@@ -56,6 +56,16 @@ export function hasOleSignature(bytes: Uint8Array): boolean {
     && Buffer.from(bytes.subarray(0, OLE_SIGNATURE.length)).equals(OLE_SIGNATURE);
 }
 
+/** Whether most non-ASCII bytes look like accents inside Western words. An
+ *  accented letter and the letter after it often form a valid GB18030
+ *  character, but accents stand alone or as a pair such as `çã`, while Chinese
+ *  text comes in longer runs. */
+function looksLikeAccentedText(sample: Uint8Array): boolean {
+  const runs = Buffer.from(sample).toString('latin1').match(/[\u0080-\u00ff]+/gu) ?? [];
+  const accents = runs.filter((run) => run.length === 1 || /^[à-ÿ]{2}$/u.test(run)).length;
+  return accents > runs.length / 2;
+}
+
 /** What the bytes most likely are when they are not UTF-8, so a caller can
  *  name UTF-16 or GB18030 cleanly instead of guessing Windows-1252. */
 export function guessLegacyTableEncoding(sample: Uint8Array): TableEncoding | null {
@@ -77,7 +87,7 @@ export function guessLegacyTableEncoding(sample: Uint8Array): TableEncoding | nu
     const text = new TextDecoder('gb18030', { fatal: true }).decode(sample, { stream: true });
     const wide = text.match(/[^\u0000-\u007f]/gu)?.length ?? 0;
     const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
-    if (wide > 0 && han / wide > 0.6) return 'gb18030';
+    if (wide > 0 && han / wide > 0.6 && !looksLikeAccentedText(sample)) return 'gb18030';
   } catch {
     // Either not GB18030 or a runtime without that decoder; offer no guess.
   }
