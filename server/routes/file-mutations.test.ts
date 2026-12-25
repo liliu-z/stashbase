@@ -387,6 +387,50 @@ test('protected folder aliases refuse mutations before cleaning up source state'
   }
 });
 
+test('deleting a folder with a file open in another program deletes nothing', {
+  skip: process.platform === 'win32' ? false : 'only Windows refuses to delete an open file',
+}, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-delete-open-'));
+  fs.mkdirSync(path.join(root, 'drafts', 'chapters'), { recursive: true });
+  for (const name of ['a.md', 'chapters/open.md', 'paper.pdf', 'z.md']) {
+    fs.writeFileSync(path.join(root, 'drafts', name), name);
+  }
+  await openProjectFolder(root);
+  const source = path.join(root, 'drafts', 'paper.pdf');
+  registerDerivedSource(source);
+  fs.writeFileSync(derivedNoteFor(source), 'retained projection');
+  const app = express();
+  app.use(express.json());
+  mountFolders(app);
+  const server = await listen(app);
+  const remove = () => fetch(
+    `${server.origin}/api/folders/drafts?folder=${encodeURIComponent(root)}`,
+    { method: 'DELETE' },
+  );
+  // libuv's UV_FS_O_EXLOCK opens without sharing, the way Word holds a document.
+  const held = fs.openSync(path.join(root, 'drafts', 'chapters', 'open.md'), fs.constants.O_RDWR | 0x10000000);
+  let closed = false;
+  try {
+    const refused = await remove();
+    assert.deepEqual(fs.readdirSync(path.join(root, 'drafts')).sort(), ['a.md', 'chapters', 'paper.pdf', 'z.md']);
+    assert.equal(refused.status, 409);
+    assert.equal(((await refused.json()) as { code: string }).code, 'FILE_IN_USE');
+    assert.equal(fs.readFileSync(derivedNoteFor(source), 'utf8'), 'retained projection');
+
+    fs.closeSync(held);
+    closed = true;
+    assert.equal((await remove()).status, 200);
+    assert.equal(fs.existsSync(path.join(root, 'drafts')), false);
+  } finally {
+    if (!closed) fs.closeSync(held);
+    await server.close();
+    deleteDerivedForSource(source);
+    clearCurrentFolder();
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a lost rename response can be confirmed without repeating its filesystem write', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-file-receipt-'));
   fs.writeFileSync(path.join(root, 'source.bin'), 'original bytes');
