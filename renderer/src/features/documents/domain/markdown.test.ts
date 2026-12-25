@@ -15,6 +15,19 @@ describe('Markdown document policy', () => {
     });
   });
 
+  it('shows opening text between two rules instead of treating it as metadata', () => {
+    for (const markdown of [
+      '---\n\nOpening words.\n\n---\n\nBody',
+      '---\n- Opening words.\n- Second\n---\n\nBody',
+    ]) {
+      expect(splitLeadingYamlFrontmatter(markdown)).toEqual({ body: markdown, source: '' });
+    }
+    expect(splitLeadingYamlFrontmatter('---\n---\nBody')).toEqual({
+      body: 'Body',
+      source: '---\n---\n',
+    });
+  });
+
   it('retains activated Markdown and HTML sessions and drops closed documents', () => {
     const tabs = [
       { id: 'markdown', source: { path: 'plan.markdown' } },
