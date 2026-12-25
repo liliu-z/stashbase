@@ -37,6 +37,7 @@
     "dev:server": "node scripts/dev-server.mjs",
     "dev:desktop": "node scripts/electron/dev.mjs",
     "dev:fresh": "node --import tsx scripts/dev-fresh.mjs",
+    "fixtures:reset": "node scripts/fixtures/manual-test/reset.mjs",
     "start": "tsx server/index.ts",
     "mcp": "tsx mcp/server.ts",
     "build:web": "vp run @stashbase/renderer#build",
