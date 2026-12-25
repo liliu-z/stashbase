@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import { assertProjectPath, assertProjectScope, isAttributedAgentRequest } from './project-request-scope.ts';
-import { errorMessage } from './log.ts';
+import { errorCode, errorMessage } from './log.ts';
 import {
   exactRegisteredFolderRootAsync,
   registeredRootForAbsAsync,
@@ -44,7 +45,23 @@ export async function normalizeProjectSearchScope(folderRaw: unknown, pathPrefix
   if (pathPrefix && await filesystemPath.relativeAsync(folderRoot, pathPrefix) == null) {
     throw routeError('path_prefix must live under folder', 400, 'PROJECT_PATH_OUTSIDE');
   }
+  if (pathPrefix) await requireExistingSearchScope(pathPrefix);
   return { folderRoot, pathPrefix };
+}
+
+/** An empty result for a mistyped scope would read as "the word is not there". */
+async function requireExistingSearchScope(pathPrefix: string): Promise<void> {
+  try {
+    await fs.promises.stat(pathPrefix);
+  } catch (err: unknown) {
+    const code = errorCode(err);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return;
+    throw routeError(
+      'path_prefix does not exist; pass the absolute path of an existing folder or file',
+      404,
+      'FILE_NOT_FOUND',
+    );
+  }
 }
 
 export async function requireProjectStatusFolder(folderRaw: unknown): Promise<string> {
