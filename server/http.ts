@@ -107,12 +107,16 @@ export async function withGuardedActiveFolder(
   }
 }
 
-/** Wraps an async route handler so that any rejected promise is forwarded
- *  to Express's error pipeline via `next(err)`. */
+/** Wraps an async Express handler so rejected promises and synchronous throws
+ *  are forwarded to Express's error pipeline via `next(err)`. */
 export function asyncHandler(
-  fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<void>,
+  fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<unknown> | unknown,
 ): express.RequestHandler {
-  return (req, res, next) => fn(req, res, next).catch(next);
+  return (req, res, next) => {
+    Promise.resolve()
+      .then(() => fn(req, res, next))
+      .catch(next);
+  };
 }
 
 /** Express middleware: 412 when no folder is currently open. Mounted on
