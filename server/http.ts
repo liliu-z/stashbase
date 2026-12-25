@@ -107,6 +107,18 @@ export async function withGuardedActiveFolder(
   }
 }
 
+/** Wraps an async Express handler so rejected promises and synchronous throws
+ *  are forwarded to Express's error pipeline via `next(err)`. */
+export function asyncHandler(
+  fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<unknown> | unknown,
+): express.RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve()
+      .then(() => fn(req, res, next))
+      .catch(next);
+  };
+}
+
 /** Express middleware: 412 when no folder is currently open. Mounted on
  *  the path prefixes (/api/files, /api/folders, …) that
  *  rely on `getCurrentFolder()` returning a value. Routes that work

@@ -2,7 +2,7 @@ import express from 'express';
 import { sanitizeFilename } from '../file-paths.ts';
 import { currentWindowId, toSourcePath } from '../folder.ts';
 import { detectFormat, detectViewerFormat } from '../format.ts';
-import { guardExplicitFolder, withGuardedActiveFolder, sendError } from '../http.ts';
+import { asyncHandler, guardExplicitFolder, withGuardedActiveFolder, sendError } from '../http.ts';
 import { moveTargetAsync, type MutationTarget } from '../rename-helpers.ts';
 import { deleteProjectFile, moveProjectFile } from '../project-file-mutations.ts';
 
@@ -99,15 +99,15 @@ type OperationReceipt = { signature: string; response: { status: number; body: u
 export function mountFileOperationReceipts(app: express.Express): void {
   const receipts = new Map<string, OperationReceipt>();
   const key = (folder: string, id: string) => JSON.stringify([currentWindowId(), folder, id]);
-  app.get('/api/file-operations/:id', async (req, res) => {
+  app.get('/api/file-operations/:id', asyncHandler(async (req, res) => {
     const pinned = await guardExplicitFolder(req, res);
     if (!pinned) return;
     const receipt = receipts.get(key(pinned, req.params.id!));
     if (!receipt) return res.status(404).json({ error: 'Operation result is unknown.' });
     if (!receipt.response) return res.status(202).json({ pending: true });
     return res.json(receipt.response);
-  });
-  app.use(async (req, res, next) => {
+  }));
+  app.use(asyncHandler(async (req, res, next) => {
     const mutation = /^\/api\/(?:files|folders|interactive-notes)(?:\/.*)?$/u.test(req.path) &&
       (req.method === 'PATCH' || req.method === 'DELETE' ||
         (req.method === 'POST' && /^\/api\/(?:files|folders|interactive-notes)$/u.test(req.path)));
@@ -139,5 +139,5 @@ export function mountFileOperationReceipts(app: express.Express): void {
       return json(body);
     };
     next();
-  });
+  }));
 }
