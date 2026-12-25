@@ -499,7 +499,9 @@ async function candidates(
   const prefix = options.pathPrefix ? await filesystemPath.relativeAsync(owner, options.pathPrefix) : '';
   options.signal?.throwIfAborted();
   if (prefix === null) throw new Error('Search scope is outside the bound folder.');
-  const scopePrefix = prefix ? `${await filesystemPath.canonicalRelativeAsync(owner, prefix)}/` : '';
+  // The scope names one folder or one file.
+  const scopePath = prefix ? await filesystemPath.canonicalRelativeAsync(owner, prefix) : '';
+  const scopePrefix = scopePath ? `${scopePath}/` : '';
   options.signal?.throwIfAborted();
   const extensions = options.extensions?.map((extension) => extension.toLowerCase());
   // A nested registered project owns its own files.
@@ -541,7 +543,7 @@ async function candidates(
     const relative = path.relative(owner, rawAbsolute).replace(/\\/g, '/');
     if (!relative || relative.startsWith('../')) continue;
     // Scope filters apply before any budget is spent.
-    if (scopePrefix && !relative.startsWith(scopePrefix)) continue;
+    if (scopePrefix && relative !== scopePath && !relative.startsWith(scopePrefix)) continue;
     if (extensions && !extensions.some((extension) => relative.toLowerCase().endsWith(extension))) continue;
     if (nested.some((root) => filesystemPath.contains(root, absolute))) continue;
     if (options.excludePath?.(absolute)) continue;
