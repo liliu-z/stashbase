@@ -13,6 +13,7 @@ import {
   invitationDemo,
   STORY_INVITE_CODE,
   signedIn as connectedAccount,
+  signedInUnverified,
   SIGNED_OUT,
 } from './account-story-fixtures';
 function View({
@@ -20,11 +21,13 @@ function View({
   connected = true,
   creditFailure,
   invitations = false,
+  emailVerified = true,
 }: {
   signedIn?: boolean;
   connected?: boolean;
   creditFailure?: 'expired' | 'network';
   invitations?: boolean;
+  emailVerified?: boolean;
 }) {
   const { port, runtime } = useMemo(() => {
     let expired = false;
@@ -45,17 +48,18 @@ function View({
           expired ? 'Sign in first.' : 'ETIMEDOUT',
         );
       };
+    const base = emailVerified ? connectedAccount : signedInUnverified;
     return {
       port: {
-        ...connectedAccount,
+        ...base,
         ...(invitations ? { referrals: invitationDemo() } : {}),
         load: async (signal: AbortSignal) =>
-          signedIn && !expired ? connectedAccount.load(signal) : SIGNED_OUT,
+          signedIn && !expired ? base.load(signal) : SIGNED_OUT,
         methods: async () => ({ email: 'ada@example.com', google: connected }),
       },
       runtime: runtimePort,
     };
-  }, [signedIn, connected, creditFailure, invitations]);
+  }, [signedIn, connected, creditFailure, invitations, emailVerified]);
   return (
     <AccountProvider port={port} openExternal={() => undefined}>
       <AccountPanel agentRuntimeApi={runtime} />
@@ -114,12 +118,14 @@ export const ConnectEmailProof: Story = {
 };
 
 export const VerifyEmailEntry: Story = {
+  args: { emailVerified: false },
   play: async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Verify email' }));
     await screen.findByRole('dialog', { name: 'Verify email sign-in' });
   },
 };
 export const VerifyEmailCode: Story = {
+  args: { emailVerified: false },
   play: async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Verify email' }));
     await userEvent.click(screen.getByRole('button', { name: 'Send email code' }));

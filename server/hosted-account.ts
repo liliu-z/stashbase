@@ -241,6 +241,7 @@ async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession
   return {
     accessToken: result.token, sessionToken, expiresAt: claims.exp,
     userId: value.user.id!, email: value.user.email!,
+    ...(value.user.emailVerified === true ? { emailVerified: true } : {}),
     ...normalizedGoogleProfile(value.user),
   };
 }
@@ -787,7 +788,7 @@ export async function signOutHostedAccount(): Promise<void> {
 }
 
 async function hydrateHostedProfile(session: HostedAccountSession): Promise<void> {
-  if (session.displayName && session.avatarUrl) return;
+  if (session.displayName && session.avatarUrl && session.emailVerified === true) return;
   const sessionKey = `${session.userId}\0${session.accessToken}`;
   const now = Date.now();
   if (profileHydration?.sessionKey === sessionKey) {
@@ -797,14 +798,22 @@ async function hydrateHostedProfile(session: HostedAccountSession): Promise<void
     const { user } = await readSession(session.sessionToken, AbortSignal.timeout(PROFILE_TIMEOUT_MS));
     if (user.id !== session.userId) return;
     const profile = normalizedGoogleProfile(user);
-    if (!profile.displayName && !profile.avatarUrl) return;
+    const emailVerified = user.emailVerified === true;
+    if (!profile.displayName && !profile.avatarUrl && !emailVerified) return;
     const current = getHostedAccountSession();
     if (!current || current.userId !== session.userId || current.accessToken !== session.accessToken) return;
-    setHostedAccountSession({
+    const next: HostedAccountSession = {
       ...current,
       ...(profile.displayName ? { displayName: profile.displayName } : {}),
       ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
-    });
+      ...(emailVerified ? { emailVerified: true } : {}),
+    };
+    if (
+      next.displayName === current.displayName
+      && next.avatarUrl === current.avatarUrl
+      && next.emailVerified === current.emailVerified
+    ) return;
+    setHostedAccountSession(next);
   })();
   profileHydration = { sessionKey, attemptedAt: now, promise };
   return promise;
@@ -1081,6 +1090,7 @@ export async function hostedAccountState(
     generation: hostedAccountGeneration(),
     signInPrompt: false,
     email: session.email,
+    ...(session.emailVerified === true ? { emailVerified: true } : {}),
     ...(session.displayName ? { displayName: session.displayName } : {}),
     ...(session.avatarUrl ? { avatarUrl: '/api/account/avatar' } : {}),
   };

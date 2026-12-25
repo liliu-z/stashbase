@@ -26,6 +26,7 @@ export const SIGNED_OUT_ACCOUNT: HostedAccount = {
   avatarUrl: null,
   displayName: null,
   email: null,
+  emailVerified: false,
   signInPrompt: false,
   signedIn: false,
 };
@@ -37,8 +38,15 @@ export const SIGNED_IN_ACCOUNT: HostedAccount = {
   avatarUrl: null,
   displayName: 'Ada Lovelace',
   email: 'ada@example.com',
+  emailVerified: true,
   signInPrompt: false,
   signedIn: true,
+};
+
+/** Signed-in account whose email has not been verified yet. */
+export const SIGNED_IN_UNVERIFIED_ACCOUNT: HostedAccount = {
+  ...SIGNED_IN_ACCOUNT,
+  emailVerified: false,
 };
 
 /** Signed out by default, the quiet state: a composition test that is not

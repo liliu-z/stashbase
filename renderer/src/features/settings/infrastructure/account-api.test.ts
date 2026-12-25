@@ -27,6 +27,7 @@ describe('account API', () => {
       avatarUrl: '/api/account/avatar',
       displayName: 'Ada Lovelace',
       email: 'ada@example.com',
+      emailVerified: false,
       signInPrompt: false,
       signedIn: true,
     });
@@ -106,6 +107,7 @@ describe('account API', () => {
       avatarUrl: null,
       displayName: null,
       email: null,
+      emailVerified: false,
       signInPrompt: false,
       signedIn: false,
     });

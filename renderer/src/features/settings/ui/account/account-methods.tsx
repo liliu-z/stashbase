@@ -1,7 +1,9 @@
 /** Settings shows method status; mailbox proof opens in the shared login modal. */
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { settingsQueryKeys } from '@/features/settings/application/queries';
 import { useAccountPort, useAccountView } from '@/features/settings/hooks/account-context';
 import { useAccountAccess } from '@/features/settings/hooks/use-account-access';
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
@@ -14,10 +16,21 @@ import { BrowserWait } from './browser-wait';
 export function AccountMethods() {
   const account = useAccountView();
   const port = useAccountPort();
+  const queryClient = useQueryClient();
   const view = useAccountAccess(port, account);
   const [emailOpen, setEmailOpen] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
+  /** True once the user completes a proof-verify in this session, so the
+   * badge shows immediately before the account query refetches. */
+  const [localEmailVerified, setLocalEmailVerified] = useState(false);
+  /** Transient confirmation banner for a just-completed email verification;
+   * cleared when starting another account action. */
+  const [emailVerifiedNotice, setEmailVerifiedNotice] = useState(false);
   const connected = view.methods?.google === true;
+
+  /** Email is considered verified when the server says so, or when the user
+   * just verified in this session. */
+  const isEmailVerified = account.account?.emailVerified === true || localEmailVerified;
+
   return (
     <SettingsGroup title="Sign-in methods">
       <SettingsList>
@@ -26,18 +39,37 @@ export function AccountMethods() {
           detail={view.methods?.email ?? account.account?.email}
           trail={
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="text-caption text-muted-foreground">Email codes enabled</span>
-              <Button
-                size="compact"
-                variant="tertiary"
-                onClick={() => {
-                  view.clearCompleted();
-                  setEmailVerified(false);
-                  setEmailOpen(true);
-                }}
-              >
-                Verify email
-              </Button>
+              {isEmailVerified ? (
+                <>
+                  <span className="text-caption text-green-600 dark:text-green-400">✓ Verified</span>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => {
+                      view.clearCompleted();
+                      setEmailVerifiedNotice(false);
+                      setEmailOpen(true);
+                    }}
+                  >
+                    Verify again
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="text-caption text-muted-foreground">Email codes enabled</span>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => {
+                      view.clearCompleted();
+                      setEmailVerifiedNotice(false);
+                      setEmailOpen(true);
+                    }}
+                  >
+                    Verify email
+                  </Button>
+                </>
+              )}
             </div>
           }
         />
@@ -58,7 +90,7 @@ export function AccountMethods() {
               variant="tertiary"
               disabled={view.loading || view.busy || !view.methods}
               onClick={() => {
-                setEmailVerified(false);
+                setEmailVerifiedNotice(false);
                 view.beginChange();
               }}
             >
@@ -67,9 +99,11 @@ export function AccountMethods() {
           }
         />
       </SettingsList>
-      {(view.completed || emailVerified) && (
+      {(view.completed || emailVerifiedNotice) && (
         <p className="text-caption" role="status">
-          {emailVerified ? 'Email verified. You can sign in with email codes.' : view.completed}
+          {emailVerifiedNotice && !view.completed
+            ? 'Email verified. You can sign in with email codes.'
+            : view.completed}
         </p>
       )}
       {!view.editing && view.failure && <FailureNotice failure={view.failure} />}
@@ -86,7 +120,9 @@ export function AccountMethods() {
             onClose: () => setEmailOpen(false),
             onVerified: () => {
               setEmailOpen(false);
-              setEmailVerified(true);
+              setLocalEmailVerified(true);
+              setEmailVerifiedNotice(true);
+              void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.account, exact: true });
             },
           }}
         />
