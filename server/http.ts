@@ -15,7 +15,7 @@ import { getCurrentFolder, runWithFolderRoot, runWithWindowId, WINDOW_ID_HEADER 
 
 const log = logger('http');
 
-export { HttpError, type HttpErrorOptions } from './http-error.ts';
+export { HttpError } from './http-error.ts';
 
 /** Standard error envelope: `{ error: string, code?: string }` with an
  *  HTTP status code chosen by the situation. `NO_FOLDER` translates a
