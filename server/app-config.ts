@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from './log.ts';
+import { HttpError } from './http-error.ts';
 import { isWindowsRenameLockError, writeFileAtomic } from './atomic-write.ts';
 import type {
   AppearancePreferences,
@@ -217,11 +218,8 @@ export function isTransientWindowsConfigLockError(
   );
 }
 
-function configAccessError(cause: unknown): Error {
-  const err = new Error(formatConfigAccessErrorMessage(cause), { cause }) as Error & { code: string; status: number };
-  err.code = 'CONFIG_NOT_WRITABLE';
-  err.status = 500;
-  return err;
+function configAccessError(cause: unknown): HttpError {
+  return new HttpError(formatConfigAccessErrorMessage(cause), 500, { code: 'CONFIG_NOT_WRITABLE', cause });
 }
 
 function writeSerializedConfig(serialized: string): void {

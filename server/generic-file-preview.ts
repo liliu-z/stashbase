@@ -6,6 +6,7 @@ import { resolveSafe } from './file-paths.ts';
 import { detectViewerFormat, isKnownBinaryFile } from './format.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { isSpreadsheetFile, spreadsheetFilePreview } from './spreadsheet-preview.ts';
+import { HttpError } from './http-error.ts';
 
 function previewState(
   kind: Exclude<GenericFilePreview['kind'], 'text' | 'spreadsheet'>,
@@ -71,9 +72,7 @@ export async function readGenericFilePreview(name: string, signal?: AbortSignal,
   if (st.isSymbolicLink()) return previewState('symlink', name, st.size);
   if (!st.isFile()) return previewState('special', name, st.size);
   if (detectViewerFormat(name)) {
-    const error = new Error('known document formats use the document read route') as Error & { status?: number };
-    error.status = 415;
-    throw error;
+    throw new HttpError('known document formats use the document read route', 415);
   }
   if (isKnownBinaryFile(name) && !isSpreadsheetFile(name)) {
     return previewState('binary', name, st.size);

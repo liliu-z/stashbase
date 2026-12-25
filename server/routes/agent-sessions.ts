@@ -16,16 +16,14 @@ import { resolveAgentSessionScope } from '../agent-contract.ts';
 import { agentAdapter } from '../agent-registry.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
-import { sendError } from '../http.ts';
+import { sendError, HttpError } from '../http.ts';
 import { requireProjectStatusFolder, routeError } from '../project-file-access.ts';
 import { turnChangeBefore } from '../turn-changes.ts';
 
 function historyFor(id: string) {
   const adapter = agentAdapter(id);
   if (!adapter) {
-    const error = new Error('agent runtime not found') as Error & { status: number };
-    error.status = 404;
-    throw error;
+    throw new HttpError('agent runtime not found', 404);
   }
   return adapter.history;
 }
@@ -34,9 +32,7 @@ function historyFor(id: string) {
 function historyFolderOf(req: express.Request): string {
   const resolved = resolveAgentSessionScope(req.query.scope, req.query.folder, registeredFolderRoots());
   if (!resolved.ok) {
-    const error = new Error(resolved.message) as Error & { status: number };
-    error.status = 400;
-    throw error;
+    throw new HttpError(resolved.message, 400);
   }
   return resolved.scope.path;
 }

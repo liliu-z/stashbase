@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { writeFileAtomicAsync } from './atomic-write.ts';
 import { withProjectPathLock } from './project-path-lock.ts';
 import { errorCode } from './log.ts';
+import { HttpError } from './http-error.ts';
 import { matchNoteStem } from './format.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import {
@@ -47,24 +48,12 @@ export async function readFileBytesBoundedAsync(absPath: string, maxBytes = MAX_
   }
 }
 
-export function textWriteSizeError(actual: number, max = MAX_TEXT_READ_BYTES): Error {
-  const err = new Error(`file is too large to save (${actual} bytes > ${max} bytes)`) as Error & {
-    code: string;
-    status: number;
-  };
-  err.code = 'FILE_TOO_LARGE';
-  err.status = 413;
-  return err;
+export function textWriteSizeError(actual: number, max = MAX_TEXT_READ_BYTES): HttpError {
+  return new HttpError(`file is too large to save (${actual} bytes > ${max} bytes)`, 413, 'FILE_TOO_LARGE');
 }
 
-function textReadSizeError(actual: number, max: number): Error {
-  const err = new Error(`file is too large to read in one response (${actual} bytes > ${max} bytes)`) as Error & {
-    code: string;
-    status: number;
-  };
-  err.code = 'FILE_TOO_LARGE';
-  err.status = 413;
-  return err;
+function textReadSizeError(actual: number, max: number): HttpError {
+  return new HttpError(`file is too large to read in one response (${actual} bytes > ${max} bytes)`, 413, 'FILE_TOO_LARGE');
 }
 
 export async function fileVersionAsync(relPath: string): Promise<string | null> {

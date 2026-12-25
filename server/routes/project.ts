@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getLastCopyLocation } from '../app-config.ts';
-import { revealInOsFileManager } from '../http.ts';
+import { revealInOsFileManager, HttpError } from '../http.ts';
 import {
   clearFolderPathAsync,
   beginProjectFolderRemovalAsync,
@@ -293,10 +293,7 @@ async function removeProjectFolder(rawPath: string): Promise<void> {
   const requested = filesystemPath.absolute(rawPath);
   const abs = await exactConfiguredProjectRootAsync(requested);
   if (!abs) {
-    const err = new Error('folder is not in your folders');
-    (err as { code?: string }).code = 'FOLDER_NOT_FOUND';
-    (err as { status?: number }).status = 404;
-    throw err;
+    throw new HttpError('folder is not in your folders', 404, 'FOLDER_NOT_FOUND');
   }
   const finishRemoval = await beginProjectFolderRemovalAsync(abs);
   try {
