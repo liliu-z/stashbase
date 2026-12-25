@@ -53,31 +53,32 @@ const BR_HTML_TAG = /^<br\s*\/?>$/iu;
 const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?-->)/gu;
 const MATH_CODE_LANG = /^(?:math|latex)$/iu;
 
-/** Extract optional leading YAML frontmatter (`--- ... ---`), keeping body intact. */
+// The same delimiters the editor accepts in `splitLeadingYamlFrontmatter`.
+const FRONTMATTER_OPENING = /^\uFEFF?---[\t ]*(?:\r\n?|\n)/u;
+const FRONTMATTER_CLOSING = /^(?:---|\.\.\.)[\t ]*(?:\r\n?|\n|$)/gmu;
+
+/** Extract optional leading YAML frontmatter (`--- ... ---`), keeping body intact.
+ *  Text between two rules that is not a set of YAML fields stays in the body. */
 function splitExportFrontmatter(source: string): {
   body: string;
   metadata: ExportDocumentMetadata;
 } {
-  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(source);
-  if (!match) return { body: source, metadata: {} };
-  const rawYaml = match[1] ?? '';
-  const body = source.slice(match[0].length);
   const metadata: ExportDocumentMetadata = {};
-  try {
-    const parsed = YAML.parse(rawYaml);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
-      if (typeof record.title === 'string' && record.title.trim()) {
-        metadata.title = record.title.trim().slice(0, 300);
-      }
-      if (typeof record.author === 'string' && record.author.trim()) {
-        metadata.author = record.author.trim().slice(0, 200);
-      }
-    }
-  } catch {
-    // Malformed frontmatter is stripped silently; body still exports.
-  }
-  return { body, metadata };
+  const opening = FRONTMATTER_OPENING.exec(source);
+  if (!opening) return { body: source, metadata };
+  FRONTMATTER_CLOSING.lastIndex = opening[0].length;
+  const closing = FRONTMATTER_CLOSING.exec(source);
+  if (!closing) return { body: source, metadata };
+
+  const parsed = YAML.parseDocument(source.slice(opening[0].length, closing.index));
+  const isFields = parsed.contents === null || YAML.isMap(parsed.contents);
+  if (parsed.errors.length > 0 || !isFields) return { body: source, metadata };
+
+  const title = parsed.get('title');
+  if (typeof title === 'string' && title.trim()) metadata.title = title.trim().slice(0, 300);
+  const author = parsed.get('author');
+  if (typeof author === 'string' && author.trim()) metadata.author = author.trim().slice(0, 200);
+  return { body: source.slice(FRONTMATTER_CLOSING.lastIndex), metadata };
 }
 
 function isSpaceChar(ch: string | undefined): boolean {
