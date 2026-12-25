@@ -50,11 +50,13 @@ describe('AgentChats', () => {
     expect(screen.getByRole('button', { name: 'codex saved work' })).not.toBeNull();
     expect(screen.getByRole('button', { name: 'claude saved work' })).not.toBeNull();
     expect(screen.queryByText('Chats unavailable for Codex.')).toBeNull();
-    expect(screen.getByText('Chats unavailable for Claude.')).not.toBeNull();
+    expect(screen.getByText('Chats unavailable for Claude Code.')).not.toBeNull();
     claudeReadable = true;
     list.mockClear();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(screen.queryByText('Chats unavailable for Claude.')).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText('Chats unavailable for Claude Code.')).toBeNull(),
+    );
     expect(list.mock.calls.map(([agent]) => agent)).toEqual(['claude']);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open Agents settings' }));

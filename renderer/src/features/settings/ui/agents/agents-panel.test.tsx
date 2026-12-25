@@ -269,4 +269,43 @@ describe('AgentRuntimesPanel', () => {
     await user.click(await screen.findByRole('button', { name: 'Manage account' }));
     expect(onOpenAccount).toHaveBeenCalledOnce();
   });
+
+  it('orders external agents with Antigravity first and shows plan hints only before Ready', async () => {
+    const antigravity = agentRuntime({
+      id: 'antigravity',
+      installed: false,
+      label: 'Antigravity',
+      ownership: null,
+      preparation: { kind: 'idle' },
+    });
+    const claude = agentRuntime({
+      id: 'claude',
+      installed: false,
+      label: 'Claude Code',
+      ownership: null,
+      preparation: { kind: 'idle' },
+    });
+    const readyCodex = agentRuntime({
+      id: 'codex',
+      installed: true,
+      label: 'Codex',
+      ownership: 'system',
+      preparation: { kind: 'ready' },
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([readyCodex, claude, antigravity])),
+    });
+    renderPanel(port);
+
+    await screen.findByText('Antigravity');
+    const items = screen.getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Antigravity'),
+      expect.stringContaining('Claude Code'),
+      expect.stringContaining('Codex'),
+    ]);
+    expect(screen.getByText('Google’s Gemini agent · Free with a Google account')).not.toBeNull();
+    expect(screen.getByText('Requires a paid Claude plan')).not.toBeNull();
+    expect(screen.queryByText('Requires a paid ChatGPT plan')).toBeNull();
+  });
 });

@@ -198,6 +198,7 @@ export function WorkspacePanes({
           scheduledTasks={dependencies.agent.scheduledTasks}
           onOpenAgentSettings={() => settings.openSettings('agents')}
           onOpenAppSettings={() => settings.openSettings('general')}
+          onOpenMcpSettings={() => settings.openSettings('mcp')}
           onOpenExternal={openExternal}
           signInBrowser={dependencies.signInBrowser}
           loadSourceImage={loadSourceImage}

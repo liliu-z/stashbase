@@ -37,13 +37,13 @@ import { useAgentRuntimeUpdate } from '@/features/agent/hooks/use-agent-runtime-
 import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-in-recovery';
 import { useAttentionFocus } from '@/features/agent/hooks/use-attention-focus';
 import { useChangedSource, useProjectPathFor } from '@/features/agent/hooks/use-changed-source';
+import { useConnectAgent } from '@/features/agent/hooks/use-connect-agent';
 import { useRenameConversation } from '@/features/agent/hooks/use-conversation-history';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
 import { extractDroppedRegularFiles } from '@/shared/utils/dropped-files';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
-import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
 import { AgentContextComposer, noVoice } from './composer/context-composer';
@@ -58,6 +58,7 @@ import { StashBaseOffer } from './stashbase-offer';
 import { AgentTranscript } from './transcript/transcript';
 import { AgentUpgradeOfferCard } from './upgrade-offer';
 import { AgentReadinessNotice, AgentWorkStatus } from './work-status';
+import { AgentWorkspaceDialogs } from './workspace-dialogs';
 import type { AgentWorkspaceProps } from './workspace-lazy';
 
 /** Isolates the high-frequency streaming `transcript` subscription so token
@@ -82,6 +83,7 @@ function ChatWorkspace({
   scheduledTasks,
   onOpenAgentSettings,
   onOpenAppSettings,
+  onOpenMcpSettings,
   onSignIn,
   onOpenExternal,
   signInBrowser,
@@ -144,6 +146,13 @@ function ChatWorkspace({
     agents: catalog.agents,
     catalog: catalogPort,
     onSignIn,
+    onRefresh: catalog.refresh,
+    onReady: catalog.publishReady,
+  });
+  const connectDialog = useConnectAgent({
+    runtime,
+    agents: catalog.agents,
+    catalog: catalogPort,
     onRefresh: catalog.refresh,
     onReady: catalog.publishReady,
   });
@@ -456,7 +465,10 @@ function ChatWorkspace({
                   active={active}
                   busy={busy}
                   catalog={catalog}
-                  creditLabel={creditOffer?.kind === 'sign-in' ? undefined : creditOffer?.label}
+                  creditLabel={
+                    creditOffer?.kind === 'sign-in' ? 'Free monthly credits' : creditOffer?.label
+                  }
+                  onConnectAgent={connectDialog.openDialog}
                   preferencesUnavailable={preferencesUnavailable}
                   readyAgent={readyAgent}
                   reconnecting={reconnecting}
@@ -489,8 +501,10 @@ function ChatWorkspace({
             )}
         </div>
       )}
-      <AgentAccessDialog
-        agent={access.agent}
+      <AgentWorkspaceDialogs
+        access={access}
+        active={active}
+        activeAgent={state.agent}
         alternative={
           access.open &&
           offer?.(
@@ -499,44 +513,14 @@ function ChatWorkspace({
             'dialog',
           )
         }
-        alternativePrimary={
-          access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused)
-        }
-        needsSignIn={access.needsSignIn}
-        needsProviderReset={access.needsProviderReset}
-        open={access.open}
-        working={access.working}
-        startedAt={access.startedAt}
-        preparation={access.preparation}
-        failure={access.failure}
-        onConfirm={() => void access.confirm()}
-        onCancel={access.cancel}
-        onCopySignInCommand={() =>
-          signInBrowser?.recordCopyAction(
-            access.agent,
-            'copy_command',
-            access.preparation?.signInAttempt?.id,
-          )
-        }
-        onCopySignInLink={() =>
-          signInBrowser?.recordCopyAction(
-            access.agent,
-            'copy_link',
-            access.preparation?.signInAttempt?.id,
-          )
-        }
-        onOpenSignIn={(url) => {
-          if (signInBrowser) {
-            void signInBrowser.openManualSignIn(
-              access.agent,
-              url,
-              access.preparation?.signInAttempt?.id,
-            );
-            return;
-          }
-          onOpenExternal(url);
-        }}
-        onStopWaiting={access.stopWaiting}
+        connectDialog={connectDialog}
+        creditOffer={creditOffer}
+        onOpenExternal={onOpenExternal}
+        onOpenMcpSettings={onOpenMcpSettings}
+        onSignIn={onSignIn}
+        runtime={runtime}
+        selectedAgent={selectedAgent}
+        signInBrowser={signInBrowser}
       />
       <AgentReadinessNotice
         catalog={catalog}

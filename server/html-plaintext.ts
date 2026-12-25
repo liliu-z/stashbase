@@ -4,6 +4,7 @@
  * Shared by keyword retrieval, DOCX preparation validation, indexability
  * checks, and agent attachments without pulling in iframe preview chrome.
  */
+import { decodeHTML } from 'entities';
 
 /** Elements inside running text: the reader sees the text on both sides joined
  *  (`<b>Acme</b>, Inc.`). These are HTML's text-level elements, edits and their
@@ -11,11 +12,18 @@
  *  unknown elements are left out, so they still separate text. */
 export const INLINE_ELEMENTS = 'a|abbr|acronym|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|ins|kbd|mark|nobr|q|ruby|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr';
 
+/** HTML5 comment: abbreviated empty forms (`<!-->`, `<!--->`), normal or
+ *  `--!>`-terminated comments, and an unclosed `<!--` running to EOF (which
+ *  matches browsers and prevents repeated unclosed `<!--` from backtracking). */
+const HTML_COMMENT_SOURCE = '<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))';
+
 /** A tag of an inline element, or a comment. */
-const INLINE_MARKUP = new RegExp(`^<(?:/?(?:${INLINE_ELEMENTS})[\\s/>]|!--.*-->$)`, 'is');
+const INLINE_MARKUP = new RegExp(`^(?:</?(?:${INLINE_ELEMENTS})[\\s/>]|${HTML_COMMENT_SOURCE}$)`, 'i');
 
 const BLOCK_BREAK_TAG = /^<\s*(?:br\s*\/?|\/\s*(?:p|div|section|article|li|tr|h[1-6])\s*)>$/i;
-const TOKEN_OR_BREAK = /<[^>]+>|\r\n|\r|\n/g;
+/** A whole comment, a tag, or a line break. As in browsers, `<` only opens markup
+ *  before a letter, `/`, `!` or `?`, so `p < 0.05` stays text. */
+const TOKEN_OR_BREAK = new RegExp(`${HTML_COMMENT_SOURCE}|<[a-z/!?][^>]*>|\\r\\n|\\r|\\n`, 'gi');
 
 export interface HtmlPlaintextWithLines {
   /** Extracted visible text, identical to `htmlToPlaintext(html)`. */
@@ -145,17 +153,21 @@ function extractBodyLines(
  */
 export function htmlToPlaintextWithLines(html: string): HtmlPlaintextWithLines {
   const lineStarts = buildLineStarts(html);
-  const tokenRe = /<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>|<h([1-6])\b[^>]*>([\s\S]*?)<\/h\2\s*>/gi;
+  // Comments come first so a heading or script inside one is not picked up.
+  const tokenRe = new RegExp(
+    `${HTML_COMMENT_SOURCE}|<(script|style|noscript|template)\\b[\\s\\S]*?<\\/\\1\\s*>|<h([1-6])\\b[^>]*>([\\s\\S]*?)<\\/h\\2\\s*>`,
+    'gi',
+  );
 
   const indexableSegments: RawSegment[] = [];
   const out: ExtractedLine[] = [];
   let indexableCursor = 0;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(html))) {
-    const [, skipTag, level, headingInner] = m;
+    const [, , level, headingInner] = m;
     indexableSegments.push({ text: html.slice(indexableCursor, m.index), offset: indexableCursor });
     indexableCursor = m.index + m[0].length;
-    if (skipTag) continue;
+    if (!level) continue;
     const bodyLines = extractBodyLines(indexableSegments, lineStarts);
     indexableSegments.length = 0;
     if (bodyLines.length > 0) {
@@ -202,28 +214,9 @@ export function htmlToPlaintext(html: string): string {
   return htmlToPlaintextWithLines(html).text;
 }
 
-/** Decode the HTML entities we care about for preview / chunking —
- *  the named-entity short list (`&nbsp;`, `&amp;`, …) plus numeric
- *  refs (`&#8217;`, `&#x2014;`). Not exhaustive (no `&hellip;`, no
- *  full HTML 5 named-entity table) but covers what arxiv / Wikipedia
- *  exports and hand-written notes use in practice. */
+/** Decode character references as browsers do in text, once. No-break spaces
+ *  become plain spaces, and so do encoded line breaks, which would otherwise
+ *  put the text out of step with `sourceLines`. */
 function decodeEntities(text: string): string {
-  // Decode source references once, not references introduced by another one.
-  return text.replace(/&(?:nbsp|amp|lt|gt|quot|apos|#(?:\d+|x[0-9a-f]+));/gi, (entity) => {
-    const name = entity.slice(1, -1).toLowerCase();
-    switch (name) {
-      case 'nbsp': return ' ';
-      case 'amp': return '&';
-      case 'lt': return '<';
-      case 'gt': return '>';
-      case 'quot': return '"';
-      case 'apos': return "'";
-      default: {
-        const code = name.startsWith('#x') ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
-        // Invalid Unicode scalar values render as replacement characters in HTML.
-        if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\uFFFD';
-        return String.fromCodePoint(code);
-      }
-    }
-  });
+  return decodeHTML(text).replace(/[\r\n\u00A0]/g, ' ');
 }

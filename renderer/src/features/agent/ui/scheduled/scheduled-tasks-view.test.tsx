@@ -193,7 +193,7 @@ describe('ScheduledTasksView', () => {
     const weekly = await row('Weekly');
     const broken = await row('Broken');
 
-    expect(within(brief).getByText(/^Every day at 8:00\sAM · Claude$/u)).not.toBeNull();
+    expect(within(brief).getByText(/^Every day at 8:00\sAM · Claude Code$/u)).not.toBeNull();
     expect(within(brief).getByText(/^Next run (today|tomorrow) at /u)).not.toBeNull();
     expect(within(brief).getByText('Running')).not.toBeNull();
     expect(within(brief).getByRole('button', { name: 'Stop' })).not.toBeNull();
@@ -369,10 +369,10 @@ describe('ScheduledTasksView', () => {
 
     expect(options).toEqual([
       'Follow this project (now StashBase Agent)',
-      'Always Codex',
-      'Always Claude',
-      'Always Antigravity',
       'Always StashBase Agent',
+      'Always Antigravity',
+      'Always Claude Code',
+      'Always Codex',
     ]);
   });
 

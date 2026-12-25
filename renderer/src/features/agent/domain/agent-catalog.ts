@@ -44,6 +44,8 @@ export interface AgentAbilities {
 export interface Agent {
   readonly id: AgentId;
   readonly label: string;
+  /** Whether this runtime is installed on this machine. */
+  readonly installed?: boolean;
   /** Whether this runtime can carry a conversation right now. */
   readonly ready: boolean;
   /** Whether the one thing between it and ready is the user signing in. */
@@ -119,10 +121,10 @@ const BUILT_IN: AgentRuntimeEntry = { id: 'stashbase', label: 'StashBase Agent' 
 /** Every runtime this window can hold a conversation with, in the order
  *  chats and history lists present them. */
 const AGENT_RUNTIMES: readonly AgentRuntimeEntry[] = [
-  { id: 'codex', label: 'Codex' },
-  { id: 'claude', label: 'Claude' },
-  { id: 'antigravity', label: 'Antigravity' },
   BUILT_IN,
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
 ];
 
 /** The one declared default. Nothing else may name a runtime id literally. */
@@ -146,11 +148,18 @@ export function offersRuntimeUpdate(
   );
 }
 
+/** Whether an external runtime is installed on this machine. A runtime that
+ *  is ready or only waiting on sign-in is already installed. */
+export function agentIsInstalled(agent: Agent): boolean {
+  return agent.installed ?? (agent.ready || agent.needsSignIn);
+}
+
 /** A runtime the catalog has not described yet: selectable by name, ready
  *  for nothing, able to use nothing until the catalog answers for it. */
 export function undescribedAgent(id: AgentId): Agent {
   return {
     id,
+    installed: false,
     label: agentLabel(id),
     ready: false,
     needsSignIn: false,

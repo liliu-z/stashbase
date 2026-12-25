@@ -1,7 +1,7 @@
 /** The first-send access gate: one question, the action that answers it, and
  *  the way out. */
-import { ChevronRight, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { LoaderCircle } from 'lucide-react';
+import { type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -12,19 +12,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Disclosure } from '@/components/ui/disclosure';
 import {
   agentLabel,
   DEFAULT_AGENT_ID,
   type AgentPreparation,
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
-import { durationLabel } from '@/features/agent/domain/time';
-import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { agentPaidPlanFallback, agentPlanSentence } from '@/shared/domain/agent-plan';
 import { FailureLine } from '@/shared/ui/failure-notice';
 import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
+
+import { SetupElapsed, SetupFailureDetails, useResettableToggle } from './setup-dialog-parts';
 
 function gateCopy(
   agent: AgentId,
@@ -51,32 +51,24 @@ function gateCopy(
       title: `Switch ${label} to Google sign-in`,
       waiting: `Switching ${label} to Google sign-in…`,
     };
+  const planSentence = agentPlanSentence(agent);
   if (needsSignIn)
     return {
       action: 'Sign in',
-      description: 'Opens sign-in in your browser.',
+      description: planSentence
+        ? `Opens sign-in in your browser. ${planSentence}`
+        : 'Opens sign-in in your browser.',
       title: `Sign in to ${label}`,
       waiting: `Checking ${label} sign-in…`,
     };
   return {
     action: 'Connect',
-    description: 'Installs and signs in via your browser.',
+    description: planSentence
+      ? `Installs and signs in via your browser. ${planSentence}`
+      : 'Installs and signs in via your browser.',
     title: `Connect ${label}`,
     waiting: `Connecting ${label}…`,
   };
-}
-
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <span className="shrink-0 text-muted-foreground tabular-nums">
-      {durationLabel(now - since)}
-    </span>
-  );
 }
 
 function PreparationStatus({
@@ -115,7 +107,7 @@ function PreparationStatus({
         <p className="min-w-0 flex-1 wrap-anywhere text-foreground" role="status">
           {preparation?.note ?? fallback}
         </p>
-        {startedAt !== null && <Elapsed since={startedAt} />}
+        {startedAt !== null && <SetupElapsed since={startedAt} />}
       </div>
       {signInUrl && (
         <SignInPageLink
@@ -175,6 +167,7 @@ export function AgentAccessDialog({
   onCancel,
   alternative,
   alternativePrimary = false,
+  onOpenMcpSettings,
   onOpenSignIn,
   onCopySignInLink,
   onCopySignInCommand,
@@ -192,23 +185,15 @@ export function AgentAccessDialog({
   onCancel(): void;
   alternative?: ReactNode;
   alternativePrimary?: boolean;
+  onOpenMcpSettings?: (() => void) | undefined;
   onOpenSignIn(url: string): void;
   onCopySignInLink?: (() => void) | undefined;
   onCopySignInCommand?: (() => void) | undefined;
   onStopWaiting?: () => void;
 }) {
-  const shape = useShape();
   const copy = gateCopy(agent, needsSignIn, needsProviderReset);
   const label = agentLabel(agent);
-  const detailsKey = `${open ? '1' : '0'}:${failure ?? ''}`;
-  const [prevDetailsKey, setPrevDetailsKey] = useState(detailsKey);
-  const [showDetails, setShowDetails] = useState(false);
-  const detailsId = useId();
-
-  if (prevDetailsKey !== detailsKey) {
-    setPrevDetailsKey(detailsKey);
-    setShowDetails(false);
-  }
+  const [showDetails, toggleDetails] = useResettableToggle(`${open ? '1' : '0'}:${failure ?? ''}`);
 
   const parsedFailure = failure ? parseAccessFailure(failure) : null;
   const showFailureState = Boolean(parsedFailure && !working && !needsProviderReset);
@@ -253,38 +238,11 @@ export function AgentAccessDialog({
               {description}
             </span>
             {parsedFailure.details && (
-              <>
-                <button
-                  aria-controls={detailsId}
-                  aria-expanded={showDetails}
-                  className={focusRing(
-                    cn(
-                      'flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground outline-none hover:text-foreground',
-                      shape.item,
-                    ),
-                  )}
-                  onClick={() => setShowDetails((current) => !current)}
-                  type="button"
-                >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      'size-3.5 transition-transform duration-fast',
-                      showDetails && 'rotate-90',
-                    )}
-                  />
-                  <span>{showDetails ? 'Hide details' : 'Show details'}</span>
-                </button>
-                <Disclosure id={detailsId} open={showDetails}>
-                  <FailureLine
-                    announce={false}
-                    className="wrap-anywhere whitespace-pre-wrap"
-                    tone="capability"
-                  >
-                    {parsedFailure.details}
-                  </FailureLine>
-                </Disclosure>
-              </>
+              <SetupFailureDetails
+                details={parsedFailure.details}
+                expanded={showDetails}
+                onToggle={toggleDetails}
+              />
             )}
           </div>
         )}
@@ -305,8 +263,18 @@ export function AgentAccessDialog({
             {showFailureState ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>
-        {!working && alternative && (
-          <div className="mt-4 border-t border-border/60 pt-4">{alternative}</div>
+        {!working && (alternative || agentPaidPlanFallback(agent)) && (
+          <div className="mt-4 flex flex-col gap-2.5 border-t border-border/60 pt-4">
+            {agentPaidPlanFallback(agent) && (
+              <p className="text-caption text-muted-foreground">{agentPaidPlanFallback(agent)}</p>
+            )}
+            {alternative}
+            {agent === 'claude' && onOpenMcpSettings && (
+              <Button className="w-full" onClick={onOpenMcpSettings} variant="tertiary">
+                Set up MCP for Claude Desktop
+              </Button>
+            )}
+          </div>
         )}
       </DialogContent>
     </Dialog>

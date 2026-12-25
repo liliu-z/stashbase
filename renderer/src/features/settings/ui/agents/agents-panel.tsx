@@ -16,6 +16,7 @@ import {
   SettingsRow,
 } from '@/features/settings/ui/rows';
 import { isAgentAccessMode } from '@/shared/domain/agent-access';
+import { EXTERNAL_AGENT_ORDER, isExternalAgentId } from '@/shared/domain/agent-plan';
 import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
@@ -69,7 +70,17 @@ export function AgentRuntimesPanel({
 
   const { catalog } = runtimes;
   const stashbaseRuntime = catalog.runtimes.find((runtime) => runtime.id === 'stashbase') ?? null;
-  const externalRuntimes = catalog.runtimes.filter((runtime) => runtime.id !== 'stashbase');
+  const externalRuntimes = catalog.runtimes
+    .filter((runtime) => runtime.id !== 'stashbase')
+    .toSorted((left, right) => {
+      const leftOrder = isExternalAgentId(left.id)
+        ? EXTERNAL_AGENT_ORDER.indexOf(left.id)
+        : Number.MAX_SAFE_INTEGER;
+      const rightOrder = isExternalAgentId(right.id)
+        ? EXTERNAL_AGENT_ORDER.indexOf(right.id)
+        : Number.MAX_SAFE_INTEGER;
+      return leftOrder - rightOrder;
+    });
   const stashbaseNeedsSignIn =
     stashbaseRuntime !== null &&
     ((stashbaseRuntime.preparation.kind === 'failed' &&

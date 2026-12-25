@@ -70,7 +70,7 @@ it('restores model, thinking and permissions after startup without losing the dr
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1);
   });
-  expect(screen.getByRole('button', { name: 'Provider: Claude' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Provider: Claude Code' })).not.toBeNull();
   const session = runtime.activeSession();
   act(() => {
     session.setDraft('Keep this unfinished introduction.');
@@ -116,7 +116,7 @@ it('keeps a newer provider choice when another runtime finishes checking', async
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1);
   });
-  expect(screen.getByRole('button', { name: 'Provider: Claude' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Provider: Claude Code' })).not.toBeNull();
   await act(async () => {
     await runtime.chooseAgent('codex');
   });

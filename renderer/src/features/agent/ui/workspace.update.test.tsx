@@ -31,8 +31,8 @@ describe('Agent workspace runtime updates', () => {
     const { runtime } = renderWorkspace(port, [claude]);
     await agentGateLifted();
     await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Claude' }));
-    expect(screen.queryByRole('button', { name: 'Update Claude' })).toBeNull();
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Claude Code' }));
+    expect(screen.queryByRole('button', { name: 'Update Claude Code' })).toBeNull();
     const session = runtime.activeSession();
     await act(async () => {
       session.start();
@@ -44,7 +44,7 @@ describe('Agent workspace runtime updates', () => {
         message: 'Claude is too old for this model.',
       });
     });
-    expect(screen.queryByRole('button', { name: 'Update Claude' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Update Claude Code' })).toBeNull();
     expect(screen.getByText(/This installation cannot be updated here/)).not.toBeNull();
   });
 

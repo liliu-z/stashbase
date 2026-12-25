@@ -194,7 +194,7 @@ test('project entry waits for its own renderer acknowledgement and reports close
   const { EventEmitter } = require('node:events');
   const { createProjectEntryCoordinator } = require('../../dist/electron/project/lifecycle.cjs');
   const window = new EventEmitter();
-  window.webContents = { id: 91, send() {} };
+  window.webContents = Object.assign(new EventEmitter(), { id: 91, send() {} });
   window.isDestroyed = () => false;
   const coordinator = createProjectEntryCoordinator(20);
   let complete = false;
@@ -210,6 +210,10 @@ test('project entry waits for its own renderer acknowledgement and reports close
   const cancelled = coordinator.request(window, '/projects/Cancelled', cancellation.signal);
   cancellation.abort();
   await assert.rejects(cancelled, /cancelled/);
+  const crashed = coordinator.request(window, '/projects/Crashed');
+  window.webContents.emit('render-process-gone');
+  await assert.rejects(crashed, /stopped/);
+  assert.equal(coordinator.pending(91), null);
   const closed = coordinator.request(window, '/projects/Next');
   window.emit('closed');
   await assert.rejects(closed, /closed/);

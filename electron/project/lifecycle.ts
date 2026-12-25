@@ -238,12 +238,14 @@ export function createProjectEntryCoordinator(timeoutMs = 30_000) {
       if (pending.has(id)) return Promise.reject(new Error('A project is already opening.'));
       return new Promise((resolve, reject) => {
         const closed = () => settle('The project window closed before it was ready.');
+        const gone = () => settle('The project window stopped before it was ready.');
         const aborted = () => settle('Opening was cancelled.');
         const timer = setTimeout(() => settle('The project did not become ready. Try opening it again.'), timeoutMs);
         const settle = (error: string | null) => {
           pending.delete(id);
           clearTimeout(timer);
           window.removeListener('closed', closed);
+          window.webContents.removeListener?.('render-process-gone', gone);
           signal?.removeEventListener('abort', aborted);
           if (error && !window.isDestroyed()) {
             try { window.webContents.send(PROJECT_ENTRY_CANCELLED_CHANNEL, { requestId: request.requestId }); }
@@ -254,6 +256,7 @@ export function createProjectEntryCoordinator(timeoutMs = 30_000) {
         const request = { folderPath, requestId: crypto.randomUUID() };
         pending.set(id, { request, settle });
         window.once('closed', closed);
+        window.webContents.once?.('render-process-gone', gone);
         signal?.addEventListener('abort', aborted, { once: true });
         try { window.webContents.send(PROJECT_ENTRY_REQUESTED_CHANNEL, request); }
         catch { settle('The project window could not receive the entry request.'); }

@@ -17,7 +17,7 @@ import { projectRegistrySnapshot } from '@/test/fakes/workspace';
 
 const providers = [
   { id: 'stashbase', label: 'StashBase Agent' },
-  { id: 'claude', label: 'Claude' },
+  { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'antigravity', label: 'Antigravity' },
 ] as const;
@@ -29,12 +29,12 @@ type Preferences = Awaited<
 >;
 type Command = ReturnType<typeof agentSessionPort>['sent'][number];
 
-function onboarding(provider: Provider) {
+function onboarding(provider: Provider, initialDefaultAgent: Provider['id'] = 'stashbase') {
   const dependencies = appDependencies();
   let folder = '/projects/First essay';
   let snapshot = projectRegistrySnapshot({ activeFolder: null, projects: [] });
   let receive: Parameters<Lifecycle['onEnterFolder']>[0] | undefined;
-  let preferences: Preferences = { defaultAgent: 'stashbase', projects: [] };
+  let preferences: Preferences = { defaultAgent: initialDefaultAgent, projects: [] };
   let signedIn = false;
   let signingIn = false;
   let installed = false;
@@ -67,6 +67,8 @@ function onboarding(provider: Provider) {
                 },
               ],
             }),
+        installed:
+          entry.id === 'stashbase' || (entry.id === provider.id && (installed || signedIn)),
         ready: entry.id === provider.id && signedIn,
         needsSignIn:
           entry.id === provider.id && !signedIn && (installed || entry.id === 'stashbase'),
@@ -296,7 +298,7 @@ afterEach(() => {
 
 // The first launch loads the lazy workspace before the sign-in and explicit resend.
 it('hands a native draft to account sign-in without sending it or changing the preferred agent', async () => {
-  const fixture = onboarding(providers[0]);
+  const fixture = onboarding(providers[0], 'codex');
   const user = userEvent.setup();
   fixture.mount();
   await user.click(await screen.findByRole('button', { name: 'Open a project' }));
@@ -305,8 +307,7 @@ it('hands a native draft to account sign-in without sending it or changing the p
     { name: 'Message' },
     { timeout: COLD_SURFACE_TIMEOUT_MS },
   );
-  await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
+  await screen.findByRole('button', { name: 'Provider: Codex' });
   const text = 'Review my proposal';
   typeInto(composer, text);
   await user.click(screen.getByRole('button', { name: 'Send' }));
@@ -366,7 +367,7 @@ it.each([
 ])(
   'shows the same percentage in the switch offer and the provider menu ($label)',
   async ({ remainingPercent, creditBreakdown, label }) => {
-    const fixture = onboarding(providers[0]);
+    const fixture = onboarding(providers[0], 'claude');
     fixture.signIn();
     const allowance = vi.fn(async () => ({
       ...IDLE_ALLOWANCE,
@@ -383,11 +384,10 @@ it.each([
       { timeout: COLD_SURFACE_TIMEOUT_MS },
     );
     await waitFor(() => expect(allowance).toHaveBeenCalled());
-    await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Claude' }));
+    await screen.findByRole('button', { name: 'Provider: Claude Code' });
     typeInto(composer, 'Review my proposal');
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    const gate = within(await screen.findByRole('dialog', { name: 'Connect Claude' }));
+    const gate = within(await screen.findByRole('dialog', { name: 'Connect Claude Code' }));
     expect(Boolean(gate.queryByRole('button', { name: 'Try StashBase Agent' }))).toBe(
       label !== null,
     );
@@ -395,7 +395,7 @@ it.each([
     expect(gate.queryByText(/free monthly credits/i)).toBeNull();
     await user.click(gate.getByRole('button', { name: 'Not now' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Provider: Claude' }));
+    await user.click(screen.getByRole('button', { name: 'Provider: Claude Code' }));
     const option = await screen.findByRole('menuitemradio', { name: /^StashBase Agent/u });
     expect(within(option).getByText(label ?? '0% of monthly credits left')).not.toBeNull();
     expect(fixture.prompts).toEqual([]);
@@ -412,27 +412,32 @@ it.each(providers)(
     await user.click(await screen.findByRole('button', { name: 'Open a project' }));
     // The first provider also loads the lazy workspace module on a cold CI worker.
     await screen.findByRole('textbox', { name: 'Message' }, { timeout: COLD_SURFACE_TIMEOUT_MS });
-    if (provider.id !== 'stashbase') {
-      await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-      await user.click(await screen.findByRole('menuitemradio', { name: provider.label }));
-    }
     const request = 'Help me outline an essay';
     typeInto(screen.getByRole('textbox', { name: 'Message' }), request);
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    let dialog = within(await screen.findByRole('dialog'));
+    const openAccessDialog = async () => {
+      if (provider.id === 'stashbase') {
+        await user.click(screen.getByRole('button', { name: 'Send' }));
+        return within(await screen.findByRole('dialog'));
+      }
+      await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
+      await user.click(await screen.findByRole('menuitem', { name: /Connect an agent…/u }));
+      return within(await screen.findByRole('dialog', { name: 'Connect an agent' }));
+    };
+    let dialog = await openAccessDialog();
     // Declining access must keep the idea and must not launch any runtime.
-    await user.click(
-      dialog.getByRole('button', { name: provider.id === 'stashbase' ? 'Close' : 'Not now' }),
-    );
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
     expect(fixture.dependencies.agent.session.connect).not.toHaveBeenCalled();
     expect(fixture.dependencies.agent.catalog.prepareAgent).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toBe(request);
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    dialog = within(await screen.findByRole('dialog'));
+    dialog = await openAccessDialog();
     if (provider.id === 'stashbase') {
       await user.click(dialog.getByRole('button', { name: 'Continue with Google' }));
     } else {
-      await user.click(dialog.getByRole('button', { name: 'Connect' }));
+      const row = dialog
+        .getAllByRole('listitem')
+        .find((item) => within(item).queryByText(provider.label));
+      if (!row) throw new Error(`Missing connect row for ${provider.label}`);
+      await user.click(within(row).getByRole('button', { name: 'Connect' }));
     }
     const signInRequests = () =>
       provider.id === 'stashbase'
@@ -448,6 +453,11 @@ it.each(providers)(
     expect(fixture.prompts).toHaveLength(0);
     const resumeRefresh = provider.id === 'antigravity' ? fixture.holdChatRefresh() : undefined;
     await act(async () => fixture.signIn());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+    if (provider.id !== 'stashbase') {
+      await screen.findByRole('button', { name: `Provider: ${provider.label}` });
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+    }
     await screen.findByText(`${provider.label} reply: ${request}`, {}, { timeout: 5000 });
     const firstPrompts = [request];
     expect(fixture.prompts).toEqual(firstPrompts);
@@ -527,18 +537,15 @@ it.each(providers)(
     expect(fixture.prompts.filter((text) => text === 'Continue my essay')).toHaveLength(1);
 
     // Using another Agent between projects must not erase this Agent's model.
-    const other = provider.id === 'codex' ? 'Claude' : 'Codex';
     if (provider.id !== 'stashbase') {
       await user.click(screen.getByRole('button', { name: `Provider: ${provider.label}` }));
-      await user.click(
-        await screen.findByRole('menuitemradio', { name: new RegExp(`^${other}`, 'u') }),
-      );
+      await user.click(await screen.findByRole('menuitemradio', { name: /^StashBase Agent/u }));
     }
     returningWindow.unmount();
     fixture.enterNewProject();
     fixture.mount();
     if (provider.id !== 'stashbase') {
-      await user.click(await screen.findByRole('button', { name: `Provider: ${other}` }));
+      await user.click(await screen.findByRole('button', { name: 'Provider: StashBase Agent' }));
       await user.click(await screen.findByRole('menuitemradio', { name: provider.label }));
       await screen.findByRole('button', { name: 'Model and thinking: Writer, High' });
     } else {

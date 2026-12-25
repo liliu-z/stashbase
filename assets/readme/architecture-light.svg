@@ -96,7 +96,7 @@
       <rect x="301" y="362" width="247" height="74" rx="10" fill="#f2f7f4" stroke="#b8d0c2" stroke-width="1"/>
       <text x="315" y="386" font-size="13" font-weight="600" fill="#171717">Local Extractors</text>
       
-      <text x="315" y="406" font-size="11.5" fill="#5f5f5c">PDF + OCR · DOCX</text>
+      <text x="315" y="406" font-size="11.5" fill="#5f5f5c">PDF + OCR · DOCX · Audio/Video</text>
 <text x="315" y="422" font-size="11.5" fill="#5f5f5c">XLSX/ODS · PPTX workers</text>
     
 

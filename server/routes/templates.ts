@@ -16,6 +16,7 @@ import {
   resolveLocalModuleCover,
 } from '../template-catalog.ts';
 import { errorMessage } from '../log.ts';
+import { asyncHandler } from '../http.ts';
 import { rasterImageType } from '../raster-image.ts';
 
 export function resetTemplatesProxyCacheForTests(): void {
@@ -68,7 +69,7 @@ async function readBoundedResponse(upstream: Response, limit: number): Promise<B
 
 export function mount(app: express.Express): void {
   // Cache only a whole, validated publication.
-  app.get('/api/templates/index', async (_req, res) => {
+  app.get('/api/templates/index', asyncHandler(async (_req, res) => {
     const result = await loadTemplatesIndex();
     if (result.ok) {
       return res.json(result.index);
@@ -76,7 +77,7 @@ export function mount(app: express.Express): void {
     // An error envelope is not a catalog. The renderer keeps its bundled
     // snapshot without producing an HTTP error in every offline session.
     res.json({ error: result.error });
-  });
+  }));
 
   // Serves a local module cover during local development (`STASHBASE_LOCAL_MODULES_DIR` / `pnpm dev`).
   app.get('/api/templates/local-cover/:id', async (req, res) => {
