@@ -13,8 +13,10 @@ import {
   pptxFilePreviewFromBuffer,
   pptxFilePreviewFromPath,
   projectPptxMarkdown,
+  readPptxFilePreview,
   readPptxMediaAsync,
 } from './pptx-preview.ts';
+import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 import { registerProjectFolderAsync, runWithFolderRoot } from './folder.ts';
 import { readProjectFile } from './project-file-reader.ts';
 import { grepFolder } from './retrieval/grep.ts';
@@ -178,6 +180,38 @@ test('supports external dropped .pptx files without copying into a project', asy
         assert.equal(preview.presentation.slideCount, 2);
       } finally {
         revokeExternalFile(opened.token, 'win-pptx');
+      }
+    });
+  });
+});
+
+// The leaf check alone misses a linked intermediate directory: the deck is a
+// regular file, but it lives outside the project. Directory links need no
+// privilege (junctions on Windows), so this runs on every platform.
+test('pptx preview refuses decks reached through a linked directory outside the project', async (t) => {
+  await withTempDir(async (projectDir) => {
+    await withTempDir(async (outsideDir) => {
+      const projectRoot = fs.realpathSync(projectDir);
+      const outside = fs.realpathSync(outsideDir);
+      fs.writeFileSync(path.join(outside, 'secret.pptx'), samplePptxFixture());
+      fs.symlinkSync(outside, path.join(projectRoot, 'linked'), DIRECTORY_LINK);
+      fs.mkdirSync(path.join(projectRoot, 'real'));
+      fs.writeFileSync(path.join(projectRoot, 'real', 'deck.pptx'), samplePptxFixture());
+      fs.symlinkSync(path.join(projectRoot, 'real'), path.join(projectRoot, 'inside-link'), DIRECTORY_LINK);
+
+      await registerProjectFolderAsync(projectRoot);
+      const escaped = await runWithFolderRoot(projectRoot, () => readPptxFilePreview('linked/secret.pptx'));
+      assert.equal(escaped.kind, 'symlink');
+      assert.equal('presentation' in escaped, false);
+
+      // A linked directory that stays inside the project keeps working, the
+      // same containment rule the CSV table route already applies.
+      const contained = await runWithFolderRoot(projectRoot, () => readPptxFilePreview('inside-link/deck.pptx'));
+      assert.equal(contained.kind, 'pptx');
+
+      if (fileSymlink('missing.pptx', path.join(projectRoot, 'dangling.pptx'), t)) {
+        const dangling = await runWithFolderRoot(projectRoot, () => readPptxFilePreview('dangling.pptx'));
+        assert.equal(dangling.kind, 'symlink');
       }
     });
   });

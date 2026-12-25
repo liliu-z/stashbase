@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
 import { fileStatVersion, MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
-import { resolveSafe } from './file-paths.ts';
+import { resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { detectViewerFormat, isKnownBinaryFile } from './format.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { isSpreadsheetFile, spreadsheetFilePreview } from './spreadsheet-preview.ts';
@@ -50,10 +50,22 @@ export function decodeGenericText(bytes: Uint8Array): string | null {
 export async function readGenericFilePreview(name: string, signal?: AbortSignal, view?: SpreadsheetView): Promise<GenericFilePreview> {
   let target: string;
   try {
-    target = resolveSafe(name);
+    // 'existing' realpath-checks containment, so a linked intermediate
+    // directory cannot smuggle in a file from outside the project; the
+    // leaf lstat below only ever saw the final component.
+    target = await resolveSafeAsync(name, 'existing', 'file');
   } catch (error) {
     const code = errorCode(error);
+    if (code === 'PATH_SYMLINK_ESCAPE' || code === 'ELOOP') return previewState('symlink', name);
     if (code === 'EACCES' || code === 'EPERM') return previewState('unreadable', name);
+    if (code === 'ENOENT') {
+      // A dangling leaf link has no realpath; keep reporting it as a
+      // symlink instead of turning the placeholder into an error.
+      try {
+        const leaf = fs.lstatSync(resolveSafe(name));
+        if (leaf.isSymbolicLink()) return previewState('symlink', name, leaf.size);
+      } catch { /* genuinely missing: surface the original error */ }
+    }
     throw error;
   }
 

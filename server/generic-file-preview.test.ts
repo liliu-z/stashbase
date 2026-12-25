@@ -7,7 +7,7 @@ import { clearCurrentFolder, openProjectFolder } from './folder.ts';
 import { decodeGenericText, readGenericFilePreview } from './generic-file-preview.ts';
 import { agentContextFile } from './project-file-reader.ts';
 import { MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
-import { fileSymlink } from './__tests__/filesystem-links.ts';
+import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 
 test('generic preview strictly distinguishes readable text from binary and oversized files', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-generic-preview-'));
@@ -62,10 +62,42 @@ test('generic preview reports symlinks without following them', async (t) => {
       t.skip('file symlinks need Windows Developer Mode');
       return;
     }
+    fileSymlink('missing.ts', path.join(root, 'dangling.ts'), t);
     await openProjectFolder(root);
     assert.equal((await readGenericFilePreview('alias.ts')).kind, 'symlink');
+    assert.equal((await readGenericFilePreview('dangling.ts')).kind, 'symlink');
   } finally {
     clearCurrentFolder();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The leaf check alone misses a linked intermediate directory: the leaf is a
+// regular file, but it lives outside the project. Directory links need no
+// privilege (junctions on Windows), so this runs on every platform.
+test('generic preview refuses files reached through a linked directory outside the project', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-generic-linked-dir-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-generic-outside-'));
+  try {
+    fs.writeFileSync(path.join(outside, 'secret.ts'), 'outside secret');
+    fs.symlinkSync(outside, path.join(root, 'linked'), DIRECTORY_LINK);
+    fs.mkdirSync(path.join(root, 'real'));
+    fs.writeFileSync(path.join(root, 'real', 'note.ts'), 'inside note');
+    fs.symlinkSync(path.join(root, 'real'), path.join(root, 'inside-link'), DIRECTORY_LINK);
+    await openProjectFolder(root);
+
+    const escaped = await readGenericFilePreview('linked/secret.ts');
+    assert.equal(escaped.kind, 'symlink');
+    assert.equal('content' in escaped, false);
+
+    // A linked directory that stays inside the project keeps working, the
+    // same containment rule the CSV table route already applies.
+    const contained = await readGenericFilePreview('inside-link/note.ts');
+    assert.equal(contained.kind, 'text');
+    if (contained.kind === 'text') assert.equal(contained.content, 'inside note');
+  } finally {
+    clearCurrentFolder();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
 });
