@@ -37,7 +37,7 @@ function pixel(image, x, y) {
 }
 
 /** The SVG rendered on a transparent square canvas of at least MASTER_SIZE. */
-async function rasterise(svg, inset) {
+async function rasterise(svg, inset = 0) {
   const edge = MASTER_SIZE - 2 * inset;
   const window = new BrowserWindow({
     backgroundColor: "#00000000",
@@ -65,11 +65,19 @@ async function rasterise(svg, inset) {
   // A blank or opaque capture would resample into a plausible-looking file,
   // so check one corner outside the rounded plate and one point on the ink.
   const corner = pixel(image, 2, 2);
-  const margin = width * inset / MASTER_SIZE;
+  const margin = (width * inset) / MASTER_SIZE;
   const scale = (width - 2 * margin) / 512;
-  if (inset && (pixel(image, margin - 2, width / 2).a !== 0 ||
-                pixel(image, margin + 2, width / 2).a !== 255)) {
-    throw new Error("unexpected macOS icon margin");
+  if (inset > 0) {
+    const marginPx = Math.round(margin);
+    const mid = Math.round(width / 2);
+    const marginsOk =
+      pixel(image, marginPx - 2, mid).a === 0 &&
+      pixel(image, marginPx + 2, mid).a === 255 &&
+      pixel(image, width - marginPx - 2, mid).a === 255 &&
+      pixel(image, width - marginPx + 2, mid).a === 0;
+    if (!marginsOk) {
+      throw new Error("unexpected macOS icon margin");
+    }
   }
   const ink = pixel(image, Math.round(margin + 420 * scale), Math.round(margin + 260 * scale));
   if (corner.a !== 0) throw new Error("the plate's corner is not transparent");
