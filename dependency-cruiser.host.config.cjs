@@ -104,7 +104,7 @@ module.exports = {
       severity: 'error',
       comment: 'Chat/Agent runtime modules stay decoupled from search and background preparation internals; reach files and search through shared contracts (`project-file-reader.ts`, `project-operations/`, MCP).',
       from: {
-        path: '^server/(?:agent|claude|opencode|codex|antigravity)',
+        path: '^server/(?:agent|claude|pi-|codex|antigravity)',
         pathNot: '[.]test[.]ts$',
       },
       to: {

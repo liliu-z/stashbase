@@ -19,7 +19,7 @@ try {
   const lookups = host.matchAll(/createRequire\d*\(import\.meta\.url\)(?:\.resolve)?\("([^"]+)"\)/g);
   for (const [, name] of lookups) {
     if (name === '@vscode/ripgrep') {
-      assert.ok(pkg.build.win.extraResources.some(entry => entry.to === 'opencode/rg.exe'));
+      assert.ok(pkg.build.extraResources.some(entry => entry.to === 'agent' && entry.filter.includes('rg.exe')));
     } else {
       assert.ok(Object.hasOwn(pkg.dependencies, name.replace(/\/package\.json$/, '')), 'Undeclared runtime lookup: ' + name);
     }

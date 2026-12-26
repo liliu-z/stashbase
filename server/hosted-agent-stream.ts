@@ -62,9 +62,7 @@ async function readChunkWithTimeout(
 }
 
 export const INTERRUPTED_MODEL_RESPONSE = {
-  // OpenCode retries unknown SSE errors whose serialized data contains
-  // "unavailable"/"exhausted", calling them "Provider is overloaded". This
-  // terminal envelope must not carry the gateway's retry-triggering code.
+  // A provider outage reported after output started is an interrupted turn.
   code: 'agent_response_interrupted',
   message: 'The agent model response was interrupted. The task may be incomplete; completed file changes have been kept. Try again later.',
   type: 'stashbase_hosted_error',
@@ -287,7 +285,7 @@ export async function modelStream(
               try {
                 next = await iterator.next();
               } catch (error) {
-                // Once model output has started reaching OpenCode, a mid-stream
+                // Once model output has started reaching Pi, a mid-stream
                 // disconnect or idle timeout must end cleanly with our terminal
                 // envelope rather than dropping the socket and triggering an
                 // automatic retry that could duplicate work.

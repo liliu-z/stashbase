@@ -87,7 +87,7 @@ import {
   connectInstalledAgentMcpOnStartup,
 } from './agent-runtime-installer.ts';
 import { createClientErrorHandler } from './client-error.ts';
-import { stopOpenCodeRuntime } from './opencode-runtime.ts';
+import { stopPiRuntime } from './pi-agent.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
 import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
@@ -636,7 +636,7 @@ async function shutdown(reason: string): Promise<void> {
       closeSpeech,
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
-      closeBundledAgent: async () => { await Promise.all([stopOpenCodeRuntime(), closeAgentProcesses()]); },
+      closeBundledAgent: async () => { await Promise.all([stopPiRuntime(), closeAgentProcesses()]); },
       cancelConversions: async () => {
         const cancelled = await cancelAllConversions();
         await closeExtractorRuntime();

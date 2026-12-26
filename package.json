@@ -74,7 +74,7 @@
     "pack:modules": "node --import tsx scripts/modules/pack.ts",
     "test:inventory": "node scripts/check-test-inventory.mjs",
     "test:toolchain": "node --test scripts/check-vite-plus-toolchain.test.mjs scripts/vite-plus-ci.test.mjs scripts/ci-change-scope.test.mjs && node scripts/check-vite-plus-toolchain.mjs",
-    "test:agent": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/agent.test.ts server/__tests__/agent-contract.test.ts server/turn-changes.test.ts server/__tests__/agent-history-routes.test.ts server/__tests__/agent-projects.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/agent-runtime-recovery.test.ts server/__tests__/agent-turn-failure.test.ts server/__tests__/codex-agent.test.ts server/__tests__/antigravity-agent.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-model-catalog.test.ts server/__tests__/claude-model-catalog.test.ts server/__tests__/agent-cli.test.ts server/__tests__/opencode-agent.test.ts server/__tests__/opencode-warm-slot.test.ts server/__tests__/default-agent-permissions.test.ts server/__tests__/hosted-agent-broker.test.ts server/__tests__/hosted-agent-diagnostics.test.ts server/__tests__/hosted-agent-models.test.ts server/codex-history.test.ts",
+    "test:agent": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/agent.test.ts server/__tests__/agent-contract.test.ts server/turn-changes.test.ts server/__tests__/agent-history-routes.test.ts server/__tests__/agent-projects.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/agent-runtime-recovery.test.ts server/__tests__/agent-turn-failure.test.ts server/__tests__/codex-agent.test.ts server/__tests__/antigravity-agent.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-model-catalog.test.ts server/__tests__/claude-model-catalog.test.ts server/__tests__/agent-cli.test.ts server/__tests__/default-agent-permissions.test.ts server/__tests__/hosted-agent-broker.test.ts server/__tests__/hosted-agent-diagnostics.test.ts server/__tests__/hosted-agent-models.test.ts server/codex-history.test.ts",
     "profile:pdf-memory": "node scripts/profiling/pdf-memory.mjs",
     "profile:editing": "node scripts/profiling/editing.mjs",
     "profile:first-send": "node scripts/profiling/first-send.mjs",
@@ -89,7 +89,6 @@
     "profile:project-sync": "node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-sync.mjs",
     "profile:compare": "node scripts/profiling/compare.mjs",
     "test:agent:native": "node --import tsx --test server/__tests__/agent-native-smoke.test.ts",
-    "test:opencode:native": "node --import tsx --test server/__tests__/opencode-native-smoke.test.ts",
     "test:mcp": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/mcp-http-settings.test.ts server/__tests__/mcp-http-service.test.ts server/__tests__/mcp-http-transport.test.ts server/__tests__/shutdown-cleanup.test.ts",
     "test:release-gate": "node --test scripts/require-green-ci.test.mjs scripts/select-release-tag.test.mjs scripts/notify-upstream-audit-feishu.test.mjs scripts/posthog-crash-spike-alert.test.mjs scripts/posthog-alert-masking.test.mjs scripts/cloudflare-cron/worker.test.mjs",
     "test:package-inputs": "node --test scripts/packaging/inputs.test.mjs scripts/packaging/extractor-component.test.mjs scripts/packaging/native-cache.test.mjs scripts/packaging/extractor-release.test.mjs",
@@ -129,10 +128,11 @@
     "test:electron:smoke:built": "node electron/renderer/smoke-runner.cjs",
     "test:electron:fuses": "node --test scripts/packaging/electron-fuses.test.mjs",
     "profile:default-session": "node --import tsx scripts/profiling/default-session.mjs",
-    "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:opencode:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
-    "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:opencode:native",
+    "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:pi:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
+    "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:pi:native",
     "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs",
-    "verify:external-surfaces": "node --import tsx scripts/verify-external-surfaces.mjs"
+    "verify:external-surfaces": "node --import tsx scripts/verify-external-surfaces.mjs",
+    "test:pi:native": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/pi-native-smoke.test.ts server/__tests__/pi-history-upgrade.test.ts server/__tests__/pi-auto-permission.test.ts"
   },
   "build": {
     "appId": "com.stashbase.app",
@@ -178,8 +178,7 @@
       "!electron/**/*.test.cjs",
       "!electron/**/*smoke*.cjs",
       "!shared/**/*.test.ts",
-      "!node_modules/@transcribe-cpp/**",
-      "!node_modules/@opencode-ai/sdk/**"
+      "!node_modules/@transcribe-cpp/**"
     ],
     "extraResources": [
       {
@@ -187,12 +186,16 @@
         "to": "assets/speech"
       },
       {
-        "from": "node_modules/opencode-ai/bin/opencode.exe",
-        "to": "opencode/opencode.exe"
-      },
-      {
         "from": "python/sidecar.nosync/extractor-runtime.json",
         "to": "python/extractor-runtime.json"
+      },
+      {
+        "from": "build/native.nosync/agent",
+        "to": "agent",
+        "filter": [
+          "rg",
+          "rg.exe"
+        ]
       }
     ],
     "asar": true,
@@ -204,9 +207,7 @@
       "node_modules/.pnpm/koffi*/**/*",
       "node_modules/.pnpm/@koromix*/**/*",
       "node_modules/@anthropic-ai/claude-agent-sdk*/**/*",
-      "node_modules/opencode-ai/bin/**/*",
-      "node_modules/.pnpm/@anthropic-ai+claude-agent-sdk*/**/*",
-      "node_modules/.pnpm/opencode-ai*/node_modules/opencode-ai/bin/**/*"
+      "node_modules/.pnpm/@anthropic-ai+claude-agent-sdk*/**/*"
     ],
     "mac": {
       "extendInfo": {
@@ -219,9 +220,8 @@
       "notarize": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
-      "sign": "scripts/sign-macos-app.cjs",
       "binaries": [
-        "Contents/Resources/opencode/opencode.exe"
+        "Contents/Resources/agent/rg"
       ],
       "target": [
         "dmg"
@@ -250,12 +250,6 @@
           "from": "build/native.nosync/speech-crt",
           "to": ".",
           "filter": ["*.dll"]
-        }
-      ],
-      "extraResources": [
-        {
-          "from": "build/native.nosync/rg.exe",
-          "to": "opencode/rg.exe"
         }
       ],
       "target": [
@@ -293,16 +287,16 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.161",
-    "@opencode-ai/sdk": "1.18.19",
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-coding-agent": "1.9.1",
     "electron-updater": "6.8.9",
-    "opencode-ai": "1.18.19",
-    "transcribe-cpp": "0.4.2"
+    "transcribe-cpp": "0.4.2",
+    "typebox": "1.3.27"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1154.0",
     "@electron/fuses": "1.8.0",
     "@electron/notarize": "2.5.0",
-    "@electron/osx-sign": "1.3.3",
     "@modelcontextprotocol/sdk": "^1.21.0",
     "@types/express": "^4.17.21",
     "@types/multer": "^2.2.0",

@@ -2,7 +2,7 @@
  * What each Agent turn changed in a project's Markdown files.
  *
  * The host cannot see most Agent writes. Native Write/Edit tools, Codex
- * patches and OpenCode writes happen inside the runtime's own process, and a
+ * patches and native tool writes happen outside the project file service, and a
  * shell command names no file at all. The turn lifecycle on the Agent socket is
  * the one thing every runtime shares, so the host compares the folder's
  * Markdown before a prompt reaches the runtime with what is on disk when the
@@ -289,7 +289,7 @@ function retainNewest(folder: string): void {
 /** Lines added and removed, counted as a multiset difference rather than an
  *  alignment. A moved line counts as neither, which is close enough for a
  *  summary and needs no diff dependency. */
-function countLineChanges(before: string, after: string): { additions: number; deletions: number } {
+export function countLineChanges(before: string, after: string): { additions: number; deletions: number } {
   const remaining = new Map<string, number>();
   for (const line of lines(before)) remaining.set(line, (remaining.get(line) ?? 0) + 1);
   let additions = 0;

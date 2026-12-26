@@ -33,6 +33,10 @@ const { metafile } = await esbuild.build({
     // dir at runtime — bundling it into one file breaks that resolution,
     // so load it from packaged node_modules like the native modules above.
     '@anthropic-ai/claude-agent-sdk',
+    // Keep the SDK's dynamic imports and package-relative assets intact.
+    '@earendil-works/pi-coding-agent',
+    '@earendil-works/pi-ai',
+    'typebox',
   ],
   banner: {
     // Provide a CJS `require` in the ESM bundle. Alias the import to a

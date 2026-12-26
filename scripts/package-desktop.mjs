@@ -153,15 +153,15 @@ exec "${realPnpm}" "$@"
 
 function targetRuntime() {
   if (platform === 'win') {
-    return { nodePlatform: 'win32', arch: 'x64', label: 'Windows' };
+    return { nodePlatform: 'win32', arch: 'x64', label: 'Windows', binaryFormat: 'pe' };
   }
   if (platform === 'linux') {
-    return { nodePlatform: 'linux', arch: 'x64', label: 'Linux' };
+    return { nodePlatform: 'linux', arch: 'x64', label: 'Linux', binaryFormat: 'elf' };
   }
   if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch)) {
     throw new Error('macOS packaging requires a native arm64 or x64 macOS build host.');
   }
-  return { nodePlatform: 'darwin', arch: process.arch, label: 'macOS' };
+  return { nodePlatform: 'darwin', arch: process.arch, label: 'macOS', binaryFormat: 'macho' };
 }
 
 function hostMatchesTarget() {
@@ -221,25 +221,23 @@ function assertClaudeAgentSdkForPlatform() {
   }
 }
 
-function prepareIntelOpenCode() {
-  if (platform !== 'mac' || process.arch !== 'x64') return;
-  // A hosted runner's AVX2 support must not decide the minimum customer CPU.
-  const runtimeRoot = fs.realpathSync(path.join(root, 'node_modules', 'opencode-ai'));
-  const resolve = createRequire(path.join(runtimeRoot, 'package.json'));
-  const baseline = resolve.resolve('opencode-darwin-x64-baseline/bin/opencode');
-  fs.copyFileSync(baseline, path.join(runtimeRoot, 'bin', 'opencode.exe'));
-  fs.chmodSync(path.join(runtimeRoot, 'bin', 'opencode.exe'), 0o755);
-}
-
-function prepareWindowsRipgrep() {
-  if (platform !== 'win' || !hostMatchesTarget()) return;
-  const { rgPath } = createRequire(import.meta.url)('@vscode/ripgrep');
-  if (!fs.existsSync(rgPath) || binaryFormat(rgPath) !== 'pe') {
-    throw new Error('Windows packaging requires @vscode/ripgrep-win32-x64. Run pnpm install --frozen-lockfile on Windows.');
+function prepareAgentRipgrep() {
+  const runtime = targetRuntime();
+  const binary = platform === 'win' ? 'rg.exe' : 'rg';
+  const target = path.join(root, 'build', 'native.nosync', 'agent', binary);
+  const ripgrep = createRequire(createRequire(import.meta.url).resolve('@vscode/ripgrep'));
+  const provider = `@vscode/ripgrep-${runtime.nodePlatform}-${runtime.arch}`;
+  let source;
+  try { source = ripgrep.resolve(`${provider}/bin/${binary}`); }
+  catch { /* A cross-build may supply its target executable in the staging directory. */ }
+  source ??= hostMatchesTarget() ? undefined : target;
+  if (!source || !fs.existsSync(source) || binaryFormat(source) !== runtime.binaryFormat) {
+    throw new Error(`${runtime.label} packaging requires its pinned ripgrep executable (${provider}).`);
   }
-  const target = path.join(root, 'build', 'native.nosync', 'rg.exe');
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(rgPath, target);
+  if (source !== target) fs.copyFileSync(source, target);
+  if (platform !== 'win') fs.chmodSync(target, 0o755);
+  fs.rmSync(path.join(path.dirname(target), platform === 'win' ? 'rg' : 'rg.exe'), { force: true });
 }
 
 if (!hostMatchesTarget()) {
@@ -255,7 +253,6 @@ if (!hostMatchesTarget()) {
   assertClaudeAgentSdkForPlatform();
 }
 clearQuarantine();
-prepareIntelOpenCode();
-prepareWindowsRipgrep();
+prepareAgentRipgrep();
 if (platform === 'win' && hostMatchesTarget()) stageWindowsSpeechRuntime({ root });
 runElectronBuilder();
