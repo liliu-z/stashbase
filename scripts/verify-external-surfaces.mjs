@@ -11,7 +11,7 @@
  *   - SheetJS CDN tarball (`package.json` `devDependencies.xlsx`)
  *   - Outbound links (`shared/links.json`, including Discord invite validity)
  *   - Local offline contract checks (`shared/telemetry-destination.json`,
- *     installed `electron-updater` internal hooks, `opencode-ai` version sync)
+ *     installed `electron-updater` internal hooks, `@earendil-works/pi-coding-agent` version sync)
  *
  * Usage:
  *   pnpm verify:external-surfaces [--skip-network] [--json]
@@ -303,22 +303,22 @@ function checkOfflineContracts(pkg) {
     results.push(checkResult('electron-updater-hooks', 'fail', error instanceof Error ? error.message : String(error)));
   }
 
-  // 3. Bundled OpenCode version constant sync
+  // 3. Bundled Pi version constant sync
   try {
-    const runtimeSrc = fs.readFileSync(path.resolve('server/opencode-runtime.ts'), 'utf8');
-    const match = /BUNDLED_OPENCODE_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(runtimeSrc);
+    const runtimeSrc = fs.readFileSync(path.resolve('server/pi-runtime.ts'), 'utf8');
+    const match = /BUNDLED_PI_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(runtimeSrc);
     const runtimeVersion = match?.[1] ?? '';
-    const pkgVersion = pkg.dependencies?.['opencode-ai'] ?? '';
-    const ok = Boolean(runtimeVersion) && runtimeVersion === pkgVersion;
+    const pkgVersion = pkg.dependencies?.['@earendil-works/pi-coding-agent'] ?? '';
+    const ok = Boolean(runtimeVersion) && runtimeVersion === pkgVersion && pkg.dependencies?.['@earendil-works/pi-ai'] === runtimeVersion;
     results.push(checkResult(
-      'opencode-version-sync',
+      'pi-version-sync',
       ok ? 'pass' : 'fail',
       ok
-        ? `BUNDLED_OPENCODE_VERSION (${runtimeVersion}) matches package.json`
-        : `drift: opencode-runtime.ts="${runtimeVersion}" vs package.json="${pkgVersion}"`,
+        ? `BUNDLED_PI_VERSION (${runtimeVersion}) matches package.json`
+        : `drift: pi-runtime.ts="${runtimeVersion}" vs package.json="${pkgVersion}"`,
     ));
   } catch (error) {
-    results.push(checkResult('opencode-version-sync', 'fail', error instanceof Error ? error.message : String(error)));
+    results.push(checkResult('pi-version-sync', 'fail', error instanceof Error ? error.message : String(error)));
   }
 
   return results;

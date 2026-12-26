@@ -11,7 +11,6 @@ import { assertMacosArchitecture, assertMacosReleaseCredentials } from './macos-
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const afterPack = require('./after-pack-macos.cjs');
-const signMacosApp = require('./sign-macos-app.cjs');
 
 function source(relativePath) {
   return fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -85,8 +84,8 @@ test('macOS package configuration requires Developer ID signing and notarization
   assert.equal(pkg.build.afterSign, 'scripts/notarize-macos.cjs');
   assert.equal(mac.entitlements, 'build/entitlements.mac.plist');
   assert.equal(mac.entitlementsInherit, 'build/entitlements.mac.inherit.plist');
-  assert.equal(mac.sign, 'scripts/sign-macos-app.cjs');
-  assert.deepEqual(mac.binaries, ['Contents/Resources/opencode/opencode.exe']);
+  assert.equal(mac.sign, undefined);
+  assert.deepEqual(mac.binaries, ['Contents/Resources/agent/rg']);
   assert.equal(pkg.build.dmg.sign, false);
   assert.deepEqual(dmgEntries, ['/Applications']);
 
@@ -98,26 +97,7 @@ test('macOS package configuration requires Developer ID signing and notarization
     assert.doesNotMatch(entitlements, /allow-unsigned-executable-memory|get-task-allow/);
   }
 
-  const openCodeEntitlements = source('build/entitlements.mac.opencode.plist');
-  assert.match(openCodeEntitlements, /com\.apple\.security\.cs\.allow-jit/);
-  assert.match(openCodeEntitlements, /com\.apple\.security\.cs\.allow-unsigned-executable-memory/);
-  assert.doesNotMatch(openCodeEntitlements, /get-task-allow/);
 
-  const inherited = { entitlements: '/tmp/inherit.plist', hardenedRuntime: true };
-  const ordinary = '/tmp/StashBase.app/Contents/Frameworks/StashBase Helper.app';
-  const openCode = '/tmp/StashBase.app/Contents/Resources/opencode/opencode.exe';
-  assert.equal(signMacosApp.optionsForSignedFile(ordinary, inherited), inherited);
-  assert.equal(signMacosApp.isBundledOpenCode('C:\\StashBase.app\\Contents\\Resources\\opencode\\opencode.exe'), true);
-  assert.deepEqual(signMacosApp.optionsForSignedFile(openCode, inherited), {
-    ...inherited,
-    entitlements: path.join(root, 'build', 'entitlements.mac.opencode.plist'),
-  });
-  const wrappedOptionsForFile = signMacosApp.createOptionsForFile(() => inherited);
-  assert.deepEqual(
-    wrappedOptionsForFile(openCode),
-    signMacosApp.optionsForSignedFile(openCode, inherited),
-    'electron-osx-sign consumes optionsForFile synchronously',
-  );
 });
 
 test('macOS release adapters preserve the final signature and require its verification', () => {

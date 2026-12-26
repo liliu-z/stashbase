@@ -28,7 +28,7 @@ test('process shutdown evidence survives delivery without recounting its caught 
   };
   f.service.capture(event);
   markDiagnosticReported(error);
-  f.service.captureWarning(error, { source: 'server', operation: 'background.opencode-runtime' });
+  f.service.captureWarning(error, { source: 'server', operation: 'background.pi-runtime' });
   f.service.captureError(error, { source: 'server', operation: 'background.server' });
   f.service.capture({ ...event, outcome: 'closed_after_timeout', elapsed_ms: 4500, pipes_closed: true, diagnostic: undefined });
   await tick();
@@ -1256,7 +1256,7 @@ test('window retirement cancels each runtime turn while an unexpected socket los
   const { AgentSession } = await import('./agent.ts');
   const { CodexSession } = await import('./codex-session-runtime.ts');
   const { AntigravitySession } = await import('./antigravity-session-runtime.ts');
-  const { OpenCodePanelSession } = await import('./opencode-agent.ts');
+  const { PiPanelSession } = await import('./pi-agent.ts');
   const { liveSessionSet } = await import('./agent-session-registry.ts');
   const { telemetry } = await import('./telemetry.ts');
   const { attachAgentDiagnostics, beginAgentDiagnosticTurn } = await import('./error-reporting.ts');
@@ -1285,10 +1285,9 @@ test('window retirement cancels each runtime turn while an unexpected socket los
       const session = runtime === 'claude' ? new AgentSession(ws, windowId)
         : runtime === 'codex' ? new CodexSession(ws, windowId)
         : runtime === 'antigravity' ? new AntigravitySession(ws, windowId, undefined, undefined, undefined, undefined, undefined)
-        : new OpenCodePanelSession(ws, { windowId, folder: '/workspace' }, {
-          models: async () => [], client: async () => new Promise<never>(() => {}),
-          beginTurn() {}, endTurn() {},
-          onExit: () => () => {}, close: async () => {},
+        : new PiPanelSession(ws, { windowId, folder: '/workspace' }, {
+          start: async () => {}, channel: () => null, profiles: async () => [],
+          begin() {}, end() {}, diagnostic: () => undefined, release() {},
         });
       const turn_id = crypto.randomUUID();
       f.service.capture({ event: 'agent_turn_started', runtime, turn_id });

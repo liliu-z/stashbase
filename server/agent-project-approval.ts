@@ -6,7 +6,7 @@ import { agentClientEventSchema, clampAgentServerEvent, type AgentServerEvent } 
 export type ProjectApproval = Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'title' | 'input' | 'approvalScopes'>;
 export type ProjectApprovalDecision = { allowed: boolean };
 export type ProjectApprovalOutcome = 'card_shown' | 'card_allow' | 'card_deny' | 'card_switch_turbo' | 'card_cancelled' | 'card_timeout';
-export const PROJECT_APPROVAL_TIMEOUT_MS = 60_000;
+const PROJECT_APPROVAL_TIMEOUT_MS = 60_000;
 
 /** Host operations resolve their own cards before reading any source data. */
 export function createAgentProjectApproval(

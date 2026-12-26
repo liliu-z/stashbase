@@ -2,7 +2,7 @@
  * Transient composer-attachment storage and path validation.
  *
  * Files attached to a chat live outside any user project under a private temp
- * root (`stashbase-attachments`). Domain code (OpenCode, hosted agent
+ * root (`stashbase-attachments`). Domain code (Pi, hosted agent
  * attachments, history previews) validates and reads attachments here without
  * depending on Express route adapters.
  */

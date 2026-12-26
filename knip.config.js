@@ -16,7 +16,6 @@ export default {
         // electron-builder hooks and subprocess entries are loaded by filename.
         pkg.build.afterPack,
         pkg.build.afterSign,
-        pkg.build.mac.sign,
         'scripts/pnpm-list-for-electron-builder.mjs',
         'scripts/profiling/project-move.mjs',
         'scripts/profiling/speech-desktop.cjs',
@@ -39,8 +38,8 @@ export default {
         'scripts/**/*.{mjs,cjs,ts}',
       ],
       ignoreDependencies: [
-        'opencode-ai', 'vite',
-        // Loaded only for Windows packaging through createRequire(import.meta.url).
+        'vite',
+        // Resolved dynamically for native search and platform packaging.
         '@vscode/ripgrep',
         // Smoke fixtures resolve these through the owning package/workspace.
         '@fontsource-variable/inter', 'app-builder-lib', 'react-dom', 'zustand',

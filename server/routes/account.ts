@@ -51,7 +51,7 @@ import { installationAttribution, isDownloadId } from '../installation-attributi
 import { currentWindowId, getCurrentFolder } from '../folder.ts';
 import { asyncHandler } from '../http.ts';
 import { stopAgentRuntime } from '../agent-registry.ts';
-import { stopOpenCodeRuntime } from '../opencode-runtime.ts';
+import { stopPiRuntime } from '../pi-agent.ts';
 
 const PUBLIC_HOSTED_CODES = new Set([
   'agent_account_unavailable', 'auth_required', 'billing_checkout_closed', 'client_upgrade_required',
@@ -364,7 +364,7 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
   app.delete('/api/account', asyncHandler(async (_req, res) => {
     stopAgentRuntime('stashbase');
     const signingOut = signOutHostedAccount();
-    await stopOpenCodeRuntime();
+    await stopPiRuntime();
     await signingOut;
     // The tool catalog is per account; a later sign-in reads its own.
     res.json(await hostedAccountState());

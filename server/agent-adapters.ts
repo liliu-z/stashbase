@@ -16,12 +16,12 @@ import { antigravityHistory } from './antigravity-history.ts';
 import { claudeHistoryActions } from './claude-history.ts';
 import { codexHistoryActions } from './codex-history.ts';
 import {
-  attachOpenCodeWebSocket,
-  killActiveOpenCode,
-  killOpenCodeSessionsForFolder,
-  openCodeHistoryActions,
-} from './opencode-agent.ts';
-import { openCodeRuntimeAvailability } from './opencode-runtime.ts';
+  attachPiWebSocket,
+  killActivePi,
+  killPiSessionsForFolder,
+} from './pi-agent.ts';
+import { piHistoryActions } from './pi-history.ts';
+import { piRuntimeAvailability } from './pi-runtime.ts';
 
 const SHARED_PANEL_CAPABILITIES = {
   connection: true,
@@ -74,7 +74,7 @@ export const BUILT_IN_AGENT_ADAPTERS: readonly AgentAdapter[] = [
     history: antigravityHistory.actions(),
   },
   {
-    id: 'stashbase', label: 'StashBase Agent', vendor: 'StashBase · OpenCode',
+    id: 'stashbase', label: 'StashBase Agent', vendor: 'StashBase',
     capabilities: {
       ...SHARED_PANEL_CAPABILITIES,
       modes: AGENT_ACCESS_MODES,
@@ -86,10 +86,10 @@ export const BUILT_IN_AGENT_ADAPTERS: readonly AgentAdapter[] = [
       steering: false,
       titleHint: true,
     },
-    runtime: openCodeRuntimeAvailability,
-    attach: attachOpenCodeWebSocket,
-    stop: killActiveOpenCode,
-    stopFolder: killOpenCodeSessionsForFolder,
-    history: openCodeHistoryActions(),
+    runtime: piRuntimeAvailability,
+    attach: attachPiWebSocket,
+    stop: killActivePi,
+    stopFolder: killPiSessionsForFolder,
+    history: piHistoryActions(),
   },
 ];
