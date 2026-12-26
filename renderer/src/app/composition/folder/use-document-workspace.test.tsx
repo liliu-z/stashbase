@@ -33,6 +33,24 @@ describe('document workspace composition', () => {
     { name: 'root index.html landing page', files: ['index.html'], expected: 'index.html' },
     { name: 'root README.md does not auto-open', files: ['README.md'], expected: null },
     {
+      name: 'single template dashboard',
+      files: ['AGENTS.md', 'yearly-goals/AGENTS.md', 'yearly-goals/index.html'],
+      folders: ['yearly-goals'],
+      expected: 'yearly-goals/index.html',
+    },
+    {
+      name: 'multiple modules',
+      files: ['AGENTS.md', 'yearly-goals/AGENTS.md', 'yearly-goals/index.html'],
+      folders: ['yearly-goals', 'study-tutor'],
+      expected: null,
+    },
+    {
+      name: 'existing project with a dashboard',
+      files: ['AGENTS.md', 'notes.md', 'yearly-goals/AGENTS.md', 'yearly-goals/index.html'],
+      folders: ['yearly-goals'],
+      expected: null,
+    },
+    {
       name: 'index.html opens alongside README.md',
       files: ['README.md', 'index.html'],
       expected: 'index.html',
@@ -47,7 +65,7 @@ describe('document workspace composition', () => {
     { name: 'navigation before listing', files: ['index.html'], expected: null, navigate: true },
   ])(
     'opens the initial landing page as a kept tab once: $name',
-    async ({ files, expected, unreadable, navigate }) => {
+    async ({ files, folders, expected, unreadable, navigate }) => {
       const opens = expected !== null;
       const workspace = createWorkspaceRuntime(workspaceRuntimeOptions());
       const persistence = sessionPersistence();
@@ -63,6 +81,7 @@ describe('document workspace composition', () => {
             availability: unreadable ? 'unreadable' : 'available',
           }),
         ),
+        folders,
       );
       const { result, rerender } = renderHook(
         ({ currentListing }: { currentListing: WorkspaceListing | undefined }) => {

@@ -202,6 +202,25 @@ export function fileIsRestricted(file: WorkspaceFile): boolean {
   return file.availability === 'unreadable' || file.kind !== 'regular';
 }
 
+/** A single-module starter keeps its dashboard and instructions together.
+ * Ordinary nested sites and projects with other root content stay manual. */
+export function projectLandingPage({ files, folders }: WorkspaceListing): WorkspaceFile | undefined {
+  const root = files.find((file) => file.path === 'index.html');
+  if (root) return fileIsRestricted(root) ? undefined : root;
+
+  const topLevel = folders.filter((folder) => !folder.path.includes('/'));
+  const module = topLevel[0];
+  if (!module || topLevel.length !== 1 || folderIsRestricted(module)) return;
+  const prefix = module.path + '/';
+  if (files.some((file) => file.path !== 'AGENTS.md' && !file.path.startsWith(prefix))) return;
+  const hasInstructions = (path: string) =>
+    files.some((file) => file.path === path && !fileIsRestricted(file));
+  if (!hasInstructions('AGENTS.md') || !hasInstructions(prefix + 'AGENTS.md')) return;
+  return files.find(
+    (file) => file.path === prefix + 'index.html' && file.format === 'html' && !fileIsRestricted(file),
+  );
+}
+
 /** Generic previews also cover searchable formats with their own sidebar icons. */
 export function treeFileFormat(file: WorkspaceFile): ViewerFormat | 'spreadsheet' | 'subtitle' {
   if (file.format !== 'generic') return file.format;
