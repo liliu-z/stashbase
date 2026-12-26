@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
+
+function modeOf(file: string): number {
+  return fs.statSync(file).mode & 0o777;
+}
+
+test('atomic replacement keeps the existing file permissions', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX modes do not apply on Windows');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-atomic-mode-'));
+  try {
+    const target = path.join(root, 'config.json');
+    fs.writeFileSync(target, '{}', { mode: 0o600 });
+    assert.equal(modeOf(target), 0o600);
+
+    writeFileAtomic(target, '{"sync":true}');
+    assert.equal(modeOf(target), 0o600, 'sync replace must not widen a 0600 file');
+
+    await writeFileAtomicAsync(target, '{"async":true}');
+    assert.equal(modeOf(target), 0o600, 'async replace must not widen a 0600 file');
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"async":true}');
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('atomic write applies an explicit mode despite the umask', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX modes do not apply on Windows');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-atomic-mode-'));
+  const previousUmask = process.umask(0o077);
+  try {
+    const target = path.join(root, 'wrapper.sh');
+    writeFileAtomic(target, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(modeOf(target), 0o755);
+  } finally {
+    process.umask(previousUmask);
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
