@@ -155,7 +155,7 @@ export function registerLifecycle(dependencies: LifecycleDependencies): ProjectE
     senderWindow.once?.('closed', closed);
     try {
       const action = await dependencies.openFolderWindow(senderWindow, request.data.folderPath,
-        (window, path) => entries.request(window, path, controller.signal), controller.signal);
+        (window, path) => entries.request(window, path, controller.signal, 'manual'), controller.signal);
       if (!action) return failure('unavailable', 'That project could not be opened.');
       return projectOpenFolderWindowResponseSchema.parse({ action, ok: true });
     } catch (error) {
@@ -227,40 +227,69 @@ export function registerLifecycle(dependencies: LifecycleDependencies): ProjectE
 export function createProjectEntryCoordinator(timeoutMs = 30_000) {
   const pending = new Map<number, {
     request: ProjectEntryRequest;
+    window: BrowserWindow;
+    origin: 'automatic' | 'manual';
+    promise: Promise<void>;
     settle(error: string | null): void;
   }>();
   return {
     pending: (id: number) => pending.get(id)?.request ?? null,
-    request(window: BrowserWindow, folderPath: string, signal?: AbortSignal): Promise<void> {
+    request(
+      window: BrowserWindow,
+      folderPath: string,
+      signal?: AbortSignal,
+      origin: 'automatic' | 'manual' = 'automatic',
+    ): Promise<void> {
       if (signal?.aborted) return Promise.reject(new Error('Opening was cancelled.'));
       if (window.isDestroyed()) return Promise.reject(new Error('The project window closed.'));
-      const id = window.webContents.id;
-      if (pending.has(id)) return Promise.reject(new Error('A project is already opening.'));
-      return new Promise((resolve, reject) => {
-        const closed = () => settle('The project window closed before it was ready.');
-        const gone = () => settle('The project window stopped before it was ready.');
-        const aborted = () => settle('Opening was cancelled.');
-        const timer = setTimeout(() => settle('The project did not become ready. Try opening it again.'), timeoutMs);
-        const settle = (error: string | null) => {
-          pending.delete(id);
-          clearTimeout(timer);
-          window.removeListener('closed', closed);
-          window.webContents.removeListener?.('render-process-gone', gone);
-          signal?.removeEventListener('abort', aborted);
-          if (error && !window.isDestroyed()) {
-            try { window.webContents.send(PROJECT_ENTRY_CANCELLED_CHANNEL, { requestId: request.requestId }); }
-            catch { /* A destroyed renderer cannot acknowledge cancellation. */ }
-          }
-          if (error) reject(new Error(error)); else resolve();
-        };
-        const request = { folderPath, requestId: crypto.randomUUID() };
-        pending.set(id, { request, settle });
-        window.once('closed', closed);
-        window.webContents.once?.('render-process-gone', gone);
-        signal?.addEventListener('abort', aborted, { once: true });
-        try { window.webContents.send(PROJECT_ENTRY_REQUESTED_CHANNEL, request); }
-        catch { settle('The project window could not receive the entry request.'); }
+      const { webContents } = window;
+      const id = webContents.id;
+      const existing = pending.get(id);
+      if (existing) {
+        if (origin !== 'manual' || existing.origin !== 'automatic'
+            || existing.window !== window || existing.request.folderPath !== folderPath) {
+          return Promise.reject(new Error('A project is already opening.'));
+        }
+        // A click during automatic restore can wait for its exact entry. The
+        // original request still owns cancellation and the renderer's ACK.
+        if (!signal) return existing.promise;
+        let abort!: () => void;
+        const cancelled = new Promise<never>((_, reject) => {
+          abort = () => reject(new Error('Opening was cancelled.'));
+        });
+        signal.addEventListener('abort', abort, { once: true });
+        return Promise.race([existing.promise, cancelled]).finally(() => signal.removeEventListener('abort', abort));
+      }
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      const promise = new Promise<void>((done, failed) => {
+        resolve = done;
+        reject = failed;
       });
+      const request = { folderPath, requestId: crypto.randomUUID() };
+      const closed = () => settle('The project window closed before it was ready.');
+      const gone = () => settle('The project window stopped before it was ready.');
+      const aborted = () => settle('Opening was cancelled.');
+      const timer = setTimeout(() => settle('The project did not become ready. Try opening it again.'), timeoutMs);
+      const settle = (error: string | null) => {
+        pending.delete(id);
+        clearTimeout(timer);
+        window.removeListener('closed', closed);
+        webContents.removeListener?.('render-process-gone', gone);
+        signal?.removeEventListener('abort', aborted);
+        if (error && !window.isDestroyed()) {
+          try { webContents.send(PROJECT_ENTRY_CANCELLED_CHANNEL, { requestId: request.requestId }); }
+          catch { /* A destroyed renderer cannot acknowledge cancellation. */ }
+        }
+        if (error) reject(new Error(error)); else resolve();
+      };
+      pending.set(id, { request, window, origin, promise, settle });
+      window.once('closed', closed);
+      webContents.once?.('render-process-gone', gone);
+      signal?.addEventListener('abort', aborted, { once: true });
+      try { webContents.send(PROJECT_ENTRY_REQUESTED_CHANNEL, request); }
+      catch { settle('The project window could not receive the entry request.'); }
+      return promise;
     },
     finish(id: number, payload: unknown) {
       const parsed = projectEntryFinishedSchema.safeParse(payload);
