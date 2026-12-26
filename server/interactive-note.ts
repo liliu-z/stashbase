@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSafeAsync } from './file-paths.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
+import { beginLocalSyncChange, holdLocalSyncDiscovery } from './file-sync/events.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { BLANK_INTERACTIVE_NOTE } from './interactive-note-template.ts';
 import { normalizeProjectDirectoryPath, routeError } from './project-file-access.ts';
-import { runWithFolderRoot } from './folder.ts';
+import { getCurrentFolder, runWithFolderRoot } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { interactiveNoteCreateRequestSchema } from '../shared/protocols/http/files.ts';
 
@@ -24,6 +25,12 @@ export async function createProjectInteractiveNote(input: { path: unknown; name?
 }
 
 export async function createInteractiveNote(input: { parentPath: string; name?: string }): Promise<{ path: string; entryPath: string }> {
+  const release = holdLocalSyncDiscovery(getCurrentFolder());
+  try { return await createInteractiveNoteOnDisk(input); } finally { release(); }
+}
+
+async function createInteractiveNoteOnDisk(input: { parentPath: string; name?: string }): Promise<{ path: string; entryPath: string }> {
+  const publishSync = beginLocalSyncChange(getCurrentFolder());
   const parent = input.parentPath ? normalizeFolderRelativePath(input.parentPath, { writable: true, allowQuotes: true }) : '';
   if (input.name && /[\\/]/u.test(input.name)) throw Object.assign(new Error('Use a single folder name.'), { status: 400 });
   for (let ordinal = 1; ordinal <= 10_000; ordinal++) {
@@ -66,6 +73,7 @@ export async function createInteractiveNote(input: { parentPath: string; name?: 
       noteTreeChanged();
       throw error;
     }
+    publishSync({ kind: 'rescan' });
     noteTreeChanged();
     return { path: relative, entryPath: `${relative}/index.html` };
   }

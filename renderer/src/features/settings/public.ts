@@ -30,3 +30,7 @@ export { DeveloperTools, Settings } from './ui/settings';
 export type { SettingsSectionId, SettingsTarget } from './ui/settings-types';
 export { LocalComponentRecovery } from './ui/general/local-component-group';
 export { AppearanceMenu } from './ui/appearance/appearance-menu';
+
+export { createSyncSettingsAdapter } from './infrastructure/sync-api';
+export { syncText, syncReason, syncStatusLabel } from './ui/sync-copy';
+export type { SyncSettingsPort } from './application/sync-ports';

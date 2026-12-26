@@ -18,6 +18,7 @@ import {
 } from './hosted-account.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
+import { resolveCloudAgentReferences } from './file-sync/agent-reference.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import {
@@ -461,6 +462,9 @@ export class HostedAgentBroker {
         channel.diagnostic = diagnostic;
         const token = await this.dependencies.accessToken({ forceRefresh });
         signal.throwIfAborted();
+        const scopedBody = await resolveCloudAgentReferences(body, channel.project, turnId, signal);
+        if (scopedBody.length > MAX_BODY_BYTES) throw new RequestSizeLimitError(scopedBody.length);
+        signal.throwIfAborted();
         const requestAbort = new AbortController();
         let timedOut = false;
         const timer = responseTimeoutMs > 0 ? setTimeout(() => {
@@ -477,7 +481,7 @@ export class HostedAgentBroker {
               accept: request.headers.accept ?? 'text/event-stream, application/json',
               idempotencyKey, turnId,
             }),
-            body,
+            body: scopedBody,
             signal: timer ? AbortSignal.any([signal, requestAbort.signal]) : signal,
           });
         } catch (error) {

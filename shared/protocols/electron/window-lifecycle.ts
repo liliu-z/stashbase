@@ -50,3 +50,16 @@ export const windowAppearanceResponseSchema = z.object({ ok: z.literal(true) }).
 
 export type WindowAppearance = z.infer<typeof windowAppearanceSchema>;
 export type WindowContextReleaseReason = z.infer<typeof windowContextReleaseReasonSchema>;
+
+export const WINDOW_SYNC_CHECK_CHANNEL = 'window:sync-check';
+export const WINDOW_SYNC_READY_CHANNEL = 'window:sync-ready';
+export const windowSyncSubjectSchema = z.object({
+  root: z.string().min(1).max(4096),
+  path: z.string().max(4096).nullable(),
+});
+export const windowSyncRequestSchema = z.object({
+  subject: z.string().max(16_384),
+  requestId: z.string().uuid(),
+});
+export const windowSyncReadySchema = windowSyncRequestSchema.extend({ ready: z.boolean() });
+export type WindowSyncSubject = z.infer<typeof windowSyncSubjectSchema>;

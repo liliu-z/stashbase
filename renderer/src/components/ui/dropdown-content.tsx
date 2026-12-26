@@ -64,8 +64,8 @@ interface DropdownContentProps {
 
 // Inside the popup, Base UI's Menu.Item / Menu.RadioItem own the role,
 // aria-checked, tabIndex, roving highlight, typeahead, and Enter/Space/
-// click activation (activation synthesizes a click, so the row div's
-// onClick also fires for keyboard). The render div carries the Fluid
+// activation. The primitive receives the activation handler so non-native
+// items respond to both pointer clicks and keyboard activation. The div carries the Fluid
 // Functionalism visuals and the proximity-hover registration.
 function renderMenuItem({
   radio,
@@ -74,6 +74,7 @@ function renderMenuItem({
   disabled,
   closeOnClick,
   label,
+  activate,
   element,
   children: itemChildren,
 }: MenuItemRenderOptions) {
@@ -83,6 +84,7 @@ function renderMenuItem({
       closeOnClick={closeOnClick}
       disabled={disabled}
       label={label}
+      onClick={activate}
       render={element}
     >
       {itemChildren}
@@ -92,13 +94,20 @@ function renderMenuItem({
       closeOnClick={closeOnClick}
       disabled={disabled}
       label={label}
+      onClick={activate}
       render={element}
       value={value}
     >
       {itemChildren}
     </Menu.RadioItem>
   ) : (
-    <Menu.Item closeOnClick={closeOnClick} disabled={disabled} label={label} render={element}>
+    <Menu.Item
+      closeOnClick={closeOnClick}
+      disabled={disabled}
+      label={label}
+      onClick={activate}
+      render={element}
+    >
       {itemChildren}
     </Menu.Item>
   );

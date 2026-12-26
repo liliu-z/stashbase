@@ -45,3 +45,5 @@ export { projectAddModuleFailure } from './application/failure-messages';
 
 export { FileImport } from './ui/file-import';
 export type { FileImportChangeSummary } from './hooks/use-file-import';
+
+export type { ProjectSyncRows } from './application/project-sync';

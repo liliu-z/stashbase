@@ -23,6 +23,7 @@ import {
   unreadableDirectoryFailures,
   type SyncResult,
 } from './sync.ts';
+import { requestLocalSyncScan } from './file-sync/events.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { logger, errorMessage } from './log.ts';
 
@@ -170,6 +171,7 @@ export async function syncFolderNow(
 ): Promise<SyncResult> {
   const syncFolderRoot = filesystemPath.absolute(folderRoot);
   if (isProjectFolderRemovalInProgress(syncFolderRoot)) return cancelledResult();
+  requestLocalSyncScan(syncFolderRoot);
   const queueKey = filesystemPath.identity(syncFolderRoot);
   const scheduledGeneration = currentFolderSyncGeneration(syncFolderRoot);
   // Window-bound work has its own cancellation. Fresh requests can join a

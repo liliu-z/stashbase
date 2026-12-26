@@ -77,9 +77,11 @@ export function startPowerWakeMonitor(
   {
     intervalMs = WAKE_MONITOR_INTERVAL_MS,
     now = Date.now,
+    onWake,
   }: {
     intervalMs?: number;
     now?: () => number;
+    onWake?: () => void;
   } = {},
 ): () => void {
   let lastTick = now();
@@ -88,6 +90,7 @@ export function startPowerWakeMonitor(
     const elapsed = current - lastTick;
     lastTick = current;
     lifecycle.observeWakeTick(elapsed, current);
+    if (elapsed >= WAKE_GAP_THRESHOLD_MS) onWake?.();
   }, intervalMs);
   timer.unref();
   return () => clearInterval(timer);

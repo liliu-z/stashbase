@@ -136,3 +136,13 @@ export const hostedAllowanceRequest = createHostedAllowanceRequest(nativeBridge)
 // Do not pass the process-private capability to Agent or tool subprocesses.
 delete process.env.STASHBASE_AUTH_NETWORK_PORT;
 delete process.env.STASHBASE_AUTH_NETWORK_TOKEN;
+
+/** The native sync capability has no standalone fallback. */
+export async function syncNativeRequest(input: unknown, signal?: AbortSignal): Promise<boolean> {
+  try {
+    if (!relayAvailable(nativeBridge)) return false;
+    const reply = await relay(nativeBridge, '/sync-native', JSON.stringify(input), AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]), 10_000);
+    const value = await reply.json() as { ok?: boolean };
+    return reply.ok && value.ok === true;
+  } catch { return false; }
+}

@@ -40,12 +40,17 @@ import {
   registerAgentAdapter,
   stopAgentRuntime,
 } from './agent-registry.ts';
-import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
+import { onClose, ensureFolderHome, registeredFolderRoots, getActiveFolders } from './folder.ts';
 import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions } from './conversion.ts';
 import { flushDerivedManifestSync } from './derived-store.ts';
+import { appDataRoot } from './local-data.ts';
+import { readAppConfigStrict } from './app-config.ts';
+import { FileSyncService } from './file-sync/service.ts';
+import { mountFileSyncRoutes } from './routes/file-sync.ts';
+import { wakeLocalSync } from './file-sync/events.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
@@ -138,6 +143,12 @@ const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
 ensureFolderHome();
+const localSync = new FileSyncService({
+  enabled: process.env.STASHBASE_SYNC_BETA === '1',
+  directory: path.join(appDataRoot(), 'file-sync', 'path-v1'),
+  openRoots: () => getActiveFolders().map((folder) => folder.path),
+  configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
+});
 
 const app = express();
 const mcpHttpService = createMcpHttpService({ webPort: PORT });
@@ -286,7 +297,7 @@ mountInternalShutdownRoute(app, {
 });
 mountInternalPowerLifecycleRoute(app, {
   token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
-  record: (stage) => { powerLifecycle.record(stage); },
+  record: (stage) => { powerLifecycle.record(stage); if (stage === 'resume') wakeLocalSync(); },
 });
 
 // Static layer is mounted before the API routes for renderer bundle
@@ -342,6 +353,7 @@ app.use([
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
+mountFileSyncRoutes(app, localSync);
 mountPreferenceRoutes(app);
 mountSpeechRoutes(app);
 mountTelemetryRoutes(app);
@@ -610,7 +622,7 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 // conversion exits can clear in-flight state. Run the close ladder once, with a
 // hard ceiling so a stuck close can't keep us pinned.
 
-const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle);
+const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle, { onWake: wakeLocalSync });
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -634,6 +646,7 @@ async function shutdown(reason: string): Promise<void> {
   try {
     await runShutdownCleanup({
       closeSpeech,
+      closeLocalSync: async () => { await localSync.close(); },
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopOpenCodeRuntime(), closeAgentProcesses()]); },

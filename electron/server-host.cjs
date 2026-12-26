@@ -88,6 +88,7 @@ function createServerHost({
   lifecycleGate,
   onPortChanged,
   onClockSkew,
+  syncNative,
 }) {
   let currentPort = explicitPort ?? defaultPort;
   let serverLogPath = null;
@@ -280,7 +281,7 @@ function createServerHost({
           init.signal.throwIfAborted();
           return oauthSession.fetch(url, init);
         };
-        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init), oauthFetch, onClockSkew });
+        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init), oauthFetch, onClockSkew, syncNative });
       }
       const child = await startServer({
         packaged: app.isPackaged,

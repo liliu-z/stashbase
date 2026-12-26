@@ -49,6 +49,7 @@ import {
 import { queueConvertibleSource } from '../conversion-dispatch.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
+import { requestLocalSyncScan } from '../file-sync/events.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import type { UploadResult } from '../../shared/project-files.ts';
 
@@ -577,7 +578,7 @@ async function processUploadedFiles(
       out[i] = { file: name, error: errorMessage(err) };
     }
   }
-  if (out.some((x) => !x.error)) noteTreeChanged();
+  if (out.some((x) => !x.error)) { requestLocalSyncScan(folderAbs); noteTreeChanged(); }
   const payload: UploadResult = { files: out };
   res.json(payload);
   // Kick off conversions fire-and-forget. They handle their own async

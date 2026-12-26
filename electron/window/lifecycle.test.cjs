@@ -333,3 +333,31 @@ test('a gone renderer releases an outstanding close and a reloaded renderer need
   await setup.handlers.get('window:context-release-ready')(setup.event, { ...request, ready: false });
   assert.equal(await next, false);
 });
+
+test('sync native checks all editor acknowledgements and aborts Trash before OS invocation', async () => {
+  const setup=harness();
+  const query=setup.lifecycle.checkSyncEditors(setup.window,{root:'/project',path:'a.md'});
+  const [channel,payload]=setup.sent.at(-1);
+  assert.equal(channel,'window:sync-check');
+  await setup.handlers.get('window:sync-ready')(setup.event,{...payload,ready:false});
+  assert.equal(await query,false);
+  const {createSyncNative}=require('../../dist/electron/window/lifecycle.cjs');
+  const fs=require('node:fs'), os=require('node:os'), path=require('node:path'), crypto=require('node:crypto');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'sync-native-'));
+  try{
+    const file=path.join(root,'a.md');
+    fs.writeFileSync(file,'local');
+    const physical=stat=>[stat.dev,stat.ino,...(['darwin','win32'].includes(process.platform)&&stat.birthtimeNs>0n?[stat.birthtimeNs]:[])].join(':');
+    const stat=fs.lstatSync(file,{bigint:true});
+    let checks=0,trashed=false;
+    const controller=new AbortController();
+    const native=createSyncNative({cleanEditors:async()=>{
+      if(++checks===2) controller.abort();
+      return true;
+    },trashItem:async()=>{trashed=true;}});
+    const ok=await native({kind:'trash',root,path:'a.md',physical:physical(fs.statSync(root,{bigint:true})),
+      identity:physical(stat),version:[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':'),
+      digest:crypto.createHash('sha256').update('local').digest('hex')},controller.signal);
+    assert.equal(ok,false);assert.equal(trashed,false);assert.equal(fs.readFileSync(file,'utf8'),'local');
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});

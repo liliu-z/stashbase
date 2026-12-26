@@ -10,10 +10,13 @@
  * `onSwitch()`.
  */
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { identifyRootAsync, withinIoBudget } from './file-sync/root.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
+import { localSyncProjectRemoved, wakeLocalSync } from './file-sync/events.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
@@ -23,6 +26,7 @@ import {
   readAppConfigStrict as readConfigStrict,
   writeAppConfigStrict as writeConfigStrict,
   type RecentFolder,
+  type SyncProjectRemoval,
 } from './app-config.ts';
 
 // Type re-exports so existing `from './folder.ts'` type imports keep
@@ -388,6 +392,7 @@ export async function openProjectFolder(absPath: string, signal?: AbortSignal): 
       writeConfigStrict(registration.config);
       windowFolderVersions.set(windowId, {});
       currentFolders.set(windowId, current.path);
+      wakeLocalSync(current.path);
       return { changed, snapshot };
     }
     throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
@@ -514,6 +519,7 @@ export async function registerProjectFolderAsync(absPath: string, options: { sig
     if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
     options.signal?.throwIfAborted();
     writeConfigStrict(registration.config);
+    wakeLocalSync();
     return;
   }
   throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
@@ -565,14 +571,31 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
       storedFolderPathEqualsAsync(entry.scope, target)));
     const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
       storedFolderPathEqualsAsync(entry?.scope, target)));
+    const removed = list.filter((_, index) => matches[index]);
+    const removalEpoch = randomUUID();
+    const removalFences: SyncProjectRemoval[] = await Promise.all([...new Set(removed.map(member => filesystemPath.absolute(member.path)))].map(async root => {
+      try {
+        const identity = await withinIoBudget(identifyRootAsync(root));
+        return { root, epoch: removalEpoch, canonical: identity.canonical, physical: identity.physical };
+      } catch {
+        // The retained membership spelling is still durable evidence on a missing drive.
+        return { root, epoch: removalEpoch };
+      }
+    }));
     const current = readConfigStrict();
     if (JSON.stringify(current) !== revision) continue;
     const filtered = list.filter((_, index) => !matches[index]);
     if (filtered.length === list.length && !preferenceMatches.some(Boolean) && !scheduleMatches.some(Boolean)) return;
     current.recentFolders = filtered;
+    if (removalFences.length) {
+      const paths = new Set(removalFences.map(fence => fence.root));
+      const previous = Array.isArray(current.syncProjectRemovals) ? current.syncProjectRemovals : [];
+      current.syncProjectRemovals = [...previous.filter(fence => !paths.has(fence.root)), ...removalFences];
+    }
     if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
     if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
     writeConfigStrict(current);
+    localSyncProjectRemoved(target);
     return;
   }
   const err = new Error('project membership changed repeatedly; try again');

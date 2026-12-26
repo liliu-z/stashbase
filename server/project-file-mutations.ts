@@ -26,6 +26,7 @@ import {
 import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
 import { errorCode, logger } from './log.ts';
+import { beginLocalSyncChange, deferLocalSyncChanges } from './file-sync/events.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { fileChanged } from './text-file-transaction.ts';
 import { withProjectPathLock, type PathLockScope } from './project-path-lock.ts';
@@ -266,10 +267,12 @@ export async function moveProjectFile(
       if (bundleEntry) renames.push(bundleEntry);
       const linksSkipped: string[] = [];
       const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped, oldTarget.folderRel) : [];
+      const publishSync = beginLocalSyncChange(oldTarget.folderRoot);
       const undoDisk = await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel, bundleEntry);
-      const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan, true) : null;
+      const deferred = cascadeOn ? await deferLocalSyncChanges(() => applyRenamePlanAsync(linkPlan, true)) : null;
+      const applied = deferred?.result ?? null;
       if (applied?.failed.length) {
-        await applied.rollback();
+        await deferLocalSyncChanges(() => applied.rollback());
         try {
           await undoDisk();
         } catch (rollback) {
@@ -279,6 +282,8 @@ export async function moveProjectFile(
         }
         throw routeError(`failed to update links in ${applied.failed.map((failure) => failure.name).join(', ')}`, 500);
       }
+      for (const rename of renames) publishSync({ kind: 'move', from: filesystemPath.join(oldTarget.folderRoot,rename.old), to: filesystemPath.join(oldTarget.folderRoot,rename.new) });
+      deferred?.publish();
       noteTreeChanged();
 
       // Search reads files directly, so a move updates nothing for ordinary
@@ -352,7 +357,9 @@ export async function deleteProjectFile(
         throw routeError('source is not a regular file', 415, 'UNSUPPORTED_FORMAT');
       }
       await prepareFileOperation(target.folderRel);
+      const publishSync = beginLocalSyncChange(target.folderRoot);
       const removed = await deleteFileAsync(target.folderRel);
+      if (removed) publishSync({ kind: 'delete', path: sourcePath });
       try { deleteDerivedForSource(target.abs); }
       catch (err: unknown) { log.warn(`project delete: derived cleanup failed for ${target.abs}:`, err); }
       try { clearRecord(target.abs); }

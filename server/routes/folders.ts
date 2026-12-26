@@ -18,6 +18,7 @@ import { withProjectPathLock, type PathLockScope } from '../project-path-lock.ts
 import { logger } from '../log.ts';
 import { withGuardedActiveFolder, sendError } from '../http.ts';
 import { moveTargetAsync, renameWithRollback, type MutationTarget } from '../rename-helpers.ts';
+import { beginLocalSyncChange, deferLocalSyncChanges } from '../file-sync/events.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { clearRecordsUnder } from '../conversion-status.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
@@ -75,7 +76,9 @@ export function mount(app: express.Express): void {
           // wiped a populated folder".
           try { deleteDerivedUnderFolder(sourcePrefix); }
           catch (err: unknown) { log.warn(`delete_prefix: derived cleanup failed for ${p}:`, err); }
+          const publishSync = beginLocalSyncChange(requireCurrentFolder());
           const didRemove = await deleteFolderAsync(p);
+          if (didRemove) publishSync({ kind: 'delete', path: targetAbs });
           forgetFolderTurnChanges(sourcePrefix);
           if (didRemove) {
             noteTreeChanged();
@@ -140,6 +143,8 @@ export function mount(app: express.Express): void {
           ? await planRenameLinksAsync([{ kind: 'folder', old: oldPath, new: newPath }], linksSkipped)
           : [];
 
+        const publishSync = beginLocalSyncChange(requireCurrentFolder());
+        let publishLinkChanges: (() => void) | undefined;
         await renameWithRollback({
           kind: 'folder',
           from: oldPath,
@@ -153,14 +158,16 @@ export function mount(app: express.Express): void {
             if (oldPrefixIsRetrievalEligible) scheduleConversionRediscovery(oldSourcePrefix, oldPath);
           },
           afterDisk: async () => {
-            const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
+            const deferred = cascadeOn ? await deferLocalSyncChanges(() => applyRenamePlanAsync(linkPlan)) : null;
+            const applied = deferred?.result ?? null;
             try {
               if (applied?.failed.length) {
                 throw new Error(`failed to update links in ${applied.failed.map((f) => f.name).join(', ')}`);
               }
               forgetFolderTurnChanges(oldSourcePrefix);
+              publishLinkChanges = deferred?.publish;
             } catch (err) {
-              await applied?.rollback();
+              if (applied) await deferLocalSyncChanges(() => applied.rollback());
               throw err;
             }
           },
@@ -192,6 +199,8 @@ export function mount(app: express.Express): void {
               log.warn(`rename_folder: preparation status cleanup failed for ${oldPath}:`, err);
             }
             if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
+            publishSync({kind:'move',from:oldAbs,to:newAbs});
+            publishLinkChanges?.();
             noteTreeChanged();
             return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };
           },

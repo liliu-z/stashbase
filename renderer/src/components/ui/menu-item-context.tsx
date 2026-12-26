@@ -15,7 +15,13 @@
  */
 'use client';
 
-import { createContext, useContext, type ReactElement, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  type ReactElement,
+  type ReactNode,
+  type MouseEventHandler,
+} from 'react';
 
 import type { DomOrderRegistry } from '@/lib/use-dom-order-registry';
 
@@ -37,6 +43,7 @@ export interface MenuItemRenderOptions {
    *  false. */
   closeOnClick?: boolean | undefined;
   label: string;
+  activate?: MouseEventHandler<HTMLDivElement> | undefined;
   element: ReactElement;
   children: ReactNode;
 }

@@ -5,6 +5,7 @@ export function createDocumentWindowLifecycleAdapter(
   bridge: WindowLifecycleBridge,
 ): DocumentWindowLifecyclePort {
   return {
+    ...(bridge.onSyncCheck ? { onSyncCheck: bridge.onSyncCheck } : {}),
     onPrepareContextRelease: (handler, options) =>
       bridge.onPrepareContextRelease(
         (reason) => handler(reason === 'update-install' ? 'update' : 'close'),

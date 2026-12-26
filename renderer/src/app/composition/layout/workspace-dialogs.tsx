@@ -23,6 +23,8 @@ function isDeveloperShortcut(event: KeyboardEvent): boolean {
 /** Quick open and Settings, bound to their ports above the workspace. */
 export function WorkspaceDialogs({
   documents,
+  accountGeneration,
+  onCloudAgentReference,
   quickOpen,
   revisionPreview,
   settings,
@@ -30,6 +32,8 @@ export function WorkspaceDialogs({
   workspace,
 }: {
   documents: DocumentTabsRuntime | null;
+  accountGeneration?: string | null | undefined;
+  onCloudAgentReference?: (root: string, reference: string, path: string) => boolean;
   quickOpen: { close(): void; open: boolean };
   revisionPreview?: ReactNode;
   settings: SettingsCommand;
@@ -47,6 +51,11 @@ export function WorkspaceDialogs({
       setDeveloperOpen(true);
     }, [closeSettings]),
   );
+  const explicit = settings.projectSync;
+  const activeRoot = workspace?.scope.folder.path;
+  const root = explicit?.root ?? activeRoot;
+  const isCurrent = root === activeRoot;
+  const api = isCurrent ? dependencies.settings.syncApi : dependencies.settings.registeredSyncApi;
   return (
     <>
       {workspace && documents && (
@@ -66,6 +75,19 @@ export function WorkspaceDialogs({
         />
       )}
       <Settings
+        sync={
+          root && api
+            ? {
+                root,
+                api,
+                accountGeneration,
+                accountScoped: true,
+                explicit: Boolean(explicit),
+                targetGeneration: explicit?.accountGeneration,
+                ...(isCurrent ? { onAgentReference: onCloudAgentReference } : {}),
+              }
+            : undefined
+        }
         notifications={dependencies.notifications}
         agentRuntimeApi={dependencies.settings.agentRuntimeApi}
         appearanceApi={dependencies.settings.appearanceApi}

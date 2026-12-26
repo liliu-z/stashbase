@@ -77,6 +77,11 @@ interface TooltipProps {
    *  when one is present. */
   delayDuration?: number;
   className?: string;
+  /** Informational-only tooltips close on leaving the trigger and never intercept adjacent controls. */
+  nonInteractive?: boolean | undefined;
+  disabled?: boolean | undefined;
+  /** Additional accessible information while preserving the trigger name. */
+  description?: string | undefined;
   /** When true, forces the tooltip open. When false, forces it closed. When undefined, uses default hover/focus behavior. */
   forceOpen?: boolean | undefined;
   /** Follow the cursor along one axis while hovering the trigger — for tall
@@ -115,6 +120,9 @@ function Tooltip({
   sideOffset = 8,
   delayDuration,
   className,
+  nonInteractive,
+  disabled,
+  description,
   forceOpen,
   onOpenChange: onOpenChangeProp,
   followCursor,
@@ -151,6 +159,8 @@ function Tooltip({
   const tooltip = (
     <TooltipPrimitive.Root
       open={open}
+      disabled={disabled}
+      disableHoverablePopup={nonInteractive}
       onOpenChange={(v) => {
         setInternalOpen(v);
         onOpenChangeProp?.(v);
@@ -160,12 +170,18 @@ function Tooltip({
           left undefined, the trigger inherits it from the provider. */}
       <TooltipPrimitive.Trigger
         render={children}
+        {...(description && !disabled ? { 'aria-description': description } : {})}
         delay={delayDuration}
         onPointerMove={followCursor ? handleFollowMove : undefined}
       />
       <TooltipPrimitive.Portal container={portalContainer ?? undefined}>
-        <TooltipPrimitive.Positioner side={side} sideOffset={sideOffset} className="z-50">
+        <TooltipPrimitive.Positioner
+          side={side}
+          sideOffset={sideOffset}
+          className={cn('z-50', nonInteractive && 'pointer-events-none')}
+        >
           <TooltipPrimitive.Popup
+            {...(nonInteractive ? { role: 'tooltip', 'aria-hidden': !open || disabled } : {})}
             render={(props, state) => {
               const exiting = state.transitionStatus === 'ending';
               const contentChildren = content;

@@ -62,6 +62,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useProjectSync } from './composition/project/use-project-sync';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -222,6 +223,8 @@ function WorkspaceWindow() {
     workspace,
   });
 
+  const projectSync = useProjectSync(dependencies.settings.registeredSyncApi, chrome.settings);
+
   useAgentNotifications(runtime, dependencies.notifications, () => {
     chrome.settings.close();
     chrome.quickOpen.close();
@@ -378,6 +381,25 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onCloudAgentReference={(root, reference, path) => {
+                const target = runtime.activeSession();
+                const state = target.store.getState();
+                if (
+                  activeFolderRef.current?.path !== root ||
+                  state.scope.path !== root ||
+                  state.agent !== 'stashbase' ||
+                  state.draftLocked
+                )
+                  return false;
+                target.setDraft(
+                  [state.draft, 'Cloud file ' + path + ' ' + reference]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                );
+                chrome.settings.close();
+                chrome.navigator.selectMode('chats');
+                return true;
+              }}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -388,6 +410,7 @@ function WorkspaceWindow() {
                 ) : null
               }
               settings={chrome.settings}
+              accountGeneration={projectSync.generation}
               renderUpdatePreview={(closeDeveloper) =>
                 import.meta.env.DEV ? (
                   <UpdatePreview
@@ -458,6 +481,7 @@ function WorkspaceWindow() {
             onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
             preparationPending={preparation.policyPending}
             projectEntry={entry}
+            projectSync={projectSync.rows}
             settings={chrome.settings}
             sources={sources}
             workspace={workspace}
@@ -489,6 +513,7 @@ function WorkspaceWindow() {
         }
         welcome={
           <ProjectWelcome
+            projectSync={projectSync.rows}
             {...dependencies.project}
             templates={templates.band}
             entry={entry}

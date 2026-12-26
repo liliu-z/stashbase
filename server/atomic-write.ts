@@ -1,6 +1,6 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 /** Hidden sibling temp file with a short, target-independent name so atomic
  *  replacement stays on one filesystem without overflowing OS filename limits
@@ -9,16 +9,21 @@ import path from 'node:path';
 function temporarySibling(file: string): string {
   return path.join(
     path.dirname(file),
-    `.sb-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`,
+    `.sb-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp`,
   );
 }
 
-const WINDOWS_RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const CHMOD_UNSUPPORTED_CODES = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM']);
+const WINDOWS_RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const CHMOD_UNSUPPORTED_CODES = new Set([
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "ENOSYS",
+  "EPERM",
+]);
 const WINDOWS_RENAME_DELAYS_MS = [20, 50, 100, 200, 400];
 
 function isRetryableWindowsRenameError(err: unknown): boolean {
-  if (process.platform !== 'win32') return false;
+  if (process.platform !== "win32") return false;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   return Boolean(code && WINDOWS_RENAME_RETRY_CODES.has(code));
 }
@@ -30,52 +35,77 @@ function renameSyncWithWindowsRetry(tmp: string, file: string): void {
       fs.renameSync(tmp, file);
       return;
     } catch (err) {
-      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
+      if (
+        !isRetryableWindowsRenameError(err) ||
+        attempt >= WINDOWS_RENAME_DELAYS_MS.length
+      )
+        throw err;
       const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
     }
   }
 }
 
-async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<void> {
+async function renameAsyncWithWindowsRetry(
+  tmp: string,
+  file: string,
+  beforeRetry?: () => Promise<void>,
+): Promise<void> {
   let attempt = 0;
   for (;;) {
     try {
       await fs.promises.rename(tmp, file);
       return;
     } catch (err) {
-      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
+      if (
+        !isRetryableWindowsRenameError(err) ||
+        attempt >= WINDOWS_RENAME_DELAYS_MS.length
+      )
+        throw err;
       const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
       await new Promise((resolve) => setTimeout(resolve, delay));
+      await beforeRetry?.();
     }
   }
 }
 
 /** Write `data` to a temp sibling, then rename it over `file`. Creates the
  *  parent directory; removes the temp file when either step fails. */
-export function writeFileAtomic(file: string, data: string | Uint8Array, options: { mode?: number } = {}): void {
+export function writeFileAtomic(
+  file: string,
+  data: string | Uint8Array,
+  options: { mode?: number } = {},
+): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
   try {
-    fs.writeFileSync(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
+    fs.writeFileSync(
+      tmp,
+      data,
+      options.mode === undefined ? undefined : { mode: options.mode },
+    );
     renameSyncWithWindowsRetry(tmp, file);
   } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* best-effort */
+    }
     throw err;
   }
 }
 
 const LINK_FALLBACK_CODES = new Set([
-  'EACCES',
-  'EPERM',
-  'EXDEV',
-  'ENOSYS',
-  'ENOTSUP',
-  'EOPNOTSUPP',
+  "EACCES",
+  "EPERM",
+  "EXDEV",
+  "ENOSYS",
+  "ENOTSUP",
+  "EOPNOTSUPP",
   // Windows virtual drives (e.g. Google Drive) can reject regular-file
   // hard links with EISDIR. The exclusive fallback also rejects real
   // directory collisions without touching the existing entry.
-  'EISDIR',
+  "EISDIR",
 ]);
 
 export function canFallbackFromHardLinkError(error: unknown): boolean {
@@ -91,12 +121,23 @@ export function canFallbackFromHardLinkError(error: unknown): boolean {
 export async function writeFileAtomicAsync(
   file: string,
   data: string | Uint8Array,
-  options: { mode?: number; beforeRename?: () => Promise<void>; exclusive?: boolean } = {},
+  options: {
+    mode?: number;
+    beforeRename?: () => Promise<void>;
+    beforeStage?: () => Promise<void>;
+    beforeRetry?: () => Promise<void>;
+    exclusive?: boolean;
+    durable?: boolean;
+  } = {},
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
   try {
-    await fs.promises.writeFile(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
+    await options.beforeStage?.();
+    await fs.promises.writeFile(tmp, data, {
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.durable ? { flush: true } : {}),
+    });
     // Creation applies umask; an explicit mode (including a source file's
     // existing permissions) must survive replacement where the filesystem
     // supports POSIX chmod (FAT32/exFAT/SMB/cloud mounts may return ENOTSUP).
@@ -114,17 +155,38 @@ export async function writeFileAtomicAsync(
         await fs.promises.link(tmp, file);
       } catch (err: unknown) {
         if (!canFallbackFromHardLinkError(err)) throw err;
+        await options.beforeRename?.();
         await fs.promises.writeFile(file, data, {
-          flag: 'wx',
+          flag: "wx",
+          ...(options.durable ? { flush: true } : {}),
           ...(options.mode === undefined ? {} : { mode: options.mode }),
         });
       }
-      try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
+      try {
+        await fs.promises.rm(tmp, { force: true });
+      } catch {
+        /* best-effort */
+      }
     } else {
-      await renameAsyncWithWindowsRetry(tmp, file);
+      await renameAsyncWithWindowsRetry(tmp, file, options.beforeRetry);
+    }
+    if (options.durable && process.platform !== "win32") {
+      const parent = await fs.promises.open(
+        path.dirname(file),
+        fs.constants.O_RDONLY,
+      );
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
     }
   } catch (err) {
-    try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
+    try {
+      await fs.promises.rm(tmp, { force: true });
+    } catch {
+      /* best-effort */
+    }
     throw err;
   }
 }

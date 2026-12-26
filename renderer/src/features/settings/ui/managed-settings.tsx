@@ -1,11 +1,16 @@
+/** Compose the available Settings sections and scope project Sync to its current binding. */
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  Cloud,
   Bot,
   Type,
   UserRound,
   Settings as SettingsIcon,
   SlidersHorizontal,
 } from 'lucide-react';
+
+import type { SyncStatusView } from '@/features/settings/application/sync-ports';
 
 import { AccountPanel } from './account/account-panel';
 import { AdvancedPanel } from './advanced-panel';
@@ -16,9 +21,12 @@ import { NotificationsGroup } from './general/notifications-group';
 import { SettingsPane } from './rows';
 import type { SettingsProps } from './settings-types';
 import { SettingsShell, type SettingsSectionDef } from './shell';
+import { syncText } from './sync-copy';
+import { SyncPanel } from './sync-panel';
 
 export default function ManagedSettings({
   notifications,
+  sync,
   agentRuntimeApi,
   appearanceApi,
   mcpAccessApi,
@@ -34,6 +42,24 @@ export default function ManagedSettings({
   telemetryApi,
   voiceModelApi,
 }: SettingsProps) {
+  const client = useQueryClient();
+  const accountMatches =
+    !sync?.accountScoped ||
+    (sync.accountGeneration !== undefined &&
+      (!sync.explicit || sync.accountGeneration === sync.targetGeneration));
+  const syncStatus = useQuery<SyncStatusView>({
+    queryKey: ['settings', 'file-sync', sync?.root, sync?.accountGeneration, sync?.explicit],
+    queryFn: ({ signal }) =>
+      sync ? sync.api.status(sync.root, signal) : Promise.resolve({ available: false }),
+    enabled: open && Boolean(sync) && accountMatches,
+    refetchInterval: open && sync && accountMatches ? 3000 : false,
+  });
+  const currentSync =
+    accountMatches &&
+    !syncStatus.isError &&
+    (!sync?.accountScoped || syncStatus.data?.accountGeneration === sync?.accountGeneration)
+      ? syncStatus.data
+      : undefined;
   const sections: SettingsSectionDef[] = [
     {
       available: true,
@@ -42,6 +68,42 @@ export default function ManagedSettings({
       label: 'Account',
       render: () => <AccountPanel agentRuntimeApi={agentRuntimeApi} />,
     },
+    ...(sync && (currentSync?.available || sync.explicit)
+      ? ([
+          {
+            available: true,
+            icon: Cloud,
+            id: 'sync',
+            label: syncText('Sync'),
+            render: () =>
+              currentSync?.available ? (
+                <SyncPanel
+                  key={sync.root + ':' + currentSync.scope}
+                  root={sync.root}
+                  api={sync.api}
+                  status={currentSync}
+                  onAgentReference={sync.onAgentReference}
+                  refresh={() => {
+                    void syncStatus.refetch();
+                    void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
+                  }}
+                />
+              ) : (
+                <SettingsPane title={syncText('Project Sync')} lede={sync.root}>
+                  <p role="status" className="text-caption text-muted-foreground">
+                    {syncText(
+                      !accountMatches || syncStatus.isError
+                        ? 'Project or account changed. Reopen Sync settings.'
+                        : syncStatus.isPending || syncStatus.isFetching
+                          ? 'Loading project Sync…'
+                          : 'Project settings unavailable',
+                    )}
+                  </p>
+                </SettingsPane>
+              ),
+          },
+        ] as SettingsSectionDef[])
+      : []),
     appearanceApi
       ? {
           available: true,
