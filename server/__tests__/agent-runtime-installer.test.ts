@@ -892,7 +892,7 @@ test('the printed sign-in page reaches the status while the browser step runs', 
   assert.ok(codexStatus.signInAttempt?.id);
   assert.deepEqual(codexStatus, {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    message: 'Complete sign-in in your browser.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
     signInCommand: 'codex login',
     signInAttempt: { id: codexStatus.signInAttempt.id },
@@ -918,7 +918,7 @@ test('reauthentication after an expired login omits signInCommand while keeping 
   assert.ok(claudeStatus.signInAttempt?.id);
   assert.deepEqual(claudeStatus, {
     phase: 'authenticating',
-    message: 'Finish signing in to Claude in your browser — Claude may ask you to sign in again or click Authorize, and it can take a few minutes to connect.',
+    message: 'Complete sign-in in your browser — Claude may ask you to sign in again or click Authorize.',
     signInUrl: 'https://claude.ai/oauth/authorize?state=2',
     signInAttempt: { id: claudeStatus.signInAttempt.id, clientOpensBrowser: true },
   });
@@ -952,7 +952,7 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    message: 'Complete sign-in in your browser.',
     signInCommand: 'codex login',
     signInAttempt: { id: checking.signInAttempt.id },
   });
@@ -1018,7 +1018,7 @@ test('Antigravity sign-in tells the reader what to do while the runtime waits', 
   try {
     const status = coordinator.status('antigravity');
     assert.equal(status.phase, 'authenticating');
-    assert.equal(status.message, 'Finish signing in to Antigravity in your browser. Switch to the browser if it stays in the background.');
+    assert.equal(status.message, 'Complete sign-in in your browser.');
     assert.equal(status.signInUrl, undefined);
   } finally {
     finish();
@@ -1430,12 +1430,12 @@ echo "Setting up Claude..."
       verifyExecutable: (executable, label) => {
         verified = true;
         assert.equal(executable, installed);
-        assert.equal(label, 'Claude');
+        assert.equal(label, 'Claude Code');
       },
     });
     assert.equal(verified, true);
     assert.ok(updates.some((message) => /Setting up Claude/.test(message)));
-    assert.equal(updates.at(-1), 'Claude installed.');
+    assert.equal(updates.at(-1), 'Claude Code installed.');
   } finally {
     mock.restoreAll();
     if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
@@ -2110,7 +2110,7 @@ test('successful installation is recorded separately from the following sign-in 
 });
 
 test('Claude and Codex auth classification requires explicit positive evidence on exit 0', () => {
-  // Claude: positive JSON evidence (including pretty-printed output, warnings, and paths containing 401).
+  // Claude: positive JSON evidence (including pretty-printed output, warnings, API keys / custom gateways, and paths containing 401).
   assert.deepEqual(
     nativeAgentAuthState('claude', {
       status: 0,
@@ -2123,6 +2123,16 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     }),
     { state: 'signed-in' },
   );
+  for (const apiKeyPayload of [
+    { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' },
+    { loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' },
+    { loggedIn: true, authMethod: 'third_party', apiProvider: 'bedrock' },
+  ]) {
+    assert.deepEqual(
+      nativeAgentAuthState('claude', { status: 0, stdout: JSON.stringify(apiKeyPayload), stderr: '' }),
+      { state: 'signed-in' },
+    );
+  }
   assert.deepEqual(
     nativeAgentAuthState('claude', {
       status: 0,
@@ -2160,13 +2170,30 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     assert.deepEqual(nativeAgentAuthState('claude', ambiguous), { state: 'unknown' });
   }
 
-  // Codex: real CLI writes positive status to stderr (or stdout).
+  // Codex: real CLI writes positive status to stderr (or stdout), both legacy
+  // "Logged in" wording and newer "API key configured - sk-..." wording.
   assert.deepEqual(
     nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Logged in using ChatGPT\n' }),
     { state: 'signed-in' },
   );
   assert.deepEqual(
     nativeAgentAuthState('codex', { status: 0, stdout: '✓ Logged in using an API key\n', stderr: '' }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: '',
+      stderr: 'API key configured - sk-teamo***72185\nAuthentication is checked when you send a request.\n',
+    }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: '',
+      stderr: 'API key configured - sk-401***401\nAuthentication is checked when you send a request.\n',
+    }),
     { state: 'signed-in' },
   );
   // Signed-out must never become signed-in even on exit 0.
@@ -2193,6 +2220,7 @@ test('Claude and Codex auth classification requires explicit positive evidence o
     { status: 0, stdout: 'Codex Desktop 1.0.0\n', stderr: '' },
     { status: 0, stdout: 'Usage: codex login\n  status  Show whether you are logged in\n', stderr: '' },
     { status: 1, stdout: '', stderr: 'Logged in using ChatGPT\n' },
+    { status: 1, stdout: '', stderr: 'API key configured - sk-teamo***72185\n' },
   ]) {
     assert.deepEqual(nativeAgentAuthState('codex', ambiguous), { state: 'unknown' });
   }
@@ -2254,7 +2282,7 @@ process.exit(0);
     assert.equal(await agentIsAuthenticated('claude', executable), true);
 
     fs.writeFileSync(modeFile, 'empty');
-    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude sign-in/);
+    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude Code sign-in/);
   });
 
 test('polling sign-in lets the CLI finish flushing credentials during its exit grace window',

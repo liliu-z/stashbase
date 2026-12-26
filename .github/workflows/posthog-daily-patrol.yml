@@ -1,10 +1,9 @@
 name: Daily PostHog health patrol
 
 on:
-  # Off-peak daily schedule: 23:47 UTC (07:47 CST), ahead of the global 00:00 UTC
-  # midnight cron backlog and staggered 10 minutes after upstream-audit.yml (23:37 UTC).
-  schedule:
-    - cron: '47 23 * * *'
+  # Triggered daily at 23:37 UTC (07:37 CST) via workflow_dispatch by Cloudflare
+  # Cron (`scripts/cloudflare-cron/wrangler.toml`) to avoid GitHub Actions
+  # `on.schedule` multi-hour delays.
   workflow_dispatch:
     inputs:
       hours:

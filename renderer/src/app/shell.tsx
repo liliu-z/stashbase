@@ -28,17 +28,22 @@ import {
   useFolderStatus,
 } from '@/features/preparation/public';
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
+import type { TemplateTargetProject } from '@/features/templates/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
+  CreateProjectDialog,
+  displayFolderPath,
+  folderName,
+  FolderScopeDialog,
+  isTemporaryFolderPath,
+  parentFolderPath,
   ProjectWelcome,
   refreshFolderListing,
-  useProjectEntry,
-  useProjectEntryReceiver,
-  FolderScopeDialog,
-  CreateProjectDialog,
   useFiles,
   useHiddenFiles,
   useProject,
+  useProjectEntry,
+  useProjectEntryReceiver,
   useWorkspace,
   useWorkspaceSession,
 } from '@/features/workspace/public';
@@ -260,6 +265,15 @@ function WorkspaceWindow() {
     newTab,
   });
 
+  const activeFolderRef = useRef(activeFolder);
+  activeFolderRef.current = activeFolder;
+  const entryActionSurfaceRef = useRef<{
+    open: 'welcome' | 'sidebar';
+    dialog: 'welcome' | 'sidebar';
+  }>({
+    open: 'welcome',
+    dialog: 'welcome',
+  });
   const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
@@ -267,6 +281,40 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
+    (action) => {
+      if (action.kind === 'open_folder') {
+        const surface =
+          action.outcome === 'started'
+            ? (entryActionSurfaceRef.current.open = activeFolderRef.current ? 'sidebar' : 'welcome')
+            : entryActionSurfaceRef.current.open;
+        dependencies.recordUsage({
+          event: 'project_entry_action',
+          surface,
+          action: 'open_folder',
+          outcome: action.outcome,
+        });
+      } else if (action.kind === 'new_project') {
+        const surface =
+          action.outcome === 'started'
+            ? (entryActionSurfaceRef.current.dialog = activeFolderRef.current
+                ? 'sidebar'
+                : 'welcome')
+            : entryActionSurfaceRef.current.dialog;
+        dependencies.recordUsage({
+          event: 'project_entry_action',
+          surface,
+          action: 'new_project',
+          outcome: action.outcome,
+        });
+      } else {
+        dependencies.recordUsage({
+          event: 'template_interaction',
+          surface: entryActionSurfaceRef.current.dialog,
+          action: 'create_project_cancelled',
+          template_id: action.templateId,
+        });
+      }
+    },
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -276,8 +324,6 @@ function WorkspaceWindow() {
   const showDocuments = useCallback(() => {
     chrome.navigator.selectMode('documents');
   }, [chrome.navigator]);
-  const activeFolderRef = useRef(activeFolder);
-  activeFolderRef.current = activeFolder;
   const installedModuleDirs = useMemo(() => {
     if (!activeFolder || !listing) return undefined;
     const dirs = new Set<string>();
@@ -286,30 +332,57 @@ function WorkspaceWindow() {
     }
     return dirs;
   }, [activeFolder, listing]);
+  const existingProjects = useMemo<TemplateTargetProject[]>(() => {
+    const home = project?.homeDirectory ?? '';
+    const seen = new Set<string>();
+    const list: TemplateTargetProject[] = [];
+    if (activeFolder) {
+      seen.add(activeFolder.path);
+      list.push({
+        current: true,
+        description: 'Current project',
+        name: activeFolder.name,
+        path: activeFolder.path,
+      });
+    }
+    for (const item of project?.projects ?? []) {
+      if (seen.has(item.path) || isTemporaryFolderPath(item.path)) continue;
+      seen.add(item.path);
+      const parent = parentFolderPath(item.path);
+      list.push({
+        description: home ? displayFolderPath(parent, home) : parent,
+        name: folderName(item.path),
+        path: item.path,
+      });
+    }
+    return list;
+  }, [activeFolder, project]);
   const handleAddTemplate = useCallback(
-    async (mod: { readonly id: string }, signal: AbortSignal) => {
-      const targetFolderPath = activeFolderRef.current?.path;
-      if (!targetFolderPath) return;
+    async (mod: { readonly id: string }, targetFolderPath: string, signal: AbortSignal) => {
       const added = await workspaceDeps.adapters.createProject.addModule(
         targetFolderPath,
         mod.id,
         signal,
       );
-      if (signal.aborted || activeFolderRef.current?.path !== targetFolderPath) return;
-      refreshFolder(queryClient, targetFolderPath, {
-        documents: added.updatedFiles.map((filePath) => ({
-          folderPath: targetFolderPath,
-          path: filePath,
-        })),
-        listing: true,
-        scheduledTasks: true,
-        search: true,
-        status: true,
-      });
-      void refreshPromptShortcuts(queryClient, targetFolderPath);
-      workspace?.revealPath(added.dir);
+      if (signal.aborted) return;
+      if (activeFolderRef.current?.path === targetFolderPath) {
+        refreshFolder(queryClient, targetFolderPath, {
+          documents: added.updatedFiles.map((filePath) => ({
+            folderPath: targetFolderPath,
+            path: filePath,
+          })),
+          listing: true,
+          scheduledTasks: true,
+          search: true,
+          status: true,
+        });
+        void refreshPromptShortcuts(queryClient, targetFolderPath);
+        workspace?.revealPath(added.dir);
+      } else {
+        entry.select(targetFolderPath);
+      }
     },
-    [queryClient, workspace, workspaceDeps.adapters.createProject],
+    [entry, queryClient, workspace, workspaceDeps.adapters.createProject],
   );
   const handleBeforeBrowseTemplates = useCallback(() => {
     const targetFolderPath = activeFolderRef.current?.path;
@@ -322,8 +395,28 @@ function WorkspaceWindow() {
     activeFolder?.path ?? null,
     {
       addedDirs: installedModuleDirs,
+      existingProjects,
       onAddToProject: handleAddTemplate,
       onBeforeBrowse: handleBeforeBrowseTemplates,
+      onInteraction: (interaction) => {
+        if (interaction.action === 'browse_opened') {
+          dependencies.recordUsage({
+            event: 'template_interaction',
+            surface: interaction.surface,
+            action: 'browse_opened',
+          });
+          return;
+        }
+        if (interaction.action === 'create_project_started') {
+          entryActionSurfaceRef.current.dialog = interaction.surface;
+        }
+        dependencies.recordUsage({
+          event: 'template_interaction',
+          surface: interaction.surface,
+          action: interaction.action,
+          template_id: interaction.templateId,
+        });
+      },
       onOpenExternal: (href) => void dependencies.documents.openExternal(href),
     },
   );

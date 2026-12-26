@@ -17,8 +17,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  detect-changes:
+    name: Detect changed scopes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      speech: ${{ steps.scope.outputs.speech }}
+      renderer: ${{ steps.scope.outputs.renderer }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Classify changed files
+        id: scope
+        env:
+          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD_SHA: ${{ github.sha }}
+        run: node scripts/ci-change-scope.mjs
+
   source-build:
     name: Source build (${{ matrix.os }})
+    needs: detect-changes
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
@@ -57,11 +81,19 @@ jobs:
         run: pnpm test:toolchain
 
       # Static analysis, coverage, Story accessibility and catalog compilation
-      # run once. Other platforms retain behavior tests and native builds.
+      # run once on Linux when renderer/shared files changed. Non-renderer
+      # commits (e.g. server fixes or release version bumps) still run knip
+      # and build the renderer for Electron smoke. Other platforms retain core
+      # behavior tests and native builds.
       - name: Check supported renderer
         id: renderer-linux
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.detect-changes.outputs.renderer == 'true'
         run: pnpm check:web
+
+      - name: Build renderer and check unused code (non-renderer change)
+        id: renderer-linux-fast
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os == 'Linux' && needs.detect-changes.outputs.renderer != 'true' }}
+        run: pnpm check:unused && pnpm build:web
 
       - name: Test core renderer behavior
         timeout-minutes: 10
@@ -137,7 +169,7 @@ jobs:
         run: pnpm build:services && node scripts/packaging/check-built-workers.mjs
 
       - name: Smoke real Electron app lifecycle (Linux)
-        if: ${{ !cancelled() && steps.services.outcome == 'success' && steps.electron.outcome == 'success' && steps.renderer-linux.outcome == 'success' && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && steps.services.outcome == 'success' && steps.electron.outcome == 'success' && (steps.renderer-linux.outcome == 'success' || steps.renderer-linux-fast.outcome == 'success') && runner.os == 'Linux' }}
         run: xvfb-run -a pnpm test:electron:smoke:built
 
       - name: Smoke real Electron app lifecycle (macOS and Windows)
@@ -146,6 +178,8 @@ jobs:
 
   speech-native:
     name: Local speech (${{ matrix.os }})
+    needs: detect-changes
+    if: needs.detect-changes.outputs.speech == 'true'
     timeout-minutes: 20
     runs-on: ${{ matrix.os }}
     strategy:

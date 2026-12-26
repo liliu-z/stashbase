@@ -2,7 +2,13 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { agentDefinition, BUILT_IN_AGENT, CLAUDE_AGENT, CODEX_AGENT } from '@/test/fakes/agent';
+import {
+  agentDefinition,
+  ANTIGRAVITY_AGENT,
+  BUILT_IN_AGENT,
+  CLAUDE_AGENT,
+  CODEX_AGENT,
+} from '@/test/fakes/agent';
 
 import { AgentProviderControl } from './provider';
 
@@ -30,11 +36,94 @@ describe('agent composer provider control', () => {
         .getAllByRole('menuitemradio', { checked: true })
         .map((option) => option.getAttribute('aria-label')),
     ).toEqual(['StashBase Agent']);
-    for (const name of ['Codex', 'Claude']) {
+    for (const name of ['Codex', 'Claude Code']) {
       expect(screen.getByRole('menuitemradio', { name })).not.toBeNull();
     }
     await user.click(screen.getByRole('menuitemradio', { name: 'Codex' }));
     expect(onAgentChange).toHaveBeenCalledWith('codex');
+  });
+
+  it('folds uninstalled external agents behind Connect an agent while keeping installed ones visible even if sign-in expired', async () => {
+    const onConnectAgent = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AgentProviderControl
+        activeAgent={BUILT_IN_AGENT}
+        agents={[
+          BUILT_IN_AGENT,
+          { ...ANTIGRAVITY_AGENT, installed: false, ready: false },
+          { ...CLAUDE_AGENT, installed: true, needsSignIn: true, ready: false },
+          { ...CODEX_AGENT, installed: false, ready: false },
+        ]}
+        disabled={false}
+        onAgentChange={vi.fn()}
+        onConnectAgent={onConnectAgent}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
+
+    const radios = await screen.findAllByRole('menuitemradio');
+    expect(radios.map((option) => option.getAttribute('aria-label'))).toEqual([
+      'StashBase Agent',
+      'Claude Code',
+    ]);
+    const connectItem = screen.getByRole('menuitem', { name: /Connect an agent…/u });
+    expect(connectItem.textContent).toContain('Gemini, ChatGPT');
+    await user.click(connectItem);
+    expect(onConnectAgent).toHaveBeenCalledOnce();
+  });
+
+  it('hides Connect an agent once all external agents are installed', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentProviderControl
+        activeAgent={BUILT_IN_AGENT}
+        agents={[
+          BUILT_IN_AGENT,
+          { ...ANTIGRAVITY_AGENT, installed: true, ready: true },
+          { ...CLAUDE_AGENT, installed: true, needsSignIn: true, ready: false },
+          { ...CODEX_AGENT, installed: true, ready: true },
+        ]}
+        disabled={false}
+        onAgentChange={vi.fn()}
+        onConnectAgent={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
+
+    expect(await screen.findAllByRole('menuitemradio')).toHaveLength(4);
+    expect(screen.queryByRole('menuitem', { name: /Connect an agent…/u })).toBeNull();
+  });
+
+  it('keeps an active uninstalled external agent visible in the menu', async () => {
+    const user = userEvent.setup();
+    const missingCodex = { ...CODEX_AGENT, installed: false, ready: false };
+    render(
+      <AgentProviderControl
+        activeAgent={missingCodex}
+        agents={[
+          BUILT_IN_AGENT,
+          { ...ANTIGRAVITY_AGENT, installed: false, ready: false },
+          { ...CLAUDE_AGENT, installed: false, ready: false },
+          missingCodex,
+        ]}
+        disabled={false}
+        onAgentChange={vi.fn()}
+        onConnectAgent={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Provider: Codex' }));
+
+    const radios = await screen.findAllByRole('menuitemradio');
+    expect(radios.map((option) => option.getAttribute('aria-label'))).toEqual([
+      'StashBase Agent',
+      'Codex',
+    ]);
+    const connectItem = screen.getByRole('menuitem', { name: /Connect an agent…/u });
+    expect(connectItem.textContent).toContain('Gemini, Claude');
   });
 
   it('selects an unavailable Agent without starting setup or login', async () => {

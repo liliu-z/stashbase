@@ -11,6 +11,7 @@ const PlainTextEditor = lazy(async () => {
 
 export default function MarkdownViewer({
   active,
+  assetApi,
   exportApi,
   name,
   navigation,
@@ -24,6 +25,7 @@ export default function MarkdownViewer({
   sourceApi,
   status,
 }: DocumentViewerProps<
+  | 'assetApi'
   | 'navigation'
   | 'exportApi'
   | 'onAskAgent'
@@ -93,6 +95,7 @@ export default function MarkdownViewer({
             onOpenExternal={onOpenExternal}
             readingControl={renderReadingControl?.()}
             readOnly={surface.readOnly || surface.markdownMode === 'reading'}
+            resolveAssetUrl={assetApi.assetUrl}
             revision={{
               onPending: runtime.publishRevisionCount,
               state: surface.revision,

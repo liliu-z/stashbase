@@ -71,6 +71,7 @@ describe('agent catalog adapter', () => {
       }),
     );
     const { agents } = await adapter.prepareAgent('codex', 'bootstrap', signal);
+    expect(agents[0]?.installed).toBe(true);
     expect(agents[0]?.ready).toBe(false);
     expect(agents[0]?.setupFailure).toEqual({
       stage: 'mcp',

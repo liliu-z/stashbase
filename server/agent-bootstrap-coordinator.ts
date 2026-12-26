@@ -437,8 +437,8 @@ export class AgentBootstrapCoordinator {
   ): Promise<boolean> {
     if (action === 'login') {
       const browser = id === 'claude'
-        ? 'Finish signing in to Claude in your browser — Claude may ask you to sign in again or click Authorize, and it can take a few minutes to connect.'
-        : `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
+        ? 'Complete sign-in in your browser — Claude may ask you to sign in again or click Authorize.'
+        : 'Complete sign-in in your browser.';
       const refusal = this.refusedSignIns.get(id);
       const reauthenticate = refusal !== undefined;
       // External terminal sign-in is only auto-detected while status polling is

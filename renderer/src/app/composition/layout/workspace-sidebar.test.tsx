@@ -59,9 +59,7 @@ describe('account row', () => {
       // The dialog stays on its browser wait, so stopping it there offers the
       // choices again without leaving.
       const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
-      expect(
-        await dialog.findByText('Finish signing in to StashBase in your browser.'),
-      ).not.toBeNull();
+      expect(await dialog.findByText('Complete sign-in in your browser')).not.toBeNull();
       await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
       await userEvent
         .setup()
@@ -92,15 +90,15 @@ describe('account row', () => {
       await user.click(await screen.findByRole('button', { name: 'Retry' }));
       await user.click(await screen.findByRole('button', { name: 'Sign in' }));
       await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
-      await screen.findByText('Finish signing in to StashBase in your browser.');
+      await screen.findByText('Complete sign-in in your browser');
       // Closing the sign-in dialog cancels the browser wait with no lingering notice.
       await user.click(screen.getByRole('button', { name: 'Close' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
+      expect(screen.queryByText('Complete sign-in in your browser')).toBeNull();
       await user.click(screen.getByRole('button', { name: 'Settings' }));
       await user.click(await screen.findByRole('button', { name: 'Account' }, LAZY));
       const dialog = within(screen.getByRole('dialog', { name: 'Settings' }));
-      expect(dialog.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
+      expect(dialog.queryByText('Complete sign-in in your browser.')).toBeNull();
       expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Sign in' }).disabled).toBe(
         false,
       );

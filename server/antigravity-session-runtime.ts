@@ -19,7 +19,6 @@ import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './age
 import fs from 'node:fs';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
-import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import {
   nativeSessionTitle,
@@ -369,7 +368,12 @@ export class AntigravitySession extends AgentSessionBase {
       }
       const text = this.supportsSystemPromptAppend || this.instructionsSent
         ? prompt
-        : antigravityPromptWithInstructions(composeAgentRuntimeInstructions(), prompt);
+        : antigravityPromptWithInstructions(
+          this.sessionRuntimeInstructions(this.cwd ?? undefined, {
+            resumed: Boolean(this.conversationId),
+          }),
+          prompt,
+        );
       this.instructionsSent = true;
       agentDiagnosticStage(this.ws, 'runtime_dispatched');
 
@@ -426,7 +430,17 @@ export class AntigravitySession extends AgentSessionBase {
 
     const mcpServers = this.mcpServersForSession(this.windowId, this.attributionId);
     const meta = this.supportsSystemPromptAppend
-      ? { _meta: { antigravity: { systemPrompt: { append: composeAgentRuntimeInstructions() } } } }
+      ? {
+        _meta: {
+          antigravity: {
+            systemPrompt: {
+              append: this.sessionRuntimeInstructions(this.cwd ?? undefined, {
+                resumed: Boolean(this.conversationId),
+              }),
+            },
+          },
+        },
+      }
       : {};
 
     let rawSession: unknown;

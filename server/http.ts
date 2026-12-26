@@ -15,6 +15,8 @@ import { getCurrentFolder, runWithFolderRoot, runWithWindowId, WINDOW_ID_HEADER 
 
 const log = logger('http');
 
+export { HttpError, type HttpErrorOptions } from './http-error.ts';
+
 /** Standard error envelope: `{ error: string, code?: string }` with an
  *  HTTP status code chosen by the situation. `NO_FOLDER` translates a
  *  thrown `requireCurrentFolder` failure from the files layer into the
@@ -105,6 +107,18 @@ export async function withGuardedActiveFolder(
   } catch (err: unknown) {
     if (!res.headersSent) sendError(res, err);
   }
+}
+
+/** Wraps an async Express handler so rejected promises and synchronous throws
+ *  are forwarded to Express's error pipeline via `next(err)`. */
+export function asyncHandler(
+  fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<unknown> | unknown,
+): express.RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve()
+      .then(() => fn(req, res, next))
+      .catch(next);
+  };
 }
 
 /** Express middleware: 412 when no folder is currently open. Mounted on

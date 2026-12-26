@@ -68,6 +68,9 @@ export interface MentionEditorHandle {
 export interface MentionEditorProps {
   appendSnapshot?: { before: string; after: string } | null | undefined;
   ctx: InputMessageEditorContext;
+  /** Whose draft this is, when one mounted editor serves several in turn, as
+   *  Chat does. Undo starts over whenever it changes. */
+  draftOwner?: object;
   /** Paths whose `@path` runs in an externally supplied value become chips. */
   chipPaths: readonly string[];
   /** Per-path state shown as a dot in the chip; absent means ready. */
@@ -103,6 +106,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       chipPaths,
       appendSnapshot,
       ctx,
+      draftOwner,
       listbox,
       onMentionAdded,
       onMentionPathsChange,
@@ -132,6 +136,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     appendRef.current = appendSnapshot;
     const dismissedRef = useRef(false);
     const suppressOwner = useRef(false);
+    const undoOwner = useRef(draftOwner);
+    const undoHistory = useRef(new Compartment());
     const editable = useRef(new Compartment());
     const placeholderCompartment = useRef(new Compartment());
     const attributes = useRef(new Compartment());
@@ -235,22 +241,11 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         if (!ctxRef.current.disabled) ctxRef.current.submit(options);
         return true;
       };
-      // Tab on an empty field takes the placeholder as the draft when the
-      // composer says it is a request, and only then: a hint is not a draft.
-      const acceptPlaceholder = (target: EditorView) => {
-        const field = ctxRef.current;
-        if (!field.acceptPlaceholder || field.disabled || target.state.doc.length > 0) return false;
-        target.dispatch({
-          changes: { from: 0, insert: field.placeholder },
-          selection: { anchor: field.placeholder.length },
-        });
-        return true;
-      };
       const view = new EditorView({
         parent: host,
         state: EditorState.create({
           extensions: [
-            history(),
+            undoHistory.current.of(history()),
             invertedEffects.of((transaction) =>
               transaction.effects.flatMap((effect) => {
                 if (effect.is(addMention)) return [removeMention.of(effect.value)];
@@ -276,7 +271,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
               { key: 'Enter', run: () => runListboxKey('Enter') || submit() },
               { key: 'Alt-Enter', run: () => submit({ queue: true }) },
               { key: 'Shift-Enter', run: insertNewline },
-              { key: 'Tab', run: (target) => runListboxKey('Tab') || acceptPlaceholder(target) },
+              { key: 'Tab', run: () => runListboxKey('Tab') },
               { key: 'Escape', run: () => runListboxKey('Escape') },
               { key: 'Backspace', run: (target) => deleteMentionSelection(target, true) },
               { key: 'Delete', run: (target) => deleteMentionSelection(target, false) },
@@ -429,7 +424,12 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       // The skill is projected after the value so a re-synced document keeps
       // the armed token, whichever of the two changed.
       projectSkill(view, skill);
-    }, [appendSnapshot, chipPaths, ctx.value, skill]);
+      if (undoOwner.current === draftOwner) return;
+      undoOwner.current = draftOwner;
+      // Removing the extension drops its recorded edits; adding it starts over.
+      view.dispatch({ effects: undoHistory.current.reconfigure([]) });
+      view.dispatch({ effects: undoHistory.current.reconfigure(history()) });
+    }, [appendSnapshot, chipPaths, ctx.value, draftOwner, skill]);
 
     return (
       <div

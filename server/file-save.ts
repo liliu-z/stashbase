@@ -4,22 +4,17 @@ import { detectEditableTextFormat, detectFormat, isDelimitedTextFile, isDerivedN
 import { fileChanged, readTextSnapshotAsync, replaceTextSnapshotAsync, withTextFileTransaction } from './text-file-transaction.ts';
 import { contentSizeError, shouldIndexFilePath } from './indexable.ts';
 import { errorMessage, logger } from './log.ts';
+import { HttpError } from './http-error.ts';
 import { preserveTextSourceFormat } from './markdown-source-format.ts';
 import { noteTreeChanged } from './watcher.ts';
 
 const log = logger('file-save');
 
-function fileWriteError(message: string, status = 400, code = 'INVALID_FILE_WRITE'): Error {
-  const err = new Error(message);
-  (err as any).status = status;
-  (err as any).code = code;
-  return err;
-}
 
 export function validateEditableFileWrite(name: string): void {
   validateTextFileWrite(name);
   if (!detectEditableTextFormat(name)) {
-    throw fileWriteError('unsupported editable format', 415, 'UNSUPPORTED_FORMAT');
+    throw new HttpError('unsupported editable format', 415, 'UNSUPPORTED_FORMAT');
   }
 }
 
@@ -28,13 +23,13 @@ function validateTextFileWrite(name: string): void {
   try {
     normalized = normalizeFolderRelativePath(name, { writable: true, allowQuotes: true });
   } catch (err: unknown) {
-    throw fileWriteError(errorMessage(err));
+    throw new HttpError(errorMessage(err), 400, 'INVALID_FILE_WRITE');
   }
   if (isDerivedNoteName(normalized)) {
-    throw fileWriteError('cannot edit app-maintained derived notes', 400, 'DERIVED_PATH_FORBIDDEN');
+    throw new HttpError('cannot edit app-maintained derived notes', 400, 'DERIVED_PATH_FORBIDDEN');
   }
   if (isKnownBinaryFile(normalized)) {
-    throw fileWriteError('unsupported editable format: binary files cannot be written as text', 415, 'UNSUPPORTED_FORMAT');
+    throw new HttpError('unsupported editable format: binary files cannot be written as text', 415, 'UNSUPPORTED_FORMAT');
   }
 }
 

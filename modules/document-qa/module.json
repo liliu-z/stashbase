@@ -3,7 +3,7 @@
   "name": "Document Q&A",
   "category": "documents",
   "description": "Get cited answers from your PDFs, spreadsheets, and docs.",
-  "about": "Turn dense local documents—PDFs, spreadsheets, Word docs, contracts, or papers—into clear answers you can verify.\n\n1. Get a quick brief: open any file or folder and click \"Brief me\" for a one-page summary with key points, numbers, and conflicts.\n\n2. Verify every claim: ask questions across multiple files with page, heading, or sheet citations, and save clean summaries or comparison tables to notes/ at the project root.",
+  "about": "1. Open a file or folder and click \"Brief me\". The agent summarizes the key points, numbers, and any contradictions.\n\n2. Ask questions across your files and get cited answers. You can also ask it to save summaries to notes/.",
   "dir": "document-qa",
   "order": 2,
   "shortcuts": [

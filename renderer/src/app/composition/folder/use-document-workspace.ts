@@ -17,10 +17,7 @@ import {
   type WorkspaceRuntime,
   type WorkspaceSessionController,
 } from '@/features/workspace/public';
-import {
-  isProjectInstructionFileName,
-  SHORTCUTS_FILE_NAME,
-} from '@/protocols/http/prompt-shortcuts';
+import { isShortcutsFilePath } from '@/protocols/http/prompt-shortcuts';
 import { SCHEDULE_FILE_NAME } from '@/protocols/http/scheduled-tasks';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
@@ -68,10 +65,7 @@ export function useDocumentWorkspace(
             if (scope.source.path === SCHEDULE_FILE_NAME) {
               void refreshScheduledTasks(queryClient, scope.source.folderPath);
             }
-            if (
-              scope.source.path === SHORTCUTS_FILE_NAME ||
-              isProjectInstructionFileName(scope.source.path)
-            ) {
+            if (isShortcutsFilePath(scope.source.path)) {
               void refreshPromptShortcuts(queryClient, scope.source.folderPath);
             }
           },
@@ -110,9 +104,7 @@ export function useDocumentWorkspace(
     if (!listing) return;
     // Decide once per project entry, including when no landing page exists.
     initialized.current = runtime;
-    const landing =
-      listing.files.find((file) => file.path === 'index.html') ??
-      listing.files.find((file) => file.path === 'README.md');
+    const landing = listing.files.find((file) => file.path === 'index.html');
     if (landing && !fileIsRestricted(landing)) {
       void runtime.open({ folderPath: runtime.scope.folderPath, path: landing.path });
     }

@@ -57,6 +57,8 @@ jobs:
     with:
       tag: ${{ needs.select-tag.outputs.tag }}
 
+  # Runs in parallel as an advisory compatibility signal (posts Feishu digest)
+  # without blocking release drafting/packaging on external upstream outages.
   upstream-audit:
     needs: select-tag
     if: needs.select-tag.outputs.tag != '' && inputs.skip_upstream_audit != true
@@ -66,12 +68,10 @@ jobs:
     secrets: inherit
 
   prepare-draft:
-    needs: [select-tag, release-ci-gate, upstream-audit]
+    needs: [select-tag, release-ci-gate]
     if: >-
-      always() &&
       needs.select-tag.outputs.tag != '' &&
-      needs.release-ci-gate.result == 'success' &&
-      (needs.upstream-audit.result == 'success' || needs.upstream-audit.result == 'skipped')
+      needs.release-ci-gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

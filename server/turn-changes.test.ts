@@ -315,3 +315,32 @@ test('a temporarily missing project root (ENOENT) neither reports files deleted 
   const afterRecovery = await finishTurn(recoveredBaseline);
   assert.equal(afterRecovery, null);
 });
+
+test('trackAgentTurns forwards created root AGENTS.md and telemetryTurnId to onTurnChanges', async (t) => {
+  const folder = tempFolder(t);
+  const ws = fakeSocket();
+  const observed: Array<{ files: Array<{ path: string; change: string }>; turnId?: string }> = [];
+  trackAgentTurns(ws as never, folder, {
+    onTurnChanges: (changes, turnId) => {
+      observed.push({
+        files: changes.files.map((entry) => ({ path: entry.path, change: entry.change })),
+        ...(turnId ? { turnId } : {}),
+      });
+    },
+  });
+  const delivered: string[] = [];
+  ws.on('message', (raw: Buffer) => delivered.push(String(raw)));
+
+  const telemetryTurnId = '11111111-2222-4333-8444-555555555555';
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'set up this project', telemetryTurnId })));
+  await until(() => (delivered.length === 1 ? true : undefined));
+  ws.send(JSON.stringify({ t: 'turn-start' }));
+  const agentsPath = write(folder, 'AGENTS.md', '# Project\n');
+  ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+
+  await until(() => (observed.length === 1 ? true : undefined));
+  assert.deepEqual(observed[0], {
+    files: [{ path: agentsPath, change: 'created' }],
+    turnId: telemetryTurnId,
+  });
+});

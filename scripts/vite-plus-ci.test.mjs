@@ -113,42 +113,61 @@ function scriptCalls(command) {
 }
 
 test('source validation builds each target once and reuses it for Electron smoke', () => {
-  const steps = readWorkflow('.github/workflows/ci.yml').jobs['source-build'].steps;
+  const workflow = readWorkflow('.github/workflows/ci.yml');
+  const steps = workflow.jobs['source-build'].steps;
+  assert.equal(workflow.jobs['source-build'].needs, 'detect-changes');
+  assert.equal(workflow.jobs['speech-native'].needs, 'detect-changes');
+  assert.equal(workflow.jobs['speech-native'].if, "needs.detect-changes.outputs.speech == 'true'");
+
   const platforms = ['Linux', 'Windows', 'macOS'];
-  const commands = platforms.map((os) => [os, steps.filter((step) => {
+  const evalSteps = (os, rendererChanged) => steps.filter((step) => {
     if (!step.if) return true;
     if (step.if === hostCheckCondition || step.if === dependencyCheckCondition) return true;
     for (const target of platforms) {
       if (step.if === `\${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == '${target}' }}`) return os === target;
     }
     if (step.if === "${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os != 'Linux' }}") return os !== 'Linux';
-    if (step.if === `${smokeConditionPrefix}steps.renderer-linux.outcome == 'success' && runner.os == 'Linux' }}`) return os === 'Linux';
+    if (step.if === "${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os == 'Linux' && needs.detect-changes.outputs.renderer != 'true' }}") {
+      return os === 'Linux' && !rendererChanged;
+    }
+    if (step.if === `${smokeConditionPrefix}(steps.renderer-linux.outcome == 'success' || steps.renderer-linux-fast.outcome == 'success') && runner.os == 'Linux' }}`) {
+      return os === 'Linux';
+    }
     if (step.if === `${smokeConditionPrefix}steps.renderer-native.outcome == 'success' && runner.os != 'Linux' }}`) return os !== 'Linux';
+    if (step.if === "runner.os == 'Linux' && needs.detect-changes.outputs.renderer == 'true'") return os === 'Linux' && rendererChanged;
     if (step.if === "runner.os == 'Linux'") return os === 'Linux';
     if (step.if === "runner.os != 'Linux'") return os !== 'Linux';
     assert.fail(`Review the CI selection rule: ${step.if}`);
-  }).map((step) => step.run ?? '').join('\n')]);
-  commands.push(['local', 'pnpm check:all']);
-  for (const [platform, command] of commands) {
+  }).map((step) => step.run ?? '').join('\n');
+
+  const scenarios = [
+    ...platforms.map((os) => ({ label: os, os, rendererChanged: true, command: evalSteps(os, true) })),
+    { label: 'Linux (non-renderer)', os: 'Linux', rendererChanged: false, command: evalSteps('Linux', false) },
+    { label: 'local', os: 'local', rendererChanged: true, command: 'pnpm check:all' },
+  ];
+  for (const { label, os, rendererChanged, command } of scenarios) {
     const calls = scriptCalls(command);
     for (const name of ['build:web', 'build:electron-boundary', 'build:server', 'build:mcp', 'test:electron:smoke:built']) {
-      assert.equal(calls.filter((call) => call === name).length, 1, `${platform}: ${name} must run once`);
+      assert.equal(calls.filter((call) => call === name).length, 1, `${label}: ${name} must run once`);
     }
     assert.ok(calls.indexOf('build:web') < calls.indexOf('test:electron:smoke:built'));
     assert.ok(calls.indexOf('build:electron-boundary') < calls.indexOf('test:electron:smoke:built'));
-    const complete = platform === 'Linux' || platform === 'local';
+    const fullRenderer = (os === 'Linux' && rendererChanged) || os === 'local';
     for (const name of ['check:renderer-architecture', 'typecheck:web', 'test:renderer:coverage', 'test:renderer:a11y']) {
-      assert.equal(calls.filter((call) => call === name).length, complete ? 1 : 0, `${platform}: ${name}`);
+      assert.equal(calls.filter((call) => call === name).length, fullRenderer ? 1 : 0, `${label}: ${name}`);
     }
-    assert.equal(calls.includes('test:renderer'), !complete, `${platform}: renderer behavior remains covered`);
+    if (os === 'Linux' && !rendererChanged) {
+      assert.ok(calls.includes('check:unused'), 'non-renderer Linux CI still runs check:unused');
+    }
+    assert.equal(calls.includes('test:renderer'), os !== 'Linux' && os !== 'local', `${label}: renderer behavior remains covered`);
     for (const [name, target] of [
       ['test:release-gate', 'Linux'], ['test:inventory', 'Linux'],
       ['test:macos-signing', 'macOS'], ['test:windows-signing', 'Windows'],
     ]) {
-      assert.equal(calls.includes(name), platform === 'local' || platform === target, `${platform}: ${name}`);
+      assert.equal(calls.includes(name), os === 'local' || os === target, `${label}: ${name}`);
     }
     for (const name of ['test:updates', 'test:package-inputs', 'test:server', 'test:opencode:native']) {
-      assert.ok(calls.includes(name), `${platform}: ${name}`);
+      assert.ok(calls.includes(name), `${label}: ${name}`);
     }
   }
 });

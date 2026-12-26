@@ -551,7 +551,7 @@ export const SetupProgress: Story = {
   args: {
     empty: true,
     preparation: {
-      note: 'Finish signing in to Codex in your browser.',
+      note: 'Complete sign-in in your browser.',
       signInUrl: 'https://auth.openai.com/oauth/authorize',
       step: 'sign-in',
     },
@@ -560,7 +560,7 @@ export const SetupProgress: Story = {
   play: async () => {
     await requestSetup();
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await screen.findByRole('button', { name: 'Open sign-in page' });
+    await screen.findByRole('button', { name: 'Open in browser' });
   },
 };
 

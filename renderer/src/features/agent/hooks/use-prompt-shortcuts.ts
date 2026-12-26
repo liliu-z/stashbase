@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { ShortcutsError, type ShortcutsPort } from '@/features/agent/application/ports';
-import type { ProjectShortcuts, ShortcutDraft } from '@/features/agent/domain/prompt-shortcuts';
+import type { ShortcutDraft } from '@/features/agent/domain/prompt-shortcuts';
 import { isScopeLostError } from '@/shared/domain/feature-error';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
@@ -56,26 +56,5 @@ export function usePromptShortcuts(
       throw reason;
     }
   }
-  async function dismissSuggestion(suggestionId: string) {
-    if (!port) return;
-    const signal = signalFor(`dismiss:${suggestionId}`);
-    await client.cancelQueries({ queryKey });
-    client.setQueryData<ProjectShortcuts>(queryKey, (current) =>
-      current
-        ? {
-            ...current,
-            suggestions: (current.suggestions ?? []).filter((item) => item.id !== suggestionId),
-          }
-        : current,
-    );
-    try {
-      const result = await port.dismissSuggestion(folder, suggestionId, signal);
-      if (signal.aborted) return;
-      await client.cancelQueries({ queryKey });
-      if (!signal.aborted) client.setQueryData(queryKey, result);
-    } catch {
-      if (!signal.aborted) void client.invalidateQueries({ queryKey });
-    }
-  }
-  return { query, change, dismissSuggestion };
+  return { query, change };
 }

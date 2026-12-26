@@ -20,7 +20,6 @@ import {
   undescribedAgent,
 } from '@/features/agent/domain/agent-catalog';
 import { fileContextItem } from '@/features/agent/domain/draft-context';
-import { emptyChatShortcutItems } from '@/features/agent/domain/prompt-shortcuts';
 import {
   agentCanChangeAgent,
   agentSkills,
@@ -31,7 +30,6 @@ import {
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
 import { canTryStashBase, latestFallbackTurn } from '@/features/agent/domain/session-transcript';
-const EMPTY_CHAT_PROMPT = 'Brainstorm ideas from my notes';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
 import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import { useAgentModelRefresh } from '@/features/agent/hooks/use-agent-model-refresh';
@@ -39,14 +37,13 @@ import { useAgentRuntimeUpdate } from '@/features/agent/hooks/use-agent-runtime-
 import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-in-recovery';
 import { useAttentionFocus } from '@/features/agent/hooks/use-attention-focus';
 import { useChangedSource, useProjectPathFor } from '@/features/agent/hooks/use-changed-source';
+import { useConnectAgent } from '@/features/agent/hooks/use-connect-agent';
 import { useRenameConversation } from '@/features/agent/hooks/use-conversation-history';
-import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
 import { extractDroppedRegularFiles } from '@/shared/utils/dropped-files';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
-import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
 import { AgentContextComposer, noVoice } from './composer/context-composer';
@@ -61,6 +58,7 @@ import { StashBaseOffer } from './stashbase-offer';
 import { AgentTranscript } from './transcript/transcript';
 import { AgentUpgradeOfferCard } from './upgrade-offer';
 import { AgentReadinessNotice, AgentWorkStatus } from './work-status';
+import { AgentWorkspaceDialogs } from './workspace-dialogs';
 import type { AgentWorkspaceProps } from './workspace-lazy';
 
 /** Isolates the high-frequency streaming `transcript` subscription so token
@@ -85,6 +83,7 @@ function ChatWorkspace({
   scheduledTasks,
   onOpenAgentSettings,
   onOpenAppSettings,
+  onOpenMcpSettings,
   onSignIn,
   onOpenExternal,
   signInBrowser,
@@ -150,6 +149,13 @@ function ChatWorkspace({
     onRefresh: catalog.refresh,
     onReady: catalog.publishReady,
   });
+  const connectDialog = useConnectAgent({
+    runtime,
+    agents: catalog.agents,
+    catalog: catalogPort,
+    onRefresh: catalog.refresh,
+    onReady: catalog.publishReady,
+  });
   const runtimeUpdate = useAgentRuntimeUpdate(
     active,
     catalogPort,
@@ -196,24 +202,6 @@ function ChatWorkspace({
           insert: (text: string) => messageRef.current?.insertText(text),
         }
       : null;
-  const showEmptyShortcuts =
-    empty &&
-    !connectionNotice(state.connection) &&
-    state.connection.kind !== 'restoring' &&
-    shortcutProps !== null;
-  const { query: emptyShortcutsQuery } = usePromptShortcuts(
-    shortcutProps?.port ?? null,
-    shortcutProps?.folder ?? folder,
-    shortcutProps?.generation ?? 0,
-    showEmptyShortcuts,
-  );
-  const hasEmptyShortcuts = Boolean(
-    showEmptyShortcuts &&
-    !emptyShortcutsQuery.error &&
-    emptyChatShortcutItems(emptyShortcutsQuery.data).length > 0,
-  );
-  const promptPlaceholder =
-    empty && armedSkill === undefined && !hasEmptyShortcuts ? EMPTY_CHAT_PROMPT : null;
   const offer =
     creditOffer &&
     creditOffer.kind !== 'exhausted' &&
@@ -223,10 +211,11 @@ function ChatWorkspace({
     !state.draftLocked &&
     state.delivery !== 'unknown' &&
     !preferencesUnavailable
-      ? (primary: boolean, blockId?: string) => (
+      ? (primary: boolean, blockId?: string, surface: 'inline' | 'dialog' = 'inline') => (
           <StashBaseOffer
             creditLabel={creditOffer.label}
             primary={primary}
+            surface={surface}
             newChat={!agentSessionIsUnstarted(active.store.getState())}
             onChoose={() => {
               const switched = access.open
@@ -363,16 +352,13 @@ function ChatWorkspace({
         <div
           className={cn(
             'mx-auto flex min-h-full w-full max-w-[46rem] flex-col gap-3',
-            empty ? 'px-4 pt-8 pb-7 max-sm:px-3' : 'px-5 pt-4 pb-6 max-sm:px-4',
+            empty ? 'px-4 pt-8 pb-6 max-sm:px-3' : 'px-5 pt-4 pb-6 max-sm:px-4',
           )}
         >
           {empty && !connectionNotice(state.connection) && state.connection.kind !== 'restoring' ? (
-            <>
-              <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
-                What’s on your mind?
-              </h2>
-              {shortcutProps && <ShortcutGrid key={shortcutProps.generation} {...shortcutProps} />}
-            </>
+            <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
+              What’s on your mind?
+            </h2>
           ) : (
             <LiveAgentTranscript
               activeTurn={activeTurn}
@@ -472,15 +458,17 @@ function ChatWorkspace({
               onStop={active.interrupt}
               onSend={send}
               onSteer={selectedAgent.abilities.steering ? steer : undefined}
-              placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Ask, write, or edit…'}
-              placeholderIsPrompt={promptPlaceholder !== null}
+              placeholder={armedSkill?.argumentHint ?? 'Ask, write, or edit…'}
               queue={queuedItems}
               rightSlot={
                 <AgentComposerControls
                   active={active}
                   busy={busy}
                   catalog={catalog}
-                  creditLabel={creditOffer?.kind === 'sign-in' ? undefined : creditOffer?.label}
+                  creditLabel={
+                    creditOffer?.kind === 'sign-in' ? 'Free monthly credits' : creditOffer?.label
+                  }
+                  onConnectAgent={connectDialog.openDialog}
                   preferencesUnavailable={preferencesUnavailable}
                   readyAgent={readyAgent}
                   reconnecting={reconnecting}
@@ -503,49 +491,36 @@ function ChatWorkspace({
               status={busy && !reconnecting && state.delivery !== 'stopping' ? 'streaming' : 'idle'}
             />
           </div>
+          {empty &&
+            !connectionNotice(state.connection) &&
+            state.connection.kind !== 'restoring' &&
+            shortcutProps && (
+              <div className="mx-auto mt-5 w-full max-w-[46rem]">
+                <ShortcutGrid key={shortcutProps.generation} {...shortcutProps} />
+              </div>
+            )}
         </div>
       )}
-      <AgentAccessDialog
-        agent={access.agent}
+      <AgentWorkspaceDialogs
+        access={access}
+        active={active}
+        activeAgent={state.agent}
         alternative={
           access.open &&
-          offer?.(access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused))
-        }
-        needsSignIn={access.needsSignIn}
-        needsProviderReset={access.needsProviderReset}
-        open={access.open}
-        working={access.working}
-        startedAt={access.startedAt}
-        preparation={access.preparation}
-        failure={access.failure}
-        onConfirm={() => void access.confirm()}
-        onCancel={access.cancel}
-        onCopySignInCommand={() =>
-          signInBrowser?.recordCopyAction(
-            access.agent,
-            'copy_command',
-            access.preparation?.signInAttempt?.id,
+          offer?.(
+            access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused),
+            undefined,
+            'dialog',
           )
         }
-        onCopySignInLink={() =>
-          signInBrowser?.recordCopyAction(
-            access.agent,
-            'copy_link',
-            access.preparation?.signInAttempt?.id,
-          )
-        }
-        onOpenSignIn={(url) => {
-          if (signInBrowser) {
-            void signInBrowser.openManualSignIn(
-              access.agent,
-              url,
-              access.preparation?.signInAttempt?.id,
-            );
-            return;
-          }
-          onOpenExternal(url);
-        }}
-        onStopWaiting={access.stopWaiting}
+        connectDialog={connectDialog}
+        creditOffer={creditOffer}
+        onOpenExternal={onOpenExternal}
+        onOpenMcpSettings={onOpenMcpSettings}
+        onSignIn={onSignIn}
+        runtime={runtime}
+        selectedAgent={selectedAgent}
+        signInBrowser={signInBrowser}
       />
       <AgentReadinessNotice
         catalog={catalog}

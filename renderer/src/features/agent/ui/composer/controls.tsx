@@ -30,6 +30,7 @@ export function AgentComposerControls({
   busy,
   catalog,
   creditLabel,
+  onConnectAgent,
   preferencesUnavailable,
   readyAgent,
   reconnecting,
@@ -42,6 +43,7 @@ export function AgentComposerControls({
   busy: boolean;
   catalog: AgentCatalogView;
   creditLabel?: string | undefined;
+  onConnectAgent?: (() => void) | undefined;
   preferencesUnavailable: boolean;
   readyAgent: Agent | null;
   reconnecting: boolean;
@@ -61,6 +63,7 @@ export function AgentComposerControls({
         creditLabel={creditLabel}
         disabled={busy || reconnecting || runtimeUpdate.busy || preferencesUnavailable}
         onAgentChange={(agent) => void runtime.chooseAgent(agent)}
+        onConnectAgent={onConnectAgent}
         startsNewChat={!state.canChangeAgent}
       />
       {readyAgent && readyAgent.abilities.modes.length > 0 && (

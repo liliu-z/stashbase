@@ -2,12 +2,13 @@
  *  the empty canvas keeps quiet, where provider, model and thinking are
  *  chosen, and the first composer turn through its permission decision. The
  *  header that names the Chat is a suite of its own. */
+import { undo } from '@codemirror/commands';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import type { Agent } from '@/features/agent/domain/agent-catalog';
-import { draftOf, expectFocused, typeInto } from '@/test/dom';
+import { draftOf, editorOf, expectFocused, typeInto } from '@/test/dom';
 import {
   agentDefinition,
   agentGateLifted,
@@ -17,7 +18,7 @@ import {
   idleAgentSessionPort,
 } from '@/test/fakes/agent';
 
-import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
+import { registerWorkspaceCleanup, renderWorkspace, RESEARCH_SCOPE } from './workspace.harness';
 
 registerWorkspaceCleanup();
 
@@ -109,25 +110,15 @@ describe('Agent workspace', () => {
     expect(screen.queryByRole('button', { name: /^Crew\b/u })).toBeNull();
   });
 
-  it('cycles the blank composer through the three requests, and Tab takes the one showing', async () => {
-    const port = idleAgentSessionPort();
-    const { runtime } = renderWorkspace(port);
+  it('shows the quiet Ask, write, or edit placeholder in an empty chat', async () => {
+    const { port } = agentSessionPort();
+    renderWorkspace(port);
     await screen.findByText('What’s on your mind?');
     await agentGateLifted();
 
-    // Taking a suggestion fills the draft without starting a turn.
-    expect(screen.getByText('Brainstorm ideas from my notes')).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /Build/u })).toBeNull();
-
-    const field = screen.getByRole('textbox', { name: 'Message' });
-    await userEvent.click(field);
-    await userEvent.keyboard('{Tab}');
-
-    expect(draftOf(runtime)).toBe('Brainstorm ideas from my notes');
-    // Filled, not sent: the visible request stays the reader's to edit, so
-    // what the Agent receives is still exactly what the transcript records.
+    expect(screen.getByText('Ask, write, or edit…')).not.toBeNull();
+    expect(screen.queryByText('Brainstorm ideas from my notes')).toBeNull();
     expect(port.connect).not.toHaveBeenCalled();
-    expectFocused(field);
   });
 
   it('keeps the empty canvas quiet and puts provider choice in the composer', async () => {
@@ -154,7 +145,7 @@ describe('Agent workspace', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
     const codexOption = await screen.findByRole('menuitemradio', { name: 'Codex' });
-    const claudeOption = screen.getByRole('menuitemradio', { name: 'Claude' });
+    const claudeOption = screen.getByRole('menuitemradio', { name: 'Claude Code' });
     // The provider marks are aria-hidden, injected third-party SVG markup (`@lobehub/icons-static-svg`);
     // their internal shape is the contract here.
     const codexMark = codexOption.querySelector('svg[viewBox="-2 -2 28 28"]'); // dom-contract: see comment above
@@ -413,6 +404,37 @@ describe('Agent workspace', () => {
     expect(
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
     ).toEqual(['Turbo. Runs without asking. Remembered for this project.']);
+  });
+
+  it('never undoes one chat into another, even across projects', async () => {
+    const { runtime } = renderWorkspace(idleAgentSessionPort());
+    const field = await screen.findByRole('textbox', { name: 'Message' });
+    const undoIn = () => {
+      let undone = false;
+      act(() => {
+        undone = undo(editorOf(field));
+      });
+      return undone;
+    };
+    const other = { kind: 'folder', path: '/Library/Other' } as const;
+
+    // Emptied by hand, the first chat is blank again and its id is reused.
+    typeInto(field, 'Secret plan');
+    act(() => {
+      editorOf(field).dispatch({ changes: { from: 0, to: 'Secret plan'.length } });
+    });
+    act(() => void runtime.newChat(undefined, other));
+    expect(undoIn()).toBe(false);
+    expect(draftOf(runtime)).toBe('');
+
+    typeInto(field, 'Draft in Other');
+    act(() => void runtime.newChat(undefined, RESEARCH_SCOPE));
+    expect(undoIn()).toBe(false);
+    expect(draftOf(runtime)).toBe('');
+
+    typeInto(field, 'Own words');
+    expect(undoIn()).toBe(true);
+    expect(draftOf(runtime)).toBe('');
   });
 
   it('takes the latest prompt back into the composer from its edit control', async () => {

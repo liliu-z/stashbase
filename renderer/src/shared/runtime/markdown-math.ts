@@ -164,8 +164,15 @@ export const remarkMathSyntax = function (this: Parser, options: MathSyntaxOptio
   if (sourceText) {
     data.fromMarkdownExtensions ??= [];
     data.fromMarkdownExtensions.push({
+      enter: {
+        // One handler per token wins, and GFM owns the paragraph exit: it takes
+        // the space after a task checkbox out of the text. Capture on entry.
+        paragraph(token) {
+          this.enter({ type: 'paragraph', children: [] }, token);
+          captureSource.call(this, token);
+        },
+      },
       exit: {
-        paragraph: captureAndExit,
         tableData: captureAndExit,
         tableHeader: captureAndExit,
         atxHeadingText: captureSource,
@@ -201,6 +208,13 @@ export const remarkMathSyntax = function (this: Parser, options: MathSyntaxOptio
       collect(this.parse(source));
     }
     const visit = (node: MathNode): void => {
+      if (sourceText && node.type === 'listItem' && typeof node.checked === 'boolean') {
+        // The item holds the checkbox, so its editable source starts after it.
+        const task = node.children?.find((child) => child.type === 'paragraph')?.data;
+        if (typeof task?.mathSource === 'string') {
+          task.mathSource = task.mathSource.replace(/^\[[\sx]\]\s+/iu, '');
+        }
+      }
       if (node.type === 'inlineMath') {
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
@@ -256,6 +270,7 @@ interface MathNode {
   type: string;
   value?: string | undefined;
   lang?: string | null | undefined;
+  checked?: boolean | null | undefined;
   position?:
     | { start: { offset?: number | undefined }; end: { offset?: number | undefined } }
     | undefined;

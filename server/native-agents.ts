@@ -45,7 +45,7 @@ export const NATIVE_AGENTS: Readonly<Record<NativeAgentId, NativeAgentSpec>> = {
   },
   claude: {
     id: 'claude',
-    label: 'Claude',
+    label: 'Claude Code',
     vendor: 'Anthropic',
     bin: 'claude',
     signInCommand: 'claude auth login',

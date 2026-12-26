@@ -152,12 +152,14 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny');
   assert.ok(readGuard, 'Claude must check native reads before its permission mode');
   assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: 'note.md' }, project)), {});
-  // Ordinary project directory searches pass automatically in Auto mode.
+  // Non-sensitive local reads and directory searches pass automatically in Auto mode.
   assert.deepEqual(await decide(readGuard, preToolUse('Grep', { path: project }, project)), {});
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(outside, 'draft.txt') }, project)), {});
+  assert.deepEqual(await decide(readGuard, preToolUse('Grep', { path: outside }, project)), {});
   for (const [tool, file] of [
     ['Read', path.join(project, '.env')],
-    ['Read', path.join(outside, 'draft.txt')],
-    ['Grep', outside],
+    ['Read', path.join(outside, '.env')],
+    ['Grep', path.join(outside, '.ssh')],
   ] as const) {
     const checked = await decide(readGuard, preToolUse(tool, { path: file }, project)) as {
       hookSpecificOutput?: { permissionDecision?: string };
@@ -166,7 +168,7 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   }
 
   assert.ok(canUseTool);
-  const input = { file_path: 'note.md' };
+  const input = { file_path: '.env' };
   await decide(readGuard, preToolUse('Read', input, outside));
   const approval = once(ws, 'approval').then(([card]) => card);
   const read = canUseTool('Read', input, { toolUseID: 'tool-1', signal: new AbortController().signal });

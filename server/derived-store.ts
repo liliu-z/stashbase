@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appDataRoot } from './local-data.ts';
-import { writeFileAtomic } from './atomic-write.ts';
+import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { supportsDerivedNote } from './format.ts';
 import { isCloudPlaceholderName, isIndexExcludedDirName } from './indexable.ts';
@@ -160,19 +160,6 @@ function scheduleManifestFlush(): void {
     void flushDerivedManifestAsync();
   }, MANIFEST_FLUSH_DEBOUNCE_MS);
   flushTimer.unref?.();
-}
-
-async function writeFileAtomicAsync(targetPath: string, content: string): Promise<void> {
-  const dir = path.dirname(targetPath);
-  await fs.promises.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.manifest-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`);
-  try {
-    await fs.promises.writeFile(tmp, content, 'utf8');
-    await fs.promises.rename(tmp, targetPath);
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
-    throw err;
-  }
 }
 
 export async function flushDerivedManifestAsync(): Promise<void> {

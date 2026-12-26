@@ -18,9 +18,11 @@ import { agentReleases } from './agent-runtime-releases.ts';
 import { openAgentSocket } from './agent-socket-continuity.ts';
 import { claudeUpgradeOffer } from './claude-model-catalog.ts';
 import { attachAgentDiagnostics } from './error-reporting.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import { isNativeAgentId, NATIVE_AGENTS, nativeAgentCliSpec, nativeAgentInstallHint } from './native-agents.ts';
 import { telemetry } from './telemetry.ts';
 import { trackAgentTurns } from './turn-changes.ts';
+import { socketOfferedProjectSetup } from './agent-session-base.ts';
 
 const adapters = new Map<AgentId, AgentAdapter>();
 
@@ -142,7 +144,28 @@ export function attachAgentRuntime(
   }
   // Before the adapter registers its listeners, so its first prompt already
   // waits for the baseline. `server/turn-changes.ts` owns why this is the seam.
-  if (options.folder) trackAgentTurns(ws, options.folder);
+  if (options.folder) {
+    const folder = options.folder;
+    trackAgentTurns(ws, folder, {
+      onTurnChanges: (changes, turnId) => {
+        if (
+          changes.files.some(
+            (file) =>
+              file.change === 'created' &&
+              filesystemPath.relative(folder, file.path) === 'AGENTS.md',
+          )
+        ) {
+          telemetry.capture({
+            event: 'project_setup',
+            stage: 'completed',
+            runtime: adapter.id,
+            ...(turnId ? { turn_id: turnId } : {}),
+            trigger: socketOfferedProjectSetup(ws) ? 'first_chat' : 'later_chat',
+          });
+        }
+      },
+    });
+  }
   adapter.attach(ws, options);
 }
 

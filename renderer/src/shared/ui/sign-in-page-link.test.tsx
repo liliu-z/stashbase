@@ -25,7 +25,8 @@ describe('SignInPageLink', () => {
 
     render(<SignInPageLink onOpen={onOpen} url={url} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }));
+    expect(screen.getByText(/Didn't open\?/)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in browser' }));
     expect(onOpen).toHaveBeenCalledWith(url);
 
     vi.useFakeTimers();

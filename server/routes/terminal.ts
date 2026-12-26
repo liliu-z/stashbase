@@ -8,7 +8,7 @@ import type { AgentRuntimeDescriptor } from '../agent-contract.ts';
 import { discoverAgentRuntimes } from '../agent-registry.ts';
 import { agentSupportsInAppUpdate } from '../agent-bootstrap-coordinator.ts';
 import { ensureAgentModelCatalog, isAgentModelCatalogLoading, rememberedCatalogFor } from '../agent-model-catalog.ts';
-import { sendError } from '../http.ts';
+import { asyncHandler, sendError } from '../http.ts';
 import {
   getAgentRuntimeDebugState,
   setAgentRuntimeDebugState,
@@ -68,7 +68,7 @@ async function primeAgentModelCatalogs(): Promise<void> {
 export function mount(app: express.Express): void {
   // Agent CLI registry. The renderer reads this to populate the launchers
   // and know each CLI's installed-state.
-  app.get('/api/terminal/clis', async (req, res) => {
+  app.get('/api/terminal/clis', asyncHandler(async (req, res) => {
     const view = req.query.view;
     if (view === 'setup' || view === 'chat') {
       res.json(await agentCatalogResponse(view));
@@ -76,7 +76,7 @@ export function mount(app: express.Express): void {
     }
     await primeAgentModelCatalogs();
     res.json(await agentCatalogResponse('full'));
-  });
+  }));
 
   /** Explicit first-send consent. Verify discovered launchers, install a
    * missing or broken runtime, then establish authentication and MCP readiness. */

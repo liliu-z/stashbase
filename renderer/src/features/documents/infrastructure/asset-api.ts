@@ -90,6 +90,12 @@ export function createDocumentAssetAdapter(
     return { version, ...(encoding ? { encoding } : {}) };
   };
   return {
+    assetUrl(source) {
+      if (externalFileToken(source)) return null;
+      const request = documentTextSourceRequestSchema.safeParse(source);
+      if (!request.success) return null;
+      return new URL(assetPath('/asset', request.data.folderPath, request.data.path), origin).href;
+    },
     async load(source, signal) {
       const token = externalFileToken(source);
       if (token) {

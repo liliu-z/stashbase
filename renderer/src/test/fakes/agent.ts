@@ -58,7 +58,13 @@ export const CODEX_AGENT = agentDefinition({
 export const CLAUDE_AGENT = agentDefinition({
   abilities: nativeAbilities,
   id: 'claude',
-  label: 'Claude',
+  label: 'Claude Code',
+});
+
+export const ANTIGRAVITY_AGENT = agentDefinition({
+  abilities: { ...nativeAbilities, skills: false, steering: false },
+  id: 'antigravity',
+  label: 'Antigravity',
 });
 
 export interface FakeAgentSession {

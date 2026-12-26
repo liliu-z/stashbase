@@ -74,12 +74,9 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     new AbortController().signal,
   );
   assert.deepEqual(stagedBase.manifest.emptyDirs ?? [], []);
-  assert.deepEqual(stagedBase.manifest.shortcuts, [{ id: 'set-me-up', label: 'Set me up' }]);
+  assert.deepEqual(stagedBase.manifest.shortcuts, []);
   const baseEntries = (await fs.readdir(stagedBase.stagedDir)).sort();
-  assert.equal(baseEntries.includes('base.json'), false, 'base.json must be stripped after validation');
-  assert.equal(baseEntries.includes('AGENTS.md'), true);
-  assert.equal(baseEntries.includes('README.md'), true);
-  assert.deepEqual(await fs.readdir(path.join(stagedBase.stagedDir, 'context')), ['me.md']);
+  assert.deepEqual(baseEntries, ['AGENTS.md']);
 
   const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-ghostwriter');
   assert.ok(linkedin?.archive);

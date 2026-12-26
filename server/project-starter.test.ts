@@ -11,6 +11,7 @@ import {
   stageModuleFromArchiveUrl,
   stageModuleFromLocalDir,
 } from './module-archive.ts';
+import { readProjectShortcuts } from './prompt-shortcuts.ts';
 import {
   AddProjectModuleError,
   addModuleToProject,
@@ -64,7 +65,7 @@ function makeDeps(home: string, overrides: Partial<StarterProjectDeps> = {}): {
   return { deps, ...state };
 }
 
-test('createStarterProject scaffolds a minimal universal project with README.md when no modules are chosen', async () => {
+test('createStarterProject scaffolds a minimal project with starter AGENTS.md when no modules are chosen', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const recorded = makeDeps(home);
@@ -78,46 +79,24 @@ test('createStarterProject scaffolds a minimal universal project with README.md 
     assert.deepEqual(recorded.remembered, [filesystemPath.absolute(home)]);
 
     const entries = (await fs.readdir(expectedPath)).sort();
-    assert.deepEqual(entries, [
-      '.shortcuts.json',
-      'AGENTS.md',
-      'CLAUDE.md',
-      'README.md',
-      'context',
-      'workflows',
-    ]);
-    assert.deepEqual(
-      JSON.parse(await fs.readFile(path.join(expectedPath, '.shortcuts.json'), 'utf8')),
-      { shortcuts: [{ id: 'set-me-up', label: 'Set me up' }] },
-    );
+    assert.deepEqual(entries, ['AGENTS.md']);
     assert.equal(entries.includes('index.html'), false);
     assert.equal(entries.includes('past-work'), false);
 
-    assert.equal(await fs.readFile(path.join(expectedPath, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
     const agentsMd = await fs.readFile(path.join(expectedPath, 'AGENTS.md'), 'utf8');
-    assert.match(agentsMd, /workflows\/setup\.md/);
-    assert.doesNotMatch(agentsMd, /past-work/);
+    assert.match(agentsMd, /^# Client Research/m);
+    assert.match(agentsMd, /Not set up yet/i);
+    assert.match(agentsMd, /## Role/);
+    assert.match(agentsMd, /## Context/);
+    assert.match(agentsMd, /## How we work/);
+    assert.match(agentsMd, /### Workflows/);
+    assert.match(agentsMd, /### Maintaining this project/);
+    assert.doesNotMatch(agentsMd, /workflows\/setup\.md/);
     assert.doesNotMatch(agentsMd, /## Modules/);
-
-    const setupMd = await fs.readFile(path.join(expectedPath, 'workflows', 'setup.md'), 'utf8');
-    assert.match(setupMd, /# Set Me Up/);
-    assert.doesNotMatch(setupMd, /past-work/);
-    assert.doesNotMatch(setupMd, /Set up installed modules/);
-
-    const meMd = await fs.readFile(path.join(expectedPath, 'context', 'me.md'), 'utf8');
-    assert.match(meMd, /## Background/);
-    assert.deepEqual(await fs.readdir(path.join(expectedPath, 'context')), ['me.md']);
-
-    const readmeMd = await fs.readFile(path.join(expectedPath, 'README.md'), 'utf8');
-    assert.match(readmeMd, /^# Client Research/m);
-    assert.match(readmeMd, /\[AGENTS\.md\]\(AGENTS\.md\)/);
-    assert.match(readmeMd, /\[workflows\/setup\.md\]\(workflows\/setup\.md\)/);
-    assert.match(readmeMd, /\[context\/me\.md\]\(context\/me\.md\)/);
-    assert.doesNotMatch(readmeMd, /Modules in this project/);
   });
 });
 
-test('createStarterProject assembles linkedin-ghostwriter at root with unified README.md and @-linked AGENTS.md', async () => {
+test('createStarterProject places linkedin-ghostwriter in a self-contained folder without modifying root docs', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const repoModules = path.resolve('modules');
@@ -136,24 +115,31 @@ test('createStarterProject assembles linkedin-ghostwriter at root with unified R
     );
 
     assert.deepEqual(result.modules, ['linkedin-ghostwriter']);
-    const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
-    assert.deepEqual(shortcuts.shortcuts, [
+    // Module shortcuts live inside the module folder; no root .shortcuts.json is created.
+    assert.equal(
+      await fs.access(path.join(result.path, '.shortcuts.json')).then(() => true, () => false),
+      false,
+    );
+    const modShortcuts = JSON.parse(
+      await fs.readFile(path.join(result.path, 'linkedin-ghostwriter', '.shortcuts.json'), 'utf8'),
+    );
+    assert.deepEqual(modShortcuts.shortcuts, [
       {
         id: 'draft-post',
         label: 'Draft a post',
         prompt: 'Draft a LinkedIn post about ',
       },
-      { id: 'set-me-up', label: 'Set me up' },
     ]);
+    // Reading project shortcuts surfaces module shortcuts directly.
+    const merged = await readProjectShortcuts(result.path);
+    assert.deepEqual(
+      merged.shortcuts.map((item) => item.id),
+      ['draft-post'],
+    );
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
-      '.shortcuts.json',
       'AGENTS.md',
-      'CLAUDE.md',
-      'README.md',
-      'context',
       'linkedin-ghostwriter',
-      'workflows',
     ]);
 
     // Packaging-only files never leak into the user's project.
@@ -162,26 +148,16 @@ test('createStarterProject assembles linkedin-ghostwriter at root with unified R
     assert.equal(moduleEntries.some((name) => /^cover\./i.test(name)), false);
     assert.equal(moduleEntries.includes('index.html'), false);
     assert.equal(moduleEntries.includes('AGENTS.md'), true);
+    assert.equal(moduleEntries.includes('.shortcuts.json'), true);
 
-    // Root AGENTS.md links @linkedin-ghostwriter/AGENTS.md cleanly.
+    // Root AGENTS.md stays free of module-specific links so deleting the folder leaves no residue.
     const agentsMd = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
-    assert.match(agentsMd, /## Modules/);
-    assert.match(agentsMd, /@linkedin-ghostwriter\/AGENTS\.md/);
-
-    // Root setup.md stays clean when an installed module has no separate setup workflow.
-    const setupMd = await fs.readFile(path.join(result.path, 'workflows', 'setup.md'), 'utf8');
-    assert.doesNotMatch(setupMd, /## Set up installed modules/);
-
-    // Unified Project Guide lives at root README.md and lists the module.
-    const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
-    assert.match(readmeMd, /^# Creator Workspace/m);
-    assert.match(readmeMd, /## Modules in this project/);
-    assert.match(readmeMd, /\[linkedin-ghostwriter\/AGENTS\.md\]\(linkedin-ghostwriter\/AGENTS\.md\)/);
-    assert.match(readmeMd, /Draft a LinkedIn post about/);
+    assert.match(agentsMd, /^# Creator Workspace/m);
+    assert.doesNotMatch(agentsMd, /@linkedin-ghostwriter\/AGENTS\.md/);
   });
 });
 
-test('createStarterProject merges schedules and shortcuts from multiple modules and rejects colliding module folders', async (t) => {
+test('createStarterProject keeps module shortcuts self-contained, writes schedules, and rejects colliding module folders', async (t) => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const makeFakeModule = async (stagingRoot: string, id: string, dir: string, withSchedule = false) => {
@@ -225,25 +201,35 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
     });
     const created = await createStarterProject({ name: 'Multi', modules: ['mod-a', 'mod-b'] }, multiDeps);
     const agents = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
-    assert.match(agents, /@alpha\/AGENTS\.md/);
-    assert.match(agents, /@beta\/AGENTS\.md/);
+    assert.doesNotMatch(agents, /@alpha\/AGENTS\.md|@beta\/AGENTS\.md/);
 
-    const mergedShortcuts = JSON.parse(
-      await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'),
+    assert.equal(
+      await fs.access(path.join(created.path, '.shortcuts.json')).then(() => true, () => false),
+      false,
+    );
+
+    const betaShortcuts = JSON.parse(
+      await fs.readFile(path.join(created.path, 'beta', '.shortcuts.json'), 'utf8'),
     ) as { shortcuts: Array<{ id: string; label: string; prompt?: string }> };
-    assert.deepEqual(mergedShortcuts, {
-      shortcuts: [
+    assert.doesNotMatch(betaShortcuts.shortcuts[1]?.label ?? '', /[\uD800-\uDFFF]/);
+
+    const merged = await readProjectShortcuts(created.path);
+    assert.deepEqual(
+      merged.shortcuts.map((item) => ({
+        id: item.id,
+        label: item.label,
+        prompt: item.prompt,
+      })),
+      [
         { id: 'try-this', label: 'Try this', prompt: 'Explicit' },
-        { id: 'try-this-2', label: 'Try this' },
+        { id: 'try-this-2', label: 'Try this', prompt: 'Try this' },
         {
           id: 'a'.repeat(48),
           label: 'a'.repeat(79),
           prompt: `${'a'.repeat(79)}🚀 full prompt`,
         },
-        { id: 'set-me-up', label: 'Set me up' },
       ],
-    });
-    assert.doesNotMatch(mergedShortcuts.shortcuts[2]?.label ?? '', /[\uD800-\uDFFF]/);
+    );
     const schedulesRaw = JSON.parse(await fs.readFile(path.join(created.path, '.schedules.json'), 'utf8')) as {
       tasks: Array<{ id: string; files?: string[] }>;
     };
@@ -257,9 +243,9 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
       },
     ]);
 
-    // A sync service creates the shortcut file after the new directory is
+    // A sync service creates the module shortcut file after the directory is
     // published but immediately before the starter's exclusive write.
-    const race = path.join(home, 'Race', '.shortcuts.json');
+    const race = path.join(home, 'Race', 'alpha', '.shortcuts.json');
     const write = fs.writeFile;
     const hook = t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {
       if (path.resolve(String(args[0])) === race) await write(race, 'external', { flag: 'wx' });
@@ -311,31 +297,21 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     );
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
-      '.shortcuts.json',
       'AGENTS.md',
-      'CLAUDE.md',
-      'README.md',
-      'context',
       'linkedin-ghostwriter',
-      'workflows',
     ]);
     assert.equal(rootEntries.includes('base.json'), false);
-    assert.deepEqual(await fs.readdir(path.join(result.path, 'context')), ['me.md']);
 
     const agents = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
-    assert.match(agents, /\*\*Remote Base Project\*\*/);
-    assert.match(agents, /@linkedin-ghostwriter\/AGENTS\.md/);
+    assert.match(agents, /^# Remote Base Project/m);
+    assert.match(agents, /Not set up yet/i);
+    assert.doesNotMatch(agents, /@linkedin-ghostwriter\/AGENTS\.md/);
     assert.doesNotMatch(agents, /\{\{/);
 
-    const readme = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
-    assert.match(readme, /^# Remote Base Project/m);
-    assert.match(readme, /## Modules in this project/);
-    assert.doesNotMatch(readme, /\{\{/);
-
-    // context/me.md stays byte-identical to _base/context/me.md.
-    const unseededMe = await fs.readFile(path.join(result.path, 'context', 'me.md'), 'utf8');
-    const baseMe = await fs.readFile(path.join(repoModules, '_base', 'context', 'me.md'), 'utf8');
-    assert.equal(unseededMe, baseMe);
+    // Offline fallback produces the exact same AGENTS.md as modules/_base/AGENTS.md.
+    const offlineResult = await createStarterProject({ name: 'Offline Base Project' }, makeDeps(home).deps);
+    const offlineAgents = await fs.readFile(path.join(offlineResult.path, 'AGENTS.md'), 'utf8');
+    assert.equal(offlineAgents.replace('Offline Base Project', 'Remote Base Project'), agents);
   });
 });
 
@@ -372,14 +348,15 @@ test('createStarterProject refuses existing destinations without modifying them'
 test('createStarterProject rolls back cleanly on registration failure', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
+    const rootCause = Object.assign(new Error('config unavailable'), { code: 'CONFIG_NOT_WRITABLE' });
     const { deps: failDeps } = makeDeps(home, {
       register: async () => {
-        throw new Error('config unavailable');
+        throw rootCause;
       },
     });
     await assert.rejects(
       () => createStarterProject({ name: 'Rollback Me' }, failDeps),
-      /config unavailable/,
+      (err: unknown) => err instanceof Error && /config unavailable/.test(err.message) && err.cause === rootCause,
     );
     assert.equal(
       await fs.access(path.join(home, 'Rollback Me')).then(() => true, () => false),
@@ -409,20 +386,39 @@ test('createStarterProject preserves concurrent additions, in-place edits, and r
     const home = path.join(root, 'StashBase');
     const target = path.join(home, 'Sync Race');
     const { deps } = makeDeps(home, {
+      acquireModules: async (_ids, stagingRoot) => {
+        const stagedDir = path.join(stagingRoot, 'alpha');
+        await fs.mkdir(stagedDir, { recursive: true });
+        await fs.writeFile(path.join(stagedDir, 'AGENTS.md'), '# Alpha\n', 'utf8');
+        await fs.writeFile(path.join(stagedDir, 'guide.md'), '# Guide\n', 'utf8');
+        return [
+          {
+            stagedDir,
+            manifest: {
+              id: 'alpha',
+              name: 'Alpha',
+              category: 'writing',
+              description: 'Alpha module',
+              about: 'Alpha module',
+              dir: 'alpha',
+            },
+          },
+        ];
+      },
       register: async (createdPath) => {
         await fs.writeFile(path.join(createdPath, 'mine.md'), 'from sync drive', 'utf8');
-        await fs.appendFile(path.join(createdPath, 'README.md'), '\nuser edit\n', 'utf8');
-        // Replace CLAUDE.md with a brand-new inode of identical content.
-        const claude = path.join(createdPath, 'CLAUDE.md');
-        const original = await fs.readFile(claude, 'utf8');
-        await fs.unlink(claude);
-        await fs.writeFile(claude, original, 'utf8');
+        await fs.appendFile(path.join(createdPath, 'AGENTS.md'), '\nuser edit\n', 'utf8');
+        // Replace alpha/AGENTS.md with a brand-new inode of identical content.
+        const modAgents = path.join(createdPath, 'alpha', 'AGENTS.md');
+        const original = await fs.readFile(modAgents, 'utf8');
+        await fs.unlink(modAgents);
+        await fs.writeFile(modAgents, original, 'utf8');
         throw new Error('register failed');
       },
     });
 
     await assert.rejects(
-      () => createStarterProject({ name: 'Sync Race' }, deps),
+      () => createStarterProject({ name: 'Sync Race', modules: ['alpha'] }, deps),
       (err: unknown) => {
         assert.ok(err instanceof StarterProjectError);
         assert.equal(err.code, 'CREATE_INCOMPLETE');
@@ -432,11 +428,10 @@ test('createStarterProject preserves concurrent additions, in-place edits, and r
     );
 
     assert.equal(await fs.readFile(path.join(target, 'mine.md'), 'utf8'), 'from sync drive');
-    assert.match(await fs.readFile(path.join(target, 'README.md'), 'utf8'), /user edit/);
-    assert.equal(await fs.access(path.join(target, 'CLAUDE.md')).then(() => true, () => false), true);
+    assert.match(await fs.readFile(path.join(target, 'AGENTS.md'), 'utf8'), /user edit/);
+    assert.equal(await fs.access(path.join(target, 'alpha', 'AGENTS.md')).then(() => true, () => false), true);
     // Untouched starter files were cleanly rolled back.
-    assert.equal(await fs.access(path.join(target, 'AGENTS.md')).then(() => true, () => false), false);
-    assert.equal(await fs.access(path.join(target, 'context')).then(() => true, () => false), false);
+    assert.equal(await fs.access(path.join(target, 'alpha', 'guide.md')).then(() => true, () => false), false);
   });
 });
 
@@ -574,12 +569,13 @@ test('stageModuleFromArchiveUrl drains pending writes cleanly when archive strea
   });
 });
 
-test('addModuleToProject adds templates sequentially into a starter project and merges companion metadata', async () => {
+test('addModuleToProject adds self-contained module folders sequentially without modifying root docs', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const repoModules = path.resolve('modules');
     const recorded = makeDeps(home);
     const created = await createStarterProject({ name: 'My Workspace' }, recorded.deps);
+    const agentsBefore = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
 
     const synced: string[] = [];
     let treeChanges = 0;
@@ -600,15 +596,17 @@ test('addModuleToProject adds templates sequentially into a starter project and 
     );
     assert.equal(first.dir, 'linkedin-ghostwriter');
     assert.equal(first.moduleId, 'linkedin-ghostwriter');
-    assert.ok(first.updatedFiles.includes('AGENTS.md'));
-    assert.ok(first.updatedFiles.includes('README.md'));
-    assert.ok(first.updatedFiles.includes('.shortcuts.json'));
+    assert.deepEqual(first.updatedFiles, []);
     assert.equal(treeChanges, 1);
     assert.deepEqual(synced, [created.path]);
 
-    // Module files are copied without packaging-only artifacts.
+    // Module files and module shortcuts live strictly inside the module folder.
     assert.equal(
       await fs.access(path.join(created.path, 'linkedin-ghostwriter', 'AGENTS.md')).then(() => true, () => false),
+      true,
+    );
+    assert.equal(
+      await fs.access(path.join(created.path, 'linkedin-ghostwriter', '.shortcuts.json')).then(() => true, () => false),
       true,
     );
     assert.equal(
@@ -616,36 +614,41 @@ test('addModuleToProject adds templates sequentially into a starter project and 
       false,
     );
 
-    const agentsAfterFirst = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
-    assert.match(agentsAfterFirst, /## Modules[\s\S]*@linkedin-ghostwriter\/AGENTS\.md[\s\S]*## My standing instructions/);
-    const readmeAfterFirst = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
-    assert.match(readmeAfterFirst, /## Modules in this project[\s\S]*linkedin-ghostwriter\/AGENTS\.md[\s\S]*## Files in this project/);
-    const shortcutsAfterFirst = JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'));
-    assert.equal(shortcutsAfterFirst.shortcuts[0]?.id, 'set-me-up');
-    assert.ok(shortcutsAfterFirst.shortcuts.some((s: { id: string }) => s.id === 'draft-post'));
+    // Root files remain untouched.
+    assert.equal(await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8'), agentsBefore);
+    assert.equal(
+      await fs.access(path.join(created.path, '.shortcuts.json')).then(() => true, () => false),
+      false,
+    );
+    const shortcutsAfterFirst = await readProjectShortcuts(created.path);
+    assert.ok(shortcutsAfterFirst.shortcuts.some((s) => s.id === 'draft-post'));
 
-    // Adding a second module appends under the existing sections without duplicating headings.
+    // Adding a second module keeps root files untouched and surfaces both modules' shortcuts.
     const second = await addModuleToProject(
       { folderPath: created.path, moduleId: 'client-tracker' },
       addDeps,
     );
     assert.equal(second.dir, 'client-tracker');
-    const agentsAfterSecond = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
-    assert.equal(agentsAfterSecond.match(/^## Modules$/gm)?.length, 1);
-    assert.match(agentsAfterSecond, /@linkedin-ghostwriter\/AGENTS\.md\n\* \*\*Client Tracker\*\* .*@client-tracker\/AGENTS\.md/);
-    const readmeAfterSecond = await fs.readFile(path.join(created.path, 'README.md'), 'utf8');
-    assert.equal(readmeAfterSecond.match(/^## Modules in this project$/gm)?.length, 1);
-    assert.match(readmeAfterSecond, /client-tracker\/AGENTS\.md/);
+    assert.equal(await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8'), agentsBefore);
+    assert.equal(
+      await fs.access(path.join(created.path, 'client-tracker', 'AGENTS.md')).then(() => true, () => false),
+      true,
+    );
+
+    // Deleting a module folder removes its shortcuts cleanly with no root cleanup needed.
+    await fs.rm(path.join(created.path, 'linkedin-ghostwriter'), { recursive: true, force: true });
+    const shortcutsAfterDelete = await readProjectShortcuts(created.path);
+    assert.equal(shortcutsAfterDelete.shortcuts.some((s) => s.id === 'draft-post'), false);
 
     // Re-adding an already installed module fails closed with MODULE_ALREADY_EXISTS.
     await assert.rejects(
-      () => addModuleToProject({ folderPath: created.path, moduleId: 'linkedin-ghostwriter' }, addDeps),
+      () => addModuleToProject({ folderPath: created.path, moduleId: 'client-tracker' }, addDeps),
       (err: unknown) => err instanceof AddProjectModuleError && err.code === 'MODULE_ALREADY_EXISTS' && err.status === 409,
     );
   });
 });
 
-test('addModuleToProject works on an arbitrary existing folder without clobbering custom README.md', async () => {
+test('addModuleToProject works on an arbitrary existing folder without creating or modifying root docs', async () => {
   await withTempDir(async (root) => {
     const projectDir = path.join(root, 'ExistingBook');
     await fs.mkdir(projectDir, { recursive: true });
@@ -682,15 +685,15 @@ test('addModuleToProject works on an arbitrary existing folder without clobberin
     );
 
     assert.equal(result.dir, 'daily-brief');
-    // Minimal AGENTS.md and CLAUDE.md are created when absent.
-    const agents = await fs.readFile(path.join(projectDir, 'AGENTS.md'), 'utf8');
-    assert.match(agents, /@daily-brief\/AGENTS\.md/);
-    assert.equal(await fs.readFile(path.join(projectDir, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
-    // Custom README.md stays untouched.
+    // Root AGENTS.md, CLAUDE.md, and .shortcuts.json are never created; custom README.md stays untouched.
+    assert.equal(await fs.access(path.join(projectDir, 'AGENTS.md')).then(() => true, () => false), false);
+    assert.equal(await fs.access(path.join(projectDir, 'CLAUDE.md')).then(() => true, () => false), false);
+    assert.equal(await fs.access(path.join(projectDir, '.shortcuts.json')).then(() => true, () => false), false);
     assert.equal(await fs.readFile(path.join(projectDir, 'README.md'), 'utf8'), '# My Novel\n\nChapter 1 draft.\n');
-    // Shortcuts and schedules are written.
-    const shortcuts = JSON.parse(await fs.readFile(path.join(projectDir, '.shortcuts.json'), 'utf8'));
-    assert.equal(shortcuts.shortcuts[0]?.id, 'brief');
+    // Module shortcuts live inside daily-brief/.shortcuts.json and surface via readProjectShortcuts.
+    const modShortcuts = JSON.parse(await fs.readFile(path.join(projectDir, 'daily-brief', '.shortcuts.json'), 'utf8'));
+    assert.equal(modShortcuts.shortcuts[0]?.id, 'brief');
+    assert.equal((await readProjectShortcuts(projectDir)).shortcuts[0]?.id, 'brief');
     const schedules = JSON.parse(await fs.readFile(path.join(projectDir, '.schedules.json'), 'utf8'));
     assert.deepEqual(schedules.tasks, [
       {

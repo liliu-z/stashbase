@@ -98,6 +98,14 @@ test('HTML search line numbers match read_file source line offsets', async (t) =
   assert.equal(slice.content.trim(), '<p>Key finding: <strong>revenue</strong> grew 24%.</p>');
 });
 
+test('a word written with HTML entities is found by the text the page shows', async (t) => {
+  const root = project(t, { 'invoice.html': '<h1>Invoice</h1>\n<p>Kunde: J&uuml;rgen M&uuml;ller</p>' });
+  const result = await grepFolder('Jürgen Müller', root, plain);
+  assert.deepEqual(result.files.map((file) => [file.path, file.matches[0]!.line, file.matches[0]!.text]), [
+    ['invoice.html', 2, 'Kunde: Jürgen Müller'],
+  ]);
+});
+
 test('scope and type filters apply before the match budget, and per-file caps prevent one file from starving later folders', async (t) => {
   const many = 'hit '.repeat(300);
   const root = project(t, {

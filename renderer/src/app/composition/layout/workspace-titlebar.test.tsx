@@ -138,7 +138,7 @@ describe('Chats mode', () => {
             ...dependencies,
             agent: {
               ...dependencies.agent,
-              shortcuts: { read, save: vi.fn(), remove: vi.fn(), dismissSuggestion: vi.fn() },
+              shortcuts: { read, save: vi.fn(), remove: vi.fn() },
             },
           }}
         />

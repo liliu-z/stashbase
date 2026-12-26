@@ -98,7 +98,9 @@ describe('ChatHistoryPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Chat history' }));
     await screen.findByText('Install Codex to access saved chats.');
     // Each row names the Agent whose chat it is, beside its mark.
-    expect(screen.getByRole('option', { name: /^Saved Claude work, Claude, / })).not.toBeNull();
+    expect(
+      screen.getByRole('option', { name: /^Saved Claude work, Claude Code, / }),
+    ).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open Agents settings' }));
     expect(onOpenAgentSettings).toHaveBeenCalledOnce();

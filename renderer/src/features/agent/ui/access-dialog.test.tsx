@@ -169,9 +169,11 @@ describe('first-send Agent access', () => {
       { prepareAgent },
     );
     await agentGateLifted();
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
+    await act(async () => {
+      await runtime.chooseAgent('codex');
+    });
     const dialog = await requestAccess('Connect Codex');
+    expect(dialog.getByText(/Requires a paid ChatGPT plan\./u)).not.toBeNull();
     await userEvent.click(dialog.getByRole('button', { name: 'Connect' }));
     const failure = await dialog.findByRole('status');
     expect(dialog.getByRole('heading', { name: 'Couldn’t connect Codex' })).not.toBeNull();
@@ -198,7 +200,7 @@ describe('first-send Agent access', () => {
   it('shows the step the service is on, with its sign-in page, until the runtime is ready', async () => {
     const { port } = agentSessionPort();
     let codex: Agent = { ...CODEX_AGENT, ready: false };
-    renderWorkspace(port, [], undefined, undefined, {
+    const { runtime } = renderWorkspace(port, [], undefined, undefined, {
       listAgents: vi.fn(async () => ({ agents: [agentDefinition({ ready: false }), codex] })),
       prepareAgent: vi.fn(async () => {
         codex = {
@@ -214,15 +216,16 @@ describe('first-send Agent access', () => {
       }),
     });
     await agentGateLifted();
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
+    await act(async () => {
+      await runtime.chooseAgent('codex');
+    });
     const dialog = await requestAccess('Connect Codex');
     await userEvent.click(dialog.getByRole('button', { name: 'Connect' }));
     const step = await dialog.findByRole('status');
     await waitFor(() =>
       expect(step.textContent).toBe('Finish signing in to Codex in your browser.'),
     );
-    expect(dialog.getByRole('button', { name: 'Open sign-in page' })).not.toBeNull();
+    expect(dialog.getByRole('button', { name: 'Open in browser' })).not.toBeNull();
     expect(port.connect).not.toHaveBeenCalled();
     codex = CODEX_AGENT;
     await waitFor(() => expect(port.connect).toHaveBeenCalledOnce(), { timeout: 3000 });
@@ -253,8 +256,9 @@ describe('first-send Agent access', () => {
       prepareAgent,
     });
     await agentGateLifted();
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
+    await act(async () => {
+      await runtime.chooseAgent('codex');
+    });
     // Only the sign-in lapsed, so the gate asks for that and not a setup.
     const dialog = await requestAccess('Sign in to Codex');
     expect(dialog.queryByRole('button', { name: 'Connect' })).toBeNull();
@@ -311,7 +315,7 @@ it('opens the sign-in page the runtime printed, for a browser that did not open'
   );
   expect(screen.getByText('1m 15s')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Copy link' })).not.toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Open in browser' }));
   expect(onOpenSignIn).toHaveBeenCalledWith('https://claude.example.com/oauth/authorize?state=1');
 });
 

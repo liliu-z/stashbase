@@ -95,6 +95,7 @@ function toAgent(wire: AgentWire): Agent {
   return {
     id: wire.id,
     abilities: toAbilities(wire.capabilities),
+    installed: wire.installed,
     label: wire.label,
     models: toRememberedModels(wire.catalog),
     needsSignIn:

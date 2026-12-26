@@ -71,6 +71,7 @@ export function renderWorkspace(
   const catalog = agentCatalogPort(agents, catalogOverrides);
   const onOpenAgentSettings = vi.fn();
   const onOpenAppSettings = vi.fn();
+  const onOpenMcpSettings = vi.fn();
   // Settings is a dialog over the pane in the app; here it is only its flag.
   const settings = createStore(() => ({ open: false }));
   function Pane() {
@@ -87,6 +88,7 @@ export function renderWorkspace(
         <ManagedAgentWorkspace
           creditOffer={{ kind: 'available', label: '25% of monthly credits left' }}
           onOpenAppSettings={onOpenAppSettings}
+          onOpenMcpSettings={onOpenMcpSettings}
           catalog={catalog}
           onOpenAgentSettings={onOpenAgentSettings}
           onOpenExternal={vi.fn()}
@@ -100,5 +102,12 @@ export function renderWorkspace(
   }
   const view = withQueryClient(<Pane />, createTestQueryClient(), { strict: true });
   const setSettingsOpen = (open: boolean) => act(() => settings.setState({ open }));
-  return { runtime, view, onOpenAgentSettings, onOpenAppSettings, setSettingsOpen };
+  return {
+    runtime,
+    view,
+    onOpenAgentSettings,
+    onOpenAppSettings,
+    onOpenMcpSettings,
+    setSettingsOpen,
+  };
 }

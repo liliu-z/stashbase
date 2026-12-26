@@ -26,7 +26,14 @@ export {
   type WorkspaceEntry,
   type WorkspaceListing,
 } from './domain/tree';
-export type { ActiveProjectFolder, ProjectRegistrySnapshot } from './domain/project';
+export {
+  displayFolderPath,
+  folderName,
+  isTemporaryFolderPath,
+  parentFolderPath,
+  type ActiveProjectFolder,
+  type ProjectRegistrySnapshot,
+} from './domain/project';
 export type { WorkspaceScope } from './domain/workspace';
 export { createWorkspaceAdapters, type WorkspaceAdapters } from './infrastructure/adapters';
 export { FileTree, type FileTreeRowMarker } from './ui/file-tree';

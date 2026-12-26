@@ -87,16 +87,16 @@ it.each(['false', 'reject'])(
     await user.click(screen.getByRole('button', { name: 'Send email code' }));
     await user.type(await screen.findByRole('textbox', { name: 'Six-digit code' }), '123456');
     await user.click(screen.getByRole('button', { name: 'Verify and connect Google' }));
-    await screen.findByText('Finish signing in to StashBase in your browser.');
+    await screen.findByText('Complete sign-in in your browser');
     await waitFor(() => expect(port.linkStatus).toHaveBeenCalled());
     open.mockResolvedValue(true);
-    await user.click(screen.getByRole('button', { name: 'Open sign-in page' }));
+    await user.click(screen.getByRole('button', { name: 'Open in browser' }));
     expect(open).toHaveBeenLastCalledWith('https://accounts.example/link');
     // The code is spent, so stopping starts over from a new one, once the
     // resend cooldown allows.
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: /^Send code in \d+s$/ })).not.toBeNull();
-    expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
+    expect(screen.queryByText('Complete sign-in in your browser')).toBeNull();
   },
 );
 

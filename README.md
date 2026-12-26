@@ -11,9 +11,10 @@ Let Claude and other agents search and work with the files on your computer.
 StashBase is a free, open-source desktop app that turns any local folder into a
 shared workspace for your AI agents:
 
-- **Let agents read and search your documents.** Locally extracts and parses
-  PDFs (with OCR for scanned pages), `.docx`, `.xlsx`/`.ods`, and `.pptx` so
-  agents can read and search them while leaving the original files untouched.
+- **Let agents read and search your documents.** Locally extracts PDFs (with
+  OCR for scanned pages) and `.docx`, parses `.xlsx`/`.ods` and `.pptx`, and
+  transcribes local audio/video recordings on demand so agents can read and
+  search them while leaving the original files untouched.
 - **Bring your own agents.** Connect your existing **Claude**, **Codex**, or
   **Antigravity** accounts to the same folder and switch between them anytime,
   or use the built-in **StashBase Agent**.
@@ -37,16 +38,15 @@ Download StashBase for macOS, Windows, or Linux at
 
 1. **Create a new project or open an existing folder.** Open any existing local
    folder (such as a client folder, research library, or Obsidian vault) with
-   zero migration, or create a new project with a ready-made layout you can
-   customize in chat or extend with modular [Templates](https://stashbase.ai/templates/):
+   zero migration, or create a new project with a starter `AGENTS.md` you can
+   customize in chat and extend with self-contained [Templates](https://stashbase.ai/templates/)
+   (folders like `context/` and `workflows/` are created on demand):
 
    ```text
    my-project/
-   ├── AGENTS.md        # How your agent works
-   ├── context/         # About your work, notes, and reference files
-   ├── workflows/       # Reusable workflows
-   ├── client-coordinator/ # Optional template module
-   └── report-drafter/     # Optional template module
+   ├── AGENTS.md        # Shared project rules (customized in chat)
+   ├── client-tracker/  # Optional template module
+   └── document-qa/     # Optional template module
    ```
 
 2. **Choose an agent.** Connect **Claude** (Claude Code), **Codex**, or
@@ -54,10 +54,11 @@ Download StashBase for macOS, Windows, or Linux at
    built-in **StashBase Agent** (free monthly credits; [Plus and Pro](https://stashbase.ai/pricing/)
    plans available).
 3. **Work beside your files.** Ask your agent to search local documents, cite
-   passages, draft updates, or save reusable steps into `workflows/`.
-4. **Review edits inline.** After a turn, Chat shows **Changed in this turn**.
-   Click **Review** on any edited Markdown file to **Keep** or **Undo** each
-   change inside the prose.
+   passages, draft updates, save shared notes in `context/`, or save reusable
+   steps into `workflows/`.
+4. **Review edits inline.** After a turn, Chat shows **Files changed during this
+   turn**. Click **Review** on any edited Markdown file to **Keep** or **Undo**
+   each change inside the prose.
 
 Wondering how StashBase compares with Claude Code CLI, Cursor, NotebookLM, or
 Obsidian? See [Compare tools](https://stashbase.ai/compare/).
@@ -73,9 +74,9 @@ Obsidian? See [Compare tools](https://stashbase.ai/compare/).
 - **Shared local Node server:** One host process serves all open Electron
   windows over local HTTP and WebSocket, manages native agent runtimes, and
   exposes project-scoped MCP over HTTP and stdio.
-- **Clean project folders:** Extracted PDF/DOCX text and runtime state stay in
-  app data cache, keeping your folder free of hidden files and original
-  documents read-only.
+- **Clean project folders:** Extracted PDF/DOCX text, local media transcripts,
+  and runtime state stay in app data cache, keeping your folder free of hidden
+  files and original documents read-only.
 - **Direct local search:** Keyword search runs directly over project files and
   prepared text with no indexing step, background index daemon, or cloud sync.
 
@@ -96,9 +97,10 @@ search, and edit supported files in the project you explicitly authorize.
 
 Your documents stay in local project folders. Removing a project from StashBase
 doesn't delete its files. Browsing, editing, previews, and local keyword search
-work without an account or API key. PDF/DOCX extraction, OCR, and
-spreadsheet/slide parsing run locally (optional PDF/OCR components download on
-first use), and original files stay read-only.
+work without an account or API key. PDF/DOCX extraction, OCR, spreadsheet/slide
+parsing, and on-demand audio/video transcription run locally (optional PDF/OCR
+and speech/FFmpeg components download on first use), and original files stay
+read-only.
 
 Agent conversations send your prompts and relevant context to model services.
 Claude, Codex, and Antigravity use your provider accounts; StashBase Agent

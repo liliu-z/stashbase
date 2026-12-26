@@ -81,15 +81,14 @@ it('offers Google first with Email expandable and keeps the Google sign-in wait 
   const { user, open, port } = mount();
   await user.click(screen.getByText('Open sign-in'));
   const dialog = within(await screen.findByRole('dialog', { name: 'Sign in to StashBase' }));
+  expect(dialog.getByText('Get free Agent credits every month.')).not.toBeNull();
   expect(dialog.queryByRole('textbox', { name: 'Email' })).toBeNull();
   expect(dialog.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
   await user.click(dialog.getByRole('button', { name: 'Continue with Google' }));
   await waitFor(() => expect(open).toHaveBeenCalledWith('https://accounts.example/sign-in'));
   expect(port.startSignIn).toHaveBeenCalledWith(expect.any(AbortSignal), 'sidebar');
-  expect(dialog.getByRole('status').textContent).toBe(
-    'Finish signing in to StashBase in your browser.',
-  );
-  expect(dialog.getByRole('button', { name: 'Open sign-in page' })).not.toBeNull();
+  expect(dialog.getByRole('status').textContent).toBe('Complete sign-in in your browser');
+  expect(dialog.getByRole('button', { name: 'Open in browser' })).not.toBeNull();
   await user.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(await dialog.findByRole('button', { name: 'Continue with Email' })).not.toBeNull();
   expect(dialog.queryByRole('button', { name: 'Cancel' })).toBeNull();

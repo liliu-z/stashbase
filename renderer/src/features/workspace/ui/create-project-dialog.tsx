@@ -36,7 +36,7 @@ export function CreateProjectDialog({ request, onClose, open }: CreateProjectDia
           <DialogTitle>Create a project</DialogTitle>
           <DialogDescription>
             {singleTemplate
-              ? 'Copy this template into a local folder on your computer.'
+              ? 'Create a new project folder with this template included.'
               : 'Set up a new project folder on your computer.'}
           </DialogDescription>
         </DialogHeader>

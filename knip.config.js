@@ -4,7 +4,6 @@ import pkg from './package.json' with { type: 'json' };
 /** @type {import('knip').KnipConfig} */
 export default {
   $schema: 'https://unpkg.com/knip@6/schema.json',
-  ignore: ['test/dev-fresh/**'],
   workspaces: {
     '.': {
       entry: [
@@ -22,8 +21,8 @@ export default {
         'scripts/profiling/speech-desktop.cjs',
         // Loaded into a profiled host with --import by profiling/harness.mjs.
         'scripts/profiling/host-probe.mjs',
-        // Standalone fixture asset generator invoked by detective-case/build-assets.py.
-        'scripts/fixtures/detective-case/build-xlsx.mjs',
+        // Standalone Cloudflare Worker deployed with Wrangler (`scripts/cloudflare-cron/wrangler.toml`).
+        'scripts/cloudflare-cron/worker.mjs',
         'electron/**/*smoke*.cjs',
         'electron/renderer/document-tabs-fixture.jsx',
         'electron/**/*.test.cjs',

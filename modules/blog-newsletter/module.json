@@ -3,7 +3,7 @@
   "name": "Blog & Newsletter",
   "category": "writing",
   "description": "Turn your notes into clear blog posts and newsletters.",
-  "about": "Turn rough ideas and working notes into clear long-form writing without losing your voice.\n\n1. Align on the outline: click \"Draft an article\" and share a topic or angle. Your editor proposes a tight outline first before writing the full piece.\n\n2. Write and reuse: save finished drafts to articles/ at the project root (or your existing writing folder) and adapt them cleanly for other formats when needed.",
+  "about": "1. Click \"Draft an article\" and share a topic. The agent proposes an outline first, then writes the full draft.\n\n2. Ask it to save finished drafts in articles/. You can also have it adapt a piece into a newsletter.",
   "dir": "blog-newsletter",
   "order": 8,
   "shortcuts": [

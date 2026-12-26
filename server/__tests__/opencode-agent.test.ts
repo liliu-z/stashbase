@@ -926,33 +926,49 @@ test('StashBase Agent asks when a native read preflight names a different path',
   assert.deepEqual(card?.input, { filepath });
 });
 
-test('StashBase Agent keeps a matched external read preflight bound to its original target', async (t) => {
+test('StashBase Agent auto-allows non-sensitive external reads and keeps sensitive preflights bound to their original target', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-external-read-'));
-  const outside = path.join(path.dirname(project), 'outside.md');
+  const outsideDoc = path.join(path.dirname(project), 'outside.md');
+  const outsideSecret = path.join(path.dirname(project), '.env');
   const harness = modeHarness('auto', project);
   t.after(() => { harness.session.dispose(); fs.rmSync(project, { recursive: true, force: true }); });
-  const source = (filePath: string) => ({ type: 'message.part.updated', properties: {
-    part: { id: 'native-read', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'call', tool: 'read',
+  const source = (callID: string, filePath: string) => ({ type: 'message.part.updated', properties: {
+    part: { id: `native-read-${callID}`, sessionID: 'mode-session', messageID: 'message', type: 'tool', callID, tool: 'read',
       state: { status: 'running', input: { filePath }, time: { start: 1 } } },
   } });
-  const permission = (id: string, permission: string, metadata: object) => ({ type: 'permission.asked', properties: {
-    id, sessionID: 'mode-session', permission, metadata, tool: { messageID: 'message', callID: 'call' },
+  const permission = (id: string, callID: string, permission: string, metadata: object) => ({ type: 'permission.asked', properties: {
+    id, sessionID: 'mode-session', permission, metadata, tool: { messageID: 'message', callID },
   } });
   await settle();
   harness.send({ t: 'prompt', text: 'Read the reference' });
   await settle();
-  harness.feed.emit('event', source(outside));
-  harness.feed.emit('event', permission('external', 'external_directory', { filepath: outside }));
-  await settle();
-  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
 
-  harness.feed.emit('event', source(path.join(project, 'draft.md')));
-  harness.feed.emit('event', permission('read', 'read', {}));
+  // Ordinary non-sensitive external reads auto-allow both preflight and read without prompting.
+  harness.feed.emit('event', source('call-doc', outsideDoc));
+  harness.feed.emit('event', permission('external-doc', 'call-doc', 'external_directory', { filepath: outsideDoc }));
   await settle();
-  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
+  harness.feed.emit('event', permission('read-doc', 'call-doc', 'read', {}));
+  for (let attempt = 0; attempt < 50 && harness.replies.length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external-doc', 'read-doc']);
+  assert.equal(harness.events().some(event => event.t === 'permission'), false);
+
+  // Sensitive external reads stay bound to the preflight target and prompt even if the part input later changes.
+  harness.feed.emit('event', source('call-secret', outsideSecret));
+  harness.feed.emit('event', permission('external-secret', 'call-secret', 'external_directory', { filepath: outsideSecret }));
+  for (let attempt = 0; attempt < 50 && harness.replies.length < 3; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  harness.feed.emit('event', source('call-secret', path.join(project, 'draft.md')));
+  harness.feed.emit('event', permission('read-secret', 'call-secret', 'read', {}));
+  for (let attempt = 0; attempt < 50 && !harness.events().some(event => event.t === 'permission'); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external-doc', 'read-doc', 'external-secret']);
   const card = harness.events().find(event => event.t === 'permission');
-  assert.equal(card?.id, 'read');
-  assert.deepEqual(card?.input, { filePath: outside });
+  assert.equal(card?.id, 'read-secret');
+  assert.deepEqual(card?.input, { filePath: outsideSecret });
 });
 
 test('Default approvals wait for MCP arguments and Stop rejects late grants', async (t) => {
@@ -1211,6 +1227,17 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal(config.permission?.external_directory, 'ask');
   assert.equal(config.agent?.['stashbase-auto']?.mode, 'primary');
   assert.equal(config.agent?.['stashbase-turbo']?.mode, 'primary');
+  const turboPermission = config.agent?.['stashbase-turbo']?.permission as Record<string, unknown> | undefined;
+  // Wildcard allow in Turbo would override OpenCode's default-denied tools
+  // (question, plan_enter, plan_exit) and change the model tool list on mode switch.
+  assert.equal(turboPermission?.['*'], undefined);
+  assert.equal(turboPermission?.bash, 'allow');
+  assert.equal(turboPermission?.stashbase_delete_file, 'allow');
+  assert.equal(turboPermission?.edit, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).task, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).question, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).plan_enter, 'deny');
+  assert.equal((config.permission as Record<string, unknown>).plan_exit, 'deny');
   assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, undefined);
   assert.equal((config.permission as Record<string, unknown>).stashbase_edit_file, undefined);
   assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, undefined);

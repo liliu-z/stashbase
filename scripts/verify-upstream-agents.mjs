@@ -222,6 +222,87 @@ async function checkAuthFormat(id, executable) {
   }
 }
 
+/** Account-free isolated verification that API-key / custom-gateway CLI status
+ *  outputs are classified cleanly (never blocked as `unknown` or false
+ *  `configuration-error`). */
+async function checkApiKeyAuthFormat(id, executable) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), `stashbase-upstream-apikey-${id}-`));
+  const isoEnv = {
+    ...agentCliEnv({}, [commandDir(executable)]),
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+  };
+  for (const key of [
+    'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+    'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR',
+  ]) {
+    delete isoEnv[key];
+  }
+  try {
+    if (id === 'codex') {
+      const codexHome = path.join(home, '.codex');
+      fs.mkdirSync(codexHome, { recursive: true });
+      fs.writeFileSync(path.join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-upstream-probe-123456' }));
+      const probe = await probeAgentCommand(executable, ['login', 'status'], {
+        env: { ...isoEnv, CODEX_HOME: codexHome },
+        timeoutMs: 20_000,
+        maxOutputChars: 64 * 1024,
+      });
+      const auth = nativeAgentAuthState('codex', probe);
+      if (auth.state !== 'signed-in') {
+        return checkResult('auth-format-api-key', 'fail', `expected signed-in for Codex auth.json API key, got ${auth.state} (exit ${probe.status})`);
+      }
+      return checkResult('auth-format-api-key', 'pass', 'auth.json API key -> signed-in');
+    }
+    if (id === 'claude') {
+      const claudeDir = path.join(home, '.claude');
+      fs.mkdirSync(claudeDir, { recursive: true });
+      const probe = await probeAgentCommand(executable, ['auth', 'status'], {
+        env: {
+          ...isoEnv,
+          CLAUDE_CONFIG_DIR: claudeDir,
+          ANTHROPIC_API_KEY: 'sk-ant-upstream-probe-123456',
+          ANTHROPIC_BASE_URL: 'https://example.invalid',
+        },
+        timeoutMs: 20_000,
+        maxOutputChars: 64 * 1024,
+      });
+      const auth = nativeAgentAuthState('claude', probe);
+      if (auth.state !== 'signed-in') {
+        return checkResult('auth-format-api-key', 'fail', `expected signed-in for Claude ANTHROPIC_API_KEY + BASE_URL, got ${auth.state} (exit ${probe.status})`);
+      }
+      return checkResult('auth-format-api-key', 'pass', 'ANTHROPIC_API_KEY + ANTHROPIC_BASE_URL -> signed-in');
+    }
+    const agyDir = path.join(home, '.gemini', 'antigravity-cli');
+    fs.mkdirSync(agyDir, { recursive: true });
+    fs.writeFileSync(path.join(agyDir, 'settings.json'), JSON.stringify({ modelProvider: 'gemini' }));
+    const missingKey = await probeAgentCommand(executable, ['usage', '--output-format', 'json'], {
+      env: isoEnv,
+      timeoutMs: 20_000,
+      maxOutputChars: 64 * 1024,
+    });
+    const missingState = antigravityAuthState(missingKey);
+    if (missingState.state !== 'configuration-error') {
+      return checkResult('auth-format-api-key', 'fail', `expected configuration-error when modelProvider=gemini lacks GEMINI_API_KEY, got ${missingState.state} (exit ${missingKey.status})`);
+    }
+    const activeKey = await probeAgentCommand(executable, ['usage', '--output-format', 'json'], {
+      env: { ...isoEnv, GEMINI_API_KEY: 'AIzaSyUpstreamProbe123456' },
+      timeoutMs: 20_000,
+      maxOutputChars: 64 * 1024,
+    });
+    const activeState = antigravityAuthState(activeKey);
+    if (activeState.state !== 'signed-in') {
+      return checkResult('auth-format-api-key', 'fail', `expected signed-in when modelProvider=gemini has GEMINI_API_KEY, got ${activeState.state} (exit ${activeKey.status})`);
+    }
+    return checkResult('auth-format-api-key', 'pass', 'modelProvider=gemini missing key -> configuration-error; with GEMINI_API_KEY -> signed-in');
+  } catch (error) {
+    return checkResult('auth-format-api-key', 'fail', `api-key auth probe threw: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 async function checkClaudeNpmSdkVersion() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve('node_modules/@anthropic-ai/claude-agent-sdk/package.json'), 'utf8'));
@@ -837,6 +918,7 @@ async function auditRuntime(id, opts) {
 
   const authCheck = await checkAuthFormat(id, executable);
   checks.push(authCheck);
+  checks.push(await checkApiKeyAuthFormat(id, executable));
   const signedIn = authCheck.meta?.authState === 'signed-in';
 
   if (id === 'claude') {

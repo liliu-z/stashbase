@@ -18,45 +18,14 @@ export interface Shortcut {
   problem: string | null;
 }
 
-interface ShortcutSuggestion {
-  id: string;
-  label: string;
-  prompt: string;
-}
-
-export interface EmptyChatShortcutItem extends ShortcutSuggestion {
-  dismissible: boolean;
-}
-
 export interface ProjectShortcuts {
   shortcuts: Shortcut[];
-  suggestions?: ShortcutSuggestion[] | undefined;
   problem: string | null;
   version: string | null;
 }
 
-/** Pills shown beneath the empty-chat greeting: project shortcuts from
- *  `.shortcuts.json` take precedence; built-in suggestions fill in only when
- *  no valid project shortcuts are present. */
-export function emptyChatShortcutItems(
-  data: ProjectShortcuts | undefined,
-): readonly EmptyChatShortcutItem[] {
+/** Valid project shortcuts shown beneath the empty-chat composer. */
+export function emptyChatShortcutItems(data: ProjectShortcuts | undefined): readonly Shortcut[] {
   if (!data) return [];
-  const valid = data.shortcuts.filter((item) => !item.problem);
-  if (valid.length > 0) {
-    return valid.map((item) => ({
-      id: item.id,
-      label: item.label,
-      prompt: item.prompt,
-      dismissible: false,
-    }));
-  }
-  return data.problem
-    ? []
-    : (data.suggestions ?? []).map((item) => ({
-        id: item.id,
-        label: item.label,
-        prompt: item.prompt,
-        dismissible: true,
-      }));
+  return data.shortcuts.filter((item) => !item.problem);
 }

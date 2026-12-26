@@ -327,6 +327,23 @@ describe('math', () => {
     expect(reopened.host.querySelector('a')?.getAttribute('href')).toBe('guide.md'); // dom-contract: Milkdown anchors carry the saved link target.
   });
 
+  it('keeps task text clean each time a box is ticked and the file reopened', async () => {
+    const rest = '] Buy milk\n\n* [x] Pay $5 rent\n\n* [ ] $x^2$ and **bold**\n';
+    let source = `* [ ${rest}`;
+    for (const checked of [true, false]) {
+      const { host, view, changes, saved } = await open(source);
+      expect(visibleText(host)).not.toContain('[x]');
+      let item = -1;
+      view.state.doc.descendants((node, position) => {
+        if (item < 0 && node.type.name === 'list_item') item = position;
+      });
+      view.dispatch(view.state.tr.setNodeAttribute(item, 'checked', checked));
+      changes.flush();
+      source = `* [${checked ? 'x' : ' '}${rest}`;
+      expect(saved.at(-1)).toBe(source);
+    }
+  });
+
   it('keeps container structure when editing multiline source in quotes, lists and headings', async () => {
     const source =
       '# Price $10 **heading** or $20\n\n> - Cost $10 **per\n>   item or $20 per pack**.\n';

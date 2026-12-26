@@ -191,15 +191,17 @@ export function applyLineRange(
   const limit = range?.limit == null ? null : Math.max(0, Math.trunc(range.limit));
 
   // Match LF, CRLF, and standalone CR identically to retrieval/grep.ts while
-  // preserving each line's original terminator.
-  const lines: string[] = read.content === ''
-    ? ['']
-    : [
-        ...(read.content.match(/[^\r\n]*(?:\r\n|\n|\r)/g) ?? []),
-        ...(/[\r\n]$/.test(read.content)
-          ? []
-          : [read.content.slice(read.content.match(/[\s\S]*[\r\n]/)?.[0].length ?? 0)]),
-      ];
+  // preserving each line's original terminator. Search for terminators only: a
+  // pattern that also matches the text rescans a long unterminated last line
+  // from every character.
+  const lines: string[] = [];
+  let lineStart = 0;
+  for (const terminator of read.content.matchAll(/\r\n|\n|\r/g)) {
+    const lineEnd = terminator.index + terminator[0].length;
+    lines.push(read.content.slice(lineStart, lineEnd));
+    lineStart = lineEnd;
+  }
+  if (lineStart < read.content.length || lines.length === 0) lines.push(read.content.slice(lineStart));
   const totalLines = lines.length;
 
   const start = Math.min(offset - 1, totalLines);

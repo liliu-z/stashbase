@@ -51,6 +51,11 @@ export interface FolderScopeDecisionEvent {
   warningKind: FolderScopeWarning['kind'];
 }
 
+export type ProjectEntryActionEvent =
+  | { kind: 'open_folder'; outcome: 'started' | 'cancelled' }
+  | { kind: 'new_project'; outcome: 'started' | 'cancelled' }
+  | { kind: 'template_create'; outcome: 'cancelled'; templateId: string };
+
 /** One user operation per window, from creation through workspace readiness.
  * A retained path is a completed creation, so Retry opens it without creating again. */
 export function useProjectEntry(
@@ -59,6 +64,7 @@ export function useProjectEntry(
   creator: CreateProjectPort,
   inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
   onFolderScopeEvent?: (event: FolderScopeDecisionEvent) => void,
+  onEntryAction?: (event: ProjectEntryActionEvent) => void,
 ): ProjectEntry {
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -80,6 +86,13 @@ export function useProjectEntry(
   const signalFor = useRequestSignals<'entry'>();
   const operation = useRef<AbortSignal | null>(null);
   const mounted = useRef(true);
+  const onEntryActionRef = useRef(onEntryAction);
+  onEntryActionRef.current = onEntryAction;
+  const openTrackingRef = useRef(false);
+  const dialogOpenRef = useRef(false);
+  const dialogOriginRef = useRef<
+    { kind: 'new_project' } | { kind: 'template'; templateId: string | null } | null
+  >(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -124,9 +137,14 @@ export function useProjectEntry(
         }
         path = resolved.folderPath;
       } else {
+        const trackOpen = openTrackingRef.current;
+        openTrackingRef.current = false;
         const chosen = await picker.chooseFolder();
         if (!mounted.current || operation.current !== signal || signal.aborted) return;
-        if (chosen.status === 'cancelled') return;
+        if (chosen.status === 'cancelled') {
+          if (trackOpen) onEntryActionRef.current?.({ kind: 'open_folder', outcome: 'cancelled' });
+          return;
+        }
         if (chosen.status === 'failed') {
           setFailure({
             tone: 'capability',
@@ -150,6 +168,8 @@ export function useProjectEntry(
       if (signal.aborted) return;
       await lifecycle.enterFolder(path, signal);
       if (mounted.current && operation.current === signal && !signal.aborted) {
+        dialogOpenRef.current = false;
+        dialogOriginRef.current = null;
         setDialogOpen(false);
         setFolderWarning(null);
         if (request.kind === 'create') setDraft(emptyDraft);
@@ -177,10 +197,25 @@ export function useProjectEntry(
   const location = draft.location ?? remembered.data ?? null;
   const inputLocked = !!pendingRequest || !!draft.path;
   const cancel = () => {
+    const wasOpen = dialogOpenRef.current;
+    const origin = dialogOriginRef.current;
+    dialogOpenRef.current = false;
+    dialogOriginRef.current = null;
     signalFor('entry');
     setFailure(null);
     setRetainedFailure(false);
     setDialogOpen(false);
+    if (wasOpen && origin) {
+      if (origin.kind === 'new_project') {
+        onEntryActionRef.current?.({ kind: 'new_project', outcome: 'cancelled' });
+      } else if (origin.templateId) {
+        onEntryActionRef.current?.({
+          kind: 'template_create',
+          outcome: 'cancelled',
+          templateId: origin.templateId,
+        });
+      }
+    }
   };
   const request: CreateProjectView = {
     folderName,
@@ -281,8 +316,11 @@ export function useProjectEntry(
     pendingRequest,
     folderWarningDialog,
     create: () => {
-      if (operation.current) return;
+      if (operation.current || dialogOpenRef.current) return;
       if (!draft.path) setDraft(emptyDraft);
+      dialogOpenRef.current = true;
+      dialogOriginRef.current = { kind: 'new_project' };
+      onEntryActionRef.current?.({ kind: 'new_project', outcome: 'started' });
       setFailure(null);
       setConflict(null);
       setRetainedFailure(false);
@@ -293,6 +331,8 @@ export function useProjectEntry(
       const unique = Array.from(new Set(moduleIds));
       const validName =
         suggestedName && creator.folderNameIssue(suggestedName) === null ? suggestedName : null;
+      dialogOpenRef.current = true;
+      dialogOriginRef.current = { kind: 'template', templateId: unique[0] ?? null };
       setDraft({
         ...emptyDraft,
         fromTemplate: true,
@@ -304,7 +344,12 @@ export function useProjectEntry(
       setRetainedFailure(false);
       setDialogOpen(true);
     },
-    open: () => void run({ kind: 'open' }),
+    open: () => {
+      if (operation.current) return;
+      onEntryActionRef.current?.({ kind: 'open_folder', outcome: 'started' });
+      openTrackingRef.current = true;
+      void run({ kind: 'open' });
+    },
     openDropped: (files) => {
       const list = Array.from(files);
       if (list.length === 0 || operation.current) return;

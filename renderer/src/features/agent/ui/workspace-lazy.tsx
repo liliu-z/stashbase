@@ -34,6 +34,8 @@ export interface AgentWorkspaceProps {
   signInBrowser?: AgentSignInBrowserActions | undefined;
   loadSourceImage?: LoadSourceImage | undefined;
   onOpenAgentSettings(): void;
+  /** Opens Settings → External apps (MCP) for free Claude Desktop setup. */
+  onOpenMcpSettings?: (() => void) | undefined;
   /** Explicit account choice; a caller signal waits for completion without
    *  carrying account tokens or authorizing a send after cancellation. */
   onSignIn(signal?: AbortSignal): void | Promise<boolean>;

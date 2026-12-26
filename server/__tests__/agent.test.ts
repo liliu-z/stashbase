@@ -104,6 +104,39 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
   assert.equal(appended, composeAgentRuntimeInstructions());
 });
 
+test("Claude injects root AGENTS.md when no CLAUDE.md imports it", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-root-agents-'));
+  t.after(() => {
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(folder, 'AGENTS.md'), '# Project\n\n## Role\nHelp edit drafts.\n', 'utf8');
+
+  let appended = '';
+  const ws = new FakeAgentWebSocket();
+  const session = new AgentSession(
+    ws as unknown as WebSocket,
+    'claude-root-agents-window',
+    undefined,
+    undefined,
+    'auto',
+    undefined,
+    undefined,
+    ((request: { options: { systemPrompt?: { append?: string } } }) => {
+      appended = request.options.systemPrompt?.append ?? '';
+      return fakeClaudeQuery();
+    }) as never,
+    () => '/fake/claude',
+    undefined,
+    folder,
+  );
+  t.after(() => session.dispose());
+
+  session.begin();
+  await settle();
+  assert.match(appended, /<project_instructions path="AGENTS\.md">/u);
+  assert.match(appended, /Help edit drafts\./u);
+});
+
 interface TurnEvent {
   t: string;
   state?: string;
@@ -348,13 +381,17 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   fs.mkdirSync(path.dirname(externalPrepared), { recursive: true });
   fs.copyFileSync(prepared, externalPrepared);
   fs.utimesSync(externalPrepared, 400, 400);
-  const outside = canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' });
-  for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === 'external-pdf'); attempt++) await settle();
-  const outsideCard = permissionEvents().at(-1);
-  assert.equal(outsideCard?.toolUseId, 'external-pdf');
-  assert.deepEqual(outsideCard?.approvalScopes, ['session']);
-  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: outsideCard.id, allow: true }));
-  assert.equal((await outside).behavior, 'allow', 'approved external originals retain their native read path');
+  const outside = await canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' });
+  assert.equal(outside.behavior, 'allow', 'non-sensitive external reads auto-allow in Auto mode and retain their native read path');
+  assert.equal(permissionEvents().some(event => event.toolUseId === 'external-pdf'), false);
+  const sensitiveExternal = path.join(external, '.env');
+  fs.writeFileSync(sensitiveExternal, 'SECRET=1');
+  const sensitiveRead = canUseTool!('Read', { file_path: sensitiveExternal }, { signal: new AbortController().signal, toolUseID: 'external-env' });
+  for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === 'external-env'); attempt++) await settle();
+  const sensitiveCard = permissionEvents().at(-1);
+  assert.equal(sensitiveCard?.toolUseId, 'external-env');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: sensitiveCard.id, allow: true }));
+  assert.equal((await sensitiveRead).behavior, 'allow', 'approved sensitive reads succeed after explicit confirmation');
   const redirect = await nativeRead();
   assert.equal(redirect.behavior, 'deny');
   if (redirect.behavior === 'deny') assert.match(redirect.message, /read_file/);
@@ -420,7 +457,10 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   for (const name of ['Write', 'Edit', 'MultiEdit']) {
     const input = { file_path: path.join(external, 'requested.txt'), content: 'External draft' };
     const pending = canUseTool(name, input, { signal: new AbortController().signal, toolUseID: `external-${name}` });
-    for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === `external-${name}`); attempt++) await settle();
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && !permissionEvents().some(event => event.toolUseId === `external-${name}`)) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     const approval = permissionEvents().at(-1);
     assert.equal(approval.toolUseId, `external-${name}`, 'external native writes ask instead of receiving a project grant');
     const allow = name !== 'MultiEdit';

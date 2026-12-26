@@ -92,7 +92,7 @@ test('one successful source workflow precedes the tag gate, components, packagin
   assert.deepEqual(release.on.workflow_run, { workflows: ['CI'], types: ['completed'], branches: ['main'] });
   assert.equal(release.jobs['release-ci-gate'].needs, 'select-tag');
   assert.equal(release.jobs['upstream-audit'].needs, 'select-tag');
-  assert.deepEqual(release.jobs['prepare-draft'].needs, ['select-tag', 'release-ci-gate', 'upstream-audit']);
+  assert.deepEqual(release.jobs['prepare-draft'].needs, ['select-tag', 'release-ci-gate']);
   assert.equal(release.jobs.extractor.needs, 'prepare-draft');
   for (const platform of ['macos', 'linux', 'windows']) {
     assert.deepEqual(release.jobs[platform].needs, ['prepare-draft', 'extractor']);

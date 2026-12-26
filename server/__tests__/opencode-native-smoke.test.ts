@@ -366,10 +366,16 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(actionFor('stashbase-auto', 'stashbase_delete_file'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'stashbase_create_interactive_note'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'external_directory'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'question'), 'deny');
+  assert.equal(actionFor('stashbase-auto', 'plan_enter'), 'deny');
+  assert.equal(actionFor('stashbase-auto', 'plan_exit'), 'deny');
   assert.equal(actionFor('stashbase-turbo', 'bash'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'stashbase_delete_file'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'edit'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'task'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'question'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'plan_enter'), 'deny');
+  assert.equal(actionFor('stashbase-turbo', 'plan_exit'), 'deny');
   stage = 'external read';
   const subscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const events: Event[] = [];
@@ -653,21 +659,37 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.doesNotMatch(JSON.stringify(gatewayRequests.slice(protectedCalls)), /PRIVATE_FIXTURE_VALUE/);
   allowPermission = true;
 
-  stage = 'one decision per external native read';
+  stage = 'non-sensitive external read auto-allows and sensitive external read prompts once';
   const externalRead = path.join(outside, 'other-reference.txt');
   const externalAlias = path.join(fixtureRoot, 'references');
   fs.symlinkSync(outside, externalAlias, DIRECTORY_LINK);
+  fs.writeFileSync(externalRead, 'EXTERNAL_FIXTURE_AUTO_ALLOWED');
+  const externalAutoStart = socket.events.length;
+  nextTool = { name: 'read', arguments: JSON.stringify({ filePath: externalRead }) };
+  await runPanelTurn(false, `Read ${externalRead}.`);
+  assert.equal(
+    socket.events.slice(externalAutoStart).filter(event => event.t === 'permission').length,
+    0,
+    'non-sensitive external reads auto-allow in Auto mode',
+  );
+  assert.equal(
+    (socket.events.slice(externalAutoStart) as Array<{ t: string; content?: string; isError?: boolean }>)
+      .some(event => event.t === 'tool-result' && !event.isError && event.content?.includes('EXTERNAL_FIXTURE_AUTO_ALLOWED')),
+    true,
+  );
+
+  const externalSecret = path.join(outside, '.env');
   for (const allow of [true, false]) {
     const start = socket.events.length;
     const calls: number = gatewayRequests.length;
-    const content = allow ? 'EXTERNAL_FIXTURE_ALLOWED' : 'EXTERNAL_FIXTURE_DENIED';
-    fs.writeFileSync(externalRead, content);
+    const content = allow ? 'EXTERNAL_SECRET_ALLOWED' : 'EXTERNAL_SECRET_DENIED';
+    fs.writeFileSync(externalSecret, content);
     allowPermission = allow;
-    const filePath = allow ? externalRead : path.join(externalAlias, path.basename(externalRead));
+    const filePath = allow ? externalSecret : path.join(externalAlias, path.basename(externalSecret));
     nextTool = { name: 'read', arguments: JSON.stringify({ filePath }) };
     await runPanelTurn(false, `Read ${filePath}.`);
     const decisions = socket.events.slice(start).filter(event => event.t === 'permission');
-    assert.equal(decisions.length, 1, 'each external read needs its own decision, once');
+    assert.equal(decisions.length, 1, 'each sensitive external read needs its own decision, once');
     const result = socket.events.slice(start) as Array<{ t: string; content?: string; isError?: boolean }>;
     assert.equal(result.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(content)), allow);
     assert.equal(JSON.stringify(gatewayRequests.slice(calls)).includes(content), allow);
@@ -715,12 +737,21 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await runPanelTurn(false, `Overwrite ${externalOutput}.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Revised external draft', 'rejection must preserve the external file');
   allowPermission = true;
+  const requestBeforeTurbo = gatewayRequests.at(-1);
   socket.request({ t: 'set-mode', mode: 'turbo' });
   const turboStart = socket.events.length;
+  const callsBeforeTurbo = gatewayRequests.length;
   nextTool = { name: 'write', arguments: JSON.stringify({ filePath: externalOutput, content: 'Turbo external write' }) };
   await runPanelTurn(false, `Update ${externalOutput} in Turbo.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Turbo external write');
   assert.equal(socket.events.slice(turboStart).filter(event => event.t === 'permission').length, 0, 'Turbo must skip approval cards');
+  const turboRequest = gatewayRequests[callsBeforeTurbo];
+  assert.deepEqual(turboRequest?.tools, requestBeforeTurbo?.tools, 'switching Auto -> Turbo must keep the model tool list identical for prompt caching');
+  assert.deepEqual(
+    (turboRequest?.messages as Array<{ role?: string }> | undefined)?.filter(message => message.role === 'system'),
+    (requestBeforeTurbo?.messages as Array<{ role?: string }> | undefined)?.filter(message => message.role === 'system'),
+    'switching Auto -> Turbo must keep system instructions identical for prompt caching',
+  );
 
   socket.request({ t: 'set-mode', mode: 'auto' });
   stage = 'empty response recovery';
@@ -730,6 +761,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   emptyAfterTool = true;
   await runPanelTurn();
   assert.equal(gatewayRequests.length - callsBeforeRecovery, 3, 'write, empty continuation, recovered continuation');
+  assert.deepEqual(gatewayRequests[callsBeforeRecovery]?.tools, turboRequest?.tools, 'switching Turbo -> Auto must keep the model tool list identical for prompt caching');
   const recoveryEvents = socket.events.slice(recoveryStart) as Array<{ t: string; delta?: string; isError?: boolean }>;
   assert.equal(recoveryEvents.filter(event => event.t === 'tool-result').length, 1, 'recovery must not execute the write again');
   assert.ok(recoveryEvents.some(event => event.t === 'text' && event.delta?.includes('probe ok')));

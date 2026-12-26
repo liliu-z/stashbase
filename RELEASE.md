@@ -9,7 +9,7 @@ live in [TESTING.md](TESTING.md).
 ```text
 chore: bump to <version> on main → CI push run succeeds
 → Release workflow (.github/workflows/release.yml):
-   ├─ upstream-audit.yml (external surfaces + latest upstream Agent CLIs)
+   ├─ upstream-audit.yml (advisory parallel audit: external surfaces + latest upstream Agent CLIs)
    ├─ creates vX.Y.Z tag + empty draft GitHub Release
    ├─ reuses or publishes immutable PDF/OCR component set
    ├─ parallel macOS (arm64/x64) / Linux / Windows builds + packaged smoke
@@ -54,7 +54,7 @@ pnpm dist:brew --dry-run
 
 ## Source CI and Toolchain
 
-- **Source workflow (`.github/workflows/ci.yml`):** runs `source-build` across macOS (arm64/x64), Windows, and Linux plus `speech-native` (`pnpm test:speech:native --download`, cached pinned model). Linux runs the full `pnpm check:web`, `pnpm test:docs`, `pnpm check:host-architecture`, `pnpm test:icons`, `pnpm test:inventory`, and `pnpm test:release-gate`; macOS/Windows run targeted core renderer checks + `pnpm build:web`.
+- **Source workflow (`.github/workflows/ci.yml`):** classifies changed scopes first (`scripts/ci-change-scope.mjs`, failing safe when diff base is unavailable). Runs `source-build` across macOS (arm64/x64), Windows, and Linux, and runs `speech-native` (`pnpm test:speech:native --download`, cached pinned model) when speech/native/lockfile inputs change. On Linux, renderer/shared changes run the concurrent `pnpm check:web` suite while non-renderer changes (such as server fixes or version-only release bumps) run `pnpm check:unused && pnpm build:web`; Linux always runs `pnpm test:docs`, `pnpm check:host-architecture`, `pnpm test:icons`, `pnpm test:inventory`, and `pnpm test:release-gate`; macOS/Windows run targeted core renderer checks + `pnpm build:web`.
 - **Build-once rule:** each platform builds the renderer and Electron boundary once and reuses them for `pnpm test:electron:smoke:built`. Linux CI may pass `--no-sandbox` under Xvfb; packaged apps never inherit it.
 - **Worker & import checks:** `scripts/packaging/check-built-workers.mjs` verifies emitted imports and worker entries against production deps (keep SheetJS static inside the worker).
 - **Pinned Vite+ toolchain:** version is pinned across `package.json`, `renderer/package.json`, and `pnpm-workspace.yaml`, and verified against `toolchain/vite-plus.json` via `scripts/check-vite-plus-toolchain.mjs`. Task-result caching is disabled in `vite.config.ts` and CI. Regenerate `toolchain/vite-plus.json` from the release itself when upgrading Vite+.
@@ -66,9 +66,9 @@ pnpm dist:brew --dry-run
 - **OpenCode & ripgrep:** pinned lockfile binary copied to a stable resource outside asar (baseline x64 on Intel Macs so AVX2 runners cannot narrow target CPUs). Windows also stages a pinned `ripgrep` binary beside OpenCode.
 - **Electron fuses (`package.json`) & official zip:** keep `runAsNode` enabled (packaged server & stdio MCP run via `ELECTRON_RUN_AS_NODE=1`) and `enableNodeOptionsEnvironmentVariable` enabled (preserves `NODE_EXTRA_CA_CERTS`); disable `enableNodeCliInspectArguments`. Always use electron-builder's official Electron zip download—never point `electronDist` at `node_modules/electron/dist` (flattens macOS framework symlinks).
 - **Application icons:** `build/icon.svg` is the sole source; run `pnpm build:icons` after SVG edits and commit the generated rasters (`build/icon.png`, `build/icons/`, `build/icon.ico`, `build/icon.icns`).
-- **Packaged acceptance (`pnpm smoke:packaged-server`):** copies the packaged app outside the checkout with a clean profile and runs [product-acceptance.mjs](scripts/packaging/product-acceptance.mjs) against disposable [Noor samples](scripts/fixtures/manual-test/template/), real PDF/OCR component download + offline reuse, OpenCode turn against a local gateway, fuse checks, and recorded PCM voice transcription.
+- **Packaged acceptance (`pnpm smoke:packaged-server`):** copies the packaged app outside the checkout with a clean profile and runs a real GUI window cold-start smoke (verifying `app://renderer/` mount, `window.stashbase` preload bridge, and clean shutdown without orphan servers), [product-acceptance.mjs](scripts/packaging/product-acceptance.mjs) against disposable [Noor samples](scripts/fixtures/manual-test/template/) (including HTML cross-tag search, cascade link-rewriting rename, and original-preview image non-conversion), real PDF/OCR component download + offline reuse, OpenCode turn against a local gateway, fuse checks, and recorded PCM voice transcription.
 - **Immutable uploads (`scripts/upload-release-assets.mjs` & `scripts/github-release-api.mjs`):** resolves drafts via GitHub GraphQL (never REST tag lookup), uploads one asset at a time with a 15-minute per-attempt timeout, deletes failed non-`uploaded` placeholder records on GitHub 500s with ~20-minute bounded retry, and fails closed if an existing asset's size or SHA-256 differs.
-- **Platform floors:** macOS 12.0+ (Intel PDF/OCR bundle requires macOS 15+; older Intel degrades gracefully), Windows 10+ x64, Linux x86_64 glibc/glibc++ baseline.
+- **Platform floors:** macOS 13.0+ (Intel PDF/OCR bundle requires macOS 15+; older Intel degrades gracefully), Windows 10+ x64, Linux x86_64 glibc/glibc++ baseline.
 
 ## Platform Signing, CDN, and Store Channels
 

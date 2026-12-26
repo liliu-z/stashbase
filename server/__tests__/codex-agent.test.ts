@@ -465,7 +465,37 @@ test("Codex injects the shared role and StashBase routing policy", async (t) => 
   const developerInstructions = native.requests.find(
     (request) => request.method === 'thread/start',
   )?.params.developerInstructions;
-  assert.equal(developerInstructions, composeAgentRuntimeInstructions());
+  assert.equal(
+    developerInstructions,
+    composeAgentRuntimeInstructions(undefined, { setupMode: 'first-chat' }),
+  );
+
+  // A subsequent new chat in the same folder drops the proactive offer and keeps only the quiet on-demand guide.
+  const secondWs = new FakeWebSocket();
+  const secondNative = catalogProcess();
+  const secondSession = new CodexSession(
+    secondWs as unknown as WebSocket,
+    'instructions-window',
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => secondNative.proc as unknown as ChildProcessWithoutNullStreams,
+  );
+  t.after(() => secondSession.dispose());
+  secondSession.begin();
+  await settle();
+  secondWs.emit('message', JSON.stringify({ t: 'prompt', text: 'follow-up chat' }));
+  await settle();
+  const secondInstructions = secondNative.requests.find(
+    (request) => request.method === 'thread/start',
+  )?.params.developerInstructions;
+  assert.equal(
+    secondInstructions,
+    composeAgentRuntimeInstructions(undefined, { setupMode: 'on-demand' }),
+  );
 });
 
 test('Codex holds a model chosen while its catalog is still being read and applies it to the first turn', async (t) => {

@@ -330,8 +330,20 @@ function turnBoundary(data: unknown): 'turn-start' | 'turn-end' | null {
   } catch { return null; }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function clientPromptTurnId(raw: unknown): string | undefined {
+  try {
+    const turnId = (JSON.parse(String(raw)) as { telemetryTurnId?: unknown } | null)?.telemetryTurnId;
+    return typeof turnId === 'string' && UUID_RE.test(turnId) ? turnId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface TrackAgentTurnsOptions {
   baselineTimeoutMs?: number;
+  onTurnChanges?: (changes: TurnChanges, telemetryTurnId?: string) => void;
 }
 
 /**
@@ -352,6 +364,7 @@ export function trackAgentTurns(
   const emit = ws.emit.bind(ws);
   const send = ws.send.bind(ws);
   let baseline: Promise<TurnBaseline | null> | null = null;
+  let baselineTurnId: string | undefined;
   let captureAbort: AbortController | null = null;
   let captureTimer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
@@ -370,6 +383,7 @@ export function trackAgentTurns(
     if (event === 'close') {
       clearPendingCapture();
       held = baseline = null;
+      baselineTurnId = undefined;
       return emit(event, ...args);
     }
     if (held) {
@@ -377,6 +391,7 @@ export function trackAgentTurns(
       if (type === 'close') {
         clearPendingCapture();
         held = baseline = null;
+        baselineTurnId = undefined;
         return emit(event, ...args);
       }
       if (type === 'interrupt') {
@@ -385,6 +400,7 @@ export function trackAgentTurns(
         clearPendingCapture();
         const queued = held;
         held = baseline = null;
+        baselineTurnId = undefined;
         const retained = queued.filter(([queuedEvent, queuedArgs]) => {
           if (queuedEvent !== 'message') return true;
           const queuedType = clientEventType(queuedArgs[0]);
@@ -402,6 +418,7 @@ export function trackAgentTurns(
     if (event !== 'message' || (baseline && started) || clientEventType(args[0]) !== 'prompt') return emit(event, ...args);
     held = [[event, args]];
     started = false;
+    baselineTurnId = clientPromptTurnId(args[0]);
     clearPendingCapture();
     const abort = new AbortController();
     captureAbort = abort;
@@ -450,11 +467,13 @@ export function trackAgentTurns(
     if (boundary === 'turn-start') started = true;
     if (boundary !== 'turn-end') return;
     const pending = baseline;
+    const turnId = baselineTurnId;
     baseline = null;
-    void report(pending);
+    baselineTurnId = undefined;
+    void report(pending, turnId);
   }) as typeof ws.send;
 
-  async function report(pending: Promise<TurnBaseline | null>): Promise<void> {
+  async function report(pending: Promise<TurnBaseline | null>, turnId?: string): Promise<void> {
     const started = await pending;
     if (!started) return;
     let changes: TurnChanges | null;
@@ -463,7 +482,9 @@ export function trackAgentTurns(
       log.debug(`rescan of ${folder} failed; the turn is untracked: ${errorMessage(error)}`);
       return;
     }
-    if (!changes || ws.readyState !== ws.OPEN) return;
+    if (!changes) return;
+    try { options.onTurnChanges?.(changes, turnId); } catch { /* telemetry observer must not block delivery */ }
+    if (ws.readyState !== ws.OPEN) return;
     const event: AgentServerEvent = {
       t: 'turn-changes',
       turnId: changes.turnId,

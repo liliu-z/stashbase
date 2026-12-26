@@ -33,7 +33,10 @@ const SIGNED_OUT = /authentication required|not (?:signed|logged) in|sign[- ]?in
  * unsupported region, rather than a sign-in problem. */
 const REFUSED = /PERMISSION_DENIED|not eligible|ineligible|not (?:currently )?available in your (?:location|country|region)/i;
 const API_KEY_PROVIDER_CONFLICT =
-  /\bmodelProvider\b[^\n]*\benvironment variable is not set\b|usage is not available with a Gemini API key|remove "modelProvider" from settings\.json/i;
+  /\bmodelProvider\b[^\n]*\benvironment variable is not set\b|remove "modelProvider" from settings\.json/i;
+/** Active non-OAuth credentials (Gemini API key, Enterprise LLM Gateway, etc.)
+ * that cannot report account quota via `agy usage` but work normally over ACP. */
+const USAGE_UNAVAILABLE_FOR_ACTIVE_AUTH = /\busage is not available with\b/i;
 
 function antigravitySettingsPath(): string {
   return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
@@ -101,21 +104,30 @@ const AGY_LOGIN_POLL_MS = 3_000;
 const AGY_LOGIN_STATUS_SIGNED_IN = /\bsigned in\b/i;
 
 /** Classify one `agy usage --output-format json` (or legacy `-p /usage`) run.
- * Only an explicit JSON `status: "SUCCESS"` with exit 0 is positive evidence of
- * sign-in; empty or non-JSON exit-0 output (such as an IDE launcher shim) stays
- * `unknown` so setup never reports a false ready state. */
+ * Positive evidence is either an explicit JSON `status: "SUCCESS"` with exit 0
+ * or an explicit active-provider response where quota reporting is unsupported
+ * (such as a configured Gemini API key or Enterprise LLM Gateway). Empty or
+ * non-JSON exit-0 output (such as an IDE launcher shim) stays `unknown` so
+ * setup never reports a false ready state. */
 export function antigravityAuthState(result: ProbeResult): AntigravityAuthState {
   const output = `${result.stdout}\n${result.stderr}`;
   const envelope = lastJsonObject(result.stdout);
   const error = typeof envelope?.error === 'string' ? envelope.error : '';
   const status = typeof envelope?.status === 'string' ? envelope.status.toUpperCase() : '';
-  if ((result.status !== 0 || status === 'ERROR') && API_KEY_PROVIDER_CONFLICT.test(`${error}\n${output}`)) {
+  const combined = `${error}\n${output}`;
+  if ((result.status !== 0 || status === 'ERROR') && API_KEY_PROVIDER_CONFLICT.test(combined)) {
     const settings = antigravitySettingsPath();
-    return { state: 'configuration-error', reason: `Antigravity is set to use an API key instead of a Google sign-in. Remove "modelProvider" from ${settings}, then retry to sign in with Google using the default backend.` };
+    return {
+      state: 'configuration-error',
+      reason: `Antigravity is configured for an API key provider whose key is not set. Remove "modelProvider" from ${settings}, then retry to sign in with Google using the default backend, or set the required API key.`,
+    };
   }
   if (result.status === 0 && status === 'SUCCESS') return { state: 'signed-in' };
   if (REFUSED.test(output)) return { state: 'refused', reason: providerSentence(error || output) };
   if (SIGNED_OUT.test(output)) return { state: 'signed-out' };
+  if ((result.status !== 0 || status === 'ERROR') && USAGE_UNAVAILABLE_FOR_ACTIVE_AUTH.test(combined)) {
+    return { state: 'signed-in' };
+  }
   return { state: 'unknown' };
 }
 

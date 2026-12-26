@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getLastCopyLocation } from '../app-config.ts';
-import { revealInOsFileManager } from '../http.ts';
+import { revealInOsFileManager, HttpError } from '../http.ts';
 import {
   clearFolderPathAsync,
   beginProjectFolderRemovalAsync,
@@ -38,7 +38,6 @@ import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedUnderFolder, flushDerivedManifestAsync } from '../derived-store.ts';
 import { clearFolderPreparationPolicy } from '../preparation-policy.ts';
-import { clearDismissedShortcutSuggestions } from '../prompt-shortcuts.ts';
 import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
   projectAddModuleRequestSchema,
@@ -102,8 +101,6 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   try { await flushDerivedManifestAsync(); }
   catch (err: unknown) { log.warn(`derived manifest flush failed for ${abs}:`, err); }
   forgetFolderTurnChanges(abs, retainedRoots);
-  try { clearDismissedShortcutSuggestions(abs); }
-  catch (err: unknown) { log.warn(`shortcut-suggestion cleanup failed for ${abs}:`, err); }
   try { clearFolderPreparationPolicy(abs); }
   catch (err: unknown) { log.warn(`preparation-policy cleanup failed for ${abs}:`, err); }
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).
@@ -296,10 +293,7 @@ async function removeProjectFolder(rawPath: string): Promise<void> {
   const requested = filesystemPath.absolute(rawPath);
   const abs = await exactConfiguredProjectRootAsync(requested);
   if (!abs) {
-    const err = new Error('folder is not in your folders');
-    (err as { code?: string }).code = 'FOLDER_NOT_FOUND';
-    (err as { status?: number }).status = 404;
-    throw err;
+    throw new HttpError('folder is not in your folders', 404, 'FOLDER_NOT_FOUND');
   }
   const finishRemoval = await beginProjectFolderRemovalAsync(abs);
   try {

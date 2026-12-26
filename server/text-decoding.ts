@@ -1,4 +1,5 @@
 import type { TableEncoding } from '../shared/protocols/http/files.ts';
+import { HttpError } from './http-error.ts';
 
 /** Strict decoding for source families whose contract requires safe UTF-8. */
 const fatalUtf8 = new TextDecoder('utf-8', { fatal: true });
@@ -140,11 +141,10 @@ export function decodeLegacyTextBytes(name: string, bytes: Uint8Array): { conten
   return { content, encoding: decoder.encoding };
 }
 
-function unsupportedEncodingError(sourceName: string): Error {
-  const err = new Error(
+function unsupportedEncodingError(sourceName: string): HttpError {
+  return new HttpError(
     `${sourceName} is not valid UTF-8. StashBase will not display, index, or rewrite unsupported text encodings.`,
-  ) as Error & { code: string; status: number };
-  err.code = 'UNSUPPORTED_ENCODING';
-  err.status = 415;
-  return err;
+    415,
+    'UNSUPPORTED_ENCODING',
+  );
 }

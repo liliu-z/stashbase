@@ -3,7 +3,7 @@
   "name": "Idea to Plan",
   "category": "planning",
   "description": "Turn rough ideas into clear, actionable project plans.",
-  "about": "Take any rough idea—a product, feature, side project, or workflow—from scattered thoughts to clear requirements and a complete plan.\n\n1. Share your idea: click \"Plan from an idea\" and describe what you want to build or do. Your agent clarifies open questions and organizes the requirements first.\n\n2. Write the plan: once the requirements look right, the agent writes the full plan in plans/ and logs settled choices in context/decisions.md at the project root.",
+  "about": "1. Click \"Plan from an idea\" and describe what you want to build. The agent asks clarifying questions and drafts the requirements first.\n\n2. Once the requirements look right, it saves the full plan in plans/. Key decisions go into context/decisions.md.",
   "dir": "idea-to-plan",
   "order": 6,
   "shortcuts": [

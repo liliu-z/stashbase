@@ -3,7 +3,7 @@
   "name": "LinkedIn Ghostwriter",
   "category": "writing",
   "description": "Turn rough notes into LinkedIn posts in your own voice.",
-  "about": "Turn a rough idea, lesson, or work update into a LinkedIn post that sounds like you—without corporate fluff or forced hooks.\n\n1. Start with any idea: click \"Draft a post\" or share a quick thought in chat. Your ghostwriter drafts a clean, grounded post right away.\n\n2. Match your voice: drop 2 or 3 past posts into linkedin-ghostwriter/past-posts/ (or paste them in chat) so future drafts follow your rhythm and framing.\n\n3. Save when ready: ask to save drafts under linkedin-ghostwriter/posts/ whenever you want to iterate across sessions.",
+  "about": "1. Click \"Draft a post\" or share a rough idea. The agent writes a LinkedIn post based on your notes.\n\n2. Drop a few past posts into linkedin-ghostwriter/past-posts/. The agent uses them to match your writing style.\n\n3. Ask the agent to save drafts in linkedin-ghostwriter/posts/ when you want to keep revising.",
   "dir": "linkedin-ghostwriter",
   "order": 7,
   "shortcuts": [

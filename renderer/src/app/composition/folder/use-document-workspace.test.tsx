@@ -31,9 +31,9 @@ const restored = folderSession({
 describe('document workspace composition', () => {
   it.each([
     { name: 'root index.html landing page', files: ['index.html'], expected: 'index.html' },
-    { name: 'root README.md fallback', files: ['README.md'], expected: 'README.md' },
+    { name: 'root README.md does not auto-open', files: ['README.md'], expected: null },
     {
-      name: 'index.html wins over README.md',
+      name: 'index.html opens alongside README.md',
       files: ['README.md', 'index.html'],
       expected: 'index.html',
     },

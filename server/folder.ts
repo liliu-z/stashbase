@@ -17,10 +17,12 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
 import { localSyncProjectRemoved, wakeLocalSync } from './file-sync/events.ts';
+import { HttpError } from './http-error.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
 import {
+  isTransientWindowsConfigLockError,
   readAppConfig as readConfig,
   readAppConfigAsync as readConfigAsync,
   readAppConfigStrict as readConfigStrict,
@@ -39,6 +41,7 @@ export const WINDOW_ID_HEADER = 'x-stashbase-window-id';
 
 const DEFAULT_WINDOW_ID = 'default';
 const MAX_RETIRED_WINDOW_IDS = 2048;
+const WINDOWS_CONFIG_LOCK_RETRY_DELAYS_MS = [500, 1000];
 const requestWindow = new AsyncLocalStorage<string>();
 const requestFolderRoot = new AsyncLocalStorage<string>();
 const currentFolders = new Map<string, string>();
@@ -185,9 +188,7 @@ export async function registeredRootForAbsAsync(abs: string): Promise<string | n
  * Relative references are interpreted beneath the default folder home. */
 export async function resolveFolderRootAsync(ref: string): Promise<string> {
   if (typeof ref !== 'string' || !ref.trim()) {
-    const err = new Error('folder reference required');
-    (err as any).code = 'FOLDER_NOT_FOUND';
-    throw err;
+    throw new HttpError('folder reference required', 404, 'FOLDER_NOT_FOUND');
   }
   const root = filesystemPath.absolute(ref, getFolderHome());
   try {
@@ -195,9 +196,7 @@ export async function resolveFolderRootAsync(ref: string): Promise<string> {
   } catch {
     /* fall through to the not-found error */
   }
-  const err = new Error('folder not found');
-  (err as any).code = 'FOLDER_NOT_FOUND';
-  throw err;
+  throw new HttpError('folder not found', 404, 'FOLDER_NOT_FOUND');
 }
 
 /** A request's window id: trimmed, bounded, and `default` when absent. */
@@ -285,9 +284,7 @@ export function getCurrentFolder(): string | null {
 export function requireCurrentFolder(): string {
   const currentFolder = getCurrentFolder();
   if (!currentFolder) {
-    const err = new Error('no folder open');
-    (err as any).code = 'NO_FOLDER';
-    throw err;
+    throw new HttpError('no folder open', 412, 'NO_FOLDER');
   }
   return currentFolder;
 }
@@ -352,6 +349,51 @@ export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnaps
   throw folderChangedError();
 }
 
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      try {
+        signal!.throwIfAborted();
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Runs an optimistic-CAS config mutation loop, yielding non-blockingly on
+ *  transient Windows rename locks so concurrent config writes during the wait
+ *  are re-read and preserved on the next attempt. */
+export async function runConfigMutationWithWindowsLockRetry<T>(
+  step: () => Promise<T>,
+  options: {
+    delaysMs?: readonly number[];
+    isLockError?: (err: unknown) => boolean;
+    signal?: AbortSignal;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  } = {},
+): Promise<T> {
+  const delays = options.delaysMs ?? WINDOWS_CONFIG_LOCK_RETRY_DELAYS_MS;
+  const isLockError = options.isLockError ?? isTransientWindowsConfigLockError;
+  const sleep = options.sleep ?? delayWithSignal;
+  let lockRetries = 0;
+  for (;;) {
+    try {
+      return await step();
+    } catch (err) {
+      if (!isLockError(err) || lockRetries >= delays.length) throw err;
+      await sleep(delays[lockRetries++]!, options.signal);
+    }
+  }
+}
+
 /** Prepare every fallible read and response check before the atomic config
  * write and window binding. No asynchronous work follows that commit. */
 export async function openProjectFolder(absPath: string, signal?: AbortSignal): Promise<{
@@ -366,36 +408,38 @@ export async function openProjectFolder(absPath: string, signal?: AbortSignal): 
   windowOpenIntents.set(windowId, version);
   try {
     if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const registration = await prepareProjectRegistration(normalized);
-      const current = await activeProjectFolder(registration.root);
-      const recent = registration.config.recentFolders!;
-      if (!recent.some((member) => member.path === current.path)) {
-        throw new Error('folder is no longer available');
+    return await runConfigMutationWithWindowsLockRetry(async () => {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const registration = await prepareProjectRegistration(normalized);
+        const current = await activeProjectFolder(registration.root);
+        const recent = registration.config.recentFolders!;
+        if (!recent.some((member) => member.path === current.path)) {
+          throw new Error('folder is no longer available');
+        }
+        const snapshot = projectRegistrySnapshotSchema.parse({
+          current,
+          homeDir: os.homedir(),
+          recent,
+        });
+        const previousVersion = windowFolderVersions.get(windowId);
+        const previous = getCurrentFolder();
+        const changed = !previous || !await filesystemPath.equalAsync(previous, current.path);
+        await assertProjectFolderAvailableAsync(normalized);
+        if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
+        await fs.promises.access(normalized, fs.constants.R_OK | fs.constants.X_OK);
+        assertWindowOpen(windowId);
+        if (windowOpenIntents.get(windowId) !== version) throw folderChangedError();
+        if (windowFolderVersions.get(windowId) !== previousVersion) continue;
+        if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
+        signal?.throwIfAborted();
+        writeConfigStrict(registration.config);
+        windowFolderVersions.set(windowId, {});
+        currentFolders.set(windowId, current.path);
+        wakeLocalSync(current.path);
+        return { changed, snapshot };
       }
-      const snapshot = projectRegistrySnapshotSchema.parse({
-        current,
-        homeDir: os.homedir(),
-        recent,
-      });
-      const previousVersion = windowFolderVersions.get(windowId);
-      const previous = getCurrentFolder();
-      const changed = !previous || !await filesystemPath.equalAsync(previous, current.path);
-      await assertProjectFolderAvailableAsync(normalized);
-      if (!(await fs.promises.stat(normalized)).isDirectory()) throw new Error('path is not a directory');
-      await fs.promises.access(normalized, fs.constants.R_OK | fs.constants.X_OK);
-      assertWindowOpen(windowId);
-      if (windowOpenIntents.get(windowId) !== version) throw folderChangedError();
-      if (windowFolderVersions.get(windowId) !== previousVersion) continue;
-      if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
-      signal?.throwIfAborted();
-      writeConfigStrict(registration.config);
-      windowFolderVersions.set(windowId, {});
-      currentFolders.set(windowId, current.path);
-      wakeLocalSync(current.path);
-      return { changed, snapshot };
-    }
-    throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+      throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+    }, { signal });
   } finally {
     if (windowOpenIntents.get(windowId) === version) windowOpenIntents.delete(windowId);
   }
@@ -512,17 +556,19 @@ async function prepareProjectRegistration(normalized: string) {
 /** Async project-creation registration, preserving concurrent config writes. */
 export async function registerProjectFolderAsync(absPath: string, options: { signal?: AbortSignal } = {}): Promise<void> {
   const normalized = filesystemPath.absolute(absPath);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    options.signal?.throwIfAborted();
-    const registration = await prepareProjectRegistration(normalized);
-    await assertProjectFolderAvailableAsync(normalized);
-    if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
-    options.signal?.throwIfAborted();
-    writeConfigStrict(registration.config);
-    wakeLocalSync();
-    return;
-  }
-  throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+  await runConfigMutationWithWindowsLockRetry(async () => {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      options.signal?.throwIfAborted();
+      const registration = await prepareProjectRegistration(normalized);
+      await assertProjectFolderAvailableAsync(normalized);
+      if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
+      options.signal?.throwIfAborted();
+      writeConfigStrict(registration.config);
+      wakeLocalSync();
+      return;
+    }
+    throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
+  }, { signal: options.signal });
 }
 
 /** Hold a removal intent until cleanup and membership removal finish. */
@@ -530,10 +576,7 @@ export async function beginProjectFolderRemovalAsync(absPath: string): Promise<(
   const source = filesystemPath.absolute(absPath);
   const key = await filesystemPath.identityAsync(source);
   if ([...removingFolders.keys()].some((root) => filesystemPath.contains(root, key) || filesystemPath.contains(key, root))) {
-    const err = new Error('folder removal is already in progress');
-    (err as any).code = 'FOLDER_REMOVING';
-    (err as any).status = 409;
-    throw err;
+    throw new HttpError('folder removal is already in progress', 409, 'FOLDER_REMOVING');
   }
   removingFolders.set(key, source);
   return () => { removingFolders.delete(key); };
@@ -550,11 +593,89 @@ export async function assertProjectFolderAvailableAsync(absPath: string): Promis
   const requested = filesystemPath.absolute(absPath);
   for (const root of removingFolders.values()) {
     if (await filesystemPath.containsAsync(root, requested)) {
-      const err = new Error('folder removal is in progress');
-      (err as any).code = 'FOLDER_REMOVING';
-      (err as any).status = 409;
-      throw err;
+      throw new HttpError('folder removal is in progress', 409, 'FOLDER_REMOVING');
     }
+  }
+}
+
+/** Whether `absPath` is currently a registered project root. */
+export function isRegisteredProjectRoot(absPath: string): boolean {
+  let target: string;
+  try {
+    target = filesystemPath.identity(absPath);
+  } catch {
+    return false;
+  }
+  try {
+    return (readConfig().recentFolders ?? []).some((member) => {
+      if (typeof member?.path !== 'string' || !member.path.trim()) return false;
+      try {
+        return filesystemPath.identity(member.path) === target;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the user has already started an interactive chat turn in `absPath`. */
+export function hasProjectFirstChatStarted(absPath: string): boolean {
+  let target: string;
+  try {
+    target = filesystemPath.identity(absPath);
+  } catch {
+    return false;
+  }
+  try {
+    return (readConfig().firstChatStartedScopes ?? []).some((scope) => {
+      if (typeof scope !== 'string' || !scope.trim()) return false;
+      try {
+        return filesystemPath.identity(scope) === target;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Record that the user has started their first interactive chat turn in a
+ *  registered project, so subsequent new chats do not repeat the first-chat
+ *  setup offer. Safe no-op for unregistered paths or already-recorded roots. */
+export function markProjectFirstChatStarted(absPath: string): void {
+  if (!isRegisteredProjectRoot(absPath) || hasProjectFirstChatStarted(absPath)) return;
+  let normalized: string;
+  let target: string;
+  try {
+    normalized = filesystemPath.absolute(absPath);
+    target = filesystemPath.identity(normalized);
+  } catch {
+    return;
+  }
+  try {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = readConfigStrict();
+      const revision = JSON.stringify(snapshot);
+      const scopes = (snapshot.firstChatStartedScopes ?? []).filter(
+        (scope): scope is string => typeof scope === 'string' && scope.trim().length > 0,
+      );
+      if (scopes.some((scope) => {
+        try { return filesystemPath.identity(scope) === target; }
+        catch { return false; }
+      })) {
+        return;
+      }
+      const current = readConfigStrict();
+      if (JSON.stringify(current) !== revision) continue;
+      current.firstChatStartedScopes = [...scopes, normalized];
+      writeConfigStrict(current);
+      return;
+    }
+  } catch (err) {
+    log.warn('failed to persist firstChatStartedScopes:', err);
   }
 }
 
@@ -562,44 +683,51 @@ export async function assertProjectFolderAvailableAsync(absPath: string): Promis
  *  switches without deleting source files. */
 export async function removeRecentAsync(absPath: string): Promise<void> {
   const target = filesystemPath.absolute(absPath);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const snapshot = readConfigStrict();
-    const revision = JSON.stringify(snapshot);
-    const list = (snapshot.recentFolders ?? []).map(currentRecentFolder);
-    const matches = await Promise.all(list.map((value) => storedFolderPathEqualsAsync(value.path, target)));
-    const preferenceMatches = await Promise.all((snapshot.agentPreferences ?? []).map(entry =>
-      storedFolderPathEqualsAsync(entry.scope, target)));
-    const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
-      storedFolderPathEqualsAsync(entry?.scope, target)));
-    const removed = list.filter((_, index) => matches[index]);
-    const removalEpoch = randomUUID();
-    const removalFences: SyncProjectRemoval[] = await Promise.all([...new Set(removed.map(member => filesystemPath.absolute(member.path)))].map(async root => {
-      try {
-        const identity = await withinIoBudget(identifyRootAsync(root));
-        return { root, epoch: removalEpoch, canonical: identity.canonical, physical: identity.physical };
-      } catch {
-        // The retained membership spelling is still durable evidence on a missing drive.
-        return { root, epoch: removalEpoch };
+  await runConfigMutationWithWindowsLockRetry(async () => {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const snapshot = readConfigStrict();
+      const revision = JSON.stringify(snapshot);
+      const list = (snapshot.recentFolders ?? []).map(currentRecentFolder);
+      const matches = await Promise.all(list.map((value) => storedFolderPathEqualsAsync(value.path, target)));
+      const preferenceMatches = await Promise.all((snapshot.agentPreferences ?? []).map(entry =>
+        storedFolderPathEqualsAsync(entry.scope, target)));
+      const scheduleMatches = await Promise.all((snapshot.scheduledTasks ?? []).map(entry =>
+        storedFolderPathEqualsAsync(entry?.scope, target)));
+      const firstChatMatches = await Promise.all((snapshot.firstChatStartedScopes ?? []).map(scope =>
+        storedFolderPathEqualsAsync(scope, target)));
+      const removed = list.filter((_, index) => matches[index]);
+      const removalEpoch = randomUUID();
+      const removalFences: SyncProjectRemoval[] = await Promise.all([...new Set(removed.map(member => filesystemPath.absolute(member.path)))].map(async root => {
+        try {
+          const identity = await withinIoBudget(identifyRootAsync(root));
+          return { root, epoch: removalEpoch, canonical: identity.canonical, physical: identity.physical };
+        } catch {
+          // The retained membership spelling is still durable evidence on a missing drive.
+          return { root, epoch: removalEpoch };
+        }
+      }));
+      const current = readConfigStrict();
+      if (JSON.stringify(current) !== revision) continue;
+      const filtered = list.filter((_, index) => !matches[index]);
+      if (
+        filtered.length === list.length &&
+        !preferenceMatches.some(Boolean) &&
+        !scheduleMatches.some(Boolean) &&
+        !firstChatMatches.some(Boolean)
+      ) return;
+      current.recentFolders = filtered;
+      if (removalFences.length) {
+        const paths = new Set(removalFences.map(fence => fence.root));
+        const previous = Array.isArray(current.syncProjectRemovals) ? current.syncProjectRemovals : [];
+        current.syncProjectRemovals = [...previous.filter(fence => !paths.has(fence.root)), ...removalFences];
       }
-    }));
-    const current = readConfigStrict();
-    if (JSON.stringify(current) !== revision) continue;
-    const filtered = list.filter((_, index) => !matches[index]);
-    if (filtered.length === list.length && !preferenceMatches.some(Boolean) && !scheduleMatches.some(Boolean)) return;
-    current.recentFolders = filtered;
-    if (removalFences.length) {
-      const paths = new Set(removalFences.map(fence => fence.root));
-      const previous = Array.isArray(current.syncProjectRemovals) ? current.syncProjectRemovals : [];
-      current.syncProjectRemovals = [...previous.filter(fence => !paths.has(fence.root)), ...removalFences];
+      if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
+      if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
+      if (firstChatMatches.some(Boolean)) current.firstChatStartedScopes = current.firstChatStartedScopes!.filter((_, index) => !firstChatMatches[index]);
+      writeConfigStrict(current);
+      localSyncProjectRemoved(target);
+      return;
     }
-    if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
-    if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
-    writeConfigStrict(current);
-    localSyncProjectRemoved(target);
-    return;
-  }
-  const err = new Error('project membership changed repeatedly; try again');
-  (err as any).code = 'CONFIG_BUSY';
-  (err as any).status = 409;
-  throw err;
+    throw new HttpError('project membership changed repeatedly; try again', 409, 'CONFIG_BUSY');
+  });
 }
