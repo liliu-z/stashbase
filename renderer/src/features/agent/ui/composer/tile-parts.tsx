@@ -60,16 +60,26 @@ export function StatusLine({ status }: { status: Exclude<ContextStatus, 'ready'>
   );
 }
 
-/** The hover-revealed remove badge, the composer's own recipe: an inverted ink
- *  circle so it reads cleanly over any tile content in light or dark mode. */
-export function RemoveBadge({ name, onRemove }: { name: string; onRemove: () => void }) {
+/** The remove badge, the composer's own recipe: an inverted ink circle so it
+ *  reads cleanly over any tile content in light or dark mode. Stale tiles keep
+ *  it visible so the required removal stays obvious without hovering. */
+export function RemoveBadge({
+  alwaysVisible = false,
+  name,
+  onRemove,
+}: {
+  alwaysVisible?: boolean;
+  name: string;
+  onRemove: () => void;
+}) {
   const shape = useShape();
   return (
     <Tooltip content="Remove" side="top">
       <button
         aria-label={`Remove ${name}`}
         className={cn(
-          'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center bg-foreground text-background opacity-0 transition-opacity duration-fast outline-none group-hover/tile:opacity-100 focus-visible:opacity-100',
+          'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center bg-foreground text-background transition-opacity duration-fast outline-none focus-visible:opacity-100',
+          alwaysVisible ? 'opacity-100' : 'opacity-0 group-hover/tile:opacity-100',
           shape.circle,
           focusRing(),
         )}

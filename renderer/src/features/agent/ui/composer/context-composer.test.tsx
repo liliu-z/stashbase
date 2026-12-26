@@ -513,4 +513,45 @@ describe('Agent context composer', () => {
     );
     expect(session.store.getState().draft).toBe('Review @notes.md carefully');
   });
+
+  it('reuses a restored prompt with the active project file without duplicating or blocking send', async () => {
+    const notes = { folderPath: SCOPE.path, path: 'notes.md' };
+    const { onSend, port, session } = renderComposer({ activeSource: notes });
+    act(() => {
+      session.store.setState({
+        connection: { kind: 'live', turn: null },
+        delivery: 'stopped',
+        transcript: [
+          {
+            context: [{ boundVersion: null, format: 'md', kind: 'source', source: notes }],
+            id: 'u1',
+            kind: 'user',
+            text: 'Revise the demo caption',
+          },
+          { id: 'n1', kind: 'notice', text: 'Stopped before finishing.' },
+        ],
+      });
+    });
+
+    act(() => {
+      expect(session.editPrompt('u1')).toBe(true);
+    });
+
+    expect(session.store.getState().draft).toBe('Revise the demo caption');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Remove notes.md' })).toHaveLength(1);
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+    expect(sendButton.hasAttribute('disabled')).toBe(false);
+
+    await userEvent.click(sendButton);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(port.sent).toContainEqual(
+        expect.objectContaining({
+          kind: 'prompt',
+          text: 'Revise the demo caption\n\nAttached files:\n- /project/Research/notes.md',
+        }),
+      ),
+    );
+  });
 });
