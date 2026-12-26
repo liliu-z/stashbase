@@ -9,7 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
 import { createProjectOperations } from './project-operations/index.ts';
-import { withAgentProjectScope } from './project-request-scope.ts';
+import { currentAgentProjectFolder, withAgentProjectScope } from './project-request-scope.ts';
 import { attributedAgentSession } from './agent-session-registry.ts';
 import { runWithWindowId } from './folder.ts';
 import { analyzeHtml } from './html.ts';
@@ -100,7 +100,17 @@ export async function openPiProjectTools(attributionId: string, windowId: string
   const { Type } = await import('typebox');
   const operations = createProjectOperations();
   const server = createProjectMcpServer({ webBase: '', windowId, agentSessionId: attributionId, operations: {
-    ...operations, search: input => operations.search({ ...input, agentSessionId: attributionId, windowId }),
+    ...operations,
+    search: input => operations.search({ ...input, agentSessionId: attributionId, windowId }),
+    read(input, range, signal) {
+      // Pi can reuse a project-relative citation. Resolve it only in this
+      // chat's scope, before the ordinary project read and approval checks.
+      const folder = currentAgentProjectFolder();
+      const target = folder && typeof input === 'string' && input.trim() && !filesystemPath.isAbsolute(input)
+        ? filesystemPath.join(folder, input)
+        : input;
+      return operations.read(target, range, signal);
+    },
   } });
   const client = new Client({ name: 'stashbase-agent', version: '1' });
   const [caller, receiver] = InMemoryTransport.createLinkedPair();

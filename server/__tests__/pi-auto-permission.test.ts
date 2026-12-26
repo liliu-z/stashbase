@@ -136,8 +136,28 @@ test('Pi enforces Auto/Turbo permissions, memory and native protected paths thro
   noCard(offset);
   assert.equal(fs.readFileSync(note, 'utf8'), 'Local draft');
 
+  fs.writeFileSync(path.join(folder, 'facts.md'), 'Heading\nWorkshop count: 12\n');
+  offset = start('stashbase_read_file', { path: 'facts.md', offset: 2, limit: 1 });
+  const facts = await panel.wait('tool-result', offset);
+  assert.equal(facts.isError, false, facts.content);
+  assert.match(facts.content, /Workshop count: 12/);
+  assert.doesNotMatch(facts.content, /Heading/);
+  await finish(offset);
+  noCard(offset);
+
+  offset = start('stashbase_read_file', { path: 'proposed-draft/../facts.md' });
+  await finish(offset, true);
+  noCard(offset);
+
   const syntheticSensitive = path.join(folder, '.env');
   fs.writeFileSync(syntheticSensitive, 'TEST_FIXTURE_ONLY=1');
+  offset = start('stashbase_read_file', { file_path: '.env' });
+  const projectRead = await panel.wait('permission', offset);
+  assert.equal(projectRead.name, 'Read');
+  panel.command({ t: 'permission-reply', id: projectRead.id, allow: false });
+  await finish(offset, true);
+  assert.doesNotMatch((await panel.wait('tool-result', offset)).content, /TEST_FIXTURE_ONLY/);
+
   offset = start('read', { path: syntheticSensitive });
   const read = await panel.wait('permission', offset);
   assert.equal(read.name, 'Read');
