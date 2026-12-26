@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yearly Goals</title>
+<style>
+:root {
+  color-scheme: dark;
+  --paper:#171a19; --panel:#202423; --text:#f6f4ed; --muted:#a8afaa;
+  --line:#373d3a; --track:#333936; --accent:#d6ebaa; --ink:#1d2918;
+  --danger:#ffac96;
+  font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --paper:#f8f7f3; --panel:#fff; --text:#242a25; --muted:#636c65;
+  --line:#dbdfd9; --track:#e8ebe5; --accent:#365b3b; --ink:#fff; --danger:#a13427;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--text); font-variant-numeric:tabular-nums }
+main { max-width:1020px; margin:auto; padding:0 clamp(18px,5vw,56px) 50px }
+button, input, textarea, select { font:inherit; color:inherit }
+button { border:0; cursor:pointer; padding:8px 13px; background:transparent; border-radius:8px; font-size:14px; font-weight:550 }
+button:hover { background:var(--track) }
+button:disabled { opacity:.45; cursor:default }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.primary { color:var(--ink); background:var(--accent); padding:10px 17px }
+.primary:hover { background:color-mix(in srgb,var(--accent),var(--paper) 12%) }
+.secondary { border:1px solid var(--line) }
+.row { display:flex; align-items:center; gap:12px; justify-content:space-between }
+header { position:relative; isolation:isolate; padding:42px 0 34px; overflow:hidden }
+.landscape {
+  position:absolute; z-index:-1; right:0; top:0; width:67%; height:100%;
+  background:linear-gradient(#223d42,#876e57 68%,#c59a6e);
+  mask-image:linear-gradient(to right,transparent,#000 42%),linear-gradient(black 72%,transparent);
+  mask-composite:intersect;
+}
+.landscape::before { content:""; position:absolute; right:22%; top:17%; height:43%; aspect-ratio:1; border-radius:50%; background:#ffdd94; box-shadow:0 0 52px #f7bf7770 }
+.ridge { position:absolute; inset:0; background:#51605b; clip-path:polygon(0 70%,18% 51%,33% 60%,44% 43%,54% 33%,64% 49%,70% 46%,77% 53%,90% 29%,100% 38%,100% 100%,0 100%) }
+.ridge:nth-child(2) { background:#324844; clip-path:polygon(0 65%,14% 63%,28% 43%,46% 66%,57% 57%,66% 63%,79% 48%,88% 53%,100% 43%,100% 100%,0 100%) }
+.ridge:nth-child(3) { background:#1c302f; clip-path:polygon(0 48%,17% 59%,27% 57%,48% 77%,67% 68%,79% 64%,100% 53%,100% 100%,0 100%) }
+:root[data-theme="light"] .landscape { opacity:.72 }
+h1,h2,h3,p { margin:0 }
+h1 { font:normal clamp(34px,5.4vw,58px)/1.08 Georgia,serif; letter-spacing:-.045em }
+h2 { font-size:21px; letter-spacing:-.035em; font-weight:600 }
+h3 { font-size:17px; font-weight:600; letter-spacing:-.016em; overflow-wrap:anywhere }
+.year { display:flex; align-items:center; gap:4px; margin:0 0 12px -8px }
+.year button { padding:4px 8px; font-size:19px; line-height:1 }
+.year strong { font-size:16px; font-weight:600; letter-spacing:.05em }
+nav { display:grid; grid-template-columns:1.3fr repeat(12,1fr); gap:3px; padding:8px 0; border-block:1px solid var(--line) }
+nav button { padding:9px 0; color:var(--muted); font-size:13px }
+nav [aria-current="true"] { background:var(--accent); color:var(--ink) }
+.heading { margin:29px 0 17px }
+small,.muted { color:var(--muted); font-size:13px }
+.summary { display:flex; gap:9px; align-items:baseline; flex-wrap:wrap }
+.summary h2 { font:normal 24px/1.2 Georgia,serif; letter-spacing:-.025em }
+article,.note,.empty { background:var(--panel); border:1px solid var(--line); padding:21px 23px; border-radius:14px; margin-bottom:12px }
+article { --bar:#b9d69a }
+article:nth-child(3n+2) { --bar:#94bfd9 }
+article:nth-child(3n+3) { --bar:#efb788 }
+.goal { min-width:0; display:flex; align-items:center; gap:10px }
+.dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--bar) }
+.metric { margin:13px 0 9px; font-size:14px; color:var(--muted); overflow-wrap:anywhere }
+.metric b { color:var(--text); font-size:17px; font-weight:600 }
+.track { height:7px; border-radius:6px; background:var(--track); overflow:hidden }
+.track span { display:block; height:100%; background:var(--bar); border-radius:inherit }
+.details { margin-top:17px; display:flex; gap:16px; align-items:center; justify-content:space-between }
+.months { display:grid; grid-template-columns:repeat(12,1fr); gap:5px; flex:1; max-width:520px }
+.months button { padding:0; font-size:11px; color:var(--muted); font-weight:400 }
+.months i { display:block; height:6px; border-radius:3px; background:var(--track); margin-bottom:5px; overflow:hidden }
+.months i span { display:block; height:100%; background:var(--bar) }
+.months button:hover { color:var(--text) }
+.actions { display:flex; gap:5px; align-items:center; flex-shrink:0 }
+.log { border:1px solid var(--line); white-space:nowrap }
+.edit { color:var(--muted); padding-inline:7px }
+.entry { display:grid; grid-template-columns:65px 1fr auto; gap:12px; align-items:baseline; border-top:1px solid var(--line); padding-top:10px; margin-top:12px; overflow-wrap:anywhere }
+.entry p,.note p { white-space:pre-wrap; overflow-wrap:anywhere }
+.note { margin-top:24px }
+.note p { margin-top:10px; color:var(--muted) }
+.starters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:18px }
+.starter { background:var(--panel); border:1px solid var(--line); text-align:left; padding:20px; border-radius:14px }
+.starter:hover { border-color:var(--accent) }
+.starter strong { font:normal 19px/1.3 Georgia,serif; letter-spacing:-.01em }
+.starter small { display:block; margin-top:6px }
+.starter span { color:var(--accent); font-size:20px; font-weight:400 }
+dialog { width:min(440px,92vw); padding:24px; border:1px solid var(--line); border-radius:16px; background:var(--panel); color:var(--text); max-height:94vh }
+dialog::backdrop { background:#080b0ba8 }
+label { display:block; margin-top:16px; font-weight:500; font-size:14px }
+input,select,textarea { width:100%; margin-top:6px; border:1px solid var(--line); background:var(--paper); border-radius:8px; padding:10px; font-weight:400; min-width:0 }
+textarea { resize:vertical; min-height:90px }
+form .row > label { flex:1; min-width:0 }
+footer { margin-top:22px; display:flex; justify-content:flex-end; gap:8px }
+#status,#error { color:var(--danger); overflow-wrap:anywhere }
+#status:empty,#error:empty { display:none }
+#status { margin-top:18px }
+@media(max-width:650px) {
+  .starters { grid-template-columns:1fr }
+  header { padding:32px 0 26px }
+  .landscape { width:58%; mask-image:linear-gradient(to right,transparent,#000 68%),linear-gradient(black 65%,transparent) }
+  nav { grid-template-columns:repeat(6,1fr) }
+  nav button:first-child { grid-column:1/-1 }
+  article,.note { padding:17px }
+  .details { flex-wrap:wrap }
+  .months { flex-basis:100%; max-width:none }
+  .actions { margin-left:auto }
+  .heading { margin:22px 0 13px }
+  .summary { gap:3px; flex-direction:column }
+  .entry { gap:8px; grid-template-columns:54px 1fr auto }
+  .primary { padding:9px 12px }
+}
+@media(max-width:380px) { .landscape { opacity:.45 } .months { gap:2px } .months button { font-size:10px } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="landscape" aria-hidden="true"><div class="ridge"></div><div class="ridge"></div><div class="ridge"></div></div>
+    <div class="year">
+      <button id="prev" aria-label="Previous year">‹</button>
+      <strong id="year"></strong>
+      <button id="next" aria-label="Next year">›</button>
+    </div>
+    <h1>Yearly Goals</h1>
+  </header>
+  <nav aria-label="Period" id="periods"></nav>
+  <p id="status" role="alert"></p>
+  <section id="content"></section>
+</main>
+<dialog id="editor">
+  <form id="form">
+    <h2 id="title"></h2>
+    <div id="fields"></div>
+    <p id="error" role="alert"></p>
+    <footer><button type="button" id="cancel">Cancel</button><button type="button" class="primary" id="save">Save</button></footer>
+  </form>
+</dialog>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const months = 'January February March April May June July August September October November December'.split(' ')
+const short = months.map(name => name.slice(0,3))
+const today = new Date()
+let year = today.getFullYear()
+let month = 0
+let data
+let pending = false
+const path = './assets/goals.json'
+const pad = n => String(n).padStart(2,'0')
+const period = () => month ? months[month-1] : 'Year'
+const key = () => month ? pad(month) : 'year'
+const escape = text => String(text).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const positive = value => Number.isSafeInteger(value) && value > 0
+const sum = entries => entries.reduce((total, entry) => total + entry.amount, 0)
+const entriesFor = (goal, m) => goal.entries.filter(entry => !m || Number(entry.date.slice(5,7)) === m)
+const targetFor = (goal, m) => m ? goal.targets[pad(m)] ?? Math.ceil(goal.target / 12) : goal.target
+const percent = (amount, target) => Math.min(100, Math.floor(amount / target * 100))
+const number = n => n.toLocaleString('en-US')
+const blank = () => ({goals:[], reviews:{}})
+const presets = [
+  {name:'Read more books',target:24,unit:'books'},
+  {name:'Build a fitness routine',target:156,unit:'workouts'},
+  {name:'Learn a new skill',target:120,unit:'hours'},
+  {name:'Ship side projects',target:4,unit:'projects'},
+]
+function starterGoals() {
+  return `<p class="muted">Choose a goal to personalize, or add your own.</p>
+    <div class="starters">${presets.map((preset,index) => `
+      <button class="starter" data-action="add" data-preset="${index}">
+        <div class="row"><strong>${preset.name}</strong><span aria-hidden="true">+</span></div>
+        <small>${preset.target} ${preset.unit} this year</small>
+      </button>`).join('')}</div>`
+}
+function valid(value) {
+  const object = v => v && typeof v === 'object' && !Array.isArray(v)
+  return object(value) && object(value.years) && Object.entries(value.years).every(([y, record]) =>
+    /^\d{4}$/.test(y) && object(record) && object(record.reviews) && Object.values(record.reviews).every(v => typeof v === 'string') &&
+    Array.isArray(record.goals) && record.goals.every(g =>
+      object(g) && typeof g.name === 'string' && g.name.trim() && typeof g.unit === 'string' && g.unit.trim() &&
+      positive(g.target) && object(g.targets) && Object.values(g.targets).every(positive) &&
+      Array.isArray(g.entries) && g.entries.every(e => object(e) && typeof e.date === 'string' &&
+        e.date.startsWith(y+'-') && /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(e.date) &&
+        positive(e.amount) && typeof e.note === 'string') && Number.isSafeInteger(sum(g.entries))))
+}
+function render() {
+  $('year').textContent = year
+  $('prev').disabled = year <= 1000
+  $('next').disabled = year >= 9999
+  $('periods').innerHTML = ['Year',...short].map((label,m) =>
+    '<button data-month="'+m+'" aria-current="'+(m===month)+'">'+label+'</button>').join('')
+  if (!data) return
+  const record = data.years[year] ?? blank()
+  const goals = record.goals
+  const complete = goals.filter(g => sum(entriesFor(g,month)) >= targetFor(g,month)).length
+  const review = record.reviews[key()] ?? ''
+  $('content').innerHTML = `
+    <div class="row heading">
+      <div class="summary"><h2>${month ? period() : 'Annual goals'}</h2>
+      ${goals.length ? '<small>'+complete+' of '+goals.length+' reached</small>' : ''}</div>
+      <button class="primary" data-action="add">+ Add goal</button>
+    </div>
+    <div>${goals.length ? goals.map(card).join('') : starterGoals()}</div>
+    ${goals.length || review ? `<section class="note">
+      <div class="row"><h3>${month ? period() : 'Year'} review</h3>
+        <button class="secondary" data-action="review">${review ? 'Edit review' : 'Write review'}</button>
+      </div>${review ? '<p>'+escape(review)+'</p>' : ''}
+    </section>` : ''}`
+}
+function card(goal,index) {
+  const entries = entriesFor(goal,month)
+  const amount = sum(entries)
+  const target = targetFor(goal,month)
+  const progress = percent(amount,target)
+  const actions = `<div class="actions">
+    <button data-action="edit" class="edit">${month ? 'Set target' : 'Edit'}</button>
+    <button data-action="log" class="log">+ Log progress</button>
+  </div>`
+  return `<article data-goal="${index}">
+    <div class="row"><div class="goal"><span class="dot"></span><h3>${escape(goal.name)}</h3></div>
+      ${month ? '<small>'+number(sum(goal.entries))+' / '+number(goal.target)+' this year</small>' : ''}
+    </div>
+    <div class="row metric"><span><b>${number(amount)}</b> / ${number(target)} ${escape(goal.unit)}</span><span>${progress}%</span></div>
+    <div class="track"><span style="width:${progress}%"></span></div>
+    <div class="details">
+    ${month ? '<small>'+entries.length+' '+(entries.length===1?'entry':'entries')+'</small>' :
+      '<div class="months">'+short.map((name,i) => {
+        const total = sum(entriesFor(goal,i+1))
+        const limit = targetFor(goal,i+1)
+        return `<button data-month="${i+1}" title="${months[i]} · ${total} / ${limit}">
+          <i><span style="width:${percent(total,limit)}%"></span></i>${name}</button>`
+      }).join('')+'</div>'}
+    ${actions}</div>
+    ${month ? entries.map(entry => `<div class="entry">
+      <small>${short[month-1]} ${Number(entry.date.slice(-2))}</small>
+      <p><b>+${number(entry.amount)}</b> ${escape(entry.note)}</p>
+      <button class="edit" data-action="entry" data-entry="${goal.entries.indexOf(entry)}">Edit</button>
+    </div>`).join('') : ''}
+  </article>`
+}
+const field = (label,name,value,type='text',extra='') =>
+  '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+escape(value)+'" '+extra+' required></label>'
+const count = (label,name,value) => field(label,name,value,'number','min="1" max="999999999" step="1"')
+const notes = (label,value) => '<label>'+label+'<textarea name="note" maxlength="4000">'+escape(value)+'</textarea></label>'
+let action, goalIndex, entryIndex
+function openEditor(button) {
+  action = button.dataset.action
+  goalIndex = Number(button.closest('article')?.dataset.goal)
+  entryIndex = Number(button.dataset.entry)
+  const record = data.years[year] ?? blank()
+  const goal = record.goals[goalIndex]
+  let title, fields
+  if (action === 'review') {
+    title = period()+' review'
+    fields = notes('What worked, what got in the way, and what comes next?', record.reviews[key()] ?? '')
+  } else if (action === 'log' || action === 'entry') {
+    const entry = goal.entries[entryIndex]
+    title = entry ? 'Edit progress' : 'Log progress'
+    const m = month || (year === today.getFullYear() ? today.getMonth()+1 : 1)
+    const day = year === today.getFullYear() && m === today.getMonth()+1 ? today.getDate() : 1
+    const start = year+'-'+(month ? pad(month) : '01')+'-01'
+    const end = year+'-'+(month ? pad(month) : '12')+'-'+new Date(year,month || 12,0).getDate()
+    fields = '<p class="muted">'+escape(goal.name)+'</p>'+
+      field('Date','date',entry?.date ?? year+'-'+pad(m)+'-'+pad(day),'date','min="'+start+'" max="'+end+'"')+
+      count('Amount added ('+escape(goal.unit)+')','amount',entry?.amount ?? '')+
+      notes('Note (optional)',entry?.note ?? '')
+  } else if (action === 'edit' && month) {
+    title = period()+' target'
+    fields = '<p class="muted">'+escape(goal.name)+'</p>'+count('Target ('+escape(goal.unit)+')','target',targetFor(goal,month))
+  } else {
+    title = goal ? 'Edit goal' : 'Add a goal for '+year
+    const initial = goal ?? presets[button.dataset.preset]
+    fields = goal ? '' : '<label>Starter goal<select id="preset"><option value="">Custom goal</option>'+
+      presets.map((preset,i) => '<option value="'+i+'" '+(initial===preset?'selected':'')+'>'+preset.name+'</option>').join('')+'</select></label>'
+    fields += field('Goal','name',initial?.name ?? '', 'text','maxlength="100" placeholder="Read more books"')+
+      '<div class="row">'+count('Annual target','target',initial?.target ?? '')+
+      field('Unit','unit',initial?.unit ?? '', 'text','maxlength="24" placeholder="books"')+'</div>'+
+      '<p class="muted">Monthly targets start at one twelfth of the annual target, rounded up. Adjust them in each month.</p>'
+  }
+  $('title').textContent = title
+  $('fields').innerHTML = fields
+  if ($('preset')) $('preset').onchange = event => {
+    const chosen = presets[event.target.value]
+    for (const name of ['name','unit','target']) $('form').elements[name].value = chosen?.[name] ?? ''
+  }
+  $('error').textContent = ''
+  $('editor').showModal()
+}
+$('prev').onclick = () => { year--; render() }
+$('next').onclick = () => { year++; render() }
+document.addEventListener('click', event => {
+  const button = event.target.closest('button')
+  if (!button || !data || pending) return
+  if (button.dataset.month !== undefined) {
+    month = Number(button.dataset.month)
+    render()
+    window.scrollTo(0,0)
+  } else if (button.dataset.action) openEditor(button)
+})
+$('cancel').onclick = () => $('editor').close()
+$('editor').oncancel = event => { if (pending) event.preventDefault() }
+$('save').onclick = async () => {
+  if (pending || !$('form').reportValidity()) return
+  const values = new FormData($('form'))
+  const text = name => values.get(name).trim()
+  const next = structuredClone(data)
+  const record = next.years[year] ??= blank()
+  const goal = record.goals[goalIndex]
+  if (action === 'review') record.reviews[key()] = text('note')
+  else if (action === 'entry' || action === 'log') {
+    const entry = {date:text('date'),amount:Number(text('amount')),note:text('note')}
+    if (action === 'entry') Object.assign(goal.entries[entryIndex],entry)
+    else goal.entries.push(entry)
+    goal.entries.sort((a,b) => b.date.localeCompare(a.date))
+  } else if (action === 'edit' && month) goal.targets[key()] = Number(text('target'))
+  else {
+    const fields = {name:text('name'),unit:text('unit'),target:Number(text('target'))}
+    if (goal) Object.assign(goal,fields)
+    else record.goals.push({...fields,targets:{},entries:[]})
+  }
+  if (!valid(next)) {
+    $('error').textContent = 'Check the goal name, unit and amounts.'
+    return
+  }
+  pending = true
+  $('save').disabled = $('cancel').disabled = true
+  $('save').textContent = 'Saving…'
+  try {
+    await stashbase.data.update(next)
+    await stashbase.data.save()
+    data = next
+    $('editor').close()
+    render()
+  } catch (error) {
+    $('error').textContent = error.message
+  } finally {
+    pending = false
+    $('save').disabled = $('cancel').disabled = false
+    $('save').textContent = 'Save'
+  }
+}
+window.addEventListener('message', event => {
+  if (event.source === window.parent && event.data?.type === 'stashbase-theme')
+    document.documentElement.dataset.theme = event.data.theme
+})
+async function start() {
+  render()
+  try {
+    const loaded = await stashbase.data.load(path) ?? {years:{}}
+    if (!valid(loaded)) throw new Error('Check the contents of assets/goals.json before editing.')
+    data = loaded
+    render()
+  } catch (error) {
+    $('status').textContent = window.stashbase ? error.message : 'Open this page in StashBase to track your goals.'
+  }
+}
+start()
+</script>
+</body>
+</html>

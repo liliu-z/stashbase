@@ -1,0 +1,35 @@
+{
+  "id": "yearly-goals",
+  "name": "Yearly Goals",
+  "category": "planning",
+  "description": "Break yearly goals into monthly targets and track your progress.",
+  "about": "1. Choose a starter goal on the dashboard or add your own. Click \"Plan my year\" in Chat to work out your first milestones with the agent.\n\n2. Select a month to adjust targets and record a dated update. In Chat, use \"Log progress\" to add a note and see what’s left.\n\n3. Click \"Review my month\" to reflect on what worked and plan ahead. Use \"Review my year\" to look back at your wins and unfinished goals.",
+  "dir": "yearly-goals",
+  "author": "AdityasagarR123",
+  "authorUrl": "https://github.com/AdityasagarR123",
+  "order": 13,
+  "shortcuts": [
+    {
+      "id": "plan-year",
+      "label": "Plan my year"
+    },
+    {
+      "id": "log-progress",
+      "label": "Log progress"
+    },
+    {
+      "id": "review-month",
+      "label": "Review my month"
+    },
+    {
+      "id": "review-year",
+      "label": "Review my year"
+    }
+  ],
+  "quickPrompts": [
+    "Plan my year",
+    "Log progress",
+    "Review my month",
+    "Review my year"
+  ]
+}

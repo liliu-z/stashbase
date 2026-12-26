@@ -40,6 +40,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
       'weekly-planner',
       'fitness-tracker',
       'llm-wiki',
+      'yearly-goals',
     ],
   );
 
