@@ -265,6 +265,8 @@ export function registerWindowLifecycle(
         // a save barrier. A live but unresponsive renderer still must do so.
         loaded.delete(window);
         acks.settle(webContentsId, true);
+        // A reloaded editor must confirm its own state before a Sync write or Trash.
+        syncAcks.settle(webContentsId, false);
         recoverCrashedRenderer(window, details);
       });
       window.on('close', (event) => {
@@ -296,7 +298,10 @@ export function registerWindowLifecycle(
           })
           .finally(() => closing.delete(window));
       });
-      window.on('closed', () => acks.settle(webContentsId, false));
+      window.on('closed', () => {
+        acks.settle(webContentsId, false);
+        syncAcks.settle(webContentsId, false);
+      });
     },
     hasLoadedRenderer(window: LifecycleWindow) {
       return loaded.has(window);

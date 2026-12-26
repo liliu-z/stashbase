@@ -346,6 +346,23 @@ test('a gone renderer releases an outstanding close and a reloaded renderer need
   assert.equal(await next, false);
 });
 
+test('a reloaded renderer must confirm Sync again after a crash', async () => {
+  const setup = harness();
+  const file = { root: '/project', path: 'a.md' };
+  const original = setup.lifecycle.checkSyncEditors(setup.window, file);
+  const stale = setup.sent.at(-1)[1];
+  setup.crash();
+  setup.finishLoad();
+  const next = setup.lifecycle.checkSyncEditors(setup.window, file);
+  const current = setup.sent.at(-1)[1];
+  assert.notEqual(current.requestId, stale.requestId);
+  const ready = setup.handlers.get('window:sync-ready');
+  await ready(setup.event, { ...stale, ready: true });
+  await ready(setup.event, { ...current, ready: false });
+  assert.equal(await original, false);
+  assert.equal(await next, false);
+});
+
 test('sync native checks all editor acknowledgements and aborts Trash before OS invocation', async () => {
   const setup=harness();
   const query=setup.lifecycle.checkSyncEditors(setup.window,{root:'/project',path:'a.md'});
