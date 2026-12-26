@@ -9,8 +9,9 @@ export default {
       entry: [
         // dist/electron modules are required by path, so knip cannot follow them.
         ...Object.values(electronBoundaryEntries),
-        // Forked by speech/worker-client.ts and docx.ts, bundled separately by build-server.mjs.
+        // Forked by speech/worker-client.ts, docx.ts, and pdf.ts, bundled separately by build-server.mjs.
         'server/docx-worker.ts',
+        'server/pdf-worker.ts',
         'server/speech/worker.ts',
         // electron-builder hooks and subprocess entries are loaded by filename.
         pkg.build.afterPack,
