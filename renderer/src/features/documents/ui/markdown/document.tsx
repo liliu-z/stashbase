@@ -58,6 +58,7 @@ import {
   scrollOutlineToHeading,
   type ProseMirrorDocument,
 } from './outline-adapter';
+import { isRevisionAcceptTransaction } from './revision-adapter';
 import { useAskAgent } from './selection-markdown';
 import { selectionToolbar } from './selection-toolbar';
 import { useDocumentLinks } from './use-document-links';
@@ -91,6 +92,8 @@ export interface MarkdownDocumentProps {
   onOpenExternal(href: string): Promise<boolean>;
   navigation: DocumentNavigationRuntime;
   readingControl?: ReactNode;
+  /** True when the underlying document cannot be written right now, distinct
+   *  from Reading mode which only locks the canvas against freehand typing. */
   readOnly: boolean;
   /** Resolve a project-scoped asset reference into a renderable local URL. */
   resolveAssetUrl?: ((source: SourceReference) => string | null) | undefined;
@@ -128,12 +131,15 @@ export function MarkdownDocument({
   tabId,
   value,
 }: MarkdownDocumentProps) {
+  const locked = readOnly;
+  const canvasReadOnly = readOnly || mode === 'reading';
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<CrepeBuilder | null>(null);
   const onChangeRef = useRef(onChange);
   const holdEditsRef = useRef(holdEdits);
   const changesRef = useRef<ReturnType<typeof watchMarkdownChanges> | null>(null);
-  const readOnlyRef = useRef(readOnly);
+  const lockedRef = useRef(locked);
+  const canvasReadOnlyRef = useRef(canvasReadOnly);
   const imageResolverRef = useRef({ resolveAssetUrl, source });
   const valueRef = useRef(value);
   const activeRef = useRef(active);
@@ -161,9 +167,10 @@ export function MarkdownDocument({
     reversed: reviewReversed,
   } = useRevisionReview({
     creationState,
+    locked,
     onRestoreBefore: (beforeBody, clearReview) => {
       const editor = editorRef.current;
-      if (!editor || readOnlyRef.current) return false;
+      if (!editor || lockedRef.current) return false;
       const next = frontmatterRef.current + beforeBody;
       changesRef.current?.discard();
       clearReview();
@@ -199,7 +206,8 @@ export function MarkdownDocument({
   activeRef.current = active;
   onChangeRef.current = onChange;
   holdEditsRef.current = holdEdits;
-  readOnlyRef.current = readOnly;
+  lockedRef.current = locked;
+  canvasReadOnlyRef.current = canvasReadOnly;
   imageResolverRef.current = { resolveAssetUrl, source };
   valueRef.current = value;
 
@@ -253,7 +261,7 @@ export function MarkdownDocument({
             : previous.attributes),
           'aria-label': 'Markdown editor',
           'aria-multiline': 'true',
-          'aria-readonly': String(readOnlyRef.current),
+          'aria-readonly': String(canvasReadOnlyRef.current),
         }),
       })),
     );
@@ -277,10 +285,14 @@ export function MarkdownDocument({
       setHeadings(next);
     };
     refreshHeadingsRef.current = updateHeadings;
-    editor.setReadonly(readOnlyRef.current);
+    editor.setReadonly(canvasReadOnlyRef.current);
     attachWritingAids(editor, wordCounter);
     const changes = watchMarkdownChanges(editor, {
-      accepts: () => !readOnlyRef.current && !suppressChangeRef.current,
+      accepts: (transaction) => {
+        if (lockedRef.current || suppressChangeRef.current) return false;
+        if (!canvasReadOnlyRef.current) return true;
+        return transaction !== undefined && isRevisionAcceptTransaction(transaction);
+      },
       report: (markdown) => {
         const next = frontmatterRef.current + markdown;
         // Seen here, the store's echo of it skips a second serialize in reconcile.
@@ -300,7 +312,7 @@ export function MarkdownDocument({
       ready: () => {
         editorRef.current = editor;
         changes.rebase(initial.body);
-        editor.setReadonly(readOnlyRef.current);
+        editor.setReadonly(canvasReadOnlyRef.current);
         updateHeadings();
         setCreationState('ready');
       },
@@ -329,8 +341,8 @@ export function MarkdownDocument({
   ]);
 
   useEffect(() => {
-    editorRef.current?.setReadonly(readOnly);
-  }, [readOnly]);
+    editorRef.current?.setReadonly(canvasReadOnly);
+  }, [canvasReadOnly]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -441,7 +453,7 @@ export function MarkdownDocument({
       className="markdown-surface bg-surface-2"
       data-hosted-header={hostedHeader || undefined}
       data-markdown-state={creationState}
-      data-read-only={readOnly || undefined}
+      data-read-only={canvasReadOnly || undefined}
       role="document"
     >
       <DocumentHeaderActions
@@ -478,7 +490,7 @@ export function MarkdownDocument({
       />
       <LinkFailureNotice failed={linkFailure.failed} onDismiss={linkFailure.dismiss} />
       <div
-        className={cn('markdown-crepe', readOnly && 'markdown-crepe-readonly')}
+        className={cn('markdown-crepe', canvasReadOnly && 'markdown-crepe-readonly')}
         data-review-reversed={reviewReversed || undefined}
         ref={hostRef}
       />

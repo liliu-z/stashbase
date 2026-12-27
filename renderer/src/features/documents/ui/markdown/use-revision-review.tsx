@@ -47,11 +47,15 @@ export interface RevisionReviewBinding {
 
 export function useRevisionReview({
   creationState,
+  locked,
   onRestoreBefore,
   onReviewBefore,
   revision,
 }: {
   creationState: 'creating' | 'failed' | 'ready';
+  /** True when the underlying document cannot be persisted right now, distinct
+   *  from Reading mode which only locks freehand typing. */
+  locked: boolean;
   /** Restores the exact pre-turn body when Undo all is pressed with no
    *  individual changes kept, avoiding serializer reformatting. */
   onRestoreBefore?(beforeBody: string, clearReview: () => void): boolean;
@@ -63,6 +67,8 @@ export function useRevisionReview({
   const surfaceRef = useRef<RevisionSurface | null>(null);
   const openIdRef = useRef<string | null>(null);
   const beforeBodyRef = useRef<string | null>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   // Held in refs so a caller building a fresh bundle every render does not
   // rebuild the editor or restart the review it holds.
   const reportRef = useRef(revision.onPending);
@@ -76,16 +82,26 @@ export function useRevisionReview({
   const attach = useCallback((editor: CrepeBuilder) => {
     openIdRef.current = null;
     beforeBodyRef.current = null;
-    const surface = attachRevisionReview(editor, (pending) => {
-      const reviewId = openIdRef.current;
-      if (reviewId !== null) reportRef.current(reviewId, pending);
-    });
+    const surface = attachRevisionReview(
+      editor,
+      (pending) => {
+        const reviewId = openIdRef.current;
+        if (reviewId !== null) reportRef.current(reviewId, pending);
+      },
+      () => !lockedRef.current,
+    );
     surfaceRef.current = surface;
     return () => {
       if (surfaceRef.current !== surface) return;
       surfaceRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || creationState !== 'ready') return;
+    surface.syncWritable();
+  }, [creationState, locked]);
 
   useEffect(() => {
     const surface = surfaceRef.current;
@@ -106,6 +122,7 @@ export function useRevisionReview({
   }, [creationState, state]);
 
   const undoAll = () => {
+    if (lockedRef.current) return;
     const surface = surfaceRef.current;
     if (!surface) return;
     const beforeBody = beforeBodyRef.current;
@@ -128,6 +145,7 @@ export function useRevisionReview({
           onUndoAll={undoAll}
           onKeepAll={() => surfaceRef.current?.clear()}
           pending={state.pending}
+          undoDisabled={locked}
         />
       ) : null,
     reversed: state.kind !== 'idle',

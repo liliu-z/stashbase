@@ -7,7 +7,7 @@ import type { CrepeBuilder } from '@milkdown/crepe/builder';
 import { parserCtx, remarkCtx, schemaCtx, serializerCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import type { Node } from '@milkdown/kit/prose/model';
-import { Plugin } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 
@@ -23,6 +23,7 @@ import {
 
 /** How long typing must pause before an edit is serialized. */
 const EDIT_SETTLE_MS = 300;
+const changeAcceptKey = new PluginKey<boolean>('STASHBASE_MARKDOWN_CHANGE_ACCEPT');
 
 interface MarkdownTools {
   parse(source: string): { root: SourceNode; definitions: SourceNode[] };
@@ -52,7 +53,7 @@ export function watchMarkdownChanges(
     report,
   }: {
     /** Whether an edit made now belongs to the reader, checked as it happens. */
-    accepts(): boolean;
+    accepts(transaction?: Transaction): boolean;
     report(markdown: string): void;
   },
 ): {
@@ -122,12 +123,25 @@ export function watchMarkdownChanges(
     $prose((ctx) => {
       context = ctx;
       return new Plugin({
+        key: changeAcceptKey,
+        state: {
+          init: () => false,
+          apply: (transaction, previous) => {
+            if (!transaction.docChanged) return previous;
+            const root =
+              (transaction.getMeta('appendedTransaction') as Transaction | undefined) ??
+              transaction;
+            return accepts(root);
+          },
+        },
         view: (view) => {
           current = view;
           return {
             update(updated, previous) {
               current = updated;
-              if (previous.doc.eq(updated.state.doc) || !accepts()) return;
+              if (previous.doc.eq(updated.state.doc) || !changeAcceptKey.getState(updated.state)) {
+                return;
+              }
               live();
               held = updated;
               clearTimeout(timer);

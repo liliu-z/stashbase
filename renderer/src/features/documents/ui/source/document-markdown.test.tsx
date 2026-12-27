@@ -118,4 +118,55 @@ describe('document Markdown source', () => {
     );
     expect(api.save).not.toHaveBeenCalled();
   });
+
+  it.each(['Undo', 'Undo all'])(
+    'saves Read mode %s when the tab closes immediately',
+    async (action) => {
+      const before = '# Budget\n\nPrice: $1,200.\n';
+      const after = '# Budget\n\nPrice: $9,999.\n';
+      const source = { folderPath: '/project/notes', path: 'notes.md' };
+      let saved = textSource({ content: after, version: 'sha256:after' });
+      const api = sourceApi({
+        load: vi.fn(async () => saved),
+        save: async (_source, input) => {
+          expect(input.baseVersion).toBe('sha256:after');
+          saved = textSource({ content: input.content, version: 'sha256:undo' });
+          return saved;
+        },
+      });
+      const { runtime } = renderSource(api, source);
+      await screen.findByRole('heading', { name: 'Budget' }, { timeout: 5_000 });
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Read' }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('textbox', { name: 'Markdown editor' }).getAttribute('aria-readonly'),
+        ).toBe('true'),
+      );
+
+      const activeTab = runtime.getDocument(runtime.store.getState().activeTabId ?? '');
+      if (!activeTab) throw new Error('Expected an active Markdown document runtime.');
+      act(() => {
+        expect(
+          activeTab.startRevision(
+            { baseVersion: 'sha256:after', before, id: 'turn:1:notes.md' },
+            after,
+          ),
+        ).toBeNull();
+      });
+
+      const undoButton = await screen.findByRole('button', { name: action });
+      fireEvent.click(undoButton);
+      // Close before the Markdown listener's debounce or autosave can run.
+      await act(async () => {
+        expect(await runtime.closeActive()).toBe(true);
+      });
+      expect(saved.content).toBe(before);
+
+      await act(async () => {
+        await runtime.open(source);
+      });
+      expect(await screen.findByText('Price: $1,200.')).toBeTruthy();
+    },
+  );
 });
