@@ -48,6 +48,16 @@ const project = z.object({
   createdAt: timestamp.optional().catch(undefined),
   fileCount: z.number().int().nonnegative().optional().catch(undefined),
 });
+// A complete list can prove the absence of a project after an uncertain
+// retirement. Legacy responses omit these flags, and unrelated fields are additive.
+const projectList = z.object({
+  projects: z.array(project),
+  partial: z.literal(false).optional(),
+  truncated: z.literal(false).optional(),
+  hasMore: z.literal(false).optional(),
+  complete: z.literal(true).optional(),
+  nextCursor: z.union([z.null(), z.literal("")]).optional(),
+}).refine(({ projects }) => new Set(projects.map(({ id }) => id.toLowerCase())).size === projects.length);
 const usage = z.object({
   usedBytes: counter,
   limitBytes: counter,
@@ -213,6 +223,10 @@ export class HostedSyncTransport implements SyncTransport {
         await response.body?.cancel().catch(() => undefined);
         throw new RemoteSyncError("rate_limited", [], undefined,
           typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : undefined);
+      }
+      if (response.status === 206) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new RemoteSyncError("invalid-response");
       }
       if (response.status === 204) {
         return schema.parse(null);
@@ -405,7 +419,7 @@ export class HostedSyncTransport implements SyncTransport {
       account,
       "GET",
       "projects",
-      z.object({ projects: z.array(project) }),
+      projectList,
       signal,
     );
   }

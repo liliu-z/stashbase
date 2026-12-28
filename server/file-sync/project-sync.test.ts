@@ -163,6 +163,32 @@ test('publication rejects known overage before creation and rechecks a changed q
   await assert.rejects(service.enable(fixture.root, second.previewId, { name: 'Novel' }), { code: 'sync_quota_exceeded' });
 });
 
+test('legacy publication uses the original strict request and never retries an uncertain creation', async (t) => {
+  let creates = 0;
+  const fixture = serviceFixture(t, async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith('/usage'))
+      return Response.json({ usedBytes: '0', limitBytes: '1000', projectCount: 0 });
+    if (init?.method === 'GET') return Response.json({ projects: [] });
+    creates++;
+    if (JSON.stringify(JSON.parse(String(init?.body))) !== JSON.stringify({ name: 'Novel' }))
+      return Response.json({ code: 'validation_error' }, { status: 422 });
+    if (creates === 1) throw new Error('response lost');
+    const { createdAt, fileCount, ...legacy } = cloudProject();
+    return Response.json({ project: legacy }, { status: 201 });
+  });
+  let service = fixture.create();
+  const first = await service.preview(fixture.root);
+  await assert.rejects(service.enable(fixture.root, first.previewId, { name: 'Novel' }), { code: 'offline' });
+  await service.close();
+  service = fixture.create();
+  const recovered = await service.preview(fixture.root);
+  assert.equal(recovered.pendingPublication?.canRetry, false);
+  await assert.rejects(service.enable(fixture.root, recovered.previewId, { name: 'Novel' }), { code: 'publication-review-required' });
+  const reviewed = await service.preview(fixture.root);
+  assert.deepEqual(await service.enable(fixture.root, reviewed.previewId, { name: 'Novel' }, true), { project: cloudId });
+  assert.equal(creates, 2);
+});
+
 test('a lost Publish response replays the durable ID across restart even with a full project slot', async (t) => {
   let remote: ReturnType<typeof cloudProject>[] = [];
   const operationIds: string[] = [];
@@ -304,6 +330,60 @@ test('retirement reviews cloud-only originals, stale head, old route and retaine
   assert.equal(retired, true);
   assert.equal(service.status(fixture.root).binding, null);
   assert.equal(fs.readFileSync(path.join(fixture.root, 'desktop.md'), 'utf8'), 'hello');
+});
+
+test('an incomplete project list cannot prove a lost Unpublish succeeded', async (t) => {
+  let uncertain = false;
+  const fixture = serviceFixture(t, async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/changes'))
+      return Response.json({ syncEpoch: cloudEpoch, headSeq: '0', through: '0', nextSeq: '0', hasMore: false, rows: [] });
+    if (init?.method === 'POST') {
+      assert.equal(url.pathname, '/v1/sync/projects/' + cloudId + '/unpublish');
+      uncertain = true;
+      throw new Error('reply lost');
+    }
+    if (url.pathname.endsWith('/usage')) return Response.json(usageResponse(1));
+    return uncertain ? Response.json({ projects: [], hasMore: true }) : Response.json({ projects: [cloudProject()] });
+  });
+  const store = new LocalSyncStore(fixture.directory);
+  const binding = store.reserve({ root: fixture.root, account: 'owner', project: cloudId, device: 'fixture' });
+  store.pause(binding);
+  store.close();
+  const service = fixture.create();
+  const review = await service.reviewUnpublish(cloudId);
+  await assert.rejects(service.unpublish(cloudId, review.reviewId, false), { code: 'invalid-response' });
+  assert.equal(service.status(fixture.root).binding?.status, 'paused');
+  await assert.rejects(service.publishedProjects(), { code: 'invalid-response' });
+  uncertain = false;
+  assert.equal((await service.reviewUnpublish(cloudId)).project.id, cloudId);
+  await service.command(fixture.root, 'disconnect');
+  uncertain = true;
+  await assert.rejects(service.preview(fixture.root), { code: 'invalid-response' });
+  uncertain = false;
+  assert.equal((await service.preview(fixture.root)).projects[0]?.id, cloudId);
+});
+
+test('project-list transport rejects incomplete and duplicate lists while tolerating additive metadata', async (t) => {
+  let response: Response;
+  const fixture = serviceFixture(t, async () => response);
+  const list = () => fixture.transport.listProjects('owner', AbortSignal.timeout(1000));
+  for (const value of [
+    { partial: true }, { truncated: true }, { hasMore: true }, { complete: false },
+    { nextCursor: 'next' }, { partial: null }, { complete: 'yes' },
+  ]) {
+    response = Response.json({ projects: [], ...value });
+    await assert.rejects(list(), { code: 'invalid-response' });
+  }
+  response = Response.json({ projects: [] }, { status: 206 });
+  await assert.rejects(list(), { code: 'invalid-response' });
+  response = Response.json({ projects: [cloudProject(), cloudProject()] });
+  await assert.rejects(list(), { code: 'invalid-response' });
+  response = Response.json({ projects: [cloudProject()], partial: false, truncated: false,
+    hasMore: false, complete: true, nextCursor: '', futureField: 'allowed' });
+  assert.equal((await list()).projects[0]?.id, cloudId);
+  response = Response.json({ projects: [cloudProject()], futureField: 'allowed' });
+  assert.equal((await list()).projects[0]?.id, cloudId);
 });
 
 test('an expired publication operation requires new reviewed intent before allocating a new ID', async (t) => {

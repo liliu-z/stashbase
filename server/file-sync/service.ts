@@ -616,7 +616,8 @@ export class FileSyncService {
         }
         check();
         try {
-          const created = await this.transport.createProject(owner, selection.name, signal, pending!.operationId);
+          const created = await this.transport.createProject(owner, selection.name, signal,
+            pending!.replaySupported ? pending!.operationId : undefined);
           project = created.project.id;
           recovering = created.project.headSeq !== "0";
           store.publicationCreated(pending!, project);
