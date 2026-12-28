@@ -83,6 +83,7 @@ export function RemoveBadge({
           shape.circle,
           focusRing(),
         )}
+        data-always-visible={alwaysVisible ? 'true' : undefined}
         onClick={(event) => {
           event.stopPropagation();
           onRemove();

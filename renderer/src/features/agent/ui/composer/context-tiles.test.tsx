@@ -316,7 +316,8 @@ it('leaves unavailable and unsupported source images as named attachments', () =
   expect(load).not.toHaveBeenCalled();
 });
 
-it('keeps the remove badge visible on stale tiles so unavailable uploads can be cleared', () => {
+it('keeps the remove badge visible on stale tiles so unavailable uploads can be cleared', async () => {
+  const onRemove = vi.fn();
   const staleUpload: AgentContextItem = {
     kind: 'transient',
     name: 'expired.png',
@@ -325,7 +326,7 @@ it('keeps the remove badge visible on stale tiles so unavailable uploads can be 
   const readyPdf = sourceItem('report.pdf', 'pdf');
   render(
     <DraftSourceTiles
-      onRemove={vi.fn()}
+      onRemove={onRemove}
       size={80}
       validations={[
         validation(staleUpload, {
@@ -336,8 +337,10 @@ it('keeps the remove badge visible on stale tiles so unavailable uploads can be 
       ]}
     />,
   );
-  expect(screen.getByRole('button', { name: 'Remove expired.png' }).className).toContain(
-    'opacity-100',
-  );
-  expect(screen.getByRole('button', { name: 'Remove report.pdf' }).className).toContain('opacity-0');
+  const staleRemove = screen.getByRole('button', { name: 'Remove expired.png' });
+  const readyRemove = screen.getByRole('button', { name: 'Remove report.pdf' });
+  expect(staleRemove.getAttribute('data-always-visible')).toBe('true');
+  expect(readyRemove.getAttribute('data-always-visible')).toBeNull();
+  await userEvent.click(staleRemove);
+  expect(onRemove).toHaveBeenCalledWith(staleUpload);
 });
