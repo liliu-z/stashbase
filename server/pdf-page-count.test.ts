@@ -117,8 +117,8 @@ test('prepareAgentAttachments enforces 100-page PDF limit per file and per messa
     );
 
     // Native Pi PDF tool read enforces the same limit with a project-tool hint.
-    const realTooMany = fs.realpathSync(tooMany);
-    const realOk100 = fs.realpathSync(ok100);
+    const realTooMany = await fs.promises.realpath(tooMany);
+    const realOk100 = await fs.promises.realpath(ok100);
     await assert.rejects(
       readPiPdf(realTooMany, AbortSignal.timeout(5000)),
       /book\.pdf has 118 pages.*100-page PDF limit.*stashbase_read_file/i,
@@ -187,7 +187,7 @@ test('assertPiNativeReadable blocks binary Office/media/ZIP files while allowing
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-pi-read-guard-'));
   try {
     // Real spreadsheet fixture must be rejected with stashbase_read_file guidance.
-    const realXlsx = fs.realpathSync('scripts/fixtures/manual-test/template/project-a/sources/data.xlsx');
+    const realXlsx = await fs.promises.realpath('scripts/fixtures/manual-test/template/project-a/sources/data.xlsx');
     await assert.rejects(
       assertPiNativeReadable(realXlsx, AbortSignal.timeout(5000)),
       /Cannot read binary \.xlsx file.*stashbase_read_file/i,
@@ -197,7 +197,7 @@ test('assertPiNativeReadable blocks binary Office/media/ZIP files while allowing
       const file = path.join(root, name);
       fs.writeFileSync(file, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]));
       await assert.rejects(
-        assertPiNativeReadable(fs.realpathSync(file), AbortSignal.timeout(5000)),
+        assertPiNativeReadable(await fs.promises.realpath(file), AbortSignal.timeout(5000)),
         new RegExp(`Cannot read binary \\${ext} file.*stashbase_read_file`, 'i'),
       );
     }
@@ -206,20 +206,20 @@ test('assertPiNativeReadable blocks binary Office/media/ZIP files while allowing
     const legacyDoc = path.join(root, 'legacy.doc');
     fs.writeFileSync(legacyDoc, Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0x00, 0x01]));
     await assert.rejects(
-      assertPiNativeReadable(fs.realpathSync(legacyDoc), AbortSignal.timeout(5000)),
+      assertPiNativeReadable(await fs.promises.realpath(legacyDoc), AbortSignal.timeout(5000)),
       /Cannot read binary file "legacy\.doc".*stashbase_read_file/i,
     );
 
     // UTF-8 text/Markdown/CSV and supported raster images stay readable via native read.
     const md = path.join(root, 'readme.md');
     fs.writeFileSync(md, '# Hello\n\nPlain UTF-8 Markdown.\n');
-    await assert.doesNotReject(assertPiNativeReadable(fs.realpathSync(md), AbortSignal.timeout(5000)));
+    await assert.doesNotReject(assertPiNativeReadable(await fs.promises.realpath(md), AbortSignal.timeout(5000)));
 
     const csv = path.join(root, 'table.csv');
     fs.writeFileSync(csv, 'a,b\n1,2\n');
-    await assert.doesNotReject(assertPiNativeReadable(fs.realpathSync(csv), AbortSignal.timeout(5000)));
+    await assert.doesNotReject(assertPiNativeReadable(await fs.promises.realpath(csv), AbortSignal.timeout(5000)));
 
-    const png = fs.realpathSync('build/icons/16x16.png');
+    const png = await fs.promises.realpath('build/icons/16x16.png');
     await assert.doesNotReject(assertPiNativeReadable(png, AbortSignal.timeout(5000)));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
