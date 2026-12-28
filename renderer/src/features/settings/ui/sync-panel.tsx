@@ -161,9 +161,9 @@ export function SyncPanel({
     });
   return (
     <SettingsPane
-      title={t('Access on Mobile') + ' · ' + (root.split(/[\\/]/).at(-1) ?? root)}
+      title={t('Cloud Sync') + ' · ' + (root.split(/[\\/]/).at(-1) ?? root)}
       lede={t(
-        'Publish this project privately to your StashBase account and work on its files from your phone.',
+        'Sync this project privately with your StashBase account to access its files on mobile and other devices.',
       )}
     >
       <p className="text-caption break-all text-muted-foreground select-text" title={root}>
@@ -176,7 +176,7 @@ export function SyncPanel({
       )}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={onManage}>
-          {t('Manage published projects')}
+          {t('Manage synced projects')}
         </Button>
       </div>
       {quota && (
@@ -188,7 +188,7 @@ export function SyncPanel({
             >
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={onManage}>
-                  {t('Manage published projects')}
+                  {t('Manage synced projects')}
                 </Button>
                 <Button variant="secondary" onClick={onUpgrade}>
                   {t('Upgrade')}
@@ -202,12 +202,12 @@ export function SyncPanel({
         <SettingsList>
           <SettingsRow
             title={status.account ?? t('Signed out')}
-            detail={t('Publishing is enabled separately for each project.')}
+            detail={t('Sync is enabled separately for each project.')}
           />
           {!binding ? (
             <SettingsRow
               title={t('Local only')}
-              detail={t('Files remain available offline. The service can read published files.')}
+              detail={t('Files remain available offline. The service can read synced files.')}
             >
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -215,7 +215,7 @@ export function SyncPanel({
                   onClick={() => loadPreview(false)}
                   variant="secondary"
                 >
-                  {t('Review and publish')}
+                  {t('Review and enable Sync')}
                 </Button>
                 <Button
                   disabled={busy || !status.account || Boolean(status.detached)}
@@ -229,7 +229,7 @@ export function SyncPanel({
           ) : (
             <>
               <SettingsRow
-                title={binding.progress ? t('Publishing') : syncStatusLabel(binding.status)}
+                title={binding.progress ? t('Syncing') : syncStatusLabel(binding.status)}
                 detail={[
                   syncReason(binding.reason, true),
                   quotaDimensions(binding.exceeded),
@@ -274,7 +274,7 @@ export function SyncPanel({
                 >
                   <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" onClick={onManage}>
-                      {t('Manage published projects')}
+                      {t('Manage synced projects')}
                     </Button>
                     <Button variant="secondary" onClick={onUpgrade}>
                       {t('Upgrade')}
@@ -324,11 +324,11 @@ export function SyncPanel({
         <SettingsGroup>
           <SettingsList>
             <SettingsRow
-              title={t('Previous publication needs review')}
+              title={t('Previous setup needs review')}
               detail={`${status.pendingPublication.name} · ${new Date(status.pendingPublication.createdAt).toLocaleString()}`}
             >
               <p className="text-caption text-muted-foreground">
-                {t('Review this folder and published projects before retrying.')}
+                {t('Review this folder and synced projects before retrying.')}
               </p>
               {status.pendingPublication.project && (
                 <p className="text-caption break-all select-text">
@@ -395,9 +395,9 @@ export function SyncPanel({
                 />
               )}
               <SettingsRow
-                title={t('Unpublish')}
+                title={t('Remove from Cloud')}
                 detail={t(
-                  'Review and retire the cloud project on all devices, while keeping local files.',
+                  'Review and remove the cloud project on all devices, while keeping local files.',
                 )}
                 trail={
                   <Button

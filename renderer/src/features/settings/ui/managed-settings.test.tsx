@@ -236,11 +236,11 @@ it('identifies the selected project and never falls back to a different account 
   );
   const mounted = withQueryClient(view('owner-a'));
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
-  await screen.findByRole('region', { name: 'Review and publish' });
+  await user.click(await screen.findByRole('button', { name: 'Review and enable Sync' }));
+  await screen.findByRole('region', { name: 'Review and enable Sync' });
   expect(screen.getAllByText(root).length).toBeGreaterThan(1);
   expect(port.preview).toHaveBeenCalledWith(root, 'scope-novel', expect.any(AbortSignal));
-  await user.click(screen.getByRole('button', { name: 'Publish' }));
+  await user.click(screen.getByRole('button', { name: 'Enable Sync' }));
   expect(port.mutate).toHaveBeenCalledWith(
     root,
     'scope-novel',
@@ -249,9 +249,9 @@ it('identifies the selected project and never falls back to a different account 
   );
   const Wrapper = queryWrapper(mounted.client);
   mounted.rerender(<Wrapper>{view('owner-b')}</Wrapper>);
-  await screen.findByText('Project or account changed. Reopen Access on Mobile.');
+  await screen.findByText('Project or account changed. Reopen Cloud Sync.');
   expect(screen.queryByText('owner@example.invalid')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Review and publish' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review and enable Sync' })).toBeNull();
   expect(screen.getByText(root)).toBeDefined();
 });
 
@@ -303,9 +303,12 @@ it('blocks only new publication for known project quota, and allows exact-ID con
     </AccountProvider>,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
-  const review = await screen.findByRole('region', { name: 'Review and publish' });
-  expect(within(review).getByRole('button', { name: 'Publish' })).toHaveProperty('disabled', true);
+  await user.click(await screen.findByRole('button', { name: 'Review and enable Sync' }));
+  const review = await screen.findByRole('region', { name: 'Review and enable Sync' });
+  expect(within(review).getByRole('button', { name: 'Enable Sync' })).toHaveProperty(
+    'disabled',
+    true,
+  );
   expect(within(review).getByRole('button', { name: 'Upgrade' })).toBeDefined();
   await user.selectOptions(
     within(review).getByRole('combobox', { name: 'Cloud project' }),
@@ -361,17 +364,17 @@ it('requires acknowledgement for unknown originals, re-reviews a stale retiremen
     </AccountProvider>,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Review Unpublish' }));
-  const review = await screen.findByRole('region', { name: 'Review Unpublish' });
+  await user.click(await screen.findByRole('button', { name: 'Review cloud removal' }));
+  const review = await screen.findByRole('region', { name: 'Review cloud removal' });
   expect(
     within(review).getByText('Coverage is unknown. Some originals may only exist in the cloud.'),
   ).toBeDefined();
-  const confirm = within(review).getByRole('button', { name: 'Unpublish' });
+  const confirm = within(review).getByRole('button', { name: 'Remove from Cloud' });
   expect(confirm).toHaveProperty('disabled', true);
   await user.click(within(review).getByRole('checkbox'));
   await user.click(confirm);
   await screen.findByText(
-    'The reviewed project changed. Review its latest files and local coverage before unpublishing.',
+    'The reviewed project changed. Review its latest files and local coverage before removing it from Cloud.',
   );
   expect(port.unpublish).toHaveBeenCalledWith(
     'owner-a',
@@ -387,9 +390,9 @@ it('requires acknowledgement for unknown originals, re-reviews a stale retiremen
     project,
     unverifiedCount: 0,
   });
-  await user.click(screen.getByRole('button', { name: 'Review Unpublish' }));
-  const newReview = await screen.findByRole('region', { name: 'Review Unpublish' });
-  await user.click(within(newReview).getByRole('button', { name: 'Unpublish' }));
+  await user.click(screen.getByRole('button', { name: 'Review cloud removal' }));
+  const newReview = await screen.findByRole('region', { name: 'Review cloud removal' });
+  await user.click(within(newReview).getByRole('button', { name: 'Remove from Cloud' }));
   expect(port.unpublish).toHaveBeenLastCalledWith(
     'owner-a',
     'exact-cloud',
@@ -448,9 +451,9 @@ it('reopens the review after a lost Publish reply and retries only the reviewed 
     </AccountProvider>,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
-  await user.click(await screen.findByRole('button', { name: 'Publish' }));
-  const retry = await screen.findByRole('button', { name: 'Retry publication' });
+  await user.click(await screen.findByRole('button', { name: 'Review and enable Sync' }));
+  await user.click(await screen.findByRole('button', { name: 'Enable Sync' }));
+  const retry = await screen.findByRole('button', { name: 'Retry setup' });
   expect(port.mutate).toHaveBeenCalledTimes(1);
   expect(retry).toHaveProperty('disabled', false);
   await user.click(retry);
@@ -509,8 +512,8 @@ it('pauses a bound project before reviewing Unpublish and lets the user resume a
     </AccountProvider>,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Pause and review Unpublish' }));
-  const review = await screen.findByRole('region', { name: 'Review Unpublish' });
+  await user.click(await screen.findByRole('button', { name: 'Pause and review removal' }));
+  const review = await screen.findByRole('region', { name: 'Review cloud removal' });
   expect(port.mutate).toHaveBeenCalledWith(
     '/novel',
     'scope',
