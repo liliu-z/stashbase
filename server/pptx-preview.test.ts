@@ -204,6 +204,10 @@ test('pptx preview refuses decks reached through a linked directory outside the 
       assert.equal(escaped.kind, 'symlink');
       assert.equal('presentation' in escaped, false);
 
+      const escapedMissing = await runWithFolderRoot(projectRoot, () => readPptxFilePreview('linked/missing.pptx'));
+      assert.equal(escapedMissing.kind, 'symlink');
+      assert.equal('presentation' in escapedMissing, false);
+
       // A linked directory that stays inside the project keeps working, the
       // same containment rule the CSV table route already applies.
       const contained = await runWithFolderRoot(projectRoot, () => readPptxFilePreview('inside-link/deck.pptx'));

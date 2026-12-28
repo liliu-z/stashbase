@@ -90,6 +90,12 @@ test('generic preview refuses files reached through a linked directory outside t
     assert.equal(escaped.kind, 'symlink');
     assert.equal('content' in escaped, false);
 
+    // Missing entries behind an escaping directory link must also report as
+    // symlink rather than acting as an existence oracle outside the project.
+    const escapedMissing = await readGenericFilePreview('linked/missing.ts');
+    assert.equal(escapedMissing.kind, 'symlink');
+    assert.equal('content' in escapedMissing, false);
+
     // A linked directory that stays inside the project keeps working, the
     // same containment rule the CSV table route already applies.
     const contained = await readGenericFilePreview('inside-link/note.ts');

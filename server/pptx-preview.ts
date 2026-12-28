@@ -7,7 +7,7 @@ import type { PptxPresentation, PptxPreview, PptxSlide } from '../shared/project
 import { pptxPresentationSchema } from '../shared/protocols/http/files.ts';
 import { fileStatVersion } from './active-file-operations.ts';
 import { HttpError } from './http-error.ts';
-import { resolveSafe, resolveSafeAsync } from './file-paths.ts';
+import { resolveSafeAsync } from './file-paths.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { rasterImageType } from './raster-image.ts';
 
@@ -261,10 +261,26 @@ export async function readPptxFilePreview(name: string, signal?: AbortSignal): P
     if (code === 'PATH_SYMLINK_ESCAPE' || code === 'ELOOP') return { kind: 'symlink', name };
     if (code === 'EACCES' || code === 'EPERM') return { kind: 'unreadable', name };
     if (code === 'ENOENT') {
+      // Check nearest existing ancestor first so a missing or dangling entry
+      // behind an escaping directory link is refused as a symlink without
+      // probing outside the project.
+      let contained: string;
+      try {
+        contained = await resolveSafeAsync(name, 'creatable', 'file');
+      } catch (ancestorError) {
+        const ancestorCode = errorCode(ancestorError);
+        if (ancestorCode === 'PATH_SYMLINK_ESCAPE' || ancestorCode === 'ELOOP') {
+          return { kind: 'symlink', name };
+        }
+        if (ancestorCode === 'EACCES' || ancestorCode === 'EPERM') {
+          return { kind: 'unreadable', name };
+        }
+        throw error;
+      }
       // A dangling leaf link has no realpath; keep reporting it as a
       // symlink instead of turning the placeholder into an error.
       try {
-        const leaf = fs.lstatSync(resolveSafe(name));
+        const leaf = fs.lstatSync(contained);
         if (leaf.isSymbolicLink()) return { kind: 'symlink', name, size: leaf.size };
       } catch { /* genuinely missing: surface the original error */ }
     }
