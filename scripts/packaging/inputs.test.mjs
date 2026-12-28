@@ -396,3 +396,65 @@ test('NSIS compiles the attributed installer hook and on Windows preserves its o
   run(`StashBase-1.0.0-win-x64--sbattr-${'g'.repeat(32)}.exe`);
   assert.equal(fs.existsSync(sidecar), false);
 });
+
+test('pnpm-list fallback preserves transitive dependencies across shared DAG branches and breaks true cycles', (t) => {
+  const script = path.join(root, 'scripts', 'pnpm-list-for-electron-builder.mjs');
+
+  // 1. Real workspace: every non-cyclic occurrence must keep all declared dependencies.
+  const realRun = spawnSync(process.execPath, [script, root], {
+    cwd: root, encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, timeout: 30_000,
+  });
+  assert.equal(realRun.status, 0, realRun.stderr);
+  const [realTree] = JSON.parse(realRun.stdout);
+  const debugUnderUpdater = realTree.dependencies['electron-updater']
+    ?.dependencies?.['builder-util-runtime']
+    ?.dependencies?.debug;
+  assert.ok(debugUnderUpdater?.dependencies?.ms, 'electron-updater -> debug must retain ms');
+
+  const pkgCache = new Map();
+  const readPkg = (dir) => {
+    if (!pkgCache.has(dir)) pkgCache.set(dir, JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')));
+    return pkgCache.get(dir);
+  };
+  function assertComplete(node, ancestors) {
+    const key = `${node.from}\0${node.path}`;
+    if (ancestors.has(key)) return;
+    const pkgJson = readPkg(node.path);
+    for (const depName of Object.keys(pkgJson.dependencies || {})) {
+      assert.ok(
+        node.dependencies?.[depName],
+        `${node.name}@${node.version} is missing dependency ${depName} in pnpm-list output`,
+      );
+    }
+    const next = new Set(ancestors);
+    next.add(key);
+    for (const child of Object.values(node.dependencies || {})) assertComplete(child, next);
+    for (const child of Object.values(node.optionalDependencies || {})) assertComplete(child, next);
+  }
+  for (const child of Object.values(realTree.dependencies || {})) assertComplete(child, new Set());
+
+  // 2. Synthetic fixture with both a diamond DAG (shared dep at different depths) and a cycle.
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-pnpm-list-')));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const writePkg = (dir, manifest) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest));
+  };
+  writePkg(tmp, { name: 'fixture-root', version: '1.0.0', dependencies: { deep: '1.0.0', shallow: '1.0.0', cycA: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/deep'), { name: 'deep', version: '1.0.0', dependencies: { mid: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/mid'), { name: 'mid', version: '1.0.0', dependencies: { shared: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/shallow'), { name: 'shallow', version: '1.0.0', dependencies: { shared: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/shared'), { name: 'shared', version: '1.0.0', dependencies: { leaf: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/leaf'), { name: 'leaf', version: '1.0.0' });
+  writePkg(path.join(tmp, 'node_modules/cycA'), { name: 'cycA', version: '1.0.0', dependencies: { cycB: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/cycB'), { name: 'cycB', version: '1.0.0', dependencies: { cycA: '1.0.0', cycLeaf: '1.0.0' } });
+  writePkg(path.join(tmp, 'node_modules/cycLeaf'), { name: 'cycLeaf', version: '1.0.0' });
+
+  const fixtureRun = spawnSync(process.execPath, [script, tmp], { cwd: tmp, encoding: 'utf8', timeout: 15_000 });
+  assert.equal(fixtureRun.status, 0, fixtureRun.stderr);
+  const [fixtureTree] = JSON.parse(fixtureRun.stdout);
+  assert.ok(fixtureTree.dependencies.deep.dependencies.mid.dependencies.shared.dependencies.leaf);
+  assert.ok(fixtureTree.dependencies.shallow.dependencies.shared.dependencies.leaf);
+  assert.ok(fixtureTree.dependencies.cycA.dependencies.cycB.dependencies.cycLeaf);
+  assert.equal(fixtureTree.dependencies.cycA.dependencies.cycB.dependencies.cycA.dependencies, undefined);
+});

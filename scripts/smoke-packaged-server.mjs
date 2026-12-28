@@ -476,7 +476,8 @@ function runProcess(command, commandArgs, options = {}) {
     let out = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`${path.basename(command)} timed out`));
+      const tail = out.trim() ? `\n${out.slice(-4_000)}` : '';
+      reject(new Error(`${path.basename(command)} timed out${tail}`));
     }, options.timeoutMs ?? 10_000);
     child.stdout.on('data', (chunk) => { out += chunk.toString(); });
     child.stderr.on('data', (chunk) => { out += chunk.toString(); });
@@ -554,9 +555,54 @@ async function assertPackagedPiTurn(port, folder) {
 
 async function smokeElectronMainDependencies(electronBin, appRoot, resourcesPath) {
   const entry = path.join(appRoot, 'electron', 'multi-window.cjs');
+  const mainEntry = path.join(appRoot, 'electron', 'main.cjs');
+  const probeScript = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createRequire } = require('node:module');
+    const [appRoot, entry, mainEntry] = process.argv.slice(1);
+    require(entry);
+    createRequire(mainEntry)('electron-updater');
+    const missing = [];
+    function walk(dir) {
+      if (!fs.existsSync(dir)) return;
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name.startsWith('.')) continue;
+        if (ent.name.startsWith('@')) {
+          for (const sub of fs.readdirSync(path.join(dir, ent.name), { withFileTypes: true })) {
+            check(path.join(dir, ent.name, sub.name));
+          }
+        } else {
+          check(path.join(dir, ent.name));
+        }
+      }
+    }
+    function check(pkgDir) {
+      const pj = path.join(pkgDir, 'package.json');
+      if (!fs.existsSync(pj)) return;
+      const manifest = JSON.parse(fs.readFileSync(pj, 'utf8'));
+      for (const dep of Object.keys(manifest.dependencies || {})) {
+        let cur = pkgDir;
+        let found = false;
+        while (cur === appRoot || cur.startsWith(appRoot + path.sep)) {
+          if (fs.existsSync(path.join(cur, 'node_modules', dep, 'package.json'))) { found = true; break; }
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+        if (!found) missing.push(manifest.name + '@' + manifest.version + ' -> ' + dep);
+      }
+      walk(path.join(pkgDir, 'node_modules'));
+    }
+    walk(path.join(appRoot, 'node_modules'));
+    if (missing.length > 0) {
+      console.error('Missing packaged production dependencies:\\n' + missing.join('\\n'));
+      process.exit(1);
+    }
+  `;
   const probe = await runProcess(
     electronBin,
-    ['-e', "require(process.argv[1])", entry],
+    ['-e', probeScript, appRoot, entry, mainEntry],
     {
       cwd: resourcesPath,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
