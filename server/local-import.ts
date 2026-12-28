@@ -32,6 +32,7 @@ import {
   type StagedReplacement,
 } from './import-publication.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
+import { isProtectedWorkspaceDirSegment } from '../shared/protected-paths.ts';
 import { logger } from './log.ts';
 import {
   classifyBroadRootFolder,
@@ -45,7 +46,9 @@ const log = logger('local-import');
 
 const MAX_LOCAL_IMPORT_FILE_BYTES = 8 * 1024 * 1024 * 1024;
 
-const SKIPPED_IMPORT_ENTRY_NAMES = new Set(['.git', '.stashbase', '.ds_store']);
+function shouldSkipImportEntryName(name: string): boolean {
+  return isProtectedWorkspaceDirSegment(name) || name.toLowerCase() === '.ds_store';
+}
 
 export interface ImportPreflightEntry {
   kind: 'file' | 'folder';
@@ -704,7 +707,7 @@ export async function executeLocalImportAsync(input: {
     const dirEntries = await fs.promises.readdir(srcDir, { withFileTypes: true });
     for (const dirent of dirEntries) {
       if (signal.aborted) throw signal.reason ?? new Error('import cancelled');
-      if (SKIPPED_IMPORT_ENTRY_NAMES.has(dirent.name.toLowerCase())) continue;
+      if (shouldSkipImportEntryName(dirent.name)) continue;
       if (dirent.isSymbolicLink()) {
         skippedSymlinks += 1;
         continue;

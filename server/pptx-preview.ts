@@ -3,19 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { isPptxPath } from '../shared/file-formats.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import type { PptxPresentation, PptxPreview, PptxSlide } from '../shared/project-files.ts';
 import { pptxPresentationSchema } from '../shared/protocols/http/files.ts';
 import { fileStatVersion } from './active-file-operations.ts';
 import { HttpError } from './http-error.ts';
-import { resolveSafe } from './file-paths.ts';
+import { resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { rasterImageType } from './raster-image.ts';
 
-const MAX_PPTX_FILE_BYTES = 256 * 1024 * 1024;
+const MAX_PPTX_FILE_BYTES = RUNTIME_BUDGETS.pptx.maxFileBytes;
 
-const WORKER_TIMEOUT_MS = 15_000;
-const MAX_CACHE_ENTRIES = 32;
-const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+const WORKER_TIMEOUT_MS = RUNTIME_BUDGETS.pptx.workerTimeoutMs;
+const MAX_CACHE_ENTRIES = RUNTIME_BUDGETS.pptx.cacheMaxEntries;
+const MAX_CACHE_BYTES = RUNTIME_BUDGETS.pptx.cacheMaxBytes;
 const VALID_MEDIA_ENTRY_RE = /^ppt\/media\/[^/\\]+$/i;
 
 interface CachedPresentationEntry {
@@ -252,10 +253,41 @@ export async function pptxFilePreviewFromBuffer(
 export async function readPptxFilePreview(name: string, signal?: AbortSignal): Promise<PptxPreview> {
   let target: string;
   try {
-    target = resolveSafe(name);
+    // 'existing' realpath-checks containment, so a linked intermediate
+    // directory cannot smuggle in a deck from outside the project; the
+    // leaf lstat in pptxFilePreviewFromPath only saw the final component.
+    target = await resolveSafeAsync(name, 'existing', 'file');
   } catch (error) {
     const code = errorCode(error);
+    if (code === 'PATH_SYMLINK_ESCAPE' || code === 'ELOOP') return { kind: 'symlink', name };
     if (code === 'EACCES' || code === 'EPERM') return { kind: 'unreadable', name };
+    if (code === 'ENOENT') {
+      // Check parent containment before lstat so a missing or dangling entry
+      // behind an escaping directory link is refused as a symlink without
+      // probing outside the project. Resolving the parent (not the leaf) avoids
+      // Windows realpath ENOENT on dangling leaf links.
+      const parent = path.posix.dirname(name.replace(/\\/g, '/'));
+      if (parent && parent !== '.') {
+        try {
+          await resolveSafeAsync(parent, 'creatable', 'file');
+        } catch (ancestorError) {
+          const ancestorCode = errorCode(ancestorError);
+          if (ancestorCode === 'PATH_SYMLINK_ESCAPE' || ancestorCode === 'ELOOP') {
+            return { kind: 'symlink', name };
+          }
+          if (ancestorCode === 'EACCES' || ancestorCode === 'EPERM') {
+            return { kind: 'unreadable', name };
+          }
+          throw error;
+        }
+      }
+      // A dangling leaf link has no realpath; keep reporting it as a
+      // symlink instead of turning the placeholder into an error.
+      try {
+        const leaf = fs.lstatSync(resolveSafe(name));
+        if (leaf.isSymbolicLink()) return { kind: 'symlink', name, size: leaf.size };
+      } catch { /* genuinely missing: surface the original error */ }
+    }
     throw error;
   }
   if (!isPptxFile(name)) {

@@ -22,6 +22,7 @@ import {
   documentTextSaveResponseSchema,
   documentTextSourceResponseSchema,
   genericFilePreviewResponseSchema,
+  MAX_TEXT_SOURCE_BYTES,
   pptxPreviewResponseSchema,
 } from '../../shared/protocols/http/files.ts';
 import {
@@ -120,7 +121,7 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
     const overwrite = body.overwrite === true;
     if (
       typeof body.content !== 'string' ||
-      body.content.length > 8 * 1024 * 1024 ||
+      body.content.length > MAX_TEXT_SOURCE_BYTES ||
       (!overwrite && (typeof body.baseVersion !== 'string' || !body.baseVersion))
     ) {
       return res.status(400).json({ error: 'invalid versioned text save request' });

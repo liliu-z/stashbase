@@ -8,6 +8,11 @@
  * StashBase decides approvals and renders tool cards from ACP semantics rather
  * than maintaining `agy`-version-specific native tool name tables.
  */
+import {
+  STASHBASE_MCP_READ_TOOLS,
+  STASHBASE_MCP_TOOL_NAMES,
+  STASHBASE_MCP_WRITE_TOOLS,
+} from '../shared/stashbase-mcp-tools.ts';
 import type { AgentModel } from '../shared/agent-protocol.ts';
 import type { AgentAccessMode } from './agent-contract.ts';
 import { isFailedToolStatus, type ToolFailureEvidence } from './agent-tool-failure.ts';
@@ -497,13 +502,10 @@ export function selectAcpPermissionOutcome(
 
 // --- Semantic Tool Classification & Policy --------------------------------
 
-/** StashBase's own MCP tools, which the routing policy names. */
-const STASHBASE_TOOLS = new Set([
-  'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
-  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
-]);
-const STASHBASE_READ_TOOLS = new Set(['read_file', 'search_project', 'list_projects', 'list_directory']);
-const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
+/** StashBase's own MCP tools, derived from the shared MCP tool catalog. */
+const STASHBASE_TOOLS = STASHBASE_MCP_TOOL_NAMES;
+const STASHBASE_READ_TOOLS = STASHBASE_MCP_READ_TOOLS;
+const STASHBASE_WRITE_TOOLS = STASHBASE_MCP_WRITE_TOOLS;
 
 type AntigravityToolCategory =
   | 'read'

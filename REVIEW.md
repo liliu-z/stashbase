@@ -28,7 +28,9 @@ For **Scenario Review**, probe cross-feature interactions:
 
 ## Diff-first Review
 
-Use this route for PRs, commits, branches, and dirty working trees:
+Use this route for PRs, commits, branches, and dirty working trees (applying the
+problem-first and follow-up-commit rule in
+[Engineering Discipline](AGENTS.md#engineering-discipline)):
 
 1. **Pin scope:** identify the comparison base and list all changed files (include uncommitted/new files for a working-tree review).
 2. **Route upward, then read narrowly:** use the [Module Navigation Map](ARCHITECTURE.md#module-navigation-map) to read only the affected [ARCHITECTURE.md](ARCHITECTURE.md) sections.

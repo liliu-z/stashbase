@@ -25,6 +25,7 @@ import {
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 import { hostedAuthRequest, hostedAllowanceRequest } from './hosted-auth-transport.ts';
 import { installationAttribution } from './installation-attribution.ts';
+import { TRANSIENT_HTTP_PROTOCOL_ERROR_CODES } from '../shared/network-errors.ts';
 import { AUTH_BASE_URL, AUTH_TIMEOUT_MS, OAUTH_EXCHANGE_TIMEOUT_MS, authNetworkError } from '../shared/hosted-auth-network.ts';
 import { hostedAgentAllowanceSchema } from '../shared/protocols/http/agent-runtime.ts';
 import type { CloudReferralCheckoutInput } from '../shared/protocols/http/referrals.ts';
@@ -387,17 +388,9 @@ export function beginHostedOAuth(
   return { flowId, provider, purpose, url: authorize.toString() };
 }
 
-const OAUTH_TRANSIENT_CODES = new Set([
-  'ETIMEDOUT', 'ERR_TIMED_OUT', 'ERR_CONNECTION_TIMED_OUT', 'ERR_SOCKET_NOT_CONNECTED',
-  'ECONNRESET', 'EPIPE', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_CLOSED',
-  'ERR_CONNECTION_ABORTED', 'ERR_NETWORK_CHANGED', 'ERR_EMPTY_RESPONSE', 'ERR_HTTP2_PROTOCOL_ERROR',
-  'ERR_HTTP2_STREAM_ERROR', 'ERR_CONTENT_LENGTH_MISMATCH', 'ERR_INCOMPLETE_CHUNKED_ENCODING',
-  'UND_ERR_SOCKET', 'ECONNABORTED', 'NETWORK_ERROR',
-]);
-
 function transientOAuthFailure(diagnostic: ReturnType<typeof errorDiagnostic>): boolean {
   return [diagnostic, ...(diagnostic.causes ?? [])].some(item =>
-    OAUTH_TRANSIENT_CODES.has(item.code ?? '') || [502, 503, 504].includes(item.http_status ?? 0));
+    TRANSIENT_HTTP_PROTOCOL_ERROR_CODES.has(item.code ?? '') || [502, 503, 504].includes(item.http_status ?? 0));
 }
 
 /** Auth diagnostics must never retain the browser proof or opaque session.

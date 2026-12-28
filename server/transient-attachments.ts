@@ -2,7 +2,7 @@
  * Transient composer-attachment storage and path validation.
  *
  * Files attached to a chat live outside any user project under a private temp
- * root (`stashbase-attachments`). Domain code (OpenCode, hosted agent
+ * root (`stashbase-attachments`). Domain code (Pi, hosted agent
  * attachments, history previews) validates and reads attachments here without
  * depending on Express route adapters.
  */
@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { filesystemPath } from './filesystem-path.ts';
 
 // Drafts, queues and retries can retain these files for the entire server
@@ -149,7 +150,7 @@ export async function readSubmittedAttachment(candidate: string, folder: string,
   }
   if (!safe) throw new Error('Attachment unavailable. Reattach it before sending.');
   const stat = await fs.promises.stat(safe);
-  if (stat.size > 8 * 1024 * 1024) {
+  if (stat.size > RUNTIME_BUDGETS.indexing.maxAgentAttachmentBytes) {
     throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
   }
   const bytes = await fs.promises.readFile(safe, { signal });

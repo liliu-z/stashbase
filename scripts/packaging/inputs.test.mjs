@@ -6,10 +6,13 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { extractorInputs, extractorVersion } from './extractor-release.mjs';
 import { stageWindowsSpeechRuntime } from './speech-runtime.mjs';
+import { fixtureSessionToken, fixtureUser, piHistorySeedArgs, startPackagedPiAuthFixture } from './pi-smoke-fixture.mjs';
+import { createHostedAuthRequest } from '../../server/hosted-auth-transport.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -220,36 +223,49 @@ syncBuiltinESMExports();
   }
 });
 
-test('bundled OpenCode runtime and SDK are pinned with an explicit packaged executable', () => {
-  assert.equal(pkg.dependencies?.['@opencode-ai/sdk'], '1.18.19');
-  assert.equal(pkg.dependencies?.['opencode-ai'], '1.18.19');
-  assert.deepEqual(
-    pkg.build?.extraResources?.find((entry) => entry?.to === 'opencode/opencode.exe'),
-    {
-      from: 'node_modules/opencode-ai/bin/opencode.exe',
-      to: 'opencode/opencode.exe',
-    },
-    'OpenCode postinstall target must be copied to a stable resource path',
-  );
-  assert.ok(
-    pkg.build?.asarUnpack?.includes('node_modules/opencode-ai/bin/**/*'),
-    'direct OpenCode dependency fallback must remain executable outside app.asar',
-  );
-  assert.ok(
-    pkg.build?.asarUnpack?.includes('node_modules/.pnpm/opencode-ai*/node_modules/opencode-ai/bin/**/*'),
-    'pnpm OpenCode dependency fallback must remain executable outside app.asar',
-  );
-  const workspace = fs.readFileSync(path.join(root, 'pnpm-workspace.yaml'), 'utf8');
-  assert.match(workspace, /^\s*opencode-ai:\s+true\s*$/m);
-  assert.ok(fs.existsSync(path.join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')));
+test('the pinned Pi SDK is bundled with an explicit Agent search resource', () => {
+  assert.equal(pkg.dependencies?.['@earendil-works/pi-coding-agent'], '1.9.1');
+  assert.equal(pkg.dependencies?.['@earendil-works/pi-ai'], '1.9.1');
   assert.equal(pkg.devDependencies?.['@vscode/ripgrep'], '1.18.0');
-  assert.deepEqual(
-    pkg.build?.win?.extraResources?.find((entry) => entry?.to === 'opencode/rg.exe'),
-    { from: 'build/native.nosync/rg.exe', to: 'opencode/rg.exe' },
-    'Windows must ship the native skill read dependency beside OpenCode',
-  );
+  assert.deepEqual(pkg.build?.extraResources?.find(entry => entry?.to === 'agent'), {
+    from: 'build/native.nosync/agent', to: 'agent', filter: ['rg', 'rg.exe'],
+  });
 });
 
+test('the target Electron runtime can seed the Pi history upgrade with built-in SQLite', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-upgrade-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const source = path.join(home, 'legacy store.db');
+  const electron = createRequire(import.meta.url)('electron');
+  const args = piHistorySeedArgs(source, home, 'ses_upgrade', 'Draft a note.', "Here's a note.");
+  const result = spawnSync(electron, args, {
+    cwd: home, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  const store = new DatabaseSync(source, { readOnly: true });
+  try {
+    const parts = store.prepare('SELECT data FROM part WHERE session_id = ? ORDER BY id').all('ses_upgrade');
+    assert.deepEqual(parts.map(part => JSON.parse(String(part.data)).text), ['Draft a note.', "Here's a note."]);
+  } finally { store.close(); }
+});
+
+test('packaged Pi smoke exercises cold session refresh through the required native relay', async (t) => {
+  const fixture = await startPackagedPiAuthFixture();
+  t.after(() => fixture.close());
+  const request = createHostedAuthRequest({ port: String(fixture.port), token: fixture.token, required: true });
+  const options = { accessToken: fixtureSessionToken, signal: AbortSignal.timeout(3000) };
+  const sessionReply = await request('/get-session', options);
+  const session = await sessionReply.json();
+  assert.equal(session.user.id, fixtureUser);
+  assert.equal(session.user.emailVerified, true);
+  const tokenReply = await request('/token', options);
+  const { token } = await tokenReply.json();
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  assert.equal(claims.sub, session.user.id);
+  assert.equal(claims.session_id, session.session.id);
+  assert.ok(claims.exp > Date.now() / 1000);
+  await assert.rejects(request('/token', { ...options, accessToken: 'unrelated' }));
+});
 
 test('the packaging CLI validates component version and bytes before invoking the builder', async (t) => {
   const componentVersion = await extractorVersion(root);
@@ -292,8 +308,16 @@ test('the packaging CLI validates component version and bytes before invoking th
     encoding: 'utf8', env: environment,
   });
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-  // Passing the component checks reaches the next real guard, without packaging an installer.
-  assert.doesNotMatch(run().stderr, /component archive does not match/i);
+  // Passing the component checks reaches the builder after staging the actual
+  // pinned executable on Linux, even with the builder invocation stubbed.
+  if (process.platform === 'linux' && process.arch === 'x64') {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /builder arguments accepted/);
+    const staged = path.join(tmp, 'build', 'native.nosync', 'agent', 'rg');
+    assert.equal(fs.readFileSync(staged).subarray(0, 4).toString('hex'), '7f454c46');
+    assert.ok(fs.statSync(staged).mode & 0o100);
+  } else assert.doesNotMatch(run().stderr, /component archive does not match/i);
   fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '0.0.0' }));
   assert.match(run().stderr, /Extractor component manifest does not match this app build/);
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -311,11 +335,18 @@ test('the packaging CLI validates component version and bytes before invoking th
   // Visual Studio installation to reach the builder-argument assertion.
   const redist = path.join(tmp, 'speech-redist');
   speechCrtFixture(path.join(redist, 'x64', 'Microsoft.VC143.CRT'));
+  if (process.platform !== 'win32') {
+    // Only the command invocation is exercised across platforms. Supply a
+    // staged PE fixture just as a cross-build would supply its target binary.
+    const staged = path.join(tmp, 'build', 'native.nosync', 'agent', 'rg.exe');
+    fs.mkdirSync(path.dirname(staged), { recursive: true });
+    fs.writeFileSync(staged, 'MZ\0\0');
+  }
   const result = run('--win', { ...process.env, VCToolsRedistDir: redist });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /builder arguments accepted/);
   if (process.platform === 'win32') {
-    const staged = path.join(tmp, 'build', 'native.nosync', 'rg.exe');
+    const staged = path.join(tmp, 'build', 'native.nosync', 'agent', 'rg.exe');
     assert.ok(fs.existsSync(staged), 'Windows packaging stages the pinned ripgrep binary');
     assert.equal(fs.readFileSync(staged).subarray(0, 2).toString(), 'MZ');
     const crt = path.join(tmp, 'build', 'native.nosync', 'speech-crt');

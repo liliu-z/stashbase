@@ -7,27 +7,20 @@ allowBuilds:
   esbuild: true
   # Uses the shipped N-API prebuild for the speech engine's TypeScript binding.
   koffi: true
-  # Copies the matching optional platform binary into opencode-ai/bin.
-  # The exact package versions are pinned below and verified by package tests.
-  opencode-ai: true
+  # Pi ships ready-to-run protobuf bindings.
+  protobufjs: false
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@0.3.0
   vitest@*: 4.1.11
 minimumReleaseAgeExclude:
-  - '@opencode-ai/sdk@1.18.19'
-  - opencode-ai@1.18.19
-  - opencode-darwin-arm64@1.18.19
-  - opencode-darwin-x64-baseline@1.18.19
-  - opencode-darwin-x64@1.18.19
-  - opencode-linux-arm64-musl@1.18.19
-  - opencode-linux-arm64@1.18.19
-  - opencode-linux-x64-baseline-musl@1.18.19
-  - opencode-linux-x64-baseline@1.18.19
-  - opencode-linux-x64-musl@1.18.19
-  - opencode-linux-x64@1.18.19
-  - opencode-windows-arm64@1.18.19
-  - opencode-windows-x64-baseline@1.18.19
-  - opencode-windows-x64@1.18.19
+  - '@earendil-works/pi-agent-core@1.9.1'
+  - '@earendil-works/pi-ai@1.9.1'
+  - '@earendil-works/pi-codemode@1.9.1'
+  - '@earendil-works/pi-coding-agent@1.9.1'
+  - '@earendil-works/pi-mcp@1.9.1'
+  - '@earendil-works/pi-schema@1.9.1'
+  - '@earendil-works/pi-telemetry@1.9.1'
+  - '@earendil-works/pi-tui@1.9.1'
 patchedDependencies:
   '@milkdown/components@7.21.3': patches/@milkdown__components@7.21.3.patch
   '@milkdown/plugin-diff@7.21.3': patches/@milkdown__plugin-diff@7.21.3.patch

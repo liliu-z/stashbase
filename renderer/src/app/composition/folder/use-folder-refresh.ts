@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import type { AgentFilesChanged } from '@/features/agent/public';
 import { folderListingScopeLost, refreshFolderListing } from '@/features/workspace/public';
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { usePageVisible } from '@/shared/runtime/use-page-visible';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
@@ -114,7 +115,7 @@ export function useFolderRefresh({
     previouslyVisible.current = visible;
     if (!folderPath || !visible) return;
     if (returned) void refreshExternalListing({ followUpIfInFlight: true });
-    const timer = setInterval(pollExternalListing, 5_000);
+    const timer = setInterval(pollExternalListing, RENDERER_POLLING_INTERVALS.folderListingMs);
     return () => clearInterval(timer);
   }, [folderPath, pollExternalListing, refreshExternalListing, visible]);
 

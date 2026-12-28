@@ -23,7 +23,10 @@ import {
 } from '@/features/agent/domain/conversation-history';
 import { scopeLabel, type AgentScope } from '@/features/agent/domain/session';
 import { ageLabel } from '@/features/agent/domain/time';
-import { useConversationHistory } from '@/features/agent/hooks/use-conversation-history';
+import {
+  useConversationHistory,
+  type ConversationHistoryCatalog,
+} from '@/features/agent/hooks/use-conversation-history';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
 import { SearchField, SearchPopup, useSearchListKeys } from '@/shared/ui/search-popover';
 
@@ -35,10 +38,12 @@ const ROW_LIMIT = 50;
 const ROW_PAGE_SIZE = 5;
 
 export function ChatHistoryPopover({
+  catalog,
   onOpenAgentSettings,
   runtime,
   scope,
 }: {
+  catalog?: ConversationHistoryCatalog | undefined;
   onOpenAgentSettings(): void;
   runtime: AgentWorkspaceRuntime;
   scope: AgentScope;
@@ -50,7 +55,7 @@ export function ChatHistoryPopover({
   // list is in front of the reader.
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState('');
-  const history = useConversationHistory(runtime, scope, open);
+  const history = useConversationHistory(runtime, scope, open, catalog);
   const activeId = useStore(runtime.store, (state) => state.activeId);
   const tabs = useStore(runtime.store, (state) => state.tabs);
   const rows = useMemo(() => {

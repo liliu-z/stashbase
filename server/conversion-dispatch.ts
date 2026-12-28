@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileCapabilitiesForPath } from '../shared/file-formats.ts';
 import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import {
   currentDerivedTextPath,
   derivedIsFreshAsync,
@@ -80,19 +81,19 @@ export type ConvertibleReprocessResult =
 
 /** Gentle per-batch throttle: queue at most 100 files at a time, then stream
  *  the next batch automatically once the folder's queue drains. */
-export const STREAM_BATCH_SIZE = 100;
+export const STREAM_BATCH_SIZE = RUNTIME_BUDGETS.preparation.streamBatchSize;
 
 /** Ask the user before queueing automatic background preparation when an
  *  unapproved folder has more than this many unprepared PDF/DOCX sources. */
-export const AUTO_PREPARE_PAUSE_THRESHOLD = 1_000;
+export const AUTO_PREPARE_PAUSE_THRESHOLD = RUNTIME_BUDGETS.preparation.autoPreparePauseThreshold;
 
 /** Quiet breathing room between automatic streaming batches so foreground work
  *  always goes first. */
-const DEFAULT_STREAM_CONTINUE_DELAY_MS = 1_500;
+const DEFAULT_STREAM_CONTINUE_DELAY_MS = RUNTIME_BUDGETS.preparation.streamContinueDelayMs;
 
 /** Cap concurrent on-demand Agent read promotions so a runaway loop cannot
  *  flood the interactive lane. */
-const MAX_ON_DEMAND_CONCURRENT = 20;
+const MAX_ON_DEMAND_CONCURRENT = RUNTIME_BUDGETS.preparation.maxOnDemandConcurrent;
 
 /** Silent retry guardrails when a reader opens a previously failed PDF/DOCX:
  *  retry once immediately after an initial background failure, allow up to 3

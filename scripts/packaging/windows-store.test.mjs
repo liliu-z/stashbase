@@ -27,11 +27,11 @@ test('MSIX staging preserves a complete Windows payload and rejects incomplete o
   put(`${source}/StashBase.exe`, 'electron');
   assert.throws(() => stageWindowsStore(root), /ENOENT/);
   put(`${source}/resources/app.asar`, 'application');
-  put(`${source}/resources/opencode/opencode.exe`, 'agent');
+  put(`${source}/resources/agent/rg.exe`, 'agent');
   put(`${source}/resources/nested/native.dll`, Buffer.from([0, 255, 12]));
   const stage = stageWindowsStore(root);
   assert.deepEqual(fs.readFileSync(path.join(stage, 'app/resources/nested/native.dll')), Buffer.from([0, 255, 12]));
-  assert.equal(fs.readFileSync(path.join(stage, 'app/resources/opencode/opencode.exe'), 'utf8'), 'agent');
+  assert.equal(fs.readFileSync(path.join(stage, 'app/resources/agent/rg.exe'), 'utf8'), 'agent');
   assert.match(fs.readFileSync(path.join(stage, 'AppxManifest.xml'), 'utf8'), /Version="2\.19\.1\.0"/);
   fs.symlinkSync(path.join(root, 'build'), path.join(root, source, 'linked'), 'junction');
   assert.throws(() => stageWindowsStore(root), /symbolic link/);

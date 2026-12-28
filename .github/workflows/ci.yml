@@ -154,10 +154,10 @@ jobs:
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: pnpm test:server
 
-      - name: Test bundled OpenCode runtime
+      - name: Test bundled Pi runtime
         timeout-minutes: 5
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
-        run: pnpm test:opencode:native
+        run: pnpm test:pi:native
 
       - name: Typecheck server + mcp + Electron
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}

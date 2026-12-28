@@ -291,7 +291,11 @@ export function DraftSourceTiles({
             )}
             {/* A chip carries its own remove; only a tile needs the badge. */}
             {(item.kind === 'transient' || asSquareTile) && (
-              <RemoveBadge name={contextItemName(item)} onRemove={() => onRemove(item)} />
+              <RemoveBadge
+                alwaysVisible={validation.status === 'stale'}
+                name={contextItemName(item)}
+                onRemove={() => onRemove(item)}
+              />
             )}
           </motion.div>
         );

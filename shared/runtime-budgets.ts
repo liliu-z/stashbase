@@ -1,0 +1,122 @@
+/**
+ * Centralized in-code host resource, cache, concurrency, preparation, and
+ * polling budgets.
+ *
+ * Kept in one pure, I/O-free L0 module so coupled limits (for example, keeping
+ * per-search cache-miss spreadsheet parses well below the workbook LRU cache
+ * capacity, or coordinating worker timeouts and derived-cache thresholds) stay
+ * visible side by side and can be tuned without hunting across host modules.
+ */
+const KIB = 1024;
+const MIB = 1024 * KIB;
+const GIB = 1024 * MIB;
+
+export const RUNTIME_BUDGETS = {
+  search: {
+    maxDocuments: 10_000,
+    maxBytes: 64 * MIB,
+    maxFileBytes: 5 * MIB,
+    maxMatches: 500,
+    /** Cap matches collected per single file so one dense file early in path
+     *  order cannot exhaust `maxMatches` and starve later folders. */
+    maxMatchesPerFile: 50,
+    /** Overall wall-clock budget for one keyword search so large folders with
+     *  many uncached workbooks return partial hits instead of timing out callers. */
+    maxElapsedMs: 12_000,
+    /** Cap cache-miss spreadsheet parses per search (must stay well below
+     *  `spreadsheet.cacheMaxEntries` so one search never thrashes the LRU cache
+     *  or starves text/PDF/DOCX matches). */
+    maxUncachedSpreadsheets: 16,
+    maxUncachedSpreadsheetBytes: 16 * MIB,
+  },
+  spreadsheet: {
+    cacheMaxEntries: 64,
+    cacheMaxBytes: 32 * MIB,
+    workerTimeoutMs: 15_000,
+    workerMaxOldGenerationSizeMb: 128,
+  },
+  pptx: {
+    maxFileBytes: 256 * MIB,
+    workerTimeoutMs: 15_000,
+    cacheMaxEntries: 32,
+    cacheMaxBytes: 16 * MIB,
+  },
+  heic: {
+    maxSourceBytes: 32 * MIB,
+    maxPreviewOutputBytes: 24 * MIB,
+    decodeTimeoutMs: 15_000,
+    maxConcurrentDecodes: 2,
+    cacheMaxEntries: 6,
+    cacheMaxBytes: 24 * MIB,
+  },
+  indexing: {
+    /** Hard ceiling for a single source text that search will read. */
+    maxIndexableBytes: 8 * MIB,
+    /** Maximum size of a single transient chat attachment read by the built-in Agent. */
+    maxAgentAttachmentBytes: 8 * MIB,
+    /** Yield the shared Node event loop during large directory scans. */
+    scanYieldEvery: 2_048,
+    scanYieldMs: 20,
+    noTextCacheMaxEntries: 2_000,
+  },
+  fileOperations: {
+    listingConcurrency: 16,
+    linkScanBatch: 8,
+  },
+  turnChanges: {
+    baselineTimeoutMs: 400,
+    maxTrackedFileBytes: 1 * MIB,
+    maxTrackedFiles: 5_000,
+    maxTrackedBytes: 32 * MIB,
+    maxRecordedTurnsPerFolder: 20,
+    turnTtlMs: 6 * 60 * 60 * 1_000,
+    racyMtimeWindowMs: 2_000,
+  },
+  derivedCache: {
+    /** Default total disk cap for `<appData>/derived.nosync/`. */
+    maxBytes: 2 * GIB,
+    targetRatio: 0.85,
+    manifestFlushDebounceMs: 500,
+    fullFingerprintMaxBytes: 2 * MIB,
+    sampleWindowBytes: 64 * KIB,
+    /** Free disk headroom required before resuming background extraction. */
+    resumeFreeBytes: 1 * GIB,
+    budgetCheckBytes: 4 * MIB,
+    budgetCheckIntervalMs: 30_000,
+  },
+  preparation: {
+    /** Gentle per-batch throttle for automatic PDF/DOCX background preparation. */
+    streamBatchSize: 100,
+    /** Ask before queueing automatic background preparation on unapproved folders. */
+    autoPreparePauseThreshold: 1_000,
+    /** Quiet breathing room between automatic streaming batches. */
+    streamContinueDelayMs: 1_500,
+    /** Cap concurrent on-demand Agent read promotions. */
+    maxOnDemandConcurrent: 20,
+    pdfJsInactivityTimeoutMs: 60_000,
+    pdfJsTotalTimeoutMs: 180_000,
+    /** PDFs at or above this size sort into a deferred cost tier. */
+    largePdfDeferBytes: 5 * MIB,
+    docxTimeoutMs: 60_000,
+    /** Bounded interactive wait before `read_file` returns 409 `CONVERSION_NOT_READY`. */
+    readFileWaitTimeoutMs: 4_000,
+    readFileWaitMaxBytes: {
+      docx: 15 * MIB,
+      pdf: 10 * MIB,
+    },
+  },
+  projectInspection: {
+    largeFolderEntryThreshold: 3_000,
+    timeBudgetMs: 600,
+    timeoutMinEntries: 500,
+    concurrency: 8,
+  },
+  scheduledTasks: {
+    startDelayMs: 20_000,
+    intervalMs: 60_000,
+    /** Delay after OS resume before polling so loopback sockets settle first. */
+    resumeDelayMs: 8_000,
+    /** Quiet backoff before one retry on a transient transport/timeout error. */
+    retryDelayMs: 2_000,
+  },
+} as const;
