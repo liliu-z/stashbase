@@ -5,7 +5,7 @@
   "description": "Turn articles, papers, and notes into a personal wiki.",
   "about": "1. Drop articles, papers, or notes into your project and click \"Update wiki\". The agent compiles them into linked pages in wiki/.\n\n2. Ask questions across your wiki and get cited answers. You can also ask it to fold new notes into existing pages.",
   "dir": "llm-wiki",
-  "order": 12,
+  "order": 14,
   "shortcuts": [
     {
       "id": "update-wiki",

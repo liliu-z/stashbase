@@ -30,6 +30,8 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     [
       'folder-organizer',
       'document-qa',
+      'yearly-goals',
+      'build-your-own-template',
       'study-tutor',
       'worldbuilding',
       'resume-interview',
@@ -40,8 +42,6 @@ test('checkModulesDirectory validates the repository modules and packModules emi
       'weekly-planner',
       'fitness-tracker',
       'llm-wiki',
-      'build-your-own-template',
-      'yearly-goals',
     ],
   );
 

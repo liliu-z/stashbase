@@ -5,7 +5,7 @@
   "description": "Keep client notes, decisions, and updates in one place.",
   "about": "1. Paste your raw call notes into chat. The agent updates tracker.md and saves a dated recap in meetings/.\n\n2. Click \"Prep client brief\" before a call. Click \"Draft weekly update\" for a progress summary in updates/.",
   "dir": "client-tracker",
-  "order": 9,
+  "order": 11,
   "shortcuts": [
     {
       "id": "prep-client-brief",

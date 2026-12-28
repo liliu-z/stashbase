@@ -5,7 +5,7 @@
   "description": "Turn your notes into clear blog posts and newsletters.",
   "about": "1. Click \"Draft an article\" and share a topic. The agent proposes an outline first, then writes the full draft.\n\n2. Ask it to save finished drafts in articles/. You can also have it adapt a piece into a newsletter.",
   "dir": "blog-newsletter",
-  "order": 8,
+  "order": 10,
   "shortcuts": [
     {
       "id": "draft-article",

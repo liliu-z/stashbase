@@ -5,7 +5,7 @@
   "description": "Tailor resumes to any role and practice mock interviews.",
   "about": "1. Drop in a job description and click \"Tailor my resume\". The agent writes a tailored resume and cover letter in applications/.\n\n2. Click \"Run a mock interview\" to practice one question at a time. You get direct feedback after each answer.",
   "dir": "resume-interview",
-  "order": 5,
+  "order": 7,
   "shortcuts": [
     {
       "id": "tailor-resume",

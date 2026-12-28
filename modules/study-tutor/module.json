@@ -5,7 +5,7 @@
   "description": "Turn your slides and notes into one-on-one study practice.",
   "about": "1. Open your slides or notes and click \"Quiz me\". The agent asks one question at a time, gives hints, and grades your answers.\n\n2. The agent tracks topics you miss in study-tutor/gaps.md. It clears them once you get them right.",
   "dir": "study-tutor",
-  "order": 3,
+  "order": 5,
   "shortcuts": [
     {
       "id": "quiz-me",

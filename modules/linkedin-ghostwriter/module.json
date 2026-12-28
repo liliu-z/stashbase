@@ -5,7 +5,7 @@
   "description": "Turn rough notes into LinkedIn posts in your own voice.",
   "about": "1. Click \"Draft a post\" or share a rough idea. The agent writes a LinkedIn post based on your notes.\n\n2. Drop a few past posts into linkedin-ghostwriter/past-posts/. The agent uses them to match your writing style.\n\n3. Ask the agent to save drafts in linkedin-ghostwriter/posts/ when you want to keep revising.",
   "dir": "linkedin-ghostwriter",
-  "order": 7,
+  "order": 9,
   "shortcuts": [
     {
       "id": "draft-post",

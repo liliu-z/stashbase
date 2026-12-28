@@ -5,7 +5,7 @@
   "description": "Keep your story’s characters, lore, and timeline consistent.",
   "about": "1. Click \"Update story world\" and share a character, event, or rule change. The agent updates world/ and flags any conflicts.\n\n2. Ask it to flesh out factions, timelines, or chapters. It draws from your existing notes in world/.",
   "dir": "worldbuilding",
-  "order": 4,
+  "order": 6,
   "shortcuts": [
     {
       "id": "update-story-world",
