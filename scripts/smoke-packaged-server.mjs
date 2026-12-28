@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { acceptProject, copySources, installSpeechFixture } from './packaging/product-acceptance.mjs';
+import { fixtureEmail, fixtureSessionToken, fixtureUser, piHistorySeedArgs, startPackagedPiAuthFixture } from './packaging/pi-smoke-fixture.mjs';
 import { createExtractorRuntime } from '../server/extractor-runtime.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +10,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createOpencodeClient } from '@opencode-ai/sdk';
+import WebSocket from 'ws';
 import { getCurrentFuseWire, FuseV1Options } from '@electron/fuses';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -19,6 +21,12 @@ const releaseDir = path.join(root, 'release.nosync');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const args = process.argv.slice(2);
 const productName = pkg.build?.productName || pkg.name;
+const legacyHistoryId = 'ses_packaged_upgrade';
+const legacyPrompt = 'Earlier writing prompt from OpenCode.';
+const legacyReply = 'Earlier writing reply from OpenCode.';
+
+function fixtureFolder(home) { return path.join(home, 'User Yuan Li', 'Documents', 'StashBase Demo'); }
+function digest(file) { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
 
 function argValue(name) {
   const eq = args.find((arg) => arg.startsWith(`${name}=`));
@@ -239,10 +247,6 @@ function findSidecarExecutable(root, name) {
   }) ?? sidecarCandidates(root, name)[0];
 }
 
-function findPackagedOpenCode(resourcesPath) {
-  return path.join(resourcesPath, 'opencode', 'opencode.exe');
-}
-
 async function checkPdfResources(port) {
   // PDF JavaScript is already bundled into the renderer. These resources are
   // fetched at runtime and must survive removal of pdfjs-dist's duplicate builds.
@@ -330,7 +334,7 @@ async function assertPackagedRendererWorkers(port) {
 }
 
 async function assertPackagedUserFlow(port, home) {
-  const folderRoot = path.join(home, 'User Yuan Li', 'Documents', 'StashBase Demo');
+  const folderRoot = fixtureFolder(home);
   fs.mkdirSync(path.join(folderRoot, '项目 A', '子目录'), { recursive: true });
   fs.writeFileSync(path.join(folderRoot, 'README Windows.md'), '# Hello Windows\n\nkeyword-one body\n', 'utf8');
   fs.writeFileSync(path.join(folderRoot, '项目 A', '测试 file.md'), '# Nested Note\n\nkeyword-two nested\n', 'utf8');
@@ -487,144 +491,65 @@ function runProcess(command, commandArgs, options = {}) {
   });
 }
 
-async function smokePackagedOpenCode(openCodeBin) {
-  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-packaged-opencode-'));
-  const gateway = http.createServer(async (request, response) => {
-    for await (const _chunk of request) { /* Drain the request before replying. */ }
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    const base = {
-      id: 'chatcmpl-stashbase-packaged-smoke',
-      object: 'chat.completion.chunk',
-      created: 1,
-      model: 'stashbase-agent-default',
+function piFixturePreload() {
+  const source = `
+    const actualFetch = globalThis.fetch;
+    const profile = 'stashbase-agent-default';
+    globalThis.fetch = async (input, options) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (url.origin !== 'https://api.stashbase.ai') return actualFetch(input, options);
+      if (url.pathname === '/v1/agent/models') return Response.json({ models: [{
+        id: profile, version: 1, displayName: 'Fixture', isDefault: true, contextTokenLimit: 128000, outputTokenLimit: 8000
+      }] });
+      if (url.pathname !== '/v1/agent/chat/completions') throw new Error('Unexpected hosted API call in packaged smoke.');
+      const request = JSON.parse(Buffer.from(options.body).toString());
+      const result = request.messages.find(message => message.role === 'tool');
+      if (!JSON.stringify(request.messages).includes(${JSON.stringify(legacyPrompt)})) {
+        throw new Error('Packaged Pi did not receive the imported conversation.');
+      }
+      if (result && !JSON.stringify(result.content).includes('README Windows.md')) {
+        throw new Error('The packaged Pi tool did not return the project file.');
+      }
+      const delta = result ? { content: 'probe ok' } : { tool_calls: [{
+        index: 0, id: 'fixture-glob', type: 'function',
+        function: { name: 'glob', arguments: JSON.stringify({ pattern: '*.md' }) }
+      }] };
+      const frame = (delta, finish_reason) => 'data: ' + JSON.stringify({
+        id: 'packaged-fixture', object: 'chat.completion.chunk', created: 1, model: profile,
+        choices: [{ index: 0, delta, finish_reason }]
+      }) + '\\n\\n';
+      return new Response(frame(delta, null) + frame({}, result ? 'stop' : 'tool_calls') + 'data: [DONE]\\n\\n',
+        { headers: { 'content-type': 'text/event-stream' } });
     };
-    response.write(`data: ${JSON.stringify({
-      ...base,
-      choices: [{ index: 0, delta: { role: 'assistant', content: 'probe ok' }, finish_reason: null }],
-    })}\n\n`);
-    response.write(`data: ${JSON.stringify({
-      ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
-    })}\n\n`);
-    response.end('data: [DONE]\n\n');
-  });
-  await new Promise((resolve, reject) => {
-    gateway.once('error', reject);
-    gateway.listen(0, '127.0.0.1', resolve);
-  });
-  const gatewayAddress = gateway.address();
-  if (!gatewayAddress || typeof gatewayAddress === 'string') throw new Error('OpenCode smoke gateway has no port');
+  `;
+  return `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+}
 
-  const portProbe = http.createServer();
-  await new Promise((resolve, reject) => {
-    portProbe.once('error', reject);
-    portProbe.listen(0, '127.0.0.1', resolve);
-  });
-  const serverAddress = portProbe.address();
-  if (!serverAddress || typeof serverAddress === 'string') throw new Error('OpenCode smoke server has no port');
-  const serverPort = serverAddress.port;
-  await new Promise((resolve) => portProbe.close(resolve));
-
-  const username = 'stashbase';
-  const password = 'packaged-smoke-secret';
-  const model = 'stashbase-agent-default';
-  const config = {
-    autoupdate: false,
-    share: 'disabled',
-    enabled_providers: ['stashbase'],
-    model: `stashbase/${model}`,
-    provider: {
-      stashbase: {
-        name: 'StashBase packaged smoke',
-        npm: '@ai-sdk/openai-compatible',
-        options: {
-          apiKey: 'fake-loopback-key',
-          baseURL: `http://127.0.0.1:${gatewayAddress.port}/v1`,
-          timeout: false,
-        },
-        models: { [model]: { name: 'Packaged smoke', tool_call: true, reasoning: true } },
-      },
-    },
-    agent: { 'stashbase-smoke': { mode: 'primary' } },
-  };
-  const child = spawn(openCodeBin, [
-    'serve', '--hostname=127.0.0.1', `--port=${serverPort}`, '--pure', '--log-level=WARN',
-  ], {
-    cwd: temporaryRoot,
-    env: {
-      ...process.env,
-      // The only provider is the loopback fixture. Keep the runtime away
-      // from the checkout, external catalogs, skills and user credentials.
-      OPENCODE_DISABLE_AUTOUPDATE: 'true',
-      OPENCODE_DISABLE_MODELS_FETCH: 'true',
-      OPENCODE_DISABLE_EXTERNAL_SKILLS: 'true',
-      OPENCODE_DISABLE_LSP_DOWNLOAD: 'true',
-      OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
-      HOME: temporaryRoot,
-      USERPROFILE: temporaryRoot,
-      OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-      OPENCODE_SERVER_USERNAME: username,
-      OPENCODE_SERVER_PASSWORD: password,
-      XDG_DATA_HOME: path.join(temporaryRoot, 'data'),
-      XDG_CONFIG_HOME: path.join(temporaryRoot, 'config'),
-      XDG_CACHE_HOME: path.join(temporaryRoot, 'cache'),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk.toString(); });
-  child.stderr.on('data', (chunk) => { output += chunk.toString(); });
-
+async function assertPackagedPiTurn(port, folder) {
+  const query = new URLSearchParams({ agent: 'stashbase', folder, windowId: 'packaged-smoke', access: 'auto', resume: legacyHistoryId });
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/agent?${query}`);
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`OpenCode startup timed out\n${output.slice(-4_000)}`)), 15_000);
-      const inspect = () => {
-        if (!output.includes('opencode server listening')) return;
-        clearTimeout(timer);
-        resolve();
-      };
-      child.stdout.on('data', inspect);
-      child.stderr.on('data', inspect);
-      child.once('exit', (code, signal) => {
-        clearTimeout(timer);
-        reject(new Error(`OpenCode exited during startup (${code ?? signal})\n${output.slice(-4_000)}`));
+      let text = '';
+      const deadline = setTimeout(() => reject(new Error('Packaged Pi did not complete a turn.')), 20_000);
+      const finish = (error) => { clearTimeout(deadline); error ? reject(error) : resolve(); };
+      socket.once('error', finish);
+      socket.once('close', () => finish(new Error('Packaged Pi closed during the probe.')));
+      socket.on('message', data => {
+        try {
+          const message = JSON.parse(data.toString());
+          const event = message.t === 'stream' ? message.event : message;
+          if (event.t === 'session-id' && event.id !== legacyHistoryId) finish(new Error('Packaged Pi changed the imported conversation ID.'));
+          if (event.t === 'ready') socket.send(JSON.stringify({ t: 'prompt', text: 'Find the Markdown files and say probe ok.' }));
+          if (event.t === 'text') text += event.delta;
+          if (event.t === 'error' || event.t === 'exit') finish(new Error(event.message ?? 'Packaged Pi exited.'));
+          if (event.t === 'turn-end') finish(event.isError || text !== 'probe ok'
+            ? new Error(`Unexpected packaged Pi result ${JSON.stringify(text)}`) : undefined);
+        } catch (error) { finish(error); }
       });
     });
-    const client = createOpencodeClient({
-      baseUrl: `http://127.0.0.1:${serverPort}`,
-      directory: temporaryRoot,
-      headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` },
-      throwOnError: true,
-    });
-    const session = (await client.session.create({ throwOnError: true, body: { title: 'Packaged Smoke' } })).data;
-    const response = (await client.session.prompt({
-      throwOnError: true,
-      path: { id: session.id },
-      body: {
-        model: { providerID: 'stashbase', modelID: model },
-        agent: 'stashbase-smoke',
-        parts: [{ type: 'text', text: 'Reply with probe ok.' }],
-      },
-    })).data;
-    const text = response.parts
-      .filter((part) => part.type === 'text')
-      .map((part) => part.text)
-      .join('');
-    if (text !== 'probe ok') throw new Error(`unexpected packaged OpenCode response: ${JSON.stringify(text)}`);
-    await sleep(250);
-    if (child.exitCode != null || child.signalCode != null) {
-      throw new Error(`packaged OpenCode exited unexpectedly (${child.exitCode ?? child.signalCode})`);
-    }
-    console.log('[smoke] packaged OpenCode completed a model turn and stayed alive');
-  } finally {
-    if (child.exitCode == null && child.signalCode == null) child.kill('SIGTERM');
-    if (child.exitCode == null && child.signalCode == null) {
-      await new Promise((resolve) => child.once('exit', resolve));
-    }
-    await new Promise((resolve) => gateway.close(resolve));
-    fs.rmSync(temporaryRoot, { recursive: true, force: true });
-  }
+    console.log('[smoke] packaged Pi completed a model turn using the packaged project search tool');
+  } finally { socket.close(); }
 }
 
 async function smokeElectronMainDependencies(electronBin, appRoot, resourcesPath) {
@@ -705,6 +630,7 @@ async function smokePackagedWindow(electronBin, home, resourcesPath) {
 async function smoke(appPath, home) {
   const layout = packagedLayout(appPath);
   const { resourcesPath, appRoot, electronBin } = layout;
+  const localDataRoot = path.join(home, 'data');
   const fuseWire = await getCurrentFuseWire(electronBin);
   for (const [name, option] of [
     ['runAsNode', FuseV1Options.RunAsNode],
@@ -719,29 +645,27 @@ async function smoke(appPath, home) {
   if (fs.existsSync(findSidecarExecutable(resourcesPath, 'stashbase-daemon'))) throw new Error('Installer still includes the retired index daemon');
   const bundledExtractBin = findSidecarExecutable(resourcesPath, 'stashbase-extract');
   if (fs.existsSync(bundledExtractBin)) throw new Error('Base installer unexpectedly includes the downloadable extractor');
-  const openCodeBin = findPackagedOpenCode(resourcesPath);
-  const ripgrepBin = process.platform === 'win32' ? path.join(resourcesPath, 'opencode', 'rg.exe') : null;
+  const ripgrepBin = path.join(resourcesPath, 'agent', process.platform === 'win32' ? 'rg.exe' : 'rg');
   assertFile(electronBin, 'packaged Electron binary');
   assertFile(appRoot, 'app.asar');
-  assertFile(openCodeBin, 'packaged OpenCode binary');
-  if (ripgrepBin) assertFile(ripgrepBin, 'packaged Windows ripgrep binary');
+  assertFile(ripgrepBin, 'packaged Agent ripgrep binary');
   assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
 
   await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
   await smokePackagedWindow(electronBin, home, resourcesPath);
-  const openCodeProbe = await runProcess(openCodeBin, ['--version'], { timeoutMs: 10_000 });
-  if (openCodeProbe.code !== 0 || openCodeProbe.output.trim() !== '1.18.19') {
-    throw new Error(`unexpected packaged OpenCode version: exit=${openCodeProbe.code} output=${openCodeProbe.output.trim()}`);
+  const ripgrepProbe = await runProcess(ripgrepBin, ['--version'], { timeoutMs: 10_000 });
+  if (ripgrepProbe.code !== 0 || !/^ripgrep \d+/m.test(ripgrepProbe.output)) {
+    throw new Error(`unexpected packaged ripgrep binary: exit=${ripgrepProbe.code} output=${ripgrepProbe.output.trim()}`);
   }
-  console.log('[smoke] packaged OpenCode binary is executable and pinned to 1.18.19');
-  if (ripgrepBin) {
-    const ripgrepProbe = await runProcess(ripgrepBin, ['--version'], { timeoutMs: 10_000 });
-    if (ripgrepProbe.code !== 0 || !/^ripgrep \d+/m.test(ripgrepProbe.output)) {
-      throw new Error(`unexpected packaged ripgrep binary: exit=${ripgrepProbe.code} output=${ripgrepProbe.output.trim()}`);
-    }
-    console.log('[smoke] packaged Windows ripgrep binary is executable');
-  }
-  await smokePackagedOpenCode(openCodeBin);
+  const sourceHistory = path.join(localDataRoot, 'opencode', 'data', 'opencode', 'opencode.db');
+  fs.mkdirSync(path.dirname(sourceHistory), { recursive: true });
+  const seedArgs = piHistorySeedArgs(sourceHistory, fixtureFolder(home), legacyHistoryId, legacyPrompt, legacyReply);
+  const sqliteProbe = await runProcess(electronBin, seedArgs, {
+    cwd: resourcesPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeoutMs: 15_000,
+  });
+  if (sqliteProbe.code !== 0) throw new Error(`packaged SQLite history fixture failed: ${sqliteProbe.output}`);
+  const sourceHistoryHash = digest(sourceHistory);
+  console.log('[smoke] packaged ripgrep and built-in SQLite verified');
   {
     const componentHome = path.join(home, 'data', 'ext');
     const manifest = JSON.parse(fs.readFileSync(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'utf8'));
@@ -769,9 +693,14 @@ async function smoke(appPath, home) {
 
   const port = Number(argValue('--port')) || 18_000 + Math.floor(Math.random() * 20_000);
   const folderHome = path.join(home, 'folders');
-  const localDataRoot = path.join(home, 'data');
   const appData = path.join(home, 'AppData', 'Roaming');
   const localAppData = path.join(home, 'AppData', 'Local');
+  const settings = path.join(home, '.stashbase', 'config.json');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, JSON.stringify({ account: { session: {
+    userId: fixtureUser, email: fixtureEmail, accessToken: 'fixture',
+    sessionToken: fixtureSessionToken, expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  } } }), { mode: 0o600 });
 
   console.log(`[smoke] app ${path.relative(root, appPath)}`);
   console.log(`[smoke] server ${serverEntry}`);
@@ -780,7 +709,8 @@ async function smoke(appPath, home) {
   const api = (method, url, body, timeout) => requestApi(port, method, url, body, timeout);
   async function withServer(run) {
     const output = [];
-    const child = spawn(electronBin, [serverEntry, `--port=${port}`], {
+    const authFixture = await startPackagedPiAuthFixture();
+    const child = spawn(electronBin, ['--import', piFixturePreload(), serverEntry, `--port=${port}`], {
       cwd: resourcesPath,
       env: {
         ...process.env,
@@ -796,6 +726,9 @@ async function smoke(appPath, home) {
         STASHBASE_APP_ROOT: appRoot,
         STASHBASE_RESOURCES_PATH: resourcesPath,
         STASHBASE_PACKAGED: '1',
+        STASHBASE_ISOLATED_AGENTS: '1',
+        STASHBASE_AUTH_NETWORK_PORT: String(authFixture.port),
+        STASHBASE_AUTH_NETWORK_TOKEN: authFixture.token,
         STASHBASE_TELEMETRY_DISABLED: '1',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -820,14 +753,16 @@ async function smoke(appPath, home) {
       }
       return result;
     } finally {
-      if (child.exitCode == null && child.signalCode == null) {
-        const exited = once(child, 'exit');
-        const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
-        try {
-          child.kill('SIGTERM');
-          await exited;
-        } finally { clearTimeout(force); }
-      }
+      try {
+        if (child.exitCode == null && child.signalCode == null) {
+          const exited = once(child, 'exit');
+          const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
+          try {
+            child.kill('SIGTERM');
+            await exited;
+          } finally { clearTimeout(force); }
+        }
+      } finally { await authFixture.close(); }
     }
   }
   const draft = await withServer(async () => {
@@ -836,6 +771,18 @@ async function smoke(appPath, home) {
     if (telemetry.available !== false) throw new Error('Packaged smoke must disable telemetry before exercising user flows');
     await assertPackagedRendererWorkers(port);
     const smokeFolderRoot = await assertPackagedUserFlow(port, home);
+    const scope = new URLSearchParams({ folder: smokeFolderRoot });
+    const sessions = await api('GET', `/api/agents/stashbase/sessions?${scope}`);
+    assert.ok(sessions.some(session => session.id === legacyHistoryId && session.title === 'Legacy chat'));
+    const historyUrl = `/api/agents/stashbase/sessions/${legacyHistoryId}/replay?${scope}`;
+    const earlier = await api('GET', historyUrl);
+    assert.deepEqual(earlier.messages.map(message => message.text), [legacyPrompt, legacyReply]);
+    await assertPackagedPiTurn(port, smokeFolderRoot);
+    const replay = await api('GET', historyUrl);
+    assert.deepEqual(replay.messages.slice(0, 2), earlier.messages);
+    assert.equal(replay.messages.at(-1).text, 'probe ok');
+    assert.equal(digest(sourceHistory), sourceHistoryHash);
+    console.log('[smoke] packaged OpenCode history migrated, resumed and preserved its source database');
     const mcpStatus = await requestApi(port, 'GET', '/api/mcp/status');
     const mcpConfig = mcpStatus.config?.mcpServers?.stashbase;
     assertFile(mcpConfig?.command, 'packaged stdio MCP launcher');

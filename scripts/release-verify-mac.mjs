@@ -63,19 +63,6 @@ function signedEntitlements(executable) {
   return `${result.stdout}\n${result.stderr}`;
 }
 
-function verifyOpenCodeEntitlements(appPath) {
-  const appExecutable = path.join(appPath, 'Contents', 'MacOS', productName);
-  const openCodeExecutable = path.join(appPath, 'Contents', 'Resources', 'opencode', 'opencode.exe');
-  assertPath(openCodeExecutable, 'bundled OpenCode runtime');
-  const entitlement = 'com.apple.security.cs.allow-unsigned-executable-memory';
-  if (!signedEntitlements(openCodeExecutable).includes(entitlement)) {
-    throw new Error(`Bundled OpenCode is missing ${entitlement}.`);
-  }
-  if (signedEntitlements(appExecutable).includes(entitlement)) {
-    throw new Error(`${entitlement} must stay scoped to bundled OpenCode.`);
-  }
-}
-
 async function verifyMountedDmg(dmg) {
   const mountPoint = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-dmg-verify-'));
   let attached = false;
@@ -87,12 +74,15 @@ async function verifyMountedDmg(dmg) {
     assertPath(path.join(mountPoint, 'Applications'), 'Applications link');
     for (const relative of [
       `Contents/MacOS/${productName}`,
-      'Contents/Resources/opencode/opencode.exe',
+      'Contents/Resources/agent/rg',
     ]) {
       assertMacosArchitecture(path.join(appPath, relative));
     }
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
-    verifyOpenCodeEntitlements(appPath);
+    if (signedEntitlements(path.join(appPath, 'Contents', 'MacOS', productName))
+      .includes('com.apple.security.cs.allow-unsigned-executable-memory')) {
+      throw new Error('The application must use hardened executable-memory policy.');
+    }
     run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=2', appPath]);
     await appleTicket.stapler('validate', appPath);
     console.log(`[release:verify:mac] verified signed and notarized app in ${path.basename(dmg)}`);

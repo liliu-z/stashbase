@@ -2,7 +2,6 @@
  * Upload ownership stays in the attachment store; no prompt prose grants access.
  * Preparation never imports a project source or starts indexing. */
 import path from 'node:path';
-import type { FilePartInput } from '@opencode-ai/sdk';
 import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { detectViewerFormat } from './format.ts';
@@ -10,8 +9,15 @@ import { pptxAgentText, pptxFilePreviewFromBuffer } from './pptx-preview.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+export const MAX_AGENT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CHARACTERS = 200_000;
+
+export interface PreparedAgentAttachment {
+  path: string;
+  filename: string;
+  mime: string;
+  bytes: Buffer;
+}
 
 function mediaType(bytes: Buffer): string | null {
   const imageType = rasterImageType(bytes);
@@ -22,9 +28,9 @@ function mediaType(bytes: Buffer): string | null {
 
 export async function prepareAgentAttachments(
   paths: readonly string[], folder: string, signal: AbortSignal,
-): Promise<FilePartInput[]> {
+): Promise<PreparedAgentAttachment[]> {
   if (paths.length > 10) throw new Error('The StashBase Agent accepts up to 10 attachments per message.');
-  const parts: FilePartInput[] = [];
+  const parts: PreparedAgentAttachment[] = [];
   let total = 0;
   let textLength = 0;
   for (const reference of paths) {
@@ -32,7 +38,7 @@ export async function prepareAgentAttachments(
     const bytes = await readSubmittedAttachment(reference, folder, signal);
     signal.throwIfAborted();
     total += bytes.length;
-    if (total > MAX_TOTAL_BYTES) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
+    if (total > MAX_AGENT_ATTACHMENT_BYTES) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
     const filename = path.basename(reference);
     if (!bytes.length) throw new Error(`${filename} is empty. Choose a file with content.`);
     let mime = mediaType(bytes);
@@ -80,7 +86,7 @@ export async function prepareAgentAttachments(
       content = Buffer.from(text);
       mime = 'text/plain';
     }
-    parts.push({ source: { type: 'file', path: reference, text: { value: filename, start: 0, end: filename.length } }, type: 'file', mime, filename, url: `data:${mime};base64,${content.toString('base64')}` });
+    parts.push({ path: reference, filename, mime, bytes: content });
   }
   return parts;
 }

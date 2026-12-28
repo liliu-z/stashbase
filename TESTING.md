@@ -7,7 +7,7 @@ and release verification in StashBase.
 
 | Command | When to run | Scope |
 |---|---|---|
-| `pnpm check` | Default local gate at the end of every change | Type checks + `pnpm test:core` (full-window onboarding scenarios, host setup/file-preservation rules, bundled OpenCode runtime against controlled gateway) |
+| `pnpm check` | Default local gate at the end of every change | Type checks + `pnpm test:core` (full-window onboarding scenarios, host setup/file-preservation rules, bundled Pi runtime against controlled gateway) |
 | `pnpm test:docs` | Whenever Markdown structure, links, or contracts change | All repository Markdown files, local links/anchors, referenced paths, documented `pnpm` scripts |
 | `pnpm lint:web` | Whenever `renderer/src` changes | Renderer formatting/lint (`vp lint --deny-warnings`) |
 | `pnpm check:web` | Renderer architecture or toolchain changes | Full renderer audit (coverage, Storybook a11y, depcruise, unused code, builds) |
@@ -16,6 +16,13 @@ and release verification in StashBase.
 
 - During implementation, run the smallest suite that exercises the changed user outcome; do not repeat constituent commands after `pnpm check:all`.
 - Add focused unit tests for high-consequence invariants (data loss, source conflicts, project isolation, permissions, cancellation, duplicate execution) and extend existing acceptance scenarios rather than repeating the same assertion at every layer.
+
+For the bundled Agent upgrade, `pnpm test:pi:native` exercises the controlled
+Pi runtime, approval scope, history import and interruption/reconnect behavior.
+Set `STASHBASE_TEST_OPENCODE_BINARY` to the absolute path of an independently
+installed, pinned OpenCode 1.18.19 executable to also create a real legacy
+conversation store in a temporary home, migrate it and resume it through Pi.
+The synthetic history regression runs without the legacy executable.
 
 ## Boundary Test Suites
 
@@ -26,7 +33,7 @@ Map your change via [ARCHITECTURE.md](ARCHITECTURE.md#module-navigation-map), th
 | Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/server-host.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke`, `pnpm test:updates`, `pnpm check:host-architecture` |
 | Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts`, `server/import-publication.ts` | `pnpm test:server`, `pnpm check:host-architecture` |
 | Preparation, discovery, retrieval | `shared/file-formats.ts`, `server/format.ts`, `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python`, `pnpm check:host-architecture` |
-| Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
+| Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts`, `server/pi-agent.ts`, `server/pi-history.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:pi:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
 | Settings, account, MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server`, `pnpm test:mcp` |
 | Renderer ownership and UI | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | `pnpm test:renderer <path>`; Stories `pnpm test:renderer:a11y`; full `pnpm check:web`; wire `pnpm test:protocols` |
 | Templates | `server/template-catalog.ts`, `server/routes/templates.ts`, `server/project-starter.ts` | `pnpm test:server`, `pnpm check:modules`, `env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke` |

@@ -40,7 +40,6 @@ test('base package excludes the extractor and development payload, retaining the
   assert.equal(pkg.build.extraResources.some((entry) => entry.to.startsWith('python/sidecar')), false);
   assert.ok(pkg.build.extraResources.some((entry) => entry.to === 'python/extractor-runtime.json'));
   assert.ok(pkg.build.files.includes('!**/*.map'));
-  assert.equal(pkg.dependencies['better-sqlite3'], undefined);
 });
 
 test('macOS component signing rejects unaccepted notarization and requires Developer ID', async (t) => {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { modelStream } from '../hosted-agent-stream.ts';
 import { HostedAgentRequestDiagnostic } from '../hosted-agent-diagnostics.ts';
-import { OpenCodeEventTranslator } from '../opencode-agent.ts';
+import { agentTurnFailureFor } from '../agent-turn-failure.ts';
 import { classifyAgentTurnFailure } from '../agent-turn-failure.ts';
 import { telemetry } from '../telemetry.ts';
 import type { TelemetryEvent } from '../../shared/protocols/http/telemetry.ts';
@@ -505,7 +505,7 @@ for (const scenario of [
   { code: 'agent_allowance_exhausted', message: 'Available base and bonus credits cannot cover this request. Try a shorter conversation or check your credits and refill date in Settings → Account.', kind: 'allowance-exhausted' },
   { code: 'agent_turn_budget_exhausted', message: 'This agent turn has insufficient spending budget for another model call.', kind: 'quota' },
 ]) {
-  test(`hosted Agent broker preserves ${scenario.code} through the OpenCode translator`, async (t) => {
+  test(`hosted Agent broker preserves the recovery for ${scenario.code}`, async (t) => {
     const broker = new HostedAgentBroker({
       accessToken: async () => 'account-token',
       fetch: async () => Response.json({ code: scenario.code, message: 'Limit reached.' }, { status: 402 }),
@@ -525,19 +525,7 @@ for (const scenario of [
     assert.equal(response.status, 402);
     assert.equal(payload.error.message, scenario.message);
     assert.equal(payload.error.code, scenario.code);
-    const translator = new OpenCodeEventTranslator();
-    translator.bindSession('ours');
-    translator.beginTurn();
-    assert.deepEqual(translator.translate({
-      type: 'session.error',
-      properties: {
-        sessionID: 'ours',
-        error: { name: 'APIError', data: { message: payload.error.message, isRetryable: false } },
-      },
-    }), [
-      { t: 'error', message: payload.error.message, failure: { kind: scenario.kind } },
-      { t: 'turn-end', isError: true },
-    ]);
+    assert.deepEqual(agentTurnFailureFor(payload.error.message), { kind: scenario.kind });
   });
 }
 

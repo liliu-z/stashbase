@@ -166,7 +166,7 @@ test('source validation builds each target once and reuses it for Electron smoke
     ]) {
       assert.equal(calls.includes(name), os === 'local' || os === target, `${label}: ${name}`);
     }
-    for (const name of ['test:updates', 'test:package-inputs', 'test:server', 'test:opencode:native']) {
+    for (const name of ['test:updates', 'test:package-inputs', 'test:server', 'test:pi:native']) {
       assert.ok(calls.includes(name), `${label}: ${name}`);
     }
   }
