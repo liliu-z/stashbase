@@ -17,6 +17,7 @@ import { agentAdapter } from '../agent-registry.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
 import { sendError, HttpError } from '../http.ts';
+import { errorCode } from '../log.ts';
 import { requireProjectStatusFolder, routeError } from '../project-file-access.ts';
 import { turnChangeBefore } from '../turn-changes.ts';
 
@@ -57,6 +58,9 @@ export function mount(app: express.Express): void {
       const normalized = Array.isArray(rows) ? rows.map(boundSessionRow) : rows;
       res.json(agentSessionListResponseSchema.parse(normalized));
     } catch (err) {
+      if (errorCode(err) === 'AGENT_NOT_INSTALLED' && res.locals) {
+        res.locals.diagnosticReported = true;
+      }
       sendError(res, err);
     }
   });

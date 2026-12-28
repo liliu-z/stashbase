@@ -3,42 +3,29 @@ import { randomUUID } from 'node:crypto';
 import { diagnosticScope } from './diagnostic-context.ts';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { errorDiagnostic } from './error-diagnostics.ts';
+import { isWindowRetired, wasFolderRecentlyCleared } from './folder.ts';
 import { powerLifecycle } from './power-lifecycle.ts';
 import { telemetry } from './telemetry.ts';
 import { setLogErrorReporter } from './log.ts';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
-import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
+import {
+  HTTP_DIAGNOSTIC_FEATURES,
+  HTTP_REQUEST_ID_HEADER,
+  httpDiagnosticRoute,
+  validHttpRequestId,
+} from '../shared/protocols/http/request-diagnostics.ts';
+import { hasTransientNetworkCause } from '../shared/network-errors.ts';
+import { STASHBASE_MCP_WRITE_TOOLS } from '../shared/stashbase-mcp-tools.ts';
 import { shellOperation } from './default-agent-permissions.ts';
 import { classifyToolFailure, type ToolFailureEvidence } from './agent-tool-failure.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
-const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach',
-  'copy-location', 'external-files', 'file-preview', 'file-table', 'files', 'folders', 'templates', 'github',
-  'index-status', 'interactive-notes', 'mcp', 'preparation', 'projects', 'prompt-shortcuts', 'reveal', 'search',
-  'speech', 'sync', 'terminal', 'keyword-search', 'local-components', 'turn-changes', 'updates',
-  'workspace-preferences', 'scheduled-tasks']);
-
-const TRANSIENT_NETWORK_CODES = new Set([
-  'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'EPIPE',
-  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
-  'ERR_TIMED_OUT', 'ERR_CONNECTION_TIMED_OUT', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_RESET',
-  'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_ABORTED', 'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED',
-  'ERR_NETWORK_IO_SUSPENDED', 'ERR_NAME_NOT_RESOLVED', 'ERR_ADDRESS_UNREACHABLE',
-  'ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED', 'NETWORK_ERROR',
-]);
+const HTTP_OPERATION_FEATURES: ReadonlySet<string> = new Set(['asset', ...HTTP_DIAGNOSTIC_FEATURES]);
 
 function isAccountNetworkFailure(operation: string, error: unknown): boolean {
-  if (operation !== 'http.account') return false;
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
-    const candidate = current as { code?: unknown; name?: unknown; cause?: unknown };
-    if (typeof candidate.code === 'string' && TRANSIENT_NETWORK_CODES.has(candidate.code)) return true;
-    if (candidate.name === 'TimeoutError') return true;
-    current = candidate.cause;
-  }
-  return false;
+  return operation === 'http.account' && hasTransientNetworkCause(error);
 }
 
 /** A refused request (4xx) is an expected outcome such as a save conflict or a
@@ -63,7 +50,9 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
       ...(turnId && validTurnId(turnId) ? { turn_id: turnId } : {}),
       context: { method: req.method, route: httpDiagnosticRoute(req.path) } };
     res.setHeader('x-request-id', scope.request_id);
-    const route = () => typeof req.route?.path === 'string' ? req.route.path : httpDiagnosticRoute(req.path);
+    const route = () => typeof req.route?.path === 'string'
+      ? `${req.baseUrl}${req.route.path}`
+      : httpDiagnosticRoute(req.originalUrl || `${req.baseUrl}${req.path}`);
     // Only our correlated JSON clients opt into latency observations. Assets,
     // external clients and event streams have different lifetime contracts.
     if (!asset && validHttpRequestId(suppliedId) && req.header('accept')?.includes('application/json')
@@ -105,7 +94,7 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
       scope.context.route = route();
       if (res.statusCode >= 400 && !res.locals?.diagnosticReported) {
         diagnosticScope.run(scope, () => captureHttp(service, res.statusCode, { message: 'HTTP request failed', status: res.statusCode },
-          `http.${FEATURES.has(feature) ? feature : 'other'}`));
+          `http.${HTTP_OPERATION_FEATURES.has(feature) ? feature : 'other'}`));
       }
     });
     const json = res.json;
@@ -114,14 +103,23 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
         res.locals.diagnosticReported = true;
         scope.context.route = route();
         const value = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-        captureHttp(service, res.statusCode, {
-          message: typeof value.error === 'string' ? value.error : 'HTTP request failed',
-          code: value.code ?? res.locals?.diagnosticError?.code, status: res.statusCode,
-          ...(res.locals?.diagnosticError instanceof Error ? {
-            stack: res.locals.diagnosticError.stack,
-            cause: res.locals.diagnosticError,
-          } : {}),
-        }, `http.${FEATURES.has(feature) ? feature : 'other'}`);
+        const code = value.code ?? res.locals?.diagnosticError?.code;
+        // Late polling/asset reads from a window that just retired or left its
+        // folder race with host teardown; keep the 412 response without noise.
+        const expectedCloseNoFolder = res.statusCode === 412 && code === 'NO_FOLDER' && (
+          isWindowRetired()
+          || ((req.method === 'GET' || req.method === 'HEAD') && wasFolderRecentlyCleared())
+        );
+        if (!expectedCloseNoFolder) {
+          captureHttp(service, res.statusCode, {
+            message: typeof value.error === 'string' ? value.error : 'HTTP request failed',
+            code, status: res.statusCode,
+            ...(res.locals?.diagnosticError instanceof Error ? {
+              stack: res.locals.diagnosticError.stack,
+              cause: res.locals.diagnosticError,
+            } : {}),
+          }, `http.${HTTP_OPERATION_FEATURES.has(feature) ? feature : 'other'}`);
+        }
       }
       return json.call(this, body);
     };
@@ -303,6 +301,7 @@ function isExpectedTurnGuardMessage(message: string): boolean {
  * name for the original workload categories. */
 function toolCategory(raw: string): AgentToolResult['category'] {
   const name = raw.replace(/^mcp__.+?__|^stashbase_/i, '').replace(/^.*:/, '');
+  if (STASHBASE_MCP_WRITE_TOOLS.has(name.toLowerCase())) return 'write';
   return /^(read|read_file|view_file|view_file_outline)$/i.test(name) ? 'read'
     : /^(write|edit|patch|apply_patch|multiedit|multi_edit|write_file|edit_file|file change|write_to_file|replace_file_content|multi_replace_file_content)$/i.test(name) ? 'write'
     : /^(bash|powershell|shell|run_command|command_status)$/i.test(name) ? 'shell'

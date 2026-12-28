@@ -1417,6 +1417,18 @@ test('tool failure diagnostics retain only a bounded failure category, never too
     ['MCP error -32603: CONVERSION_NOT_READY: Prepared text for this PDF is still being prepared', 'conversion_unavailable'],
     ['MCP error -32603: CONVERSION_FAILED: Prepared text could not be extracted from this PDF (PRIVATE)', 'conversion_unavailable'],
     ['MCP error -32603: EDIT_MISMATCH: old_text not found for PRIVATE', 'edit_mismatch'],
+    ['Error calling MCP tool "edit_file": MCP error -32603: EDIT_MISMATCH: old_text not found for PRIVATE', 'edit_mismatch'],
+    ['Tool "stashbase:edit_file" failed: EDIT_MISMATCH: old_text not found for PRIVATE', 'edit_mismatch'],
+    ['rpc error: code = Unknown desc = MCP error -32603: EDIT_MISMATCH: old_text not found for PRIVATE', 'edit_mismatch'],
+    [JSON.stringify({ isError: true, content: [{ type: 'text', text: 'Antigravity wrapper: EDIT_MISMATCH: old_text not found for PRIVATE' }] }), 'edit_mismatch'],
+    ['Could not find the exact text in PRIVATE.md. The old text must match exactly including all whitespace and newlines.', 'edit_mismatch'],
+    ['Could not find edits[0] in PRIVATE.md. The oldText must match exactly including all whitespace and newlines.', 'edit_mismatch'],
+    ['Found 3 occurrences of the text in PRIVATE.md. The text must be unique.', 'edit_ambiguous'],
+    ['No changes made to PRIVATE.md. The replacement produced identical content.', 'edit_mismatch'],
+    ['Could not edit file: PRIVATE.md. ENOENT: no such file or directory.', 'not_found'],
+    ['edits[0].oldText must not be empty in PRIVATE.md.', 'invalid_arguments'],
+    ['edits[0] and edits[1] overlap in PRIVATE.md.', 'invalid_arguments'],
+    ['FILE_EXISTS: file already exists for PRIVATE', 'version_conflict'],
     ['MCP error -32602: Invalid params for PRIVATE', 'invalid_arguments'],
     ['oldString not found in PRIVATE', 'edit_mismatch'],
     ['oldString found multiple times in PRIVATE', 'edit_ambiguous'],
@@ -1794,6 +1806,77 @@ test('project_setup captures host offered and completed funnel stages without pr
     assert.equal(events[1]?.body.properties.trigger, 'first_chat');
     assert.equal(events[1]?.body.properties.turn_id, turnId);
   } finally {
+    f.service.close();
+  }
+});
+
+test('httpDiagnosticRoute maps asset and file routes without falling back to /other, and close-race NO_FOLDER / uninstalled agent history stay quiet', async () => {
+  const express = (await import('express')).default;
+  const http = await import('node:http');
+  const { httpDiagnosticRoute } = await import('../shared/protocols/http/request-diagnostics.ts');
+  const { httpErrorReporting } = await import('./error-reporting.ts');
+  const { withWindowContext, requireFolder, sendError, HttpError } = await import('./http.ts');
+  const { clearCurrentFolder, openProjectFolder, retireWindow, runWithWindowId } = await import('./folder.ts');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  assert.equal(httpDiagnosticRoute('/asset/notes/photo.png'), '/asset/*');
+  assert.equal(httpDiagnosticRoute('/api/file-preview/notes.pdf?folder=%2Ftmp'), '/api/file-preview/*');
+  assert.equal(httpDiagnosticRoute('/api/file-table/sales.csv'), '/api/file-table/*');
+  assert.equal(httpDiagnosticRoute('/api/file-operations/receipts'), '/api/file-operations/*');
+  assert.equal(httpDiagnosticRoute('/api/interactive-notes'), '/api/interactive-notes');
+  assert.equal(httpDiagnosticRoute('/api/reveal'), '/api/reveal');
+
+  const f = fixture();
+  const app = express();
+  app.use(withWindowContext);
+  app.use(httpErrorReporting(f.service));
+  app.use(['/api/file-preview', '/asset'], requireFolder);
+  app.get('/api/agents/:agent/sessions', (_req, res) => {
+    if (res.locals) res.locals.diagnosticReported = true;
+    sendError(res, Object.assign(new HttpError('Codex is not installed.', 412), { code: 'AGENT_NOT_INSTALLED' }));
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-nofolder-test-'));
+
+  try {
+    // 1. Genuine NO_FOLDER from a window that never opened a folder still warns with its real route (never /other).
+    const res1 = await fetch(`http://127.0.0.1:${port}/api/file-preview/doc.md`, {
+      headers: { 'x-stashbase-window-id': 'win-fresh' },
+    });
+    assert.equal(res1.status, 412);
+
+    // 2. Late GET right after retiring a window suppresses the NO_FOLDER warning noise.
+    await runWithWindowId('win-closing', () => openProjectFolder(folder));
+    retireWindow('win-closing');
+    const res2 = await fetch(`http://127.0.0.1:${port}/asset/pic.png`, {
+      headers: { 'x-stashbase-window-id': 'win-closing' },
+    });
+    assert.equal(res2.status, 412);
+
+    // 3. Late GET right after clearing a folder suppresses the NO_FOLDER warning noise.
+    await runWithWindowId('win-cleared', () => openProjectFolder(folder));
+    clearCurrentFolder('win-cleared');
+    const res3 = await fetch(`http://127.0.0.1:${port}/api/file-preview/doc.md`, {
+      headers: { 'x-stashbase-window-id': 'win-cleared' },
+    });
+    assert.equal(res3.status, 412);
+
+    // 4. Uninstalled agent sessions probe returns 412 without warning noise.
+    const res4 = await fetch(`http://127.0.0.1:${port}/api/agents/codex/sessions`);
+    assert.equal(res4.status, 412);
+
+    await f.service.flush();
+    const warnings = f.sent.filter(({ body }) => body.event === 'application_warning');
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.body.properties.context.route, '/api/file-preview/*');
+    assert.equal(warnings[0]?.body.properties.diagnostic.code, 'NO_FOLDER');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(folder, { recursive: true, force: true });
     f.service.close();
   }
 });

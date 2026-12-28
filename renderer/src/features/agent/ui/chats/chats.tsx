@@ -24,6 +24,7 @@ import {
   type AgentConversationItem,
   type AgentHistoryEntry,
 } from '@/features/agent/domain/conversation-history';
+import { useAgentCatalog } from '@/features/agent/hooks/use-agent-catalog';
 import { useConversationHistory } from '@/features/agent/hooks/use-conversation-history';
 import { useScheduledRunSessions } from '@/features/agent/hooks/use-scheduled-tasks';
 import type { AgentChatsProps } from '@/features/agent/ui/workspace-lazy';
@@ -34,6 +35,7 @@ import { DeleteConversationDialog } from './delete-conversation-dialog';
 import { HistoryRecovery } from './history-recovery';
 
 export default function AgentChats({
+  catalog,
   onOpenAgentSettings,
   runtime,
   scheduledTasks,
@@ -41,7 +43,8 @@ export default function AgentChats({
   workspaceName,
 }: AgentChatsProps) {
   const tasksShown = useStore(runtime.store, (state) => state.surface === 'scheduled-tasks');
-  const history = useConversationHistory(runtime, scope);
+  const agentCatalog = useAgentCatalog(catalog);
+  const history = useConversationHistory(runtime, scope, true, agentCatalog);
   const scheduledRuns = useScheduledRunSessions(scheduledTasks, scope.path, history.history);
   const activeId = useStore(runtime.store, (state) => state.activeId);
   const tabs = useStore(runtime.store, (state) => state.tabs);
