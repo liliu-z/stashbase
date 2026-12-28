@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { saveFileContent } from "../file-save.ts";
+import { runWithFolderRoot } from "../folder.ts";
+import { textVersion } from "../text-file-transaction.ts";
 import { LocalSyncStore, contentDigest, type Binding } from "./store.ts";
 import { LocalSyncCoordinator } from "./coordinator.ts";
 import { SyncLoop, type SyncLoopOptions } from "./loop.ts";
@@ -333,6 +336,83 @@ test("concurrent offline edits preserve both readable versions and an idle pass 
   assert.deepEqual(saved, peer.texts());
   assert.equal((await b.sync()).reason, "conflict-copy");
   assert.equal(Object.keys(texts(b.root)).length, 2);
+});
+test("phone edits defer to a dirty desktop editor, then a superseded conflict and lost copy reply recover across restart", async (t) => {
+  const { peer, profile } = workspace(t),
+    desktop = profile("Desktop");
+  desktop.put("draft.md", "base");
+  await settle(desktop);
+
+  desktop.dirty.add("draft.md");
+  peer.edit([{ path: "draft.md", bytes: bytes("phone edit") }]);
+  const cursor = desktop.scope.lastSeq;
+  const commits = peer.commits.length;
+  assert.equal((await desktop.sync()).reason, "dirty-editor");
+  assert.equal(desktop.scope.lastSeq, cursor);
+  assert.deepEqual(texts(desktop.root), { "draft.md": "base" });
+  assert.equal(peer.commits.length, commits);
+
+  const saved = await runWithFolderRoot(desktop.root, () =>
+    saveFileContent("draft.md", "desktop draft", { baseVersion: textVersion("base") }),
+  );
+  assert.equal(saved.version, textVersion("desktop draft"));
+  desktop.dirty.clear();
+
+  // An editor becomes busy again after publishing the conflict sibling but
+  // before replacing the source. Both bodies must survive in the apply journal.
+  const originalCheck = desktop.capabilities.isDirty;
+  desktop.capabilities.isDirty = async (_binding, relative) =>
+    relative === "draft.md" && fs.readdirSync(desktop.root).some((name) => name.includes("conflict"));
+  assert.equal((await desktop.sync()).reason, "dirty-editor");
+  const intents = desktop.store.pendingApplies(desktop.scope);
+  assert.equal(intents.length, 1);
+  const intent = intents[0]!;
+  const { conflictPath: copy, previousSnapshot, stagedSnapshot } = intent;
+  assert.ok(copy && previousSnapshot && stagedSnapshot);
+  assert.deepEqual(texts(desktop.root), { "draft.md": "desktop draft", [copy]: "desktop draft" });
+  assert.equal(
+    Buffer.from(desktop.store.snapshot(desktop.scope, previousSnapshot)!).toString(),
+    "desktop draft",
+  );
+  assert.equal(Buffer.from(desktop.store.snapshot(desktop.scope, stagedSnapshot)!).toString(), "phone edit");
+
+  peer.edit([{ path: "draft.md", bytes: bytes("third edit") }]);
+  assert.equal((await desktop.sync()).reason, "dirty-editor");
+  assert.equal(desktop.scope.lastSeq, cursor);
+  assert.deepEqual(desktop.store.pendingApplies(desktop.scope), intents);
+  desktop.capabilities.isDirty = originalCheck;
+  await desktop.restart();
+
+  // Keep the conflict sibling readable if the cloud file limit prevents its
+  // upload, then lose the reply after the eventual commit has succeeded.
+  peer.maxFiles = 1;
+  assert.equal((await desktop.sync()).reason, "quota");
+  const expected = { "draft.md": "third edit", [copy]: "desktop draft" };
+  assert.deepEqual(texts(desktop.root), expected);
+  assert.deepEqual(peer.texts(), { "draft.md": "third edit" });
+  assert.equal(desktop.store.pendingApplies(desktop.scope).length, 0);
+  await desktop.restart();
+  peer.maxFiles = 2;
+  peer.afterCommit = () => {
+    peer.afterCommit = undefined;
+    throw new RemoteSyncError("offline");
+  };
+  assert.equal((await desktop.sync()).status, "offline");
+  assert.deepEqual(peer.texts(), expected);
+  assert.deepEqual(texts(desktop.root), expected);
+  assert.deepEqual(
+    desktop.store.submissions(desktop.scope).map((row) => row.path),
+    [copy],
+  );
+
+  const committed = peer.commits.length;
+  await desktop.restart();
+  await settle(desktop);
+  assert.equal((await desktop.sync()).reason, "conflict-copy");
+  assert.deepEqual(texts(desktop.root), expected);
+  assert.deepEqual(peer.texts(), expected);
+  assert.equal(desktop.store.submissions(desktop.scope).length, 0);
+  assert.equal(peer.commits.length, committed);
 });
 test("remote tombstone preserves an offline local edit and recreates against the deletion version", async (t) => {
   const { peer, profile } = workspace(t),
