@@ -14,6 +14,8 @@ import {
 import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
 import { dueOccurrence, ON_TIME_WINDOW_MS } from '../../shared/scheduled-task-timing.ts';
 import { HTTP_REQUEST_ID_HEADER } from '../../shared/protocols/http/request-diagnostics.ts';
+import { hasTransientNetworkCause } from '../../shared/network-errors.ts';
+import { RUNTIME_BUDGETS } from '../../shared/runtime-budgets.ts';
 
 export { dueOccurrence } from '../../shared/scheduled-task-timing.ts';
 
@@ -92,10 +94,17 @@ export interface SchedulerDependencies {
   onActiveChanged?(active: boolean): void;
   onDiagnostic?(error: unknown, action: string, severity?: 'warning'): void;
   now?(): Date;
+  monotonicNow?(): number;
   setTimer?(callback: () => void, ms: number): unknown;
   clearTimer?(timer: unknown): void;
   startDelayMs?: number;
   intervalMs?: number;
+  resumeDelayMs?: number;
+  retryDelayMs?: number;
+}
+
+function isTransientListError(error: unknown): boolean {
+  return hasTransientNetworkCause(error, { includeFetchFailed: true });
 }
 
 export function createScheduledTaskScheduler({
@@ -104,18 +113,53 @@ export function createScheduledTaskScheduler({
   onActiveChanged = () => {},
   onDiagnostic = () => {},
   now = () => new Date(),
+  monotonicNow = () => Date.now(),
   setTimer = (callback, ms) => setTimeout(callback, ms),
   clearTimer = (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
-  startDelayMs = 20_000,
-  intervalMs = 60_000,
+  startDelayMs = RUNTIME_BUDGETS.scheduledTasks.startDelayMs,
+  intervalMs = RUNTIME_BUDGETS.scheduledTasks.intervalMs,
+  resumeDelayMs = RUNTIME_BUDGETS.scheduledTasks.resumeDelayMs,
+  retryDelayMs = RUNTIME_BUDGETS.scheduledTasks.retryDelayMs,
 }: SchedulerDependencies) {
   let timer: unknown = null;
+  let retryTimer: unknown = null;
+  let resolveRetryWait: ((proceed: boolean) => void) | null = null;
   let disposed = false;
+  let suspended = false;
+  let resumeSettleUntil = 0;
   let checking: Promise<void> | null = null;
   let listFailures = 0;
   let serverHasActiveRuns = false;
   let reportedActive = false;
   const running = new Set<string>();
+
+  function cancelRetryWait() {
+    if (retryTimer !== null) {
+      clearTimer(retryTimer);
+      retryTimer = null;
+    }
+    if (resolveRetryWait) {
+      const finish = resolveRetryWait;
+      resolveRetryWait = null;
+      finish(false);
+    }
+  }
+
+  function waitForRetry(delayMs: number): Promise<boolean> {
+    if (disposed || suspended || paused()) return Promise.resolve(false);
+    if (delayMs <= 0) return Promise.resolve(true);
+    cancelRetryWait();
+    return new Promise<boolean>((resolve) => {
+      resolveRetryWait = resolve;
+      retryTimer = setTimer(() => {
+        retryTimer = null;
+        const finish = resolveRetryWait;
+        resolveRetryWait = null;
+        finish?.(!disposed && !suspended && !paused());
+      }, delayMs);
+      (retryTimer as { unref?: () => void } | null)?.unref?.();
+    });
+  }
 
   function syncActive() {
     const next = !disposed && (running.size > 0 || serverHasActiveRuns);
@@ -177,18 +221,40 @@ export function createScheduledTaskScheduler({
   }
 
   async function checkDue(): Promise<void> {
-    if (disposed || paused()) return;
+    if (disposed || suspended || paused()) return;
     let projects: ProjectScheduleWire[];
     try {
       projects = await server.listProjects();
-    } catch (error) {
-      if (listFailures++ === 0) onDiagnostic(error, 'list');
-      if (listFailures >= 2) {
-        serverHasActiveRuns = false;
-        syncActive();
+    } catch (firstError) {
+      if (disposed || suspended || paused()) return;
+      let terminalError = firstError;
+      // Sleep/wake transitions and brief loopback resets often drop one pooled
+      // socket before the host settles; back off once quietly before escalating.
+      if (listFailures === 0 && isTransientListError(firstError)) {
+        const proceed = await waitForRetry(retryDelayMs);
+        if (!proceed) return;
+        try {
+          projects = await server.listProjects();
+        } catch (retryError) {
+          if (disposed || suspended || paused()) return;
+          terminalError = retryError;
+          if (listFailures++ === 0) onDiagnostic(terminalError, 'list');
+          if (listFailures >= 2) {
+            serverHasActiveRuns = false;
+            syncActive();
+          }
+          return;
+        }
+      } else {
+        if (listFailures++ === 0) onDiagnostic(terminalError, 'list');
+        if (listFailures >= 2) {
+          serverHasActiveRuns = false;
+          syncActive();
+        }
+        return;
       }
-      return;
     }
+    if (disposed || suspended || paused()) return;
     if (listFailures > 1) {
       onDiagnostic(
         new Error(`Scheduled task checks failed ${listFailures} times in a row before the host answered.`),
@@ -203,7 +269,7 @@ export function createScheduledTaskScheduler({
     syncActive();
     for (const project of projects) {
       for (const task of project.tasks) {
-        if (disposed || paused()) return;
+        if (disposed || suspended || paused()) return;
         const occurrence = dueOccurrence(task, now());
         if (!occurrence) continue;
         await run(project.folderPath, task.id, 'schedule', { occurrence });
@@ -212,10 +278,11 @@ export function createScheduledTaskScheduler({
   }
 
   function schedule(delayMs: number) {
-    if (disposed) return;
+    if (disposed || suspended) return;
     if (timer !== null) clearTimer(timer);
     timer = setTimer(() => {
       timer = null;
+      resumeSettleUntil = 0;
       void scheduler.check().finally(() => schedule(intervalMs));
     }, delayMs);
     (timer as { unref?: () => void } | null)?.unref?.();
@@ -225,8 +292,24 @@ export function createScheduledTaskScheduler({
     start() {
       schedule(startDelayMs);
     },
+    suspend() {
+      suspended = true;
+      resumeSettleUntil = 0;
+      if (timer !== null) {
+        clearTimer(timer);
+        timer = null;
+      }
+      cancelRetryWait();
+    },
+    resume(delayMs = resumeDelayMs) {
+      if (disposed) return;
+      suspended = false;
+      resumeSettleUntil = monotonicNow() + delayMs;
+      schedule(delayMs);
+    },
     check(): Promise<void> {
-      if (disposed) return Promise.resolve();
+      if (disposed || suspended) return Promise.resolve();
+      if (resumeSettleUntil > monotonicNow()) return Promise.resolve();
       checking ??= checkDue().finally(() => { checking = null; });
       return checking;
     },
@@ -237,8 +320,11 @@ export function createScheduledTaskScheduler({
     },
     dispose() {
       disposed = true;
+      suspended = false;
+      resumeSettleUntil = 0;
       serverHasActiveRuns = false;
       syncActive();
+      cancelRetryWait();
       if (timer !== null) {
         clearTimer(timer);
         timer = null;
