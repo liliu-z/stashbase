@@ -103,7 +103,11 @@ export function extractPdfTextInWorker(
       worker = new Worker(
         new URL(built ? './pdf-worker.mjs' : './pdf-worker.ts', import.meta.url),
         {
-          ...(built ? {} : { execArgv: ['--import', 'tsx'] }),
+          // Never inherit `--import tsx` / loader hooks into the pdfjs worker:
+          // `pdf-worker.ts` uses erasable types only (supported natively by
+          // Node 24+), and running tsx's `module.register()` loader thread
+          // alongside pdfjs-dist causes intermittent 0xC0000005 crashes on Windows.
+          execArgv: [],
           workerData,
         },
       );
