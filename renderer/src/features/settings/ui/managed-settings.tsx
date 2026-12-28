@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   SlidersHorizontal,
 } from 'lucide-react';
+import { useState } from 'react';
 
 import type { SyncStatusView } from '@/features/settings/application/sync-ports';
 
@@ -23,6 +24,7 @@ import type { SettingsProps } from './settings-types';
 import { SettingsShell, type SettingsSectionDef } from './shell';
 import { syncText } from './sync-copy';
 import { SyncPanel } from './sync-panel';
+import { SyncPublishedPanel } from './sync-published-panel';
 
 export default function ManagedSettings({
   notifications,
@@ -43,6 +45,14 @@ export default function ManagedSettings({
   voiceModelApi,
 }: SettingsProps) {
   const client = useQueryClient();
+  const [manageTarget, setManageTarget] = useState<string>();
+  const syncTarget = `${sync?.accountGeneration}:${sync?.root}:${sync?.initialProject}:${sync?.initialMode}`;
+  const manage = manageTarget === syncTarget;
+  const refresh = () => {
+    void syncStatus.refetch();
+    void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
+    void client.invalidateQueries({ queryKey: ['settings', 'published-projects'] });
+  };
   const accountMatches =
     !sync?.accountScoped ||
     (sync.accountGeneration !== undefined &&
@@ -50,9 +60,9 @@ export default function ManagedSettings({
   const syncStatus = useQuery<SyncStatusView>({
     queryKey: ['settings', 'file-sync', sync?.root, sync?.accountGeneration, sync?.explicit],
     queryFn: ({ signal }) =>
-      sync ? sync.api.status(sync.root, signal) : Promise.resolve({ available: false }),
-    enabled: open && Boolean(sync) && accountMatches,
-    refetchInterval: open && sync && accountMatches ? 3000 : false,
+      sync?.root ? sync.api.status(sync.root, signal) : Promise.resolve({ available: false }),
+    enabled: open && Boolean(sync?.root) && accountMatches,
+    refetchInterval: open && sync?.root && accountMatches ? 3000 : false,
   });
   const currentSync =
     accountMatches &&
@@ -68,34 +78,55 @@ export default function ManagedSettings({
       label: 'Account',
       render: () => <AccountPanel agentRuntimeApi={agentRuntimeApi} />,
     },
-    ...(sync && (currentSync?.available || sync.explicit)
+    ...(sync && (currentSync?.available || sync.explicit || sync.available)
       ? ([
           {
             available: true,
             icon: Cloud,
             id: 'sync',
-            label: syncText('Sync'),
+            label: syncText('Access on Mobile'),
             render: () =>
-              currentSync?.available ? (
+              accountMatches &&
+              sync.accountGeneration !== undefined &&
+              (sync.available || currentSync?.available) &&
+              (manage || !sync.root) ? (
+                <SyncPublishedPanel
+                  key={syncTarget}
+                  api={sync.registeredApi ?? sync.api}
+                  generation={sync.accountGeneration}
+                  root={sync.root}
+                  onBack={sync.root ? () => setManageTarget(undefined) : undefined}
+                  onOpenProject={(root, project) => {
+                    setManageTarget(undefined);
+                    sync.onOpenProject?.(root, project);
+                  }}
+                  onUpgrade={() => onSectionChange('account')}
+                  refresh={refresh}
+                />
+              ) : currentSync?.available && sync.root ? (
                 <SyncPanel
-                  key={sync.root + ':' + currentSync.scope}
+                  key={syncTarget + ':' + currentSync.scope}
                   root={sync.root}
                   api={sync.api}
                   status={currentSync}
                   onAgentReference={sync.onAgentReference}
-                  refresh={() => {
-                    void syncStatus.refetch();
-                    void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
-                  }}
+                  initialProject={sync.initialProject}
+                  initialMode={sync.initialMode}
+                  onManage={() => setManageTarget(syncTarget)}
+                  onUpgrade={() => onSectionChange('account')}
+                  refresh={refresh}
                 />
               ) : (
-                <SettingsPane title={syncText('Project Sync')} lede={sync.root}>
+                <SettingsPane
+                  title={syncText('Access on Mobile')}
+                  {...(sync.root ? { lede: sync.root } : {})}
+                >
                   <p role="status" className="text-caption text-muted-foreground">
                     {syncText(
                       !accountMatches || syncStatus.isError
-                        ? 'Project or account changed. Reopen Sync settings.'
+                        ? 'Project or account changed. Reopen Access on Mobile.'
                         : syncStatus.isPending || syncStatus.isFetching
-                          ? 'Loading project Sync…'
+                          ? 'Loading project settings…'
                           : 'Project settings unavailable',
                     )}
                   </p>

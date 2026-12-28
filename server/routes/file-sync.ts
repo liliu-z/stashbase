@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { syncActionSchema } from "../../shared/protocols/http/file-sync.ts";
+import { syncActionSchema, syncPublishedActionSchema } from "../../shared/protocols/http/file-sync.ts";
 import { hostedAccountGeneration } from "../hosted-account.ts";
 import { guardExplicitFolder } from "../http.ts";
 import type { FileSyncService } from "../file-sync/service.ts";
@@ -8,6 +8,24 @@ import { RemoteSyncError } from "../file-sync/protocol.ts";
 export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
   app.get("/api/file-sync/projects", (_req, res) => {
     res.json({ ...service.summaries(), accountGeneration: hostedAccountGeneration() ?? null });
+  });
+  const sendSyncError = (res: Response, error: unknown) => {
+    const code = error instanceof RemoteSyncError ? error.code : "local-error";
+    res.status(code === "sync_precondition_failed" ? 412 : 409).json({ code,
+      ...(error instanceof RemoteSyncError && error.exceeded ? { exceeded: error.exceeded } : {}),
+    });
+  };
+  app.post("/api/file-sync/published", async (req, res) => {
+    const parsed = syncPublishedActionSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(422).json({ code: "invalid-request" }); return; }
+    const generation = hostedAccountGeneration() ?? null;
+    if (req.body.accountGeneration !== generation) { res.status(409).json({ code: "scope-changed" }); return; }
+    try {
+      const input = parsed.data;
+      if (input.action === "published-projects") res.json(await service.publishedProjects());
+      else if (input.action === "unpublish-review") res.json(await service.reviewUnpublish(input.project));
+      else res.json(await service.unpublish(input.project, input.reviewId, input.acknowledgeLoss));
+    } catch (error) { sendSyncError(res, error); }
   });
   const handle = async (req: Request, res: Response, registered = false) => {
     const parsed = syncActionSchema.safeParse(req.body);
@@ -43,7 +61,7 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
           res.json(await service.preview(root));
           return;
         case "enable":
-          res.json(await service.enable(root, input.previewId, input.selection));
+          res.json(await service.enable(root, input.previewId, input.selection, input.discardPending));
           return;
         case "pause":
         case "resume":
@@ -86,14 +104,10 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
             ),
           );
           return;
-        case "delete-cloud":
-          res.json(await service.deleteCloud(root, input.project));
-          return;
       }
       res.json({ ok: true });
     } catch (error) {
-      const code = error instanceof RemoteSyncError ? error.code : "local-error";
-      res.status(409).json({ code });
+      sendSyncError(res, error);
     }
   };
   app.post("/api/file-sync", (req, res) => handle(req, res));

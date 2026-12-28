@@ -66,6 +66,8 @@ export interface SidebarNavigatorState {
 interface ProjectSyncTarget {
   root: string;
   accountGeneration: string | null;
+  project?: string | undefined;
+  mode?: 'publish' | 'connect' | undefined;
 }
 export interface SettingsCommand {
   projectSync?: ProjectSyncTarget | undefined;

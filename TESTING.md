@@ -52,6 +52,9 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # dirty drafts, bootstrap replay, quota recovery and bulk-delete review.
 # The registered-project route regression checks lightweight scoped status,
 # stale actions, account isolation, and removal during preview.
+# Access on Mobile covers publication replay and scope changes, first-transfer
+# progress, capacity backpressure, durable throttling, MCP read cadence and
+# conditional retirement with incomplete local coverage.
 # The adjacent stashbase-api repository owns the authenticated PostgreSQL +
 # local signed-storage acceptance in tests/acceptance/desktop-sync.mjs.
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).

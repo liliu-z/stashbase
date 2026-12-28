@@ -113,6 +113,15 @@ export interface DeleteReview {
   paths: { path: string; expectedVersion: string }[];
   baselineCount: number;
 }
+export interface SyncRetryWindow {
+  retryAt: number;
+  failures: number;
+}
+export interface QuotaBlock {
+  work: string;
+  usage: string;
+  exceeded: ("projects" | "files" | "bytes")[];
+}
 export class SyncStagingLimitError extends Error {}
 export interface ApplyRecord {
   path: string;
@@ -217,6 +226,17 @@ function readBinding(row: Record<string, unknown>): Binding {
     membershipPaths: JSON.parse(String(row.membershipPaths)),
   } as unknown as Binding;
 }
+export interface PublicationIntent {
+  account: string;
+  root: string;
+  physical: string;
+  name: string;
+  review: string;
+  operationId: string;
+  createdAt: number;
+  replaySupported: number;
+  project: string | null;
+}
 export class InactiveSyncBindingError extends Error {}
 export class LocalSyncStore {
   private readonly db: DatabaseSync;
@@ -260,7 +280,11 @@ export class LocalSyncStore {
       const check = this.db.prepare("PRAGMA quick_check(1)").get()?.quick_check;
       if (version !== 4 || check !== "ok" || this.db.prepare("PRAGMA foreign_key_check").get())
         throw new Error("Sync registry requires reviewed recovery");
-      this.db.exec(`CREATE TABLE IF NOT EXISTS detached_recovery (
+      this.db.exec(`CREATE TABLE IF NOT EXISTS publication_intent (
+        account TEXT NOT NULL, root TEXT NOT NULL, physical TEXT NOT NULL, name TEXT NOT NULL,
+        review TEXT NOT NULL, operationId TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        replaySupported INTEGER NOT NULL, project TEXT, PRIMARY KEY(account,root));
+        CREATE TABLE IF NOT EXISTS detached_recovery (
         account TEXT NOT NULL, root TEXT NOT NULL, physical TEXT NOT NULL,
         digest TEXT NOT NULL, nativePath TEXT NOT NULL, bytes BLOB NOT NULL,
         PRIMARY KEY(account,root,physical,digest));
@@ -269,6 +293,11 @@ export class LocalSyncStore {
         CREATE TABLE IF NOT EXISTS local_directories (binding TEXT NOT NULL REFERENCES sync_bindings(id),nativePath TEXT NOT NULL,identity TEXT NOT NULL,seen TEXT NOT NULL,PRIMARY KEY(binding,nativePath,identity));
         CREATE INDEX IF NOT EXISTS local_directory_identity ON local_directories(binding,identity);
         CREATE TABLE IF NOT EXISTS remote_pending (binding TEXT NOT NULL REFERENCES sync_bindings(id),path TEXT NOT NULL,version TEXT NOT NULL,live TEXT,PRIMARY KEY(binding,path))`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS transfer_retry (
+        account TEXT PRIMARY KEY, retryAt INTEGER NOT NULL, failures INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS quota_block (
+        binding TEXT NOT NULL REFERENCES sync_bindings(id) ON DELETE CASCADE,
+        category TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(binding,category))`);
     } catch (error) {
       this.db.close();
       throw error;
@@ -298,9 +327,110 @@ export class LocalSyncStore {
       throw error;
     }
   }
+  publication(account: string, root: string): PublicationIntent | undefined {
+    this.verifyRegistry();
+    return this.db.prepare("SELECT * FROM publication_intent WHERE account=? AND root=?")
+      .get(account, root) as unknown as PublicationIntent | undefined;
+  }
+  publications(account: string): PublicationIntent[] {
+    this.verifyRegistry();
+    return this.db.prepare("SELECT * FROM publication_intent WHERE account=?")
+      .all(account) as unknown as PublicationIntent[];
+  }
+  clearRetiredPublication(account: string, project: string): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM publication_intent WHERE account=? AND project=?").run(account, project);
+    });
+  }
+  savePublication(intent: PublicationIntent): void {
+    this.transaction(() => {
+      this.db.prepare(`INSERT INTO publication_intent
+        (account,root,physical,name,review,operationId,createdAt,replaySupported,project)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(intent.account, intent.root, intent.physical, intent.name,
+          intent.review, intent.operationId, intent.createdAt, intent.replaySupported, intent.project);
+    });
+  }
+  publicationCreated(intent: PublicationIntent, project: string): void {
+    this.transaction(() => {
+      const result = this.db.prepare(`UPDATE publication_intent SET project=?
+        WHERE account=? AND root=? AND operationId=?`).run(project, intent.account, intent.root, intent.operationId);
+      if (result.changes !== 1) throw new Error("Publication intent changed");
+    });
+  }
+  disablePublicationReplay(intent: PublicationIntent): void {
+    this.transaction(() => {
+      this.db.prepare(`UPDATE publication_intent SET replaySupported=0
+        WHERE account=? AND root=? AND operationId=?`).run(intent.account, intent.root, intent.operationId);
+    });
+  }
+  clearPublication(intent: PublicationIntent): void {
+    this.transaction(() => this.deletePublication(intent));
+  }
+  private deletePublication(intent: PublicationIntent): void {
+    this.db.prepare("DELETE FROM publication_intent WHERE account=? AND root=? AND operationId=?")
+      .run(intent.account, intent.root, intent.operationId);
+  }
   bindings(): Binding[] {
     this.verifyRegistry();
     return this.db.prepare("SELECT * FROM sync_bindings ORDER BY id").all().map(readBinding);
+  }
+  retryWindow(account: string): SyncRetryWindow | undefined {
+    this.verifyRegistry();
+    return this.db
+      .prepare("SELECT retryAt,failures FROM transfer_retry WHERE account=?")
+      .get(account) as unknown as SyncRetryWindow | undefined;
+  }
+  throttle(scope: BindingScope, now: number, retryAfterMs?: number): SyncRetryWindow {
+    return this.transaction(() => {
+      this.active(scope);
+      const previous = this.retryWindow(scope.account);
+      const recent = previous && now - previous.retryAt < 300_000;
+      const failures = Math.min(12, (recent ? previous.failures : 0) + 1);
+      const backoff = Math.min(300_000, 5_000 * 2 ** (failures - 1));
+      const delay =
+        retryAfterMs !== undefined && Number.isFinite(retryAfterMs)
+          ? Math.max(1_000, retryAfterMs)
+          : backoff;
+      const retryAt = Math.max(previous?.retryAt ?? 0, Math.min(8.64e15, now + delay));
+      this.db
+        .prepare("INSERT INTO transfer_retry VALUES (?,?,?) ON CONFLICT(account) DO UPDATE SET retryAt=excluded.retryAt,failures=excluded.failures")
+        .run(scope.account, retryAt, failures);
+      return { retryAt, failures };
+    });
+  }
+  clearExpiredThrottle(scope: BindingScope, now: number): void {
+    this.transaction(() => {
+      this.active(scope);
+      this.db
+        .prepare("DELETE FROM transfer_retry WHERE account=? AND retryAt<=?")
+        .run(scope.account, now);
+    });
+  }
+  quotaBlock(scope: BindingScope, category: string): QuotaBlock | undefined {
+    this.binding(scope);
+    const row = this.db
+      .prepare("SELECT evidence FROM quota_block WHERE binding=? AND category=?")
+      .get(scope.id, category);
+    return row ? (JSON.parse(String(row.evidence)) as QuotaBlock) : undefined;
+  }
+  blockQuota(scope: BindingScope, category: string, evidence: QuotaBlock): void {
+    this.transaction(() => {
+      this.active(scope);
+      this.db
+        .prepare("INSERT INTO quota_block VALUES (?,?,?) ON CONFLICT(binding,category) DO UPDATE SET evidence=excluded.evidence")
+        .run(scope.id, category, JSON.stringify(evidence));
+    });
+  }
+  clearQuota(scope: BindingScope, category?: string): void {
+    this.transaction(() => {
+      this.active(scope);
+      if (category === undefined)
+        this.db.prepare("DELETE FROM quota_block WHERE binding=?").run(scope.id);
+      else
+        this.db
+          .prepare("DELETE FROM quota_block WHERE binding=? AND category=?")
+          .run(scope.id, category);
+    });
   }
   binding(scope: BindingScope): Binding {
     this.verifyRegistry();
@@ -352,6 +482,14 @@ export class LocalSyncStore {
   private pathHeld(scope: BindingScope, relative: string): boolean {
     const binding = this.binding(scope);
     return this.holds(scope).some((held) => relativeContains(binding, held, relative));
+  }
+  retirementPathVerified(scope: BindingScope, relative: string, view: ProjectScope): boolean {
+    const binding = this.binding(scope);
+    if (view.inputs !== scopeInputs(binding, this.bindings(), this.roots(binding)))
+      throw new InactiveSyncBindingError("Sync scope changed");
+    return !this.pathHeld(scope, relative) &&
+      !this.deferredHolds(scope).some((row) => this.placeholderContains(row.path, relative)) &&
+      permitsPath(binding, view, relative);
   }
   private holdPath(scope: BindingScope, relative: string): void {
     if (relative)
@@ -528,6 +666,7 @@ export class LocalSyncStore {
     root: string;
     policy?: string[];
     recovery?: boolean;
+    publication?: PublicationIntent;
   }): Binding {
     if (!input.account || !input.device || !input.project)
       throw new Error("Sync identity is required");
@@ -612,6 +751,11 @@ export class LocalSyncStore {
         this.db.prepare("UPDATE sync_bindings SET recovering=1 WHERE id=?").run(id);
       const binding = this.binding(scope);
       this.isolate(scope, binding, this.inspect(scope));
+      if (input.publication) {
+        if (input.publication.account !== input.account || (input.publication.root !== root.root && input.publication.physical !== root.physical))
+          throw new Error("Publication scope changed");
+        this.deletePublication(input.publication);
+      }
       return binding;
     });
   }
@@ -1137,6 +1281,7 @@ export class LocalSyncStore {
       this.db.prepare("DELETE FROM sync_baseline WHERE binding=?").run(scope.id);
       this.db.prepare("DELETE FROM delete_review WHERE binding=?").run(scope.id);
       this.db.prepare("DELETE FROM remote_pending WHERE binding=?").run(scope.id);
+      this.db.prepare("DELETE FROM quota_block WHERE binding=?").run(scope.id);
       this.db
         .prepare(
           `UPDATE sync_bindings SET syncEpoch=?,comparisonId=?,bootstrapThrough=?,lastSeq='0',

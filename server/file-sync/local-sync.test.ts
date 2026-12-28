@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { registerProjectFolderAsync, removeRecentAsync } from "../folder.ts";
 import { writeProjectFile } from "../project-file-mutations.ts";
+import { createProjectOperations } from "../project-operations/index.ts";
+import { withAgentProjectScope } from "../project-request-scope.ts";
 import { withProjectPathLock } from "../project-path-lock.ts";
 import { setHostedAccountSession } from "../app-config.ts";
 import {
@@ -823,6 +825,9 @@ test("automatic scheduling checks open active roots and slows idle roots without
   const { temp, root, data, cleanup } = workspace(t);
   const closed = path.join(temp, "closed");
   fs.mkdirSync(closed);
+  await registerProjectFolderAsync(root);
+  const file = path.join(root, "readable.md");
+  fs.writeFileSync(file, "An ordinary searchable note");
   const store = new LocalSyncStore(data);
   reserve(store, root, "account-a", "open");
   reserve(store, closed, "account-a", "closed");
@@ -852,6 +857,13 @@ test("automatic scheduling checks open active roots and slows idle roots without
   await tick();
   assert.deepEqual(called, ["open"]);
   called.length = 0;
+  now = 175_000;
+  const operations = createProjectOperations();
+  await withAgentProjectScope(undefined, async () => {
+    assert.match(JSON.stringify(await operations.read(file)), /searchable note/);
+    const result = await operations.keywordSearch({ query: "searchable", folder: root });
+    assert.equal(result.totalMatches, 1);
+  }, "mcp");
   now = 180_000;
   await tick();
   assert.deepEqual(called, []);
@@ -862,4 +874,37 @@ test("automatic scheduling checks open active roots and slows idle roots without
   worker.wake(closed);
   await tick();
   assert.deepEqual(called, ["closed"]);
+});
+
+test("a closed project schedules its deferred transfer after Retry-After and preserves idle polling", async (t) => {
+  const { root, data, cleanup } = workspace(t);
+  const store = new LocalSyncStore(data);
+  reserve(store, root);
+  let now = 0;
+  let calls = 0;
+  const worker = new LocalSyncCoordinator(store, {
+    subject: "account-a",
+    configuredRoots: () => [root],
+    openRoots: () => [],
+    automatic: false,
+    now: () => now,
+    sync: async (binding) => {
+      calls++;
+      if (calls === 1) store.throttle(binding, now, 60_000);
+      else store.clearExpiredThrottle(binding, now);
+      return true;
+    },
+  });
+  cleanup(() => worker.close());
+  const tick = () => (worker as unknown as { tick(): Promise<void> }).tick();
+  await tick();
+  now = 59_999;
+  await tick();
+  assert.equal(calls, 1);
+  now++;
+  await tick();
+  assert.equal(calls, 2);
+  now += 180_000;
+  await tick();
+  assert.equal(calls, 2);
 });

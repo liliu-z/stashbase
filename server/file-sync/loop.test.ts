@@ -30,6 +30,7 @@ class Peer implements SyncTransport {
   readonly requests: ChangesQuery[] = [];
   readonly commits: CommitRequest[] = [];
   maxBytes = 100000000;
+  maxFiles = 100_000;
   pageLimit = 500;
   afterCommit?: () => void;
   beforeDownload?: (row: RemoteChange) => void;
@@ -94,6 +95,15 @@ class Peer implements SyncTransport {
     this.uploads.set(id, { path, sha256, bytes: bytes.slice() });
     return id;
   }
+  async usage() {
+    const live = [...this.rows.values()].filter((row) => row.deletedAt === null);
+    return {
+      usedBytes: live.reduce((sum, row) => sum + row.size, 0).toString(),
+      limitBytes: this.maxBytes.toString(),
+      fileCount: live.length,
+      fileLimit: this.maxFiles,
+    };
+  }
   async commit(_binding: Binding, request: CommitRequest) {
     this.commits.push(structuredClone(request));
     if (request.syncEpoch !== this.epoch || BigInt(request.lastSeq) < this.floor)
@@ -120,11 +130,15 @@ class Peer implements SyncTransport {
         .map(([key, row]) => [key, row.size]),
     );
     const used = [...live.values()].reduce((a, b) => a + b, 0);
+    const count = live.size;
     for (const item of changes)
       if (item.bytes === null) live.delete(item.path);
       else live.set(item.path, item.bytes.byteLength);
     const next = [...live.values()].reduce((a, b) => a + b, 0);
-    if (next > used && next > this.maxBytes) throw new RemoteSyncError("sync_quota_exceeded");
+    const exceeded: ("files" | "bytes")[] = [];
+    if (next > used && next > this.maxBytes) exceeded.push("bytes");
+    if (live.size > count && live.size > this.maxFiles) exceeded.push("files");
+    if (exceeded.length) throw new RemoteSyncError("sync_quota_exceeded", [], exceeded);
     for (const key of live.keys())
       for (const other of live.keys())
         if (key !== other && other.startsWith(key + "/"))
@@ -589,6 +603,112 @@ test("a full quota cannot block unrelated shrinking replacements in the same inv
   await settle(a);
   assert.equal((await a.sync()).status, "synced");
   assert.deepEqual(peer.texts(), { "a-growing.txt": "new", "z-existing.txt": "small" });
+});
+
+test("a file-quota block cannot starve a growing replacement or delete behind 1000 creates", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  a.put("z-existing.txt", "original");
+  a.put("z-delete.txt", "to be deleted");
+  await settle(a);
+  peer.maxFiles = 2;
+  for (let i = 0; i < 1000; i++) a.put(`incoming/${i}.txt`, `draft-${i}`);
+  a.put("z-existing.txt", "existing and growing");
+  a.rm("z-delete.txt");
+  const outcome = await a.sync();
+  assert.equal(outcome.reason, "quota");
+  assert.deepEqual(outcome.exceeded, ["files"]);
+  assert.equal(peer.texts()["z-existing.txt"], "existing and growing");
+  assert.equal(peer.texts()["z-delete.txt"], undefined);
+  assert.equal(a.read("incoming/999.txt"), "draft-999");
+  const commits = peer.commits.length;
+  // Refused creates neither consume snapshots nor churn upload/commit quota.
+  assert.equal(a.store.submissions(a.scope).length, 0);
+  await a.restart();
+  assert.equal((await a.sync()).reason, "quota");
+  assert.equal(peer.commits.length, commits);
+  a.store.clearQuota(a.scope);
+  assert.equal((await a.sync()).reason, "quota");
+  assert.equal(peer.commits.length, commits + 1);
+});
+
+test("a quota rejection followed by changed account capacity retries without stale evidence", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  peer.maxFiles = 0;
+  a.put("draft.md", "new");
+  const commit = peer.commit.bind(peer);
+  peer.commit = async (binding, request) => {
+    try {
+      return await commit(binding, request);
+    } catch (error) {
+      peer.maxFiles = 1; // An upgrade lands before the refreshed usage.
+      throw error;
+    }
+  };
+  await settle(a);
+  assert.equal(peer.texts()["draft.md"], "new");
+});
+
+test("transfer Retry-After and exponential fallback survive restart without blocking pulls", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  let clock = now.getTime();
+  a.capabilities.now = () => new Date(clock);
+  a.put("new.md", "local");
+  const upload = peer.upload.bind(peer);
+  let attempts = 0;
+  peer.upload = async (...args) => {
+    attempts++;
+    if (attempts === 1) throw new RemoteSyncError("rate_limited", [], undefined, 60_000);
+    if (attempts <= 3) throw new RemoteSyncError("rate_limited");
+    return upload(...args);
+  };
+  assert.deepEqual(await a.sync(), {
+    status: "needs-attention", reason: "throttled",
+    retryAt: new Date(clock + 60_000).toISOString(),
+  });
+  peer.edit([{ path: "remote.md", bytes: bytes("phone") }]);
+  await a.restart();
+  clock += 59_999;
+  assert.equal((await a.sync()).reason, "throttled");
+  assert.equal(a.read("remote.md"), "phone");
+  assert.equal(attempts, 1);
+  clock++;
+  assert.equal((await a.sync()).retryAt, new Date(clock + 10_000).toISOString());
+  clock += 10_000;
+  assert.equal((await a.sync()).retryAt, new Date(clock + 20_000).toISOString());
+  clock += 20_000;
+  await settle(a);
+  assert.equal(peer.texts()["new.md"], "local");
+  assert.equal(a.store.retryWindow(a.scope.account), undefined);
+});
+
+test("first transfer observes only durably committed batches before a throttled batch", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  let clock = now.getTime();
+  a.capabilities.now = () => new Date(clock);
+  const transferred: string[] = [];
+  a.capabilities.committed = (_binding, rows) => transferred.push(...rows.map((row) => row.path));
+  for (let n = 0; n < 51; n++) a.put(`draft-${n}.md`, `entry ${n}`);
+  const commit = peer.commit.bind(peer);
+  let blocked = false;
+  peer.commit = async (...args) => {
+    if (peer.commits.length === 1 && !blocked) {
+      blocked = true;
+      throw new RemoteSyncError("rate_limited", [], undefined, 60_000);
+    }
+    return commit(...args);
+  };
+  assert.equal((await a.sync()).reason, "throttled");
+  assert.equal(transferred.length, 50);
+  assert.equal(Object.keys(peer.texts()).length, 50);
+  assert.equal(a.store.submissions(a.scope).length, 1);
+  clock += 60_000;
+  await settle(a);
+  assert.equal(new Set(transferred).size, 51);
+  assert.equal(Object.keys(peer.texts()).length, 51);
 });
 
 test("confirmation must survive 5 moves among 15 across restart", async (t) => {

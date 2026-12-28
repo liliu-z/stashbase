@@ -1,4 +1,5 @@
 import { filesystemPath } from "../filesystem-path.ts";
+import { createHash } from "node:crypto";
 import { withProjectPathLock } from "../project-path-lock.ts";
 import { readStableSnapshot } from "./discovery.ts";
 import {
@@ -23,6 +24,7 @@ import {
   type CommitMutation,
   type RemoteChange,
   type RemoteCurrent,
+  type QuotaDimension,
   type SyncLocalCapabilities,
   type SyncTransport,
 } from "./protocol.ts";
@@ -34,11 +36,15 @@ export interface SyncOutcome {
   status: SyncStatus;
   reason?: string;
   deletes?: DeleteReview;
+  exceeded?: QuotaDimension[];
+  retryAt?: string;
 }
 export interface SyncLoopOptions extends SyncLocalCapabilities {
   hasDirtyEditors?: (binding: Binding) => Promise<boolean>;
   approveDeletes?: (binding: Binding, review: DeleteReview) => Promise<boolean>;
   now?: () => Date;
+  committed?: (binding: Binding, rows: readonly Submission[]) => void;
+  inventoried?: (binding: Binding) => void;
 }
 type Work = {
   path: string;
@@ -47,6 +53,13 @@ type Work = {
   expectedVersion: string;
   submission?: Submission;
   mutation?: LocalMutation;
+};
+type Batch = { category: string; rows: Work[] };
+type QuotaUsage = {
+  usedBytes: string;
+  limitBytes?: string;
+  fileCount?: number;
+  fileLimit?: number;
 };
 const blockedByConflictCopy = (path: string) =>
   / \(conflict \d{4}-\d{2}-\d{2} [A-Za-z0-9_-]+(?: \d+)?\)(?:\.[^/]+)?$/.test(path);
@@ -430,6 +443,86 @@ export class SyncLoop {
     }
     throw new SyncBlocked("scan-incomplete");
   }
+  private now() {
+    return (this.options.now?.() ?? new Date()).getTime();
+  }
+  private async quotaUsage(scope: Binding, signal: AbortSignal): Promise<QuotaUsage> {
+    try {
+      const usage = await this.transport.usage?.(scope.account, signal);
+      if (usage) {
+        await this.current(scope, signal);
+        return {
+          usedBytes: usage.usedBytes,
+          limitBytes: usage.limitBytes,
+          fileCount: usage.fileCount,
+          fileLimit: usage.fileLimit,
+        };
+      }
+    } catch (error) {
+      if (
+        error instanceof InactiveSyncBindingError ||
+        (error instanceof RemoteSyncError && error.code === "rate_limited")
+      )
+        throw error;
+    }
+    await this.current(scope, signal);
+    const live = this.store.bases(scope).filter((row) => row.digest !== null);
+    return {
+      usedBytes: live.reduce((sum, row) => sum + BigInt(row.size), 0n).toString(),
+      fileCount: live.length,
+    };
+  }
+  private workFingerprint(batches: Batch[], category: string) {
+    const rows = batches
+      .filter((batch) => batch.category === category)
+      .flatMap((batch) => batch.rows)
+      .sort((a, b) => a.path.localeCompare(b.path));
+    const fingerprint = createHash("sha256");
+    for (const row of rows)
+      fingerprint.update(JSON.stringify([row.path, row.digest, row.expectedVersion]));
+    return fingerprint.digest("hex");
+  }
+  private usageFingerprint(usage: QuotaUsage, exceeded: QuotaDimension[]) {
+    return JSON.stringify([
+      ...(exceeded.length === 0 || exceeded.includes("bytes")
+        ? [usage.usedBytes, usage.limitBytes]
+        : []),
+      ...(exceeded.length === 0 || exceeded.includes("files")
+        ? [usage.fileCount, usage.fileLimit]
+        : []),
+    ]);
+  }
+  private exceededQuota(scope: Binding, rows: Work[], usage: QuotaUsage): QuotaDimension[] {
+    const bases = new Map(this.store.bases(scope).map((row) => [row.path, row]));
+    let byteDelta = 0,
+      fileDelta = 0;
+    for (const row of rows) {
+      const base = bases.get(row.path);
+      if (base?.digest != null) {
+        byteDelta -= base.size;
+        fileDelta--;
+      }
+      if (row.digest !== null) {
+        byteDelta += row.submission?.size ?? (row.mutation?.kind === "upsert" ? row.mutation.size : 0);
+        fileDelta++;
+      }
+    }
+    const exceeded: QuotaDimension[] = [];
+    if (
+      byteDelta > 0 &&
+      usage.limitBytes !== undefined &&
+      BigInt(usage.usedBytes) + BigInt(byteDelta) > BigInt(usage.limitBytes)
+    )
+      exceeded.push("bytes");
+    if (
+      fileDelta > 0 &&
+      usage.fileCount !== undefined &&
+      usage.fileLimit !== undefined &&
+      usage.fileCount + fileDelta > usage.fileLimit
+    )
+      exceeded.push("files");
+    return exceeded;
+  }
   private work(scope: Binding): Work[] {
     const pending: Work[] = this.store
       .submissions(scope)
@@ -454,7 +547,7 @@ export class SyncLoop {
   }
   /** Pair known moves, then send other upserts before independently safe deletes.
    * A destination that has not converged cannot authorize removal of its source. */
-  private batches(scope: Binding, work: Work[], allowDeletes: boolean): Work[][] {
+  private batches(scope: Binding, work: Work[], allowDeletes: boolean): Batch[] {
     const upserts = work.filter((row) => row.digest !== null),
       deletes = work.filter((row) => row.digest === null);
     const entries = this.store.entries(scope),
@@ -499,8 +592,8 @@ export class SyncLoop {
     const budget = this.store.snapshotBudget(scope);
     const sizeOf = (row: Work) =>
       row.submission?.size ?? (row.mutation?.kind === "upsert" ? row.mutation.size : 0);
-    const pack = (groups: Work[][]) => {
-      const batches: Work[][] = [];
+    const pack = (category: string, groups: Work[][]) => {
+      const batches: Batch[] = [];
       let batch: Work[] = [],
         digests = new Set<string>(),
         bytes = 0;
@@ -521,7 +614,7 @@ export class SyncLoop {
           batch.length &&
           (batch.length + group.length > 50 || bytes + addition.size > budget.available)
         ) {
-          batches.push(batch);
+          batches.push({ category, rows: batch });
           batch = [];
           digests = new Set();
           bytes = 0;
@@ -531,24 +624,29 @@ export class SyncLoop {
         bytes += addition.size;
         digests = addition.seen;
       }
-      if (batch.length) batches.push(batch);
+      if (batch.length) batches.push({ category, rows: batch });
       return batches;
     };
     const unpaired = upserts.filter((row) => !paired.has(row));
-    const releasesQuota = (row: Work) => {
-      const size =
-        row.submission?.size ?? (row.mutation?.kind === "upsert" ? row.mutation.size : undefined);
-      const base = bases.get(row.path);
-      return size !== undefined && !!base?.digest && size <= base.size;
-    };
-    // Upload admission checks current live usage. A growing file in the same
-    // batch as a smaller replacement can otherwise prevent that replacement
-    // from committing and freeing the quota on every retry.
+    const existing = unpaired.filter((row) => bases.get(row.path)?.digest != null);
+    const creates = unpaired.filter((row) => bases.get(row.path)?.digest == null);
+    const growth = (group: Work[]) =>
+      group.reduce((sum, row) => sum + sizeOf(row) - (bases.get(row.path)?.size ?? 0), 0);
+    // Send capacity-releasing work first. Keep every move indivisible and
+    // distinguish byte growth of replacements from new live paths.
     return [
-      ...pack(pairs),
-      ...pack(unpaired.filter(releasesQuota).map((row) => [row])),
-      ...pack(unpaired.filter((row) => !releasesQuota(row)).map((row) => [row])),
-      ...pack(standalone.map((row) => [row])),
+      ...pack("deletes", standalone.map((row) => [row])),
+      ...pack("safe-moves", pairs.filter((group) => growth(group) <= 0)),
+      ...pack(
+        "safe-replacements",
+        existing.filter((row) => growth([row]) <= 0).map((row) => [row]),
+      ),
+      ...pack("growing-moves", pairs.filter((group) => growth(group) > 0)),
+      ...pack(
+        "growing-replacements",
+        existing.filter((row) => growth([row]) > 0).map((row) => [row]),
+      ),
+      ...pack("creates", creates.map((row) => [row])),
     ];
   }
   private async freeze(scope: Binding, work: Work, signal: AbortSignal): Promise<Submission> {
@@ -614,7 +712,7 @@ export class SyncLoop {
     work: Work[],
     signal: AbortSignal,
     approvedRemaining?: DeleteReview["paths"],
-  ): Promise<"ok" | "quota" | "changed" | "staging"> {
+  ): Promise<"ok" | "changed" | "staging"> {
     const submissions: Submission[] = [];
     for (const item of work) {
       try {
@@ -679,7 +777,6 @@ export class SyncLoop {
         } catch (error) {
           if (error instanceof RemoteSyncError && error.code === "sync_quota_exceeded") {
             await rejectQuota();
-            return "quota";
           }
           throw error;
         }
@@ -757,11 +854,14 @@ export class SyncLoop {
           id: submissions[index]!.id,
         })),
       );
+      if (submissions.some((row) => row.digest !== null))
+        this.store.clearExpiredThrottle(scope, this.now());
+      this.options.committed?.(scope, submissions);
       return "ok";
     } catch (error) {
       if (error instanceof RemoteSyncError && error.code === "sync_quota_exceeded") {
         await rejectQuota();
-        return "quota";
+        throw error;
       }
       if (error instanceof RemoteSyncError && error.code === "sync_conflict") {
         await this.reconcileCurrent(scope, error.current, signal);
@@ -799,6 +899,7 @@ export class SyncLoop {
         if (!pulled.complete) return { status: "syncing" };
         await this.scan(pulled.scope, signal);
         let current = await this.current(scope, signal);
+        this.options.inventoried?.(current);
         const proof = await this.store.inspectAsync(scope);
         for (const submission of this.store.submissions(current))
           if (
@@ -880,18 +981,54 @@ export class SyncLoop {
                       ? "conflict-copy"
                       : "local-review",
             };
+          this.store.clearQuota(scope);
           return { status: "synced" };
         }
-        let quota = false,
+        const quota = new Set<QuotaDimension>();
+        let quotaBlocked = false,
+          quotaChanged = false,
           staging = false,
           changed = false,
           needsReset = false;
         const batches = this.batches(current, work, allowed);
-        for (const batch of batches.slice(0, 20)) {
+        const blockedCategories = new Set<string>();
+        const checkedCategories = new Set<string>();
+        let dispatched = 0,
+          more = false;
+        for (const [index, { category, rows: batch }] of batches.entries()) {
+          const retry = this.store.retryWindow(scope.account);
+          if (retry && retry.retryAt > this.now() && batch.some((row) => row.digest !== null))
+            return {
+              status: "needs-attention",
+              reason: "throttled",
+              retryAt: new Date(retry.retryAt).toISOString(),
+            };
+          if (blockedCategories.has(category)) continue;
+          if (!checkedCategories.has(category)) {
+            checkedCategories.add(category);
+            const blocked = this.store.quotaBlock(scope, category);
+            if (blocked) {
+              const usage = await this.quotaUsage(current, signal);
+              if (
+                blocked.work === this.workFingerprint(batches, category) &&
+                blocked.usage === this.usageFingerprint(usage, blocked.exceeded)
+              ) {
+                quotaBlocked = true;
+                for (const dimension of blocked.exceeded) quota.add(dimension);
+                blockedCategories.add(category);
+                continue;
+              }
+              this.store.clearQuota(scope, category);
+            }
+          }
+          if (dispatched >= 20) {
+            more = true;
+            break;
+          }
+          dispatched++;
           try {
             const result = await this.send(current, batch, signal, approvedRemaining);
             if (result === "staging") staging = true;
-            if (result === "quota") quota = true;
             if (result === "ok" && approvedRemaining) {
               const removed = new Set(
                 batch.filter((row) => row.digest === null).map((row) => row.path),
@@ -903,6 +1040,34 @@ export class SyncLoop {
               break;
             }
           } catch (error) {
+            if (error instanceof RemoteSyncError && error.code === "sync_quota_exceeded") {
+              const usage = await this.quotaUsage(current, signal);
+              const projected = this.exceededQuota(current, batch, usage);
+              const exceeded = error.exceeded?.length ? error.exceeded : projected;
+              const capacityChanged =
+                !!error.exceeded?.length &&
+                error.exceeded.every(
+                  (dimension) =>
+                    (dimension === "bytes" &&
+                      usage.limitBytes !== undefined &&
+                      !projected.includes("bytes")) ||
+                    (dimension === "files" &&
+                      usage.fileCount !== undefined &&
+                      usage.fileLimit !== undefined &&
+                      !projected.includes("files")),
+                );
+              if (capacityChanged) quotaChanged = true;
+              else
+                this.store.blockQuota(scope, category, {
+                  work: this.workFingerprint(batches.slice(index), category),
+                  usage: this.usageFingerprint(usage, exceeded),
+                  exceeded,
+                });
+              for (const dimension of exceeded) quota.add(dimension);
+              quotaBlocked = true;
+              blockedCategories.add(category);
+              continue;
+            }
             if (error instanceof RemoteSyncError && error.code === "sync_reset_required") {
               needsReset = true;
               break;
@@ -923,8 +1088,7 @@ export class SyncLoop {
           await this.apply.preserveStale(scope);
           continue;
         }
-        if (batches.length > 20 && !quota && !staging && !changed && allowed)
-          return { status: "syncing" };
+        if (more && !staging && !changed) return { status: "syncing" };
         if (brake && !allowed)
           return {
             status: "needs-attention",
@@ -932,7 +1096,13 @@ export class SyncLoop {
             deletes: brake,
           };
         if (staging) return { status: "needs-attention", reason: "staging" };
-        if (quota) return { status: "needs-attention", reason: "quota" };
+        if (quotaChanged && pass === 0) continue;
+        if (quotaBlocked)
+          return {
+            status: "needs-attention",
+            reason: "quota",
+            ...(quota.size ? { exceeded: [...quota] } : {}),
+          };
         if (changed && pass === 2) return { status: "needs-attention", reason: "changing" };
       }
       return { status: "syncing" };
@@ -942,10 +1112,22 @@ export class SyncLoop {
       if (error instanceof SyncStagingLimitError)
         return { status: "needs-attention", reason: "staging" };
       if (error instanceof RemoteSyncError) {
+        if (error.code === "rate_limited") {
+          try {
+            const retry = this.store.throttle(scope, this.now(), error.retryAfterMs);
+            return {
+              status: "needs-attention", reason: "throttled",
+              retryAt: new Date(retry.retryAt).toISOString(),
+            };
+          } catch (failure) {
+            if (failure instanceof InactiveSyncBindingError) return { status: "paused" };
+            return { status: "needs-attention", reason: "local-error" };
+          }
+        }
         if (error.code === "sync_project_not_found")
           return { status: "paused", reason: "project-unavailable" };
         if (error.code === "sync_quota_exceeded")
-          return { status: "needs-attention", reason: "quota" };
+          return { status: "needs-attention", reason: "quota", exceeded: error.exceeded };
         if (error.code === "auth_required" || error.code === "auth")
           return { status: "needs-attention", reason: "auth" };
         if (error.code === "offline" || error.code === "service_unavailable")

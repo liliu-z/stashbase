@@ -1,15 +1,38 @@
-import type { SyncSettingsPort } from '@/features/settings/application/sync-ports';
+import {
+  SyncRequestError,
+  type SyncQuotaDimension,
+  type SyncSettingsPort,
+} from '@/features/settings/application/sync-ports';
 import type { HttpClient } from '@/platform/http/client';
 import {
   syncStatusSchema,
   syncSummariesSchema,
   syncPreviewSchema,
   syncUsageSchema,
+  syncPublishedProjectsSchema,
+  syncUnpublishReviewSchema,
   syncHistorySchema,
   syncAgentAccessSchema,
   syncAgentReferenceSchema,
   type SyncAction,
 } from '@/protocols/http/file-sync';
+
+function checkResponse(response: { status: number; body: unknown }) {
+  if (response.status >= 400) {
+    const body = response.body as { code?: string; exceeded?: unknown } | null;
+    const exceeded = Array.isArray(body?.exceeded)
+      ? body.exceeded.filter(
+          (value): value is SyncQuotaDimension =>
+            value === 'projects' || value === 'files' || value === 'bytes',
+        )
+      : undefined;
+    throw new SyncRequestError(
+      typeof body?.code === 'string' ? body.code : 'local-error',
+      exceeded,
+    );
+  }
+  return response.body;
+}
 
 export function createSyncSettingsAdapter(http: HttpClient, registered = false): SyncSettingsPort {
   const request = async (root: string, body: SyncAction, signal: AbortSignal, scope?: string) => {
@@ -20,13 +43,29 @@ export function createSyncSettingsAdapter(http: HttpClient, registered = false):
       body: { ...body, ...(scope ? { scope } : {}) },
       signal,
     });
-    if (response.status >= 400) {
-      const code = (response.body as { code?: string } | null)?.code;
-      throw new Error(typeof code === 'string' ? code : 'local-error');
-    }
-    return response.body;
+    return checkResponse(response);
   };
+  const published = async (body: Record<string, unknown>, signal: AbortSignal) =>
+    checkResponse(
+      await http.request({ path: '/api/file-sync/published', method: 'POST', body, signal }),
+    );
   return {
+    async publishedProjects(accountGeneration, signal) {
+      return syncPublishedProjectsSchema.parse(
+        await published({ action: 'published-projects', accountGeneration }, signal),
+      );
+    },
+    async unpublishReview(accountGeneration, project, signal) {
+      return syncUnpublishReviewSchema.parse(
+        await published({ action: 'unpublish-review', accountGeneration, project }, signal),
+      );
+    },
+    async unpublish(accountGeneration, project, reviewId, acknowledgeLoss, signal) {
+      await published(
+        { action: 'unpublish', accountGeneration, project, reviewId, acknowledgeLoss },
+        signal,
+      );
+    },
     async summaries(signal) {
       const response = await http.request({ path: '/api/file-sync/projects', signal });
       if (response.status >= 400) throw new Error('local-error');

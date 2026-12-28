@@ -19,6 +19,7 @@ export const syncActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("enable"),
     previewId: id,
+    discardPending: z.boolean().optional(),
     selection: z.union([
       z.object({ name: z.string().trim().min(1).max(200) }),
       z.object({ project: id }),
@@ -40,21 +41,36 @@ export const syncActionSchema = z.discriminatedUnion("action", [
     expectedVersion: counter,
     copy: z.boolean(),
   }),
-  z.object({ action: z.literal("delete-cloud"), project: id }),
+]);
+export const syncPublishedActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("published-projects") }),
+  z.object({ action: z.literal("unpublish-review"), project: id }),
+  z.object({ action: z.literal("unpublish"), project: id, reviewId: id, acknowledgeLoss: z.boolean() }),
 ]);
 export type SyncAction = z.infer<typeof syncActionSchema>;
 const syncStatus = z.enum(["synced", "syncing", "offline", "paused", "needs-attention"]);
+const firstTransferProgress = z.object({
+  filesTransferred: z.number().int().nonnegative(),
+  totalFiles: z.number().int().nonnegative(),
+  bytesTransferred: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+});
+const quotaDimensions = z.array(z.enum(["projects", "files", "bytes"]));
 export const syncSummariesSchema = z.object({
   available: z.boolean(),
   accountGeneration: z.string().nullable(),
   projects: z.array(z.object({
     root: z.string(),
     scope: z.string(),
+    pendingPublication: z.object({ name: z.string(), createdAt: z.string(), project: id.optional() }).optional(),
     binding: z.object({
       status: syncStatus,
       reason: z.string().optional(),
       foreign: z.boolean().optional(),
       checkedAt: z.string().optional(),
+      progress: firstTransferProgress.optional(),
+      exceeded: quotaDimensions.optional(),
+      retryAt: z.string().optional(),
     }).nullable(),
   })),
 });
@@ -64,6 +80,7 @@ export const syncStatusSchema = z.object({
   scope: z.string().optional(),
   account: z.string().optional(),
   detached: z.number().int().optional(),
+  pendingPublication: z.object({ name: z.string(), createdAt: z.string(), project: id.optional() }).optional(),
   binding: z
     .object({
       project: id.optional(),
@@ -71,6 +88,9 @@ export const syncStatusSchema = z.object({
       reason: z.string().optional(),
       foreign: z.boolean().optional(),
       checkedAt: z.string().optional(),
+      progress: firstTransferProgress.optional(),
+      exceeded: quotaDimensions.optional(),
+      retryAt: z.string().optional(),
       deletes: review.optional(),
       pending: z.number().optional(),
       skips: z.array(z.object({ nativePath: z.string(), reason: z.string() })).optional(),
@@ -83,6 +103,18 @@ export const syncUsageSchema = z.object({
   usedBytes: counter,
   limitBytes: counter,
   projectCount: z.number().int(),
+  projectLimit: z.number().int().optional(),
+  fileCount: z.number().int().optional(),
+  fileLimit: z.number().int().optional(),
+});
+const publishedProject = z.object({
+  id, name: z.string(), createdAt: z.string().optional(), fileCount: z.number().int().optional(),
+  boundRoot: z.string().optional(), bindingPaused: z.boolean().optional(),
+});
+export const syncPublishedProjectsSchema = z.object({ projects: z.array(publishedProject), usage: syncUsageSchema });
+export const syncUnpublishReviewSchema = z.object({
+  reviewId: id, account: z.string(), project: publishedProject,
+  unverifiedCount: z.number().int().nonnegative().nullable(), sampleUnverifiedPaths: z.array(z.string()).optional(),
 });
 export const syncPreviewSchema = z.object({
   previewId: id,
@@ -92,7 +124,11 @@ export const syncPreviewSchema = z.object({
   skippedCount: z.number(),
   skips: z.array(z.object({ path: z.string(), reason: z.string() })),
   usage: syncUsageSchema,
-  projects: z.array(z.object({ id, name: z.string() })),
+  projects: z.array(publishedProject),
+  projectedUsage: syncUsageSchema.optional(),
+  exceeded: z.array(z.enum(["projects", "files", "bytes"])).optional(),
+  connectProjectedUsage: z.record(z.string(), syncUsageSchema).optional(),
+  pendingPublication: z.object({ name: z.string(), createdAt: z.string(), project: id.optional(), canRetry: z.boolean() }).optional(),
 });
 export const syncHistorySchema = z.union([
   z.object({

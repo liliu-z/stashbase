@@ -81,7 +81,7 @@ it('opens the external apps configuration directly and can return to the Advance
   expect(screen.getByRole('button', { name: 'Configure external apps' })).toBeDefined();
 });
 
-it('discards history and cloud deletion confirmation when a binding changes in the same folder', async () => {
+it('discards history when a binding changes in the same folder', async () => {
   const port = {
     status: vi.fn().mockResolvedValue({
       available: true,
@@ -121,8 +121,6 @@ it('discards history and cloud deletion confirmation when a binding changes in t
   const browse = await screen.findAllByRole('button', { name: 'Browse' });
   await user.click(browse[0] as HTMLElement);
   await screen.findByText('old-account.md');
-  await user.click(screen.getByRole('button', { name: 'Delete cloud project' }));
-  expect(screen.getByRole('button', { name: 'Confirm deletion' })).toBeDefined();
   port.status.mockResolvedValue({
     available: true,
     scope: 'second',
@@ -132,7 +130,6 @@ it('discards history and cloud deletion confirmation when a binding changes in t
   await client.invalidateQueries({ queryKey: ['settings', 'file-sync', '/project'] });
   await screen.findByText('second@example.invalid');
   expect(screen.queryByText('old-account.md')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Confirm deletion' })).toBeNull();
 });
 
 it('requires explicit Cloud Agent permission and prepares a scoped reference instead of sending a message', async () => {
@@ -239,11 +236,11 @@ it('identifies the selected project and never falls back to a different account 
   );
   const mounted = withQueryClient(view('owner-a'));
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Preview' }));
-  await screen.findByText('Review before enabling');
+  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
+  await screen.findByRole('region', { name: 'Review and publish' });
   expect(screen.getAllByText(root).length).toBeGreaterThan(1);
   expect(port.preview).toHaveBeenCalledWith(root, 'scope-novel', expect.any(AbortSignal));
-  await user.click(screen.getByRole('button', { name: 'Enable Sync' }));
+  await user.click(screen.getByRole('button', { name: 'Publish' }));
   expect(port.mutate).toHaveBeenCalledWith(
     root,
     'scope-novel',
@@ -252,8 +249,288 @@ it('identifies the selected project and never falls back to a different account 
   );
   const Wrapper = queryWrapper(mounted.client);
   mounted.rerender(<Wrapper>{view('owner-b')}</Wrapper>);
-  await screen.findByText('Project or account changed. Reopen Sync settings.');
+  await screen.findByText('Project or account changed. Reopen Access on Mobile.');
   expect(screen.queryByText('owner@example.invalid')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review and publish' })).toBeNull();
   expect(screen.getByText(root)).toBeDefined();
+});
+
+it('blocks only new publication for known project quota, and allows exact-ID connection', async () => {
+  const usage = {
+    usedBytes: '50',
+    limitBytes: '100',
+    projectCount: 1,
+    projectLimit: 1,
+    fileCount: 1,
+    fileLimit: 10,
+  };
+  const port = {
+    status: vi.fn().mockResolvedValue({
+      available: true,
+      accountGeneration: 'owner-a',
+      account: 'owner@example.invalid',
+      scope: 'scope',
+      binding: null,
+    }),
+    preview: vi.fn().mockResolvedValue({
+      previewId: 'preview',
+      account: 'owner@example.invalid',
+      count: 1,
+      bytes: 7,
+      skippedCount: 0,
+      skips: [],
+      usage,
+      projectedUsage: { ...usage, projectCount: 2 },
+      exceeded: ['projects'],
+      projects: [
+        { id: 'exact-cloud', name: 'Novel', fileCount: 0, createdAt: '2026-12-25T00:00:00Z' },
+      ],
+    }),
+    history: vi.fn(),
+    usage: vi.fn(),
+    mutate: vi.fn().mockResolvedValue(undefined),
+  };
+  withQueryClient(
+    <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
+      <ManagedSettings
+        sync={{ root: '/novel', api: port, accountGeneration: 'owner-a', available: true }}
+        agentRuntimeApi={agentRuntimePort()}
+        onClose={vi.fn()}
+        onSectionChange={vi.fn()}
+        section="sync"
+        open
+      />
+    </AccountProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
+  const review = await screen.findByRole('region', { name: 'Review and publish' });
+  expect(within(review).getByRole('button', { name: 'Publish' })).toHaveProperty('disabled', true);
+  expect(within(review).getByRole('button', { name: 'Upgrade' })).toBeDefined();
+  await user.selectOptions(
+    within(review).getByRole('combobox', { name: 'Cloud project' }),
+    'exact-cloud',
+  );
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  expect(port.mutate).toHaveBeenCalledWith(
+    '/novel',
+    'scope',
+    { action: 'enable', previewId: 'preview', selection: { project: 'exact-cloud' } },
+    expect.any(AbortSignal),
+  );
+});
+
+it('requires acknowledgement for unknown originals, re-reviews a stale retirement, and never falls back to deletion', async () => {
+  const project = {
+    id: 'exact-cloud',
+    name: 'Novel',
+    fileCount: 0,
+    createdAt: '2026-12-25T00:00:00Z',
+  };
+  const port = {
+    status: vi.fn(),
+    history: vi.fn(),
+    usage: vi.fn(),
+    preview: vi.fn(),
+    mutate: vi.fn(),
+    publishedProjects: vi.fn().mockResolvedValue({
+      projects: [project],
+      usage: { usedBytes: '0', limitBytes: '100', projectCount: 1 },
+    }),
+    unpublishReview: vi.fn().mockResolvedValue({
+      reviewId: 'first-review',
+      account: 'owner@example.invalid',
+      project,
+      unverifiedCount: null,
+    }),
+    unpublish: vi
+      .fn()
+      .mockRejectedValueOnce(new Error('sync_precondition_failed'))
+      .mockResolvedValue(undefined),
+  };
+  withQueryClient(
+    <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
+      <ManagedSettings
+        sync={{ api: port, available: true, accountGeneration: 'owner-a' }}
+        agentRuntimeApi={agentRuntimePort()}
+        onClose={vi.fn()}
+        onSectionChange={vi.fn()}
+        section="sync"
+        open
+      />
+    </AccountProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Review Unpublish' }));
+  const review = await screen.findByRole('region', { name: 'Review Unpublish' });
+  expect(
+    within(review).getByText('Coverage is unknown. Some originals may only exist in the cloud.'),
+  ).toBeDefined();
+  const confirm = within(review).getByRole('button', { name: 'Unpublish' });
+  expect(confirm).toHaveProperty('disabled', true);
+  await user.click(within(review).getByRole('checkbox'));
+  await user.click(confirm);
+  await screen.findByText(
+    'The reviewed project changed. Review its latest files and local coverage before unpublishing.',
+  );
+  expect(port.unpublish).toHaveBeenCalledWith(
+    'owner-a',
+    'exact-cloud',
+    'first-review',
+    true,
+    expect.any(AbortSignal),
+  );
+  expect(port.mutate).not.toHaveBeenCalled();
+  port.unpublishReview.mockResolvedValue({
+    reviewId: 'new-review',
+    account: 'owner@example.invalid',
+    project,
+    unverifiedCount: 0,
+  });
+  await user.click(screen.getByRole('button', { name: 'Review Unpublish' }));
+  const newReview = await screen.findByRole('region', { name: 'Review Unpublish' });
+  await user.click(within(newReview).getByRole('button', { name: 'Unpublish' }));
+  expect(port.unpublish).toHaveBeenLastCalledWith(
+    'owner-a',
+    'exact-cloud',
+    'new-review',
+    false,
+    expect.any(AbortSignal),
+  );
+});
+
+it('reopens the review after a lost Publish reply and retries only the reviewed operation', async () => {
+  const usage = { usedBytes: '0', limitBytes: '100', projectCount: 0, projectLimit: 1 };
+  const preview = {
+    previewId: 'initial-preview',
+    account: 'owner@example.invalid',
+    count: 1,
+    bytes: 7,
+    skippedCount: 0,
+    skips: [],
+    usage,
+    projects: [],
+  };
+  const port = {
+    status: vi
+      .fn()
+      .mockResolvedValue({
+        available: true,
+        accountGeneration: 'owner-a',
+        account: 'owner@example.invalid',
+        scope: 'scope',
+        binding: null,
+      }),
+    preview: vi
+      .fn()
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValue({
+        ...preview,
+        previewId: 'recovery-preview',
+        usage: { ...usage, projectCount: 1 },
+        pendingPublication: { name: 'novel', createdAt: '2026-12-25T00:00:00Z', canRetry: true },
+        exceeded: ['projects'],
+      }),
+    history: vi.fn(),
+    usage: vi.fn(),
+    mutate: vi.fn().mockRejectedValueOnce(new Error('local-error')).mockResolvedValue(undefined),
+  };
+  withQueryClient(
+    <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
+      <ManagedSettings
+        sync={{ root: '/novel', api: port, accountGeneration: 'owner-a', available: true }}
+        agentRuntimeApi={agentRuntimePort()}
+        onClose={vi.fn()}
+        onSectionChange={vi.fn()}
+        section="sync"
+        open
+      />
+    </AccountProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Review and publish' }));
+  await user.click(await screen.findByRole('button', { name: 'Publish' }));
+  const retry = await screen.findByRole('button', { name: 'Retry publication' });
+  expect(port.mutate).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveProperty('disabled', false);
+  await user.click(retry);
+  expect(port.mutate).toHaveBeenLastCalledWith(
+    '/novel',
+    'scope',
+    { action: 'enable', previewId: 'recovery-preview', selection: { name: 'novel' } },
+    expect.any(AbortSignal),
+  );
+});
+
+it('pauses a bound project before reviewing Unpublish and lets the user resume after cancelling', async () => {
+  const project = { id: 'exact-cloud', name: 'Novel', boundRoot: '/novel', bindingPaused: false };
+  const status = {
+    available: true,
+    accountGeneration: 'owner-a',
+    account: 'owner@example.invalid',
+    scope: 'scope',
+    binding: { project: 'exact-cloud', status: 'synced' as const },
+  };
+  const port = {
+    status: vi
+      .fn()
+      .mockResolvedValueOnce(status)
+      .mockResolvedValue({ ...status, binding: { ...status.binding, status: 'paused' } }),
+    history: vi.fn(),
+    usage: vi.fn(),
+    preview: vi.fn(),
+    mutate: vi.fn().mockResolvedValue(undefined),
+    publishedProjects: vi
+      .fn()
+      .mockResolvedValue({
+        projects: [project],
+        usage: { usedBytes: '0', limitBytes: '100', projectCount: 1 },
+      }),
+    unpublishReview: vi
+      .fn()
+      .mockResolvedValue({
+        reviewId: 'review',
+        account: 'owner@example.invalid',
+        project: { ...project, bindingPaused: true },
+        unverifiedCount: 1,
+      }),
+    unpublish: vi.fn(),
+  };
+  withQueryClient(
+    <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
+      <ManagedSettings
+        sync={{ api: port, available: true, accountGeneration: 'owner-a' }}
+        agentRuntimeApi={agentRuntimePort()}
+        onClose={vi.fn()}
+        onSectionChange={vi.fn()}
+        section="sync"
+        open
+      />
+    </AccountProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Pause and review Unpublish' }));
+  const review = await screen.findByRole('region', { name: 'Review Unpublish' });
+  expect(port.mutate).toHaveBeenCalledWith(
+    '/novel',
+    'scope',
+    { action: 'pause' },
+    expect.any(AbortSignal),
+  );
+  expect(port.unpublishReview).toHaveBeenCalledWith(
+    'owner-a',
+    'exact-cloud',
+    expect.any(AbortSignal),
+  );
+  await user.click(within(review).getByRole('button', { name: 'Cancel' }));
+  expect(port.unpublish).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Resume on this device' }));
+  await waitFor(() =>
+    expect(port.mutate).toHaveBeenLastCalledWith(
+      '/novel',
+      'scope',
+      { action: 'resume' },
+      expect.any(AbortSignal),
+    ),
+  );
 });

@@ -4,11 +4,14 @@ export interface ProjectSyncRow {
   status: ProjectSyncStatus | null;
   description: string;
   settingsLabel: string;
+  manageLabel?: string;
   actionsLabel: string;
   backLabel: string;
   enableLabel?: string;
+  connectLabel?: string;
+  refresh?: { label: string; run(): void };
   toggle?: { label: string; run(): void };
   pending?: boolean;
-  open(): void;
+  open(mode?: 'publish' | 'connect'): void;
 }
 export type ProjectSyncRows = ReadonlyMap<string, ProjectSyncRow>;

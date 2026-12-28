@@ -33,4 +33,5 @@ export { AppearanceMenu } from './ui/appearance/appearance-menu';
 
 export { createSyncSettingsAdapter } from './infrastructure/sync-api';
 export { syncText, syncReason, syncStatusLabel } from './ui/sync-copy';
+export { quotaDimensions } from './ui/sync-usage';
 export type { SyncSettingsPort } from './application/sync-ports';

@@ -9,6 +9,8 @@ import {
   Cloud,
   Play,
   Pause,
+  RefreshCw,
+  Link,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -170,7 +172,20 @@ export function ProjectSyncIndicator({
 export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
   return (
     <>
-      {row.enableLabel && <MenuItem icon={Cloud} label={row.enableLabel} onSelect={row.open} />}
+      {row.enableLabel && (
+        <MenuItem icon={Cloud} label={row.enableLabel} onSelect={() => row.open('publish')} />
+      )}
+      {row.connectLabel && (
+        <MenuItem icon={Link} label={row.connectLabel} onSelect={() => row.open('connect')} />
+      )}
+      {row.refresh && (
+        <MenuItem
+          icon={RefreshCw}
+          label={row.refresh.label}
+          disabled={Boolean(row.pending)}
+          onSelect={row.refresh.run}
+        />
+      )}
       {row.toggle && (
         <MenuItem
           icon={row.status === 'paused' ? Play : Pause}
@@ -179,7 +194,12 @@ export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
           onSelect={row.toggle.run}
         />
       )}
-      <MenuItem icon={Cloud} label={row.settingsLabel} onSelect={row.open} />
+      <MenuItem
+        icon={Cloud}
+        label={row.settingsLabel}
+        {...(row.manageLabel ? { description: row.manageLabel } : {})}
+        onSelect={row.open}
+      />
     </>
   );
 }

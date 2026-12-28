@@ -7,6 +7,7 @@ import {
   syncText as t,
   syncReason,
   syncStatusLabel,
+  quotaDimensions,
   useAccountView,
   type SyncSettingsPort,
 } from '@/features/settings/public';
@@ -50,63 +51,75 @@ export function useProjectSync(api: SyncSettingsPort | undefined, settings: Sett
     generation === undefined ||
     summaries.data.accountGeneration !== generation
   ) {
-    return { rows: undefined, generation };
+    return { rows: undefined, generation, available: false };
   }
   const rows: ProjectSyncRows = new Map(
     summaries.data.projects.map((project) => {
       const binding = project.binding;
       const key = project.scope;
       const pending = inFlight.current.has(project.root);
-      const open = () => {
+      const open = (mode?: 'publish' | 'connect') => {
         if (current.current === generation)
-          settings.openProjectSync?.({ root: project.root, accountGeneration: generation });
+          settings.openProjectSync?.({
+            root: project.root,
+            accountGeneration: generation,
+            ...(mode ? { mode } : {}),
+          });
       };
+      const run = (action: 'resume' | 'pause' | 'refresh') => {
+        if (current.current !== generation || inFlight.current.has(project.root)) return;
+        const signal = signalFor(project.root);
+        inFlight.current.set(project.root, signal);
+        update((n) => n + 1);
+        failed.current.delete(project.root);
+        void api
+          .mutate(project.root, key, { action }, signal)
+          .catch(() => {
+            if (!signal.aborted && current.current === generation)
+              failed.current.set(project.root, key);
+          })
+          .finally(() => {
+            if (inFlight.current.get(project.root) === signal) {
+              inFlight.current.delete(project.root);
+              update((n) => n + 1);
+            }
+            if (!signal.aborted) {
+              void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
+              void client.invalidateQueries({ queryKey: ['settings', 'file-sync', project.root] });
+            }
+          });
+      };
+      const canChange = Boolean(binding && !binding.foreign && account?.signedIn);
       const toggle =
-        binding && !binding.foreign && account?.signedIn
+        canChange && binding
           ? {
-              label: t(binding.status === 'paused' ? 'Resume Sync' : 'Pause Sync'),
-              run: () => {
-                if (current.current !== generation || inFlight.current.has(project.root)) return;
-                const signal = signalFor(project.root);
-                inFlight.current.set(project.root, signal);
-                update((n) => n + 1);
-                failed.current.delete(project.root);
-                void api
-                  .mutate(
-                    project.root,
-                    key,
-                    {
-                      action: binding.status === 'paused' ? 'resume' : 'pause',
-                    },
-                    signal,
-                  )
-                  .catch(() => {
-                    if (!signal.aborted && current.current === generation) {
-                      failed.current.set(project.root, key);
-                    }
-                  })
-                  .finally(() => {
-                    if (inFlight.current.get(project.root) === signal) {
-                      inFlight.current.delete(project.root);
-                      update((n) => n + 1);
-                    }
-                    if (!signal.aborted) {
-                      void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
-                      void client.invalidateQueries({
-                        queryKey: ['settings', 'file-sync', project.root],
-                      });
-                    }
-                  });
-              },
+              label: t(
+                binding.status === 'paused' ? 'Resume on this device' : 'Pause on this device',
+              ),
+              run: () => run(binding.status === 'paused' ? 'resume' : 'pause'),
             }
           : undefined;
-      const status = binding?.status ?? null;
-      const reason = syncReason(binding?.reason);
+      const status = binding?.status ?? (project.pendingPublication ? 'needs-attention' : null);
+      const reason =
+        project.pendingPublication && !binding
+          ? t('Previous publication needs review')
+          : syncReason(binding?.reason);
+      const quota = quotaDimensions(binding?.exceeded);
+      const retryAt = binding?.retryAt
+        ? t('Try again after') + ' ' + new Date(binding.retryAt).toLocaleString()
+        : undefined;
       const description = [
-        status ? syncStatusLabel(status) : t('Local only'),
+        binding?.progress
+          ? t('Publishing') +
+            ` · ${binding.progress.filesTransferred.toLocaleString()} / ${binding.progress.totalFiles.toLocaleString()} ${t('files')}`
+          : status
+            ? syncStatusLabel(status)
+            : t('Local only'),
         failed.current.get(project.root) === key
           ? t('Unable to change Sync. Review settings.')
           : (reason ?? (status === 'offline' ? t('Waiting for connection') : null)),
+        quota,
+        retryAt,
         binding?.checkedAt
           ? t('Last checked') + ' ' + new Date(binding.checkedAt).toLocaleString()
           : null,
@@ -118,10 +131,28 @@ export function useProjectSync(api: SyncSettingsPort | undefined, settings: Sett
         {
           status,
           description,
-          settingsLabel: t('Sync settings'),
-          actionsLabel: t('Sync actions'),
+          settingsLabel: t('Access on Mobile'),
+          ...(binding
+            ? { manageLabel: t(status === 'needs-attention' ? 'Review pending work' : 'Manage') }
+            : {}),
+          actionsLabel: t('Access on Mobile'),
           backLabel: t('Back to projects'),
-          ...(binding ? {} : { enableLabel: t('Enable Sync') }),
+          ...(binding
+            ? {}
+            : {
+                enableLabel: t('Review and publish'),
+                connectLabel: t('Connect existing project'),
+              }),
+          ...(canChange && binding?.status !== 'paused'
+            ? {
+                refresh: {
+                  label: t(
+                    status === 'needs-attention' || status === 'offline' ? 'Retry' : 'Update now',
+                  ),
+                  run: () => run('refresh'),
+                },
+              }
+            : {}),
           ...(toggle ? { toggle } : {}),
           pending,
           open,
@@ -129,5 +160,5 @@ export function useProjectSync(api: SyncSettingsPort | undefined, settings: Sett
       ] as const;
     }),
   );
-  return { rows, generation };
+  return { rows, generation, available: true };
 }

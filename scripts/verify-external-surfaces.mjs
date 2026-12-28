@@ -262,7 +262,7 @@ function checkOfflineContracts(pkg) {
   // Sync remains opt-in and authenticated. Check the fixed transport destination
   // and route inventory without reaching a production account or storage bucket.
   const sync = fs.readFileSync(path.resolve('server/file-sync/transport.ts'), 'utf8');
-  const requiredSyncRoutes = ['/changes', '/uploads', '/commit', '/downloads', '/versions?', 'projects', 'usage'];
+  const requiredSyncRoutes = ['/changes', '/uploads', '/commit', '/downloads', '/versions?', '/unpublish', 'projects', 'usage'];
   const syncContract = sync.includes('STASHBASE_API_URL') && requiredSyncRoutes.every(route=>sync.includes(route));
   results.push(checkResult('sync-transport',syncContract?'pass':'fail',
     syncContract?'Fixed hosted origin and v1 route family present; authenticated acceptance is local':'Sync hosted transport route inventory drifted'));

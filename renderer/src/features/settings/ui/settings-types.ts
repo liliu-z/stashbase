@@ -32,7 +32,14 @@ export interface SettingsProps {
   sync?:
     | {
         api: import('@/features/settings/application/sync-ports').SyncSettingsPort;
-        root: string;
+        root?: string | undefined;
+        registeredApi?:
+          | import('@/features/settings/application/sync-ports').SyncSettingsPort
+          | undefined;
+        available?: boolean | undefined;
+        initialProject?: string | undefined;
+        initialMode?: 'publish' | 'connect' | undefined;
+        onOpenProject?: ((root: string, project?: string) => void) | undefined;
         targetGeneration?: string | null | undefined;
         accountGeneration?: string | null | undefined;
         accountScoped?: boolean | undefined;

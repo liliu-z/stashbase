@@ -41,7 +41,8 @@ export function comparisonKey(relative: string, rules: PathRules | null): string
 export function probeEntryIdentity(
   binding: RootIdentity,
   relative: string,
-): { identity: string | null; absent: boolean } {
+  includeVersion = false,
+): { identity: string | null; absent: boolean; version?: string } {
   let absolute = binding.root;
   try {
     if (directoryId(fs.statSync(binding.root, { bigint: true })) !== binding.physical)
@@ -58,7 +59,10 @@ export function probeEntryIdentity(
         (index < parts.length - 1 && !stat.isDirectory())
       )
         return { identity: null, absent: false };
-      if (index === parts.length - 1) return { identity: entryIdentity(stat), absent: false };
+      if (index === parts.length - 1) return {
+        identity: entryIdentity(stat), absent: false,
+        ...(includeVersion ? { version: fileObservationVersion(stat) } : {}),
+      };
     }
   } catch (error) {
     return {

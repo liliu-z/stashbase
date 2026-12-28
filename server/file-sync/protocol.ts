@@ -38,15 +38,25 @@ interface CommitResult {
   headSeq: string;
   results: { path: string; version: string }[];
 }
+export type QuotaDimension = "projects" | "files" | "bytes";
 export class RemoteSyncError extends Error {
   constructor(
     readonly code: string,
     readonly current: RemoteCurrent[] = [],
+    readonly exceeded?: QuotaDimension[],
+    readonly retryAfterMs?: number,
+    readonly httpStatus?: number,
   ) {
     super(code);
   }
 }
 export interface SyncTransport {
+  usage?(account: string, signal: AbortSignal): Promise<{
+    usedBytes: string;
+    limitBytes: string;
+    fileCount?: number;
+    fileLimit?: number;
+  }>;
   changes(binding: Binding, query: ChangesQuery, signal: AbortSignal): Promise<ChangesPage>;
   download(binding: Binding, row: RemoteChange, signal: AbortSignal): Promise<Uint8Array>;
   upload(

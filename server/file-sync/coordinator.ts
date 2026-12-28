@@ -44,6 +44,7 @@ interface Options {
   periodMs?: number;
   listenEvents?: boolean;
   sync?: (binding: Binding) => Promise<boolean>;
+  retryAt?: (binding: Binding) => number | undefined;
   retire?: (id?: string) => void;
 }
 
@@ -63,6 +64,7 @@ export class LocalSyncCoordinator {
   private readonly lastScanAt = new Map<string, number>();
   private readonly activity = new Map<string, number>();
   private readonly requested = new Set<string>();
+  private readonly retryWake = new Map<string, number>();
   private ticking = false;
   private closed = false;
   private closing = false;
@@ -225,9 +227,11 @@ export class LocalSyncCoordinator {
       const bindings = this.store.bindings();
       const present = new Set(bindings.map((row) => row.id));
       for (const id of this.requested) if (!present.has(id)) this.requested.delete(id);
+      for (const id of this.retryWake.keys()) if (!present.has(id)) this.retryWake.delete(id);
       for (const binding of bindings) {
         if (binding.mode !== "active" || binding.account !== this.subject) {
           this.requested.delete(binding.id);
+          this.retryWake.delete(binding.id);
           continue;
         }
         const isOpen =
@@ -242,17 +246,30 @@ export class LocalSyncCoordinator {
             : IDLE_MS);
         const elapsed = this.now() - (this.lastScanAt.get(binding.id) ?? -Infinity);
         const requested = this.requested.delete(binding.id);
+        const retryAt = this.retryWake.get(binding.id);
         if (
           requested ||
+          (retryAt !== undefined && retryAt <= this.now()) ||
           this.scans.has(binding.id) ||
           !this.lastScanAt.has(binding.id) ||
           (isOpen && elapsed >= interval)
         ) {
+          this.retryWake.delete(binding.id);
           if (!(await (this.options.sync?.(binding) ?? this.scanSlice(binding)))) {
             unfinished = true;
             this.requested.add(binding.id);
-          } else this.lastScanAt.set(binding.id, this.now());
+          } else {
+            this.lastScanAt.set(binding.id, this.now());
+            const deferred = this.options.retryAt
+              ? this.options.retryAt(binding)
+              : this.store.retryWindow(binding.account)?.retryAt;
+            if (deferred !== undefined && deferred > this.now()) {
+              this.retryWake.set(binding.id, deferred);
+            }
+          }
         }
+        const deferred = this.retryWake.get(binding.id);
+        if (deferred !== undefined) nextDelay = Math.min(nextDelay, Math.max(50, deferred - this.now()));
         if (isOpen)
           nextDelay = Math.min(
             nextDelay,

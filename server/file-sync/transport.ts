@@ -45,12 +45,19 @@ const project = z.object({
   syncEpoch: id,
   storageBytes: counter,
   updatedAt: timestamp,
+  createdAt: timestamp.optional().catch(undefined),
+  fileCount: z.number().int().nonnegative().optional().catch(undefined),
 });
 const usage = z.object({
   usedBytes: counter,
   limitBytes: counter,
   projectCount: z.number().int().nonnegative(),
+  projectLimit: z.number().int().positive().optional().catch(undefined),
+  fileCount: z.number().int().nonnegative().optional().catch(undefined),
+  fileLimit: z.number().int().positive().optional().catch(undefined),
 });
+export type HostedProject = z.infer<typeof project>;
+export type HostedUsage = z.infer<typeof usage>;
 const upload = z.discriminatedUnion("reused", [
   z.object({ uploadId: id, reused: z.literal(true), expiresAt: timestamp }),
   z.object({
@@ -96,6 +103,9 @@ const cursor = z.string().nullable();
 const error = z.object({
   code: z.string(),
   current: z.array(z.union([change, z.object({ path, absent: z.literal(true) })])).optional(),
+  exceeded: z.array(z.unknown()).optional().transform((items) => items?.filter(
+    (item): item is "projects" | "files" | "bytes" => item === "projects" || item === "files" || item === "bytes",
+  )),
 });
 export type HistoryVersion = z.infer<typeof retained>;
 
@@ -159,7 +169,7 @@ export class HostedSyncTransport implements SyncTransport {
     account: string,
     method: string,
     endpoint: string,
-    schema: z.ZodType<T>,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     signal: AbortSignal,
     body?: unknown,
   ): Promise<T> {
@@ -197,6 +207,13 @@ export class HostedSyncTransport implements SyncTransport {
         await response.body?.cancel();
         continue;
       }
+      if (response.status === 429) {
+        const header = response.headers.get("retry-after");
+        const delay = header && (/^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now());
+        await response.body?.cancel().catch(() => undefined);
+        throw new RemoteSyncError("rate_limited", [], undefined,
+          typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : undefined);
+      }
       if (response.status === 204) {
         return schema.parse(null);
       }
@@ -207,7 +224,7 @@ export class HostedSyncTransport implements SyncTransport {
         );
       } catch {
         active();
-        throw new RemoteSyncError(response.status >= 500 ? "offline" : "invalid-response");
+        throw new RemoteSyncError(response.status >= 500 ? "offline" : "invalid-response", [], undefined, undefined, response.status);
       }
       active();
       if (!response.ok) {
@@ -221,6 +238,8 @@ export class HostedSyncTransport implements SyncTransport {
                 ? parsed.data.code
                 : "invalid-response",
           parsed.success ? parsed.data.current : undefined,
+          parsed.success ? parsed.data.exceeded : undefined,
+          undefined, response.status,
         );
       }
       const parsed = schema.safeParse(value);
@@ -267,7 +286,7 @@ export class HostedSyncTransport implements SyncTransport {
   private endpoint(binding: Pick<Binding, "project">, action = "") {
     return "projects/" + encodeURIComponent(id.parse(binding.project)) + action;
   }
-  changes(binding: Binding, query: ChangesQuery, signal: AbortSignal) {
+  changes(binding: Pick<Binding, "account" | "project">, query: ChangesQuery, signal: AbortSignal) {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query))
       if (value !== undefined) params.set(key, value);
@@ -390,8 +409,8 @@ export class HostedSyncTransport implements SyncTransport {
       signal,
     );
   }
-  createProject(account: string, name: string, signal: AbortSignal) {
-    return this.request(account, "POST", "projects", z.object({ project }), signal, { name });
+  createProject(account: string, name: string, signal: AbortSignal, operationId?: string) {
+    return this.request(account, "POST", "projects", z.object({ project }), signal, { name, ...(operationId ? { operationId } : {}) });
   }
   agentAccess(binding: Pick<Binding, "account" | "project">, signal: AbortSignal) {
     return this.request(
@@ -437,8 +456,8 @@ export class HostedSyncTransport implements SyncTransport {
       { path, version, sha256, syncEpoch: binding.syncEpoch },
     );
   }
-  deleteProject(account: string, project: string, signal: AbortSignal) {
-    return this.request(account, "DELETE", this.endpoint({ project }), z.null(), signal);
+  unpublish(account: string, project: string, review: { syncEpoch: string; expectedHeadSeq: string }, signal: AbortSignal) {
+    return this.request(account, "POST", this.endpoint({ project }, "/unpublish"), z.null(), signal, review);
   }
   usage(account: string, signal: AbortSignal) {
     return this.request(account, "GET", "usage", usage, signal);

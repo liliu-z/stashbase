@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   askAbout,
@@ -27,7 +27,7 @@ import {
   refreshFolderStatus,
   useFolderStatus,
 } from '@/features/preparation/public';
-import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
+import { TitlebarAccountControls } from '@/features/settings/public';
 import type { TemplateTargetProject } from '@/features/templates/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
@@ -73,6 +73,7 @@ import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
 import { useDesktopUsage } from './composition/use-desktop-usage';
+import { WorkspaceAccountProvider } from './composition/workspace-account-provider';
 import type { AppDependencies } from './dependencies';
 import { ShellBoundary } from './shell-boundary';
 
@@ -90,30 +91,6 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
         </WorkspaceAccountProvider>
       </ShellBoundary>
     </DependencyProvider>
-  );
-}
-
-function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
-  const dependencies = useDependencies();
-  const project = useProject(dependencies.workspace.adapters.project).data;
-  return (
-    // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, and Settings all read the same open sign-in rather than
-    // each starting one of their own.
-    <AccountProvider
-      launchPromptEnabled={project === undefined ? null : project.activeFolder !== null}
-      onSignInPrompt={(signInEntry, outcome) =>
-        dependencies.recordUsage({
-          event: 'account_sign_in_prompt',
-          entry: signInEntry,
-          outcome,
-        })
-      }
-      openExternal={dependencies.documents.openExternal}
-      port={dependencies.settings.accountApi}
-    >
-      {children}
-    </AccountProvider>
   );
 }
 
@@ -503,7 +480,7 @@ function WorkspaceWindow() {
                 ) : null
               }
               settings={chrome.settings}
-              accountGeneration={projectSync.generation}
+              projectSync={projectSync}
               renderUpdatePreview={(closeDeveloper) =>
                 import.meta.env.DEV ? (
                   <UpdatePreview

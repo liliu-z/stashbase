@@ -1,7 +1,47 @@
+/** Scoped project and account publication contracts for Settings and project chrome. */
+import { FeatureError } from '@/shared/domain/feature-error';
+
+export type SyncQuotaDimension = 'projects' | 'files' | 'bytes';
 export interface SyncUsage {
   usedBytes: string;
   limitBytes: string;
   projectCount: number;
+  projectLimit?: number | undefined;
+  fileCount?: number | undefined;
+  fileLimit?: number | undefined;
+}
+export interface SyncPublishedProject {
+  id: string;
+  name: string;
+  createdAt?: string | undefined;
+  fileCount?: number | undefined;
+  boundRoot?: string | undefined;
+  bindingPaused?: boolean | undefined;
+}
+interface SyncPublishedProjects {
+  projects: SyncPublishedProject[];
+  usage: SyncUsage;
+}
+export interface SyncUnpublishReview {
+  reviewId: string;
+  account: string;
+  project: SyncPublishedProject;
+  unverifiedCount: number | null;
+  sampleUnverifiedPaths?: string[] | undefined;
+}
+interface SyncTransferProgress {
+  filesTransferred: number;
+  totalFiles: number;
+  bytesTransferred: number;
+  totalBytes: number;
+}
+export class SyncRequestError extends FeatureError {
+  constructor(
+    code: string,
+    readonly exceeded?: SyncQuotaDimension[],
+  ) {
+    super('SyncRequestError', code === 'scope-changed' ? 'scope-lost' : 'unavailable', code);
+  }
 }
 export interface SyncPreview {
   previewId: string;
@@ -11,7 +51,18 @@ export interface SyncPreview {
   skippedCount: number;
   skips: { path: string; reason: string }[];
   usage: SyncUsage;
-  projects: { id: string; name: string }[];
+  projects: SyncPublishedProject[];
+  projectedUsage?: SyncUsage | undefined;
+  connectProjectedUsage?: Record<string, SyncUsage> | undefined;
+  exceeded?: SyncQuotaDimension[] | undefined;
+  pendingPublication?:
+    | {
+        name: string;
+        createdAt: string;
+        project?: string | undefined;
+        canRetry: boolean;
+      }
+    | undefined;
 }
 type DeleteReview = { paths: { path: string; expectedVersion: string }[]; baselineCount: number };
 type RecoveryReview = { path: string; digest: string }[];
@@ -21,6 +72,9 @@ export interface SyncStatusView {
   scope?: string | undefined;
   account?: string | undefined;
   detached?: number | undefined;
+  pendingPublication?:
+    | { name: string; createdAt: string; project?: string | undefined }
+    | undefined;
   binding?:
     | {
         project?: string | undefined;
@@ -30,6 +84,9 @@ export interface SyncStatusView {
         checkedAt?: string | undefined;
         deletes?: DeleteReview | undefined;
         pending?: number | undefined;
+        progress?: SyncTransferProgress | undefined;
+        exceeded?: SyncQuotaDimension[] | undefined;
+        retryAt?: string | undefined;
         skips?: { nativePath: string; reason: string }[] | undefined;
         recovery?: RecoveryReview | undefined;
       }
@@ -42,9 +99,10 @@ interface SyncSummaries {
   projects: {
     root: string;
     scope: string;
+    pendingPublication?: SyncStatusView['pendingPublication'];
     binding: Pick<
       NonNullable<SyncStatusView['binding']>,
-      'status' | 'reason' | 'foreign' | 'checkedAt'
+      'status' | 'reason' | 'foreign' | 'checkedAt' | 'progress' | 'exceeded' | 'retryAt'
     > | null;
   }[];
 }
@@ -71,7 +129,12 @@ export type SyncHistory =
       currentVersion: string;
     };
 export type SyncAction =
-  | { action: 'enable'; previewId: string; selection: { name: string } | { project: string } }
+  | {
+      action: 'enable';
+      previewId: string;
+      selection: { name: string } | { project: string };
+      discardPending?: boolean | undefined;
+    }
   | { action: 'pause' | 'resume' | 'disconnect' | 'refresh' | 'recover-detached' }
   | { action: 'approve'; review: DeleteReview }
   | { action: 'recover'; reviewed: RecoveryReview }
@@ -81,9 +144,24 @@ export type SyncAction =
       versionId: string;
       expectedVersion: string;
       copy: boolean;
-    }
-  | { action: 'delete-cloud'; project: string };
+    };
 export interface SyncSettingsPort {
+  publishedProjects?(
+    accountGeneration: string | null,
+    signal: AbortSignal,
+  ): Promise<SyncPublishedProjects>;
+  unpublishReview?(
+    accountGeneration: string | null,
+    project: string,
+    signal: AbortSignal,
+  ): Promise<SyncUnpublishReview>;
+  unpublish?(
+    accountGeneration: string | null,
+    project: string,
+    reviewId: string,
+    acknowledgeLoss: boolean,
+    signal: AbortSignal,
+  ): Promise<void>;
   summaries?(signal: AbortSignal): Promise<SyncSummaries>;
   agentAccess?(
     root: string,

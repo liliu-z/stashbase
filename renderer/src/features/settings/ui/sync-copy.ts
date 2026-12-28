@@ -19,6 +19,116 @@ const zh: Record<string, string> = {
   'Cloud Agent permission is required.': '需要云端 Agent 访问权限。',
   'Select the StashBase Agent in this project first.': '请先在此项目中选择 StashBase Agent。',
 
+  'Access on Mobile': '手机访问',
+  Account: '账户',
+  'Account usage': '账户用量',
+  'Affected limit unknown': '无法确定哪项超出限额',
+  'After connecting': '连接后',
+  'After publishing': '发布后',
+  After: '预计',
+  Current: '当前',
+  Limit: '限额',
+  'All current cloud originals were verified locally.': '所有当前云端原件均已在本地验证。',
+  'An existing project uses no additional project slot. Net file and storage changes will be checked during synchronization.':
+    '连接现有项目不会占用额外项目名额。同步时会检查文件及存储用量的净变化。',
+  'Back to project': '返回项目',
+  'Back to published projects': '返回已发布项目',
+  'Changes on your phone will update files in this folder. Local changes will also update published files.':
+    '手机上的修改将更新此文件夹中的文件，本地修改也将更新已发布的文件。',
+  'Checking published projects…': '正在检查已发布项目…',
+  'Choose a registered local project to review the connection.': '选择已注册的本地项目以检查连接。',
+  'Confirm Unpublish': '确认取消发布',
+  'Confirm reviewed scope': '确认已审核的范围',
+  'Connect existing project': '连接现有项目',
+  'Connect folder': '连接文件夹',
+  Connect: '连接',
+  Connected: '已连接',
+  'Coverage is unknown. Some originals may only exist in the cloud.':
+    '本地覆盖情况未知，部分原件可能仅存在于云端。',
+  'Creation time unknown': '创建时间未知',
+  'Disconnect this folder': '断开此文件夹的连接',
+  'Eligible files': '符合条件的文件',
+  'File count unknown': '文件数量未知',
+  'Files remain available offline. The service can read published files.':
+    '文件在离线时仍可使用，服务端可以读取已发布的文件。',
+  'First transfer': '首次传输',
+  'I reviewed the account projects and am choosing a new publication or connection.':
+    '我已检查账户中的项目，并明确选择新的发布或连接。',
+  'I understand I will lose cloud access to originals that may not be saved elsewhere.':
+    '我了解可能失去尚未在其他位置保存的原件的云端访问权限。',
+  'Live files': '现有文件',
+  'Local originals': '本地原件',
+  Manage: '管理',
+  'Manage published projects': '管理已发布项目',
+  'No connected folder': '无已连接文件夹',
+  'No published projects': '暂无已发布项目',
+  'Pause on this device': '在此设备暂停',
+  'Plan limit reached': '已达到方案限额',
+  'Pause and review Unpublish': '暂停并审核取消发布',
+  'Review pauses this folder, and it stays paused if you cancel or the review fails. You can resume at any time.':
+    '审核会暂停此文件夹。即使取消或审核失败，文件夹也将保持暂停。您可以随时恢复。',
+  'Review this folder and published projects before retrying.':
+    '重试前请审核此文件夹和已发布项目。',
+  'Previous publication needs review': '上次发布需要审核',
+  'Projected usage unknown': '预计用量未知',
+  'Published projects': '已发布项目',
+  'Published projects use account capacity even when paused or disconnected.':
+    '已发布项目即使暂停或断开连接也仍占用账户容量。',
+  Publishing: '正在发布',
+  'Publishing is enabled separately for each project.': '每个项目单独启用发布。',
+  'Register a local project in Welcome first, then return to connect it.':
+    '请先在欢迎页注册本地项目，然后返回连接。',
+  'Resume on this device': '在此设备恢复',
+  'Review pending work': '审核待处理工作',
+  Retry: '重试',
+  'Review Unpublish': '审核取消发布',
+  'Review and publish': '审核并发布',
+  'Review and retire the cloud project on all devices, while keeping local files.':
+    '审核并取消所有设备上的云端项目，同时保留本地文件。',
+  'Review connection': '审核连接',
+  'Select a local project': '选择本地项目',
+  'Selected project unavailable': '所选项目不可用',
+  'Select a cloud project': '选择云端项目',
+  Storage: '存储空间',
+  'The project must be reviewed again if local coverage or cloud contents change.':
+    '本地覆盖情况或云端内容变化后必须重新审核项目。',
+  'Try again after': '重试时间',
+  'Two-way changes': '双向更新',
+  'Unable to check published projects. Try again online.': '无法检查已发布项目，请联网重试。',
+  Unknown: '未知',
+  Unpublish: '取消发布',
+  'Unpublish ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued file links may last up to 15 minutes.':
+    '取消发布后，所有设备及关联聊天项目均无法访问云端文件。本地文件、待处理编辑和聊天记录仍保留。已签发的文件链接可能继续有效最多 15 分钟。',
+  'Update now': '立即更新',
+  Upgrade: '升级',
+  'cloud files are missing or unverified locally.': '个云端文件在本地缺失或未经验证。',
+  files: '个文件',
+  'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. Publishing is private to your account. The service can read published files.':
+    '包含 AGENTS.md 和 CLAUDE.md。隐藏路径、凭据、构建目录、嵌套项目、链接、占位文件以及超过 50 MB 的文件会被排除或跳过。发布内容仅供您的账户访问，服务端可以读取已发布文件。',
+  'Publish this project privately to your StashBase account and work on its files from your phone.':
+    '将此项目私密发布到 StashBase 账户，以便在手机上使用项目文件。',
+  'A cloud project was identified. Connect to that exact project.':
+    '已识别一个云端项目，请连接到该确切项目。',
+  'Retry the same reviewed publication to recover its result.':
+    '重试同一次已审核的发布以恢复其结果。',
+  'The previous result could not be verified. Inspect published projects before choosing a new action.':
+    '无法验证上次发布结果。请检查已发布项目，再选择新的操作。',
+  Publish: '发布',
+  'Retry publication': '重试发布',
+  'Sync first': '先同步',
+  'Project or account changed. Reopen Access on Mobile.':
+    '项目或账户已更改，请重新打开手机访问设置。',
+  'Loading project settings…': '正在加载项目设置…',
+  'Transfer temporarily limited. Pending work will resume when available.':
+    '传输暂时受限，待处理工作将在限额恢复后继续。',
+  'The reviewed project changed. Review its latest files and local coverage before unpublishing.':
+    '已审核的项目发生变化。取消发布前请重新审核最新文件及本地覆盖情况。',
+  'Publication quota reached. Review account usage.': '发布配额已满，请查看账户用量。',
+  'Published project creation needs review. Review this folder and published projects again.':
+    '已发布项目的创建需要审核，请重新审核此文件夹及已发布项目。',
+  Published: '已发布',
+  'The reviewed project changed. Review the folder again before continuing.':
+    '已审核的项目发生变化，请重新审核此文件夹后继续。',
   Sync: '同步',
   'Project Sync': '项目同步',
   'Sync settings': '同步设置',
@@ -146,7 +256,7 @@ export function syncText(value: string): string {
 }
 
 const statusLabels: Record<string, string> = {
-  synced: 'Synced',
+  synced: 'Published',
   syncing: 'Syncing',
   offline: 'Offline',
   paused: 'Paused',
@@ -156,7 +266,14 @@ const reasons: Record<string, string> = {
   'bulk-delete': 'Review the files selected for deletion.',
   'dirty-editor': 'Save or close the open draft to continue.',
   'conflict-copy': 'Review the conflict copies in the project.',
-  quota: 'Storage quota reached. Reduce the files or free cloud storage.',
+  quota: 'Publication quota reached. Review account usage.',
+  sync_quota_exceeded: 'Publication quota reached. Review account usage.',
+  throttled: 'Transfer temporarily limited. Pending work will resume when available.',
+  sync_precondition_failed:
+    'The reviewed project changed. Review its latest files and local coverage before unpublishing.',
+  'preview-expired': 'The reviewed project changed. Review the folder again before continuing.',
+  'publication-review-required':
+    'Published project creation needs review. Review this folder and published projects again.',
   'local-review': 'Review the skipped or unavailable files.',
   recovery: 'Review local-only files before uploading again.',
   auth: 'Sign in to continue Sync.',
