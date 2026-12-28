@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+import { filesFailure } from '@/features/workspace/application/failure-messages';
 import { createHttpClient, type HttpClient } from '@/platform/http/client';
 import { errorDiagnostic } from '@/protocols/http/telemetry';
 import { listing, listingFile } from '@/test/fakes/workspace';
@@ -202,6 +203,28 @@ describe('files API', () => {
     await expect(
       api.renameEntry('/project/notes', { kind: 'file', path: 'a.md' }, 'b', signal),
     ).rejects.toMatchObject({ kind: 'entry-unsupported' });
+  });
+
+  it('says a folder was kept because a file in it is open elsewhere', async () => {
+    const client: HttpClient = {
+      request: vi.fn().mockResolvedValue({
+        body: { code: 'FILE_IN_USE', error: '"Plan.docx" is open in another program.' },
+        status: 409,
+      }),
+    };
+    const refused = await createFilesAdapter(client)
+      .deleteEntry(
+        '/project/notes',
+        { kind: 'folder', path: 'drafts' },
+        new AbortController().signal,
+      )
+      .catch((error: unknown) => error);
+
+    expect(filesFailure(refused).message).toBe(
+      'A file in this folder is open in another app. Close it and try again. Nothing was deleted.',
+    );
+    // A refusal is an answer, so no receipt is asked for.
+    expect(client.request).toHaveBeenCalledTimes(1);
   });
 
   it('moves a file or folder into a folder by naming only the destination', async () => {
