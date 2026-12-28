@@ -45,7 +45,21 @@ it('evaluates accepts against the root transaction across appended transactions'
         new Plugin({
           appendTransaction(transactions, _oldState, newState) {
             if (!transactions.some((tr) => tr.getMeta('allowed') === true)) return null;
-            return newState.tr.insertText('!', newState.doc.content.size - 1);
+            return newState.tr.insertText('!', newState.doc.content.size - 1).setMeta('hop', 1);
+          },
+        }),
+    ),
+  );
+  editor.editor.use(
+    $prose(
+      () =>
+        new Plugin({
+          appendTransaction(transactions, _oldState, newState) {
+            const firstHop = transactions.find((tr) => tr.getMeta('hop') === 1);
+            if (!firstHop) return null;
+            return newState.tr
+              .insertText('?', newState.doc.content.size - 1)
+              .setMeta('appendedTransaction', firstHop);
           },
         }),
     ),
@@ -69,7 +83,7 @@ it('evaluates accepts against the root transaction across appended transactions'
       );
     });
     expect(changes.flush()).toBe(true);
-    expect(report).toHaveBeenLastCalledWith('Allowed!\n');
+    expect(report).toHaveBeenLastCalledWith('Allowed!?\n');
   } finally {
     await editor.destroy();
     host.remove();

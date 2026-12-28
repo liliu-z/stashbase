@@ -25,6 +25,18 @@ import {
 const EDIT_SETTLE_MS = 300;
 const changeAcceptKey = new PluginKey<boolean>('STASHBASE_MARKDOWN_CHANGE_ACCEPT');
 
+function rootTransaction(transaction: Transaction): Transaction {
+  let root = transaction;
+  const seen = new Set<Transaction>();
+  while (!seen.has(root)) {
+    seen.add(root);
+    const parent = root.getMeta('appendedTransaction') as Transaction | undefined;
+    if (!parent) break;
+    root = parent;
+  }
+  return root;
+}
+
 interface MarkdownTools {
   parse(source: string): { root: SourceNode; definitions: SourceNode[] };
   parseDoc(source: string): Node;
@@ -128,10 +140,7 @@ export function watchMarkdownChanges(
           init: () => false,
           apply: (transaction, previous) => {
             if (!transaction.docChanged) return previous;
-            const root =
-              (transaction.getMeta('appendedTransaction') as Transaction | undefined) ??
-              transaction;
-            return accepts(root);
+            return accepts(rootTransaction(transaction));
           },
         },
         view: (view) => {
