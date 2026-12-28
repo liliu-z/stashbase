@@ -134,6 +134,21 @@ test('scope and type filters apply before the match budget, and per-file caps pr
   await assert.rejects(grepFolder('hit', root, { ...plain, pathPrefix: os.tmpdir() }), /outside the bound folder/);
 });
 
+test('a search scope can be one file and never reaches names that only start alike', async (t) => {
+  const root = project(t, {
+    'chap1.md': 'needle',
+    'chap1.md.txt': 'needle',
+    'chap10.md': 'needle',
+    'chapters/one.md': 'needle',
+    'chapters/two.md': 'needle',
+  });
+  const found = async (scope: string) =>
+    (await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, scope) })).files.map((file) => file.path);
+  assert.deepEqual(await found('chap1.md'), ['chap1.md']);
+  assert.deepEqual(await found('chapters/one.md'), ['chapters/one.md']);
+  assert.deepEqual(await found('chapters'), ['chapters/one.md', 'chapters/two.md']);
+});
+
 test('multi-term AND matches co-occurring terms while quoted phrases require exact adjacency', async (t) => {
   const root = project(t, {
     'both.md': 'Contract review notes.\nThe penalty clause applies after 30 days.\n',

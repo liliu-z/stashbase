@@ -448,8 +448,8 @@ const BUILTIN_TOOLS = [
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
-        'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
-        'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
+        'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to one ' +
+        'existing folder or file (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
         'the matching content, and optional heading and source line range. PDF, DOCX, PPTX, and transcribed recording hits include a `read_hint` (and `timestampMs` in milliseconds for transcripts); use `read_file` on that path to get ' +
         'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
@@ -471,9 +471,8 @@ const BUILTIN_TOOLS = [
           path_prefix: {
             type: 'string',
             description:
-              'Optional absolute path prefix (e.g. "/Users/me/notes/transcripts/"). Must remain inside ' +
-              'the effective folder scope. Matches any chunk whose source ' +
-              'starts with the prefix.',
+              'Optional absolute path of one existing folder or file (e.g. "/Users/me/notes/transcripts/" ' +
+              'or "/Users/me/notes/plan.md"). Must remain inside the effective folder scope.',
           },
           types: {
             type: 'array',
