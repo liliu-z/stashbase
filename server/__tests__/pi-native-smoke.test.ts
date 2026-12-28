@@ -259,7 +259,10 @@ test('bundled Pi completes turns through StashBase tools, approvals, attachments
   // follow-up still carries the historical files; preflight compaction must
   // not discard them before the model receives that follow-up.
   panel.command({ t: 'prompt', text: `Read the report again. ${'Additional draft context. '.repeat(21_000)}`, attachments: [pdf] });
-  assert.match((await panel.wait('error', refusalOffset)).message, /new chat with the files/i);
+  const refusalError = await panel.wait('error', refusalOffset);
+  assert.match(refusalError.message, /new chat with the files/i);
+  assert.doesNotMatch(refusalError.message, /^422:|stashbase_hosted_error/);
+  assert.deepEqual(refusalError.failure, { kind: 'context-too-large' });
   assert.equal((await panel.wait('turn-end', refusalOffset)).isError, true);
   assert.equal(requests.length - refusedCalls, 1);
 
@@ -268,7 +271,10 @@ test('bundled Pi completes turns through StashBase tools, approvals, attachments
   refuseMedia = true;
   panel.command({ t: 'prompt', text: 'Please retry reading those files' });
   assert.equal((await panel.wait('turn-end', historicalRefusal)).isError, true);
-  assert.match((await panel.wait('error', historicalRefusal)).message, /new chat with the files/i);
+  const historicalError = await panel.wait('error', historicalRefusal);
+  assert.match(historicalError.message, /new chat with the files/i);
+  assert.doesNotMatch(historicalError.message, /^422:|stashbase_hosted_error/);
+  assert.deepEqual(historicalError.failure, { kind: 'context-too-large' });
   assert.equal(requests.length - historicalCalls, 1);
   const historicalWire = JSON.stringify(requests.at(-1));
   assert.ok(historicalWire.includes(`data:application/pdf;base64,${pdfBytes.toString('base64')}`));

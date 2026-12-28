@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
-import { MAX_AGENT_ATTACHMENT_BYTES, type PreparedAgentAttachment } from './agent-attachments.ts';
+import { MAX_AGENT_ATTACHMENT_BYTES, MAX_AGENT_PDF_PAGES, type PreparedAgentAttachment } from './agent-attachments.ts';
 import { historyImageAttachment, type RestoredAttachment } from './agent-history-attachments.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { countPdfPages } from './pdf-page-count.ts';
 
 const PI_PROMPT_ENTRY = 'stashbase-prompt';
 const MARKER = /\n\n\[StashBase attachment reference ([\da-f-]{36})\]$/u;
@@ -72,7 +73,7 @@ export async function readPiPdf(file: string, signal?: AbortSignal) {
       throw new Error('The PDF path changed after approval.');
     }
     await assertPath(opened);
-    if (opened.size > MAX_AGENT_ATTACHMENT_BYTES) throw new Error('The PDF is larger than the Agent’s 8 MiB attachment limit.');
+    if (opened.size > MAX_AGENT_ATTACHMENT_BYTES) throw new Error('The PDF is larger than the Agent’s 8 MiB attachment limit. Use stashbase_read_file to read extracted text from large project PDFs in sections.');
     const bytes = Buffer.alloc(opened.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -88,6 +89,10 @@ export async function readPiPdf(file: string, signal?: AbortSignal) {
       throw new Error('The PDF changed while it was being read. Try again.');
     }
     if (bytes.subarray(0, 5).toString() !== '%PDF-') throw new Error('This file does not contain a recognized PDF header.');
+    const pages = countPdfPages(bytes);
+    if (pages !== null && pages > MAX_AGENT_PDF_PAGES) {
+      throw new Error(`${path.basename(file)} has ${pages} pages, which exceeds the Agent’s ${MAX_AGENT_PDF_PAGES}-page PDF limit. Use stashbase_read_file to read extracted text from large project PDFs in sections.`);
+    }
     return {
       content: [
         { type: 'text' as const, text: `Read PDF file: ${path.basename(file)}` },

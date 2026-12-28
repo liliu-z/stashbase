@@ -54,6 +54,8 @@ export const RUNTIME_BUDGETS = {
     maxIndexableBytes: 8 * MIB,
     /** Maximum size of a single transient chat attachment read by the built-in Agent. */
     maxAgentAttachmentBytes: 8 * MIB,
+    /** Maximum PDF pages accepted by the built-in Agent in one message or native PDF read (provider limit). */
+    maxAgentPdfPages: 100,
     /** Yield the shared Node event loop during large directory scans. */
     scanYieldEvery: 2_048,
     scanYieldMs: 20,

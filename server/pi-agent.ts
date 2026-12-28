@@ -12,7 +12,7 @@ import { classifyProjectNativeWrite, isAllowedAgentDirRead, isAllowedAgentFileRe
 import { liveSessionSet } from './agent-session-registry.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
+import { agentSessionExitEvent, agentTurnErrorEvent, agentTurnFailureFor } from './agent-turn-failure.ts';
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { reviewDefaultAgentPermissionDetail } from './default-agent-permissions.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
@@ -38,6 +38,50 @@ const sessions = liveSessionSet<PiPanelSession>();
 const closing = new Set<Promise<void>>();
 const NORMAL_MODES = new Set<AgentAccessMode>(['auto', 'turbo']);
 const DIFF_LIMIT = 512 * 1024;
+const CONTEXT_TOO_LARGE_CODES = new Set([
+  'agent_attachment_recovery_required',
+  'agent_request_size_limit',
+  'agent_context_too_large',
+]);
+
+function parseHostedErrorEnvelope(raw: string): { message: string; code?: string } | null {
+  const trimmed = raw.trim();
+  const candidates = [trimmed];
+  const firstLine = trimmed.split('\n', 1)[0]?.trim();
+  if (firstLine && firstLine !== trimmed) candidates.push(firstLine);
+  for (const entry of candidates) {
+    const json = entry.replace(/^\d{3}:?\s*/, '');
+    if (!json.startsWith('{') || !json.endsWith('}')) continue;
+    try {
+      const parsed = JSON.parse(json) as Record<string, unknown>;
+      const inner = parsed.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
+        ? parsed.error as Record<string, unknown>
+        : parsed;
+      const message = typeof inner.message === 'string' ? inner.message.trim() : '';
+      const type = typeof inner.type === 'string' ? inner.type : undefined;
+      const code = typeof inner.code === 'string' ? inner.code : undefined;
+      if (!message) continue;
+      if (type !== 'stashbase_hosted_error' && type !== 'stashbase_broker_error' && !code) continue;
+      return { message, code };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/** Unwrap Pi's `<status>: <json>` hosted-broker error string into user-facing
+ * prose while preserving machine-classified failure kinds from the code/status. */
+export function piTurnErrorEvent(raw: string): ReturnType<typeof agentTurnErrorEvent> {
+  const envelope = parseHostedErrorEnvelope(raw);
+  if (!envelope) return agentTurnErrorEvent(raw.slice(0, 2000));
+  const message = envelope.message.slice(0, 2000);
+  if (envelope.code && CONTEXT_TOO_LARGE_CODES.has(envelope.code)) {
+    return { t: 'error', message, failure: { kind: 'context-too-large' } };
+  }
+  const failure = agentTurnFailureFor(message) ?? agentTurnFailureFor(raw);
+  return { t: 'error', message, ...(failure ? { failure } : {}) };
+}
 
 const production = {
   start: startHostedAgentBroker,
@@ -268,7 +312,7 @@ export class PiPanelSession extends AgentSessionBase {
     } catch (error) {
       if (!signal.aborted && !this.disposed) {
         turn.error = errorMessage(error);
-        this.send(agentTurnErrorEvent(turn.error.slice(0, 2000)), this.dependencies.diagnostic(this.attributionId) ?? error);
+        this.send(piTurnErrorEvent(turn.error), this.dependencies.diagnostic(this.attributionId) ?? error);
       }
     } finally {
       if (turn.sawReply && !this.disposed) {

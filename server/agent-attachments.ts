@@ -7,10 +7,12 @@ import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { detectViewerFormat } from './format.ts';
 import { pptxAgentText, pptxFilePreviewFromBuffer } from './pptx-preview.ts';
+import { countPdfPages } from './pdf-page-count.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
 export const MAX_AGENT_ATTACHMENT_BYTES = RUNTIME_BUDGETS.indexing.maxAgentAttachmentBytes;
+export const MAX_AGENT_PDF_PAGES = RUNTIME_BUDGETS.indexing.maxAgentPdfPages;
 const MAX_TEXT_CHARACTERS = 200_000;
 
 export interface PreparedAgentAttachment {
@@ -34,6 +36,7 @@ export async function prepareAgentAttachments(
   const parts: PreparedAgentAttachment[] = [];
   let total = 0;
   let textLength = 0;
+  let pdfPages = 0;
   for (const reference of paths) {
     signal.throwIfAborted();
     const bytes = await readSubmittedAttachment(reference, folder, signal);
@@ -44,6 +47,18 @@ export async function prepareAgentAttachments(
     if (!bytes.length) throw new Error(`${filename} is empty. Choose a file with content.`);
     let mime = mediaType(bytes);
     let content = bytes;
+    if (mime === 'application/pdf') {
+      const pages = countPdfPages(bytes);
+      if (pages !== null) {
+        if (pages > MAX_AGENT_PDF_PAGES) {
+          throw new Error(`${filename} has ${pages} pages, which exceeds the StashBase Agent's ${MAX_AGENT_PDF_PAGES}-page PDF attachment limit. Put larger PDFs in your project folder so the agent can read them in sections, or attach a smaller excerpt.`);
+        }
+        pdfPages += pages;
+        if (pdfPages > MAX_AGENT_PDF_PAGES) {
+          throw new Error(`The attached PDFs total ${pdfPages} pages, which exceeds the StashBase Agent's ${MAX_AGENT_PDF_PAGES}-page limit per message. Put larger PDFs in your project folder so the agent can read them in sections, or attach fewer pages.`);
+        }
+      }
+    }
     if (!mime) {
       let text: string;
       const viewerFormat = detectViewerFormat(filename);

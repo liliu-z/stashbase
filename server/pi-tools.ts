@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import type { ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { fileCapabilitiesForPath } from '../shared/file-formats.ts';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
 import { createProjectOperations } from './project-operations/index.ts';
 import { currentAgentProjectFolder, withAgentProjectScope } from './project-request-scope.ts';
@@ -19,10 +20,13 @@ import { agentCliPath } from './agent-cli.ts';
 import { isPathWithinWorkspace, isProtectedProjectWriteTarget } from './agent-file-permissions.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { readPiPdf } from './pi-attachments.ts';
+import { rasterImageType } from './raster-image.ts';
 
 const exec = promisify(execFile);
 const TEXT_LIMIT = 64 * 1024;
 const FETCH_LIMIT = 5 * 1024 * 1024;
+const BINARY_SNIFF_BYTES = 8 * 1024;
+const EXTRACTABLE_BINARY_FORMAT_IDS = new Set(['docx', 'spreadsheet', 'pptx', 'audio-video']);
 const CHILD_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TMP', 'TEMP', 'TMPDIR',
   'LANG', 'LANGUAGE', 'TZ', 'TERM', 'COLORTERM', 'SHELL', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']);
 
@@ -163,6 +167,38 @@ async function searchFiles(args: string[], directory: string, signal?: AbortSign
 const ignoreDerived = ['--glob', '!**/.derived/**', '--glob', '!.*.{pdf,docx,mp3,m4a,wav,flac}.md',
   '--glob', '!**/.stashbase/**'];
 
+/** Refuse raw UTF-8 reads of binary documents so Pi redirects to `stashbase_read_file`
+ * instead of dumping garbled ZIP/binary bytes into model context. */
+export async function assertPiNativeReadable(resolvedPath: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  const capability = fileCapabilitiesForPath(resolvedPath);
+  if (capability && EXTRACTABLE_BINARY_FORMAT_IDS.has(capability.id)) {
+    const ext = path.extname(resolvedPath).toLowerCase() || capability.id;
+    throw new Error(`Cannot read binary ${ext} file with the raw read tool. Call stashbase_read_file to read extracted text, tables, slides, or transcripts from project files.`);
+  }
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(resolvedPath, flags);
+  } catch {
+    return; // Missing or non-openable paths fall through to approvedPiFileInput's standard error.
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size === 0) return;
+    const head = Buffer.alloc(Math.min(stat.size, BINARY_SNIFF_BYTES));
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    const sample = head.subarray(0, bytesRead);
+    const image = rasterImageType(sample);
+    if (image && image !== 'image/avif') return;
+    if (sample.includes(0)) {
+      throw new Error(`Cannot read binary file "${path.basename(resolvedPath)}" with the raw read tool. Use stashbase_read_file for supported project documents.`);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function piLocalTools(options: {
   folder: string;
   home: string;
@@ -181,8 +217,10 @@ export async function piLocalTools(options: {
   const read = sdk.createReadToolDefinition(folder);
   const write = sdk.createWriteToolDefinition(folder);
   const edit = sdk.createEditToolDefinition(folder);
-  const native = [sdk.defineTool({ ...read, description: `${read.description} PDFs are sent as complete file attachments up to 8 MiB, without line offsets.`, async execute(id, args, signal, update, ctx) {
-    if (/\.pdf$/i.test(args.path)) return readPiPdf(approvedPiNativePath(folder, args.path), signal);
+  const native = [sdk.defineTool({ ...read, description: `${read.description} PDFs are sent as complete file attachments up to 8 MiB and 100 pages, without line offsets. For DOCX, spreadsheets, PPTX, and audio/video files, call stashbase_read_file instead.`, async execute(id, args, signal, update, ctx) {
+    const resolved = approvedPiNativePath(folder, args.path);
+    if (fileCapabilitiesForPath(resolved)?.id === 'pdf') return readPiPdf(resolved, signal);
+    await assertPiNativeReadable(resolved, signal);
     return read.execute(id, await approvedPiFileInput(folder, args, false), signal, update, ctx);
   } }), sdk.defineTool({ ...write, async execute(id, args, signal, update, ctx) {
     return write.execute(id, await approvedPiFileInput(folder, args, true), signal, update, ctx);

@@ -285,7 +285,8 @@ const EXPECTED_TURN_FAILURE_KINDS = new Set([
 
 function isNativeReadRedirect(content: string): boolean {
   const prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
-  return /^StashBase has (?:worksheet tables|extracted Markdown) ready for this\b/i.test(prefix);
+  return /^StashBase has (?:worksheet tables|extracted Markdown) ready for this\b/i.test(prefix)
+    || /^Cannot read binary \.[a-z0-9]+ file with the raw read tool\.\s+Call stashbase_read_file\b/i.test(prefix);
 }
 
 function isExpectedSteerDeferral(message: string | undefined): boolean {
