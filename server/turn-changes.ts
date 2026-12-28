@@ -113,11 +113,37 @@ interface RecordedTurn {
 
 /** The last scan of each folder, so an unchanged file is not read again on the
  *  next prompt. Each scan builds its own map and replaces this one, so two
- *  sessions scanning the same folder never see each other's half-done work. */
+ *  sessions scanning the same folder never see each other's half-done work. A
+ *  scan that runs out of time adds what it read, so a larger project can finish
+ *  on a later prompt instead of starting over on each one. */
 const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 
 /** Insertion order is end order, which the per-folder retention relies on. */
 const recordedTurns = new Map<string, RecordedTurn>();
+
+/** Retain entries read before a timeout alongside earlier cached reads without
+ *  letting repeated aborted scans grow past the per-folder tracking bounds. */
+function mergePartialScanCache(
+  previous: ReadonlyMap<string, ScannedFile> | undefined,
+  partial: ReadonlyMap<string, ScannedFile>,
+): Map<string, ScannedFile> {
+  const merged = new Map<string, ScannedFile>();
+  let bytes = 0;
+  for (const [abs, file] of partial) {
+    if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+    merged.set(abs, file);
+    bytes += file.size;
+  }
+  if (previous) {
+    for (const [abs, file] of previous) {
+      if (merged.has(abs)) continue;
+      if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+      merged.set(abs, file);
+      bytes += file.size;
+    }
+  }
+  return merged;
+}
 
 function isUnderUnreadableDir(folder: string, absPath: string, unreadableDirs: ReadonlySet<string>): boolean {
   if (unreadableDirs.size === 0) return false;
@@ -137,7 +163,7 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
   const unreadableDirs = new Set<string>();
   let hadReadError = false;
   let bytes = 0;
-  await walkMarkdownSourcesAsync(folder, async (rel, full) => {
+  const scanFile = async (rel: string, full: string): Promise<void> => {
     signal?.throwIfAborted();
     const abs = filesystemPath.join(folder, rel);
     let stat: fs.Stats;
@@ -184,13 +210,22 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
     }
     files.set(abs, file);
     bytes += file.size;
-  }, {
-    signal,
-    onUnreadableDir: (rel) => {
-      unreadableDirs.add(rel);
-      hadReadError = true;
-    },
-  });
+  };
+  try {
+    await walkMarkdownSourcesAsync(folder, scanFile, {
+      signal,
+      onUnreadableDir: (rel) => {
+        unreadableDirs.add(rel);
+        hadReadError = true;
+      },
+    });
+  } catch (err: unknown) {
+    // Every reuse checks mtime and size, so entries from a partial scan are safe.
+    if (signal?.aborted && files.size > 0) {
+      scanCache.set(folder, mergePartialScanCache(scanCache.get(folder), files));
+    }
+    throw err;
+  }
   const incomplete = hadReadError || unreadableDirs.size > 0;
   if (!incomplete) scanCache.set(folder, files);
   return { files, untracked, unreadableDirs, incomplete };
