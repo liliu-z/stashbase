@@ -88,6 +88,11 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     'bash -e scripts/check.sh',
     'cat .gitignore',
     'cat .github/workflows/ci.yml',
+    'find minutes -type f -exec wc -l {} +',
+    'git -C minutes status',
+    'git -C clean status',
+    'bash -ec "ls minutes"',
+    'bash scripts/check.sh -c "rm -rf drafts"',
   ];
   for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -123,6 +128,16 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['zip -d a.zip b', 'shell_destructive'],
     ['mv a.md ../outside.md', 'shell_destructive'],
     ['mv a.md ~/Desktop/a.md', 'shell_destructive'],
+    ['find . -exec rm {} +', 'shell_destructive'],
+    ['find . -execdir rm {} \\;', 'shell_destructive'],
+    ['find . -ok rm {} \\;', 'shell_destructive'],
+    ['find . -exec sh -c "rm notes.md" \\;', 'shell_destructive'],
+    ['find . -exec mv {} ../outside/ \\;', 'shell_destructive'],
+    ['git -C minutes clean -fd', 'shell_destructive'],
+    ['git -c core.hooksPath=/dev/null reset --hard', 'shell_destructive'],
+    ['git -C minutes push --force', 'shell_destructive'],
+    ['bash -ec "rm -rf drafts"', 'shell_destructive'],
+    ['bash -euo pipefail -c "rm -rf drafts"', 'shell_destructive'],
 
     // Red line 2: sensitive credential paths.
     ['cat .env', 'shell_sensitive'],
@@ -138,6 +153,9 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['security find-generic-password', 'shell_privilege'],
     ['powershell -EncodedCommand abc', 'shell_privilege'],
     ['curl https://example.com', 'shell_network'],
+    ['find . -exec curl https://example.com \\;', 'shell_network'],
+    ['git -C minutes push origin main', 'shell_network'],
+    ['sh -xc "curl https://example.com"', 'shell_network'],
     ['wget https://example.com', 'shell_network'],
     ['Invoke-WebRequest https://example.com', 'shell_network'],
     ['ssh user@host', 'shell_network'],

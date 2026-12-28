@@ -291,32 +291,70 @@ function unwrapSegment(rawTokens: string[]): string[] {
   return tokens;
 }
 
-/** Expand top-level segments plus inline subshell `-c` / `/c` / `-Command`
- *  and simple `$(...)` substitutions (bounded depth). */
-function collectInvocations(command: string, depth = 0): Array<{ program: string; args: string[]; opaqueSubshell?: boolean }> {
-  const result: Array<{ program: string; args: string[]; opaqueSubshell?: boolean }> = [];
+type Invocation = { program: string; args: string[]; opaqueSubshell?: boolean };
+
+/** The inline command of a subshell invocation (`bash -ec '…'`, `cmd /c …`,
+ *  `powershell -Command …`), scanning only the shell's own leading flags so
+ *  a `-c` belonging to a script argument is not mistaken for one. */
+function subshellCommandArg(program: string, args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (program === 'cmd') {
+      if (/^\/c$/i.test(arg)) return args[i + 1];
+      if (!arg.startsWith('/')) return undefined;
+      continue;
+    }
+    if (program === 'powershell' || program === 'pwsh') {
+      if (/^-c(?:ommand)?$/i.test(arg)) return args[i + 1];
+      if (!arg.startsWith('-')) return undefined;
+      continue;
+    }
+    // POSIX shells combine short flags: `-ec`, `-lc`, `-xc` all carry `-c`.
+    if (/^-[a-z]*c[a-z]*$/.test(arg)) return args[i + 1];
+    if (/^-[a-z]*o$/.test(arg)) { i += 1; continue; }
+    if (arg === '--' || !arg.startsWith('-')) return undefined;
+  }
+  return undefined;
+}
+
+function invocationsFromTokens(tokens: string[], depth: number): Invocation[] {
+  if (tokens.length === 0) return [];
+  const program = normalizeProgram(tokens[0]!);
+  const args = tokens.slice(1);
+  if (depth < 2 && SUBSHELL_PROGRAMS.has(program)) {
+    if ((program === 'powershell' || program === 'pwsh') && args.some((arg) => /^-(?:e|ec|enc|encodedcommand)$/i.test(arg))) {
+      return [{ program, args, opaqueSubshell: true }];
+    }
+    const inline = subshellCommandArg(program, args);
+    if (inline) return collectInvocations(inline, depth + 1);
+  }
+  const result: Invocation[] = [{ program, args }];
+  if (depth < 2 && program === 'find') {
+    for (let i = 0; i < args.length; i += 1) {
+      if (args[i] !== '-exec' && args[i] !== '-execdir' && args[i] !== '-ok' && args[i] !== '-okdir') continue;
+      const nested: string[] = [];
+      let j = i + 1;
+      for (; j < args.length && args[j] !== ';' && args[j] !== '+'; j += 1) {
+        nested.push(args[j]!);
+      }
+      if (nested.length > 0) result.push(...invocationsFromTokens(unwrapSegment(nested), depth + 1));
+      i = j;
+    }
+  }
+  return result;
+}
+
+/** Expand top-level segments plus inline subshell `-c` / `/c` / `-Command`,
+ *  `find -exec` clauses, and simple `$(...)` substitutions (bounded depth). */
+function collectInvocations(command: string, depth = 0): Invocation[] {
+  const result: Invocation[] = [];
   if (depth < 2) {
     for (const match of command.matchAll(/\$\(([^()]{1,500})\)/g)) {
       if (match[1]) result.push(...collectInvocations(match[1], depth + 1));
     }
   }
   for (const raw of splitCommandSegments(command)) {
-    const tokens = unwrapSegment(raw);
-    if (tokens.length === 0) continue;
-    const program = normalizeProgram(tokens[0]!);
-    const args = tokens.slice(1);
-    if (depth < 2 && SUBSHELL_PROGRAMS.has(program)) {
-      if ((program === 'powershell' || program === 'pwsh') && args.some((arg) => /^-(?:e|ec|enc|encodedcommand)$/i.test(arg))) {
-        result.push({ program, args, opaqueSubshell: true });
-        continue;
-      }
-      const cIdx = args.findIndex((arg) => arg === '-c' || arg === '-lc' || arg === '/c' || /^-c(?:ommand)?$/i.test(arg));
-      if (cIdx >= 0 && args[cIdx + 1]) {
-        result.push(...collectInvocations(args[cIdx + 1]!, depth + 1));
-        continue;
-      }
-    }
-    result.push({ program, args });
+    result.push(...invocationsFromTokens(unwrapSegment(raw), depth));
   }
   return result;
 }
@@ -333,10 +371,24 @@ function hasSensitivePathMention(command: string): boolean {
   return candidates.some((token) => token.length > 0 && isSensitiveAgentReadPath(token));
 }
 
-function isGitForcePush(args: string[]): boolean {
-  const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
-  if (sub !== 'push') return false;
-  return args.some((arg) => arg === '-f' || arg === '--force' || arg.startsWith('--force-with-lease') || arg === '+');
+const GIT_VALUE_OPTIONS = new Set([
+  '-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env',
+]);
+
+/** Git subcommand after its global options so `-C <path>` or `-c <k=v>`
+ *  is not mistaken for the subcommand. */
+function gitSubcommand(args: string[]): { sub: string | undefined; rest: string[] } {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (GIT_VALUE_OPTIONS.has(arg)) { i += 1; continue; }
+    if (arg.startsWith('-')) continue;
+    return { sub: arg.toLowerCase(), rest: args.slice(i + 1) };
+  }
+  return { sub: undefined, rest: [] };
+}
+
+function isGitForcePush(rest: string[]): boolean {
+  return rest.some((arg) => arg === '-f' || arg === '--force' || arg.startsWith('--force-with-lease') || arg.startsWith('+'));
 }
 
 function isRecursiveOrForceDelete(program: string, args: string[]): boolean {
@@ -354,10 +406,10 @@ function isRecursiveOrForceDelete(program: string, args: string[]): boolean {
     return args.some((arg) => /^-(?:r|rec|recurse|f|force)$/i.test(arg));
   }
   if (program === 'git') {
-    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
+    const { sub, rest } = gitSubcommand(args);
     if (sub === 'clean') return true;
-    if (sub === 'reset' && args.includes('--hard')) return true;
-    if (isGitForcePush(args)) return true;
+    if (sub === 'reset' && rest.includes('--hard')) return true;
+    if (sub === 'push' && isGitForcePush(rest)) return true;
   }
   return false;
 }
@@ -374,11 +426,11 @@ function classifyInvocationSync(inv: { program: string; args: string[]; opaqueSu
   if (program === 'tar' && args.some((arg) => arg === '--delete' || arg === '--remove-files')) return 'shell_destructive';
   if (program === 'zip' && args.some((arg) => arg === '--delete' || /^-[A-Za-z]*d/.test(arg))) return 'shell_destructive';
   if (program === 'git') {
-    const sub = args.find((arg) => arg && !arg.startsWith('-'))?.toLowerCase();
-    if (sub === 'push') return isGitForcePush(args) ? 'shell_destructive' : 'shell_network';
+    const { sub, rest } = gitSubcommand(args);
+    if (sub === 'push') return isGitForcePush(rest) ? 'shell_destructive' : 'shell_network';
     if (sub === 'clean' || sub === 'rm') return 'shell_destructive';
-    if (sub === 'reset' && args.includes('--hard')) return 'shell_destructive';
-    if (sub === 'branch' && args.some((arg) => arg === '-D' || arg === '--force')) return 'shell_destructive';
+    if (sub === 'reset' && rest.includes('--hard')) return 'shell_destructive';
+    if (sub === 'branch' && rest.some((arg) => arg === '-D' || arg === '--force')) return 'shell_destructive';
     return null;
   }
   if (NETWORK_PROGRAMS.has(program)) return 'shell_network';
