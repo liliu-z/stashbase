@@ -95,8 +95,13 @@ export async function createBundledPiSession(options: {
     agentsFilesOverride: () => {
       for (const name of ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md']) {
         const file = path.join(cwd, name);
-        if (fs.existsSync(file) && isPathWithinWorkspace(file, cwd) && fs.statSync(file).isFile()) {
+        try {
+          if (!fs.existsSync(file) || !isPathWithinWorkspace(file, cwd)) continue;
+          const stat = fs.statSync(file);
+          if (!stat.isFile() || stat.size > 512 * 1024) continue;
           return { agentsFiles: [{ path: file, content: fs.readFileSync(file, 'utf8') }] };
+        } catch {
+          continue;
         }
       }
       return { agentsFiles: [] };

@@ -574,7 +574,7 @@ test('Pi native Read sends bounded PDFs through the hosted gateway and retains t
     if (allow !== undefined) {
       const card = await panel.wait('permission', offset);
       assert.equal(card.name, 'Read');
-      assert.equal(card.input.path, file);
+      assert.equal(card.input.path, fs.realpathSync.native(file));
       panel.command({ t: 'permission-reply', id: card.id, allow });
     }
     const result = await panel.wait('tool-result', offset);

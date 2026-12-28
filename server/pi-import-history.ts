@@ -11,8 +11,9 @@ import { historyImageAttachment, restoreHistoryAttachments } from './agent-histo
 import { writeFileAtomic } from './atomic-write.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { appDataRoot } from './local-data.ts';
+import { logger } from './log.ts';
 import { piPrompt } from './pi-attachments.ts';
-import { PI_IMPORTED_TRANSCRIPT, piHistoryRoot, piSessionPath, piToolName, writePiSessionMetadata } from './pi-history-storage.ts';
+import { isPiSessionId, PI_IMPORTED_TRANSCRIPT, piHistoryRoot, piSessionPath, piToolName, writePiSessionMetadata } from './pi-history-storage.ts';
 
 type LegacyChat = {
   id: string;
@@ -49,9 +50,23 @@ interface LegacyPart {
   state?: { status?: string; input?: JsonObject; output?: string; error?: string; attachments?: LegacyPart[] };
 }
 
+const log = logger('pi-import-history');
 const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const imports = new Map<string, Promise<void>>();
+
+function safeJsonParse<T>(raw: string): T | undefined {
+  try { return JSON.parse(raw) as T; }
+  catch { return undefined; }
+}
+
+function isTransientSqliteError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null && 'errcode' in error
+    ? Number((error as { errcode?: unknown }).errcode)
+    : undefined;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return code === 5 || code === 6 || /SQLITE_BUSY|SQLITE_LOCKED|database is locked/i.test(message);
+}
 
 /** Only decode bytes actually persisted in the private OpenCode transcript.
  * Source metadata is for display; importing history must never open its paths. */
@@ -178,45 +193,124 @@ export function importOpenCodeHistory(): Promise<void> {
   return work;
 }
 
-async function importDatabase(source: string, root: string, marker: string): Promise<void> {
-  const [{ DatabaseSync }, { SessionManager }] = await Promise.all([
-    import('node:sqlite'), import('@earendil-works/pi-coding-agent'),
-  ]);
-  fs.mkdirSync(root, { mode: 0o700, recursive: true });
-  const database = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
+async function openLegacyDatabase(source: string, root: string): Promise<{
+  database: import('node:sqlite').DatabaseSync;
+  cleanup(): void;
+}> {
+  const { DatabaseSync } = await import('node:sqlite');
+  const hasWal = fs.existsSync(`${source}-wal`);
+  if (!hasWal) {
+    return {
+      database: new DatabaseSync(source, { readOnly: true, timeout: 5000 }),
+      cleanup() {},
+    };
+  }
+  // An uncheckpointed WAL database (for example after an unclean OpenCode exit)
+  // may refuse read-only opens or fail to see WAL frames without creating -shm.
+  // Copy the database files into a private scratch directory so SQLite can read
+  // the full WAL state without ever modifying the original database.
+  const scratch = path.join(root, `.import-db-${randomUUID()}`);
+  fs.mkdirSync(scratch, { mode: 0o700, recursive: true });
+  const copy = path.join(scratch, 'opencode.db');
   try {
-    const sessions = database.prepare('SELECT id, directory, title, time_created, time_updated, summary_diffs FROM session');
+    fs.copyFileSync(source, copy);
+    for (const suffix of ['-wal', '-shm']) {
+      if (fs.existsSync(`${source}${suffix}`)) fs.copyFileSync(`${source}${suffix}`, `${copy}${suffix}`);
+    }
+    const database = new DatabaseSync(copy, { timeout: 5000 });
+    return {
+      database,
+      cleanup() { fs.rmSync(scratch, { recursive: true, force: true }); },
+    };
+  } catch (error) {
+    fs.rmSync(scratch, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function importDatabase(source: string, root: string, marker: string): Promise<void> {
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  fs.mkdirSync(root, { mode: 0o700, recursive: true });
+  let handle: Awaited<ReturnType<typeof openLegacyDatabase>>;
+  try {
+    handle = await openLegacyDatabase(source, root);
+  } catch (error) {
+    log.warn('Could not open legacy OpenCode database for migration:', error);
+    if (!isTransientSqliteError(error)) writeFileAtomic(marker, '1\n', { mode: 0o600 });
+    return;
+  }
+  const { database, cleanup } = handle;
+  try {
+    const tables = new Set(
+      (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+        .map(row => row.name),
+    );
+    if (!tables.has('session') || !tables.has('message') || !tables.has('part')) {
+      log.warn('Legacy OpenCode database is missing expected tables; skipping migration.');
+      writeFileAtomic(marker, '1\n', { mode: 0o600 });
+      return;
+    }
+    const sessionColumns = new Set(
+      (database.prepare('PRAGMA table_info(session)').all() as { name: string }[]).map(col => col.name),
+    );
+    const summaryDiffsColumn = sessionColumns.has('summary_diffs') ? 'summary_diffs' : 'NULL AS summary_diffs';
+    const sessions = database.prepare(`SELECT id, directory, title, time_created, time_updated, ${summaryDiffsColumn} FROM session`);
     const messages = database.prepare('SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY id');
     const parts = database.prepare('SELECT data FROM part WHERE message_id = ? AND session_id = ? ORDER BY id');
     for (const chat of sessions.iterate() as Iterable<LegacyChat>) {
-      if (!path.isAbsolute(chat.directory)) throw new Error('An OpenCode conversation has an invalid project directory.');
+      if (typeof chat.id !== 'string' || !isPiSessionId(chat.id)) {
+        log.warn('Skipping legacy OpenCode conversation with invalid ID.');
+        continue;
+      }
+      if (typeof chat.directory !== 'string' || !path.isAbsolute(chat.directory)) {
+        log.warn(`Skipping legacy OpenCode conversation ${chat.id} with invalid project directory.`);
+        continue;
+      }
       const target = piSessionPath(chat.id, root);
       if (fs.existsSync(target)) continue;
       const temp = path.join(root, `.import-${randomUUID()}`);
-      const manager = SessionManager.inMemory(chat.directory);
-      const blocks: SessionBlock[] = [];
-      const messageDiffs: Record<string, unknown>[] = [];
-      for (const row of messages.iterate(chat.id) as Iterable<LegacyMessage>) {
-        const data = JSON.parse(row.data) as LegacyMessageData;
-        const content = (parts.all(row.id, chat.id) as { data: string }[]).map(part => JSON.parse(part.data) as LegacyPart);
-        importMessage(manager, row, data, content, blocks);
-        if (data.role === 'user' && Array.isArray(data.summary?.diffs)) messageDiffs.push(...data.summary.diffs);
-      }
-      const sessionDiffs = chat.summary_diffs ? JSON.parse(chat.summary_diffs) as unknown : undefined;
-      importDiffs(blocks, Array.isArray(sessionDiffs) && sessionDiffs.length ? sessionDiffs : messageDiffs);
-      manager.appendCustomEntry(PI_IMPORTED_TRANSCRIPT, blocks);
-      const header = { ...manager.getHeader(), timestamp: new Date(chat.time_created).toISOString() };
       try {
+        const manager = SessionManager.inMemory(chat.directory);
+        const blocks: SessionBlock[] = [];
+        const messageDiffs: Record<string, unknown>[] = [];
+        for (const row of messages.iterate(chat.id) as Iterable<LegacyMessage>) {
+          const data = typeof row.data === 'string' ? safeJsonParse<LegacyMessageData>(row.data) : undefined;
+          if (!data || typeof data !== 'object') continue;
+          const content = (parts.all(row.id, chat.id) as { data: unknown }[]).flatMap(part => {
+            const parsed = typeof part.data === 'string' ? safeJsonParse<LegacyPart>(part.data) : undefined;
+            return parsed && typeof parsed === 'object' ? [parsed] : [];
+          });
+          importMessage(manager, row, data, content, blocks);
+          if (data.role === 'user' && Array.isArray(data.summary?.diffs)) messageDiffs.push(...data.summary.diffs);
+        }
+        const sessionDiffs = typeof chat.summary_diffs === 'string'
+          ? safeJsonParse<unknown>(chat.summary_diffs) : undefined;
+        importDiffs(blocks, Array.isArray(sessionDiffs) && sessionDiffs.length ? sessionDiffs : messageDiffs);
+        manager.appendCustomEntry(PI_IMPORTED_TRANSCRIPT, blocks);
+        const createdMs = Number.isFinite(chat.time_created) ? chat.time_created : Date.now();
+        const updatedMs = Number.isFinite(chat.time_updated) ? chat.time_updated : createdMs;
+        const title = typeof chat.title === 'string' && chat.title.trim() ? chat.title : 'New Chat';
+        const header = { ...manager.getHeader(), timestamp: new Date(createdMs).toISOString() };
         writePiSessionMetadata(temp, {
-          id: chat.id, title: chat.title, lastModified: chat.time_updated, cwd: chat.directory,
-          hasContent: chat.title !== 'New Chat' || blocks.length > 0,
+          id: chat.id, title, lastModified: updatedMs, cwd: chat.directory,
+          hasContent: title !== 'New Chat' || blocks.length > 0,
         });
         writeFileAtomic(path.join(temp, 'session.jsonl'),
           [header, ...manager.getEntries()].map(entry => JSON.stringify(entry)).join('\n') + '\n', { mode: 0o600 });
         fs.renameSync(temp, target);
+      } catch (error) {
+        log.warn(`Skipping legacy OpenCode conversation ${chat.id} during migration:`, error);
       } finally { fs.rmSync(temp, { recursive: true, force: true }); }
       await yieldToHost();
     }
     writeFileAtomic(marker, '1\n', { mode: 0o600 });
-  } finally { database.close(); }
+  } catch (error) {
+    log.warn('Legacy OpenCode history migration failed; continuing without blocking chats:', error);
+    if (!isTransientSqliteError(error)) {
+      try { writeFileAtomic(marker, '1\n', { mode: 0o600 }); } catch { /* best-effort */ }
+    }
+  } finally {
+    try { database.close(); } catch { /* best-effort */ }
+    cleanup();
+  }
 }

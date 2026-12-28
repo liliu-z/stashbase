@@ -6,6 +6,7 @@ import type { SessionBlock, SessionInfo } from '../shared/agent-sessions.ts';
 import type { AgentHistoryActions } from './agent-contract.ts';
 import { restoreHistoryAttachments } from './agent-history-attachments.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { logger } from './log.ts';
 import { piPromptAttachmentId, piPromptDetails } from './pi-attachments.ts';
 import { isPiSessionId, PI_DIFF_ENTRY, PI_IMPORTED_TRANSCRIPT, piHistoryRoot, piSessionPath,
   piToolName, readPiSessionMetadata, writePiSessionMetadata } from './pi-history-storage.ts';
@@ -16,6 +17,7 @@ interface ConversationOwner {
   retire(): Promise<void>;
   renamed(title: string): void;
 }
+const log = logger('pi-history');
 const active = new Map<string, ConversationOwner>();
 const removing = new Set<string>();
 function projectSession(id: string, folder: string): SessionInfo {
@@ -135,11 +137,18 @@ export function piHistoryActions(): AgentHistoryActions {
       await readyHistory();
       const root = piHistoryRoot();
       if (!fs.existsSync(root)) return [];
-      return fs.readdirSync(root, { withFileTypes: true })
-        .filter(entry => entry.isDirectory() && isPiSessionId(entry.name))
-        .map(entry => readPiSessionMetadata(path.join(root, entry.name)))
-        .filter(info => info.cwd && filesystemPath.equal(info.cwd, folder))
-        .sort((left, right) => right.lastModified - left.lastModified);
+      const entries = fs.readdirSync(root, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && isPiSessionId(entry.name));
+      const sessions: SessionInfo[] = [];
+      for (const entry of entries) {
+        try {
+          const info = readPiSessionMetadata(path.join(root, entry.name));
+          if (info.cwd && filesystemPath.equal(info.cwd, folder)) sessions.push(info);
+        } catch (error) {
+          log.warn(`Skipping unreadable StashBase Agent conversation metadata ${entry.name}:`, error);
+        }
+      }
+      return sessions.sort((left, right) => right.lastModified - left.lastModified);
     },
     messages,
     async replay(id, folder) { return { protocol: 2, messages: await messages(id, folder), effort: null }; },

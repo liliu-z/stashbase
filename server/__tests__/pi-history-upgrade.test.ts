@@ -363,3 +363,65 @@ test('upgrade retains synthetic model context, native patch records and terminal
   assert.doesNotMatch(entries, /call_6/);
   assert.equal(digest(source), oldHash);
 });
+
+test('upgrade handles corrupt databases, older schemas, malformed rows, WAL stores, and bad session metadata without crashing', async (t) => {
+  assert.equal(process.env.STASHBASE_ISOLATED_AGENTS, '1');
+  const previousRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousRoot;
+  });
+
+  // 1. Corrupt non-SQLite database never crashes list() and stays untouched.
+  {
+    const fixture = fs.mkdtempSync(path.join(process.env.HOME!, 'legacy-corrupt-'));
+    t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+    process.env.STASHBASE_LOCAL_DATA_ROOT = fixture;
+    const folder = path.join(fixture, 'project');
+    fs.mkdirSync(folder);
+    const source = path.join(fixture, 'opencode', 'data', 'opencode', 'opencode.db');
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(source, 'not a sqlite file');
+    const beforeHash = digest(source);
+    assert.deepEqual(await typedHistory().list(folder), []);
+    assert.equal(digest(source), beforeHash);
+  }
+
+  // 2. Older schema (no summary_diffs), malformed rows/JSON, and a corrupt chat.json.
+  {
+    const fixture = fs.mkdtempSync(path.join(process.env.HOME!, 'legacy-schema-'));
+    t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+    process.env.STASHBASE_LOCAL_DATA_ROOT = fixture;
+    const folder = path.join(fixture, 'project');
+    fs.mkdirSync(folder);
+    const source = path.join(fixture, 'opencode', 'data', 'opencode', 'opencode.db');
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    const store = new DatabaseSync(source);
+    try {
+      store.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE session (id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+        CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+        CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, data TEXT);
+      `);
+      store.prepare('INSERT INTO session VALUES (?, ?, ?, 1, 2)').run('../bad-id', folder, 'Bad id');
+      store.prepare('INSERT INTO session VALUES (?, ?, ?, 1, 2)').run('ses_rel', 'relative/dir', 'Relative dir');
+      store.prepare('INSERT INTO session VALUES (?, ?, ?, 1000, 2000)').run('ses_good_wal', folder, 'Healthy WAL chat');
+      store.prepare('INSERT INTO message VALUES (?, ?, 1000, ?)').run('msg_bad', 'ses_good_wal', '{broken json');
+      store.prepare('INSERT INTO message VALUES (?, ?, 1001, ?)').run('msg_ok', 'ses_good_wal', JSON.stringify({ role: 'user' }));
+      store.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run('part_bad', 'msg_ok', 'ses_good_wal', '{broken');
+      store.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run('part_ok', 'msg_ok', 'ses_good_wal', JSON.stringify({ type: 'text', text: 'WAL prompt survived' }));
+    } finally { store.close(); }
+
+    // Seed an unrelated corrupt Pi session directory alongside the migrated one.
+    const corruptDir = piSessionPath('ses_corrupt_meta');
+    fs.mkdirSync(corruptDir, { recursive: true });
+    fs.writeFileSync(path.join(corruptDir, 'chat.json'), '{broken');
+
+    const listed = await typedHistory().list(folder);
+    assert.deepEqual(listed.map(item => item.id), ['ses_good_wal']);
+    assert.equal(listed[0].title, 'Healthy WAL chat');
+    const replay = await typedHistory().messages('ses_good_wal', folder);
+    assert.match(JSON.stringify(replay), /WAL prompt survived/);
+  }
+});

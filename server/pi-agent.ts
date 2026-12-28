@@ -16,7 +16,7 @@ import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { reviewDefaultAgentPermissionDetail } from './default-agent-permissions.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
-import { filesystemPath } from './filesystem-path.ts';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 import { runWithWindowId } from './folder.ts';
 import {
   beginHostedAgentTurn, endHostedAgentTurn, hostedAgentDiagnostic,
@@ -344,9 +344,13 @@ export class PiPanelSession extends AgentSessionBase {
     const nativePath = typeof input.path === 'string' ? input.path : undefined;
     if ((nativeWrite || name === 'read') && !nativePath?.trim()) return false;
     const resolved = PI_NATIVE_PATH_TOOLS.has(name) ? piNativePath(this.cwd, nativePath) : undefined;
+    // `resolved` is canonicalized via realpath (e.g. `/private/var/...` on macOS or
+    // long paths on Windows), so classify it against the project's real landing path
+    // while `nativePath` still checks lexical containment against `this.cwd`.
+    const projectReal = nativeWrite && resolved ? (await realLandingPathAsync(this.cwd)) ?? this.cwd : this.cwd;
     const writeDecision = nativeWrite
       ? await classifyProjectNativeWrite(nativePath, this.cwd) : null;
-    const resolvedWriteDecision = nativeWrite ? await classifyProjectNativeWrite(resolved, this.cwd) : null;
+    const resolvedWriteDecision = nativeWrite ? await classifyProjectNativeWrite(resolved, projectReal) : null;
     if (writeDecision === 'deny' || resolvedWriteDecision === 'deny') {
       observe('policy_deny', 'protected_dir');
       throw new Error('This workspace directory is protected in StashBase and cannot be modified.');
