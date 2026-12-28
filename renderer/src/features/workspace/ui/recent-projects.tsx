@@ -65,7 +65,7 @@ function RecentRow({
     <li className="group relative min-w-0">
       <button
         className={cn(
-          'flex h-10 w-full cursor-pointer items-center justify-between gap-4 px-3 text-left transition-[background-color,padding] duration-fast outline-none group-hover:bg-hover group-hover:pr-9 group-has-[:focus-visible]:pr-9 disabled:pointer-events-none disabled:opacity-50',
+          'flex h-9 w-full cursor-pointer items-center justify-between gap-4 px-3 text-left transition-[background-color,padding] duration-fast outline-none group-hover:bg-hover group-hover:pr-9 group-has-[:focus-visible]:pr-9 disabled:pointer-events-none disabled:opacity-50',
           menu.open && 'bg-hover pr-9',
           sizeClasses.radius,
           focusRing(),
@@ -283,7 +283,7 @@ export function RecentProjects({
         ) : (
           <ul
             aria-label="Recent projects"
-            className="scroll-fade flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [--scroll-fade-size:1rem]"
+            className="scroll-fade my-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-px [--scroll-fade-size:2rem]"
           >
             {visible.map((member) => (
               <RecentRow
