@@ -25,6 +25,7 @@ import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 
 import type { AgentServerEvent, AgentTurnChangedFile } from '../shared/protocols/websocket/agent-session.ts';
 import { MAX_TURN_CHANGED_FILES } from '../shared/protocols/websocket/agent-session.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { walkMarkdownSourcesAsync } from './file-listing.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -35,27 +36,27 @@ import { textVersion } from './text-file-transaction.ts';
 const log = logger('turn-changes');
 
 /** Baseline capture must never stall sending a prompt on slow or cloud-backed mounts. */
-const DEFAULT_BASELINE_TIMEOUT_MS = 400;
+const DEFAULT_BASELINE_TIMEOUT_MS = RUNTIME_BUDGETS.turnChanges.baselineTimeoutMs;
 
 /** Larger documents are not tracked for per-change prose review. */
-const MAX_TRACKED_FILE_BYTES = 1024 * 1024;
+const MAX_TRACKED_FILE_BYTES = RUNTIME_BUDGETS.turnChanges.maxTrackedFileBytes;
 
 /** Every prompt rescans the folder, so the number of files read and held must
  *  not grow with the size of a vault. Files past either bound are untracked
  *  for that turn, never reported as created or deleted. */
-const MAX_TRACKED_FILES = 5000;
-const MAX_TRACKED_BYTES = 32 * 1024 * 1024;
+const MAX_TRACKED_FILES = RUNTIME_BUDGETS.turnChanges.maxTrackedFiles;
+const MAX_TRACKED_BYTES = RUNTIME_BUDGETS.turnChanges.maxTrackedBytes;
 
 /** Enough history to review the turns of one sitting. */
-const MAX_RECORDED_TURNS_PER_FOLDER = 20;
+const MAX_RECORDED_TURNS_PER_FOLDER = RUNTIME_BUDGETS.turnChanges.maxRecordedTurnsPerFolder;
 
 /** A turn nobody reviews is released by age. */
-const TURN_TTL_MS = 6 * 60 * 60 * 1000;
+const TURN_TTL_MS = RUNTIME_BUDGETS.turnChanges.turnTtlMs;
 
 /** Coarse filesystems store mtime to the second or two. A file whose mtime is
  *  this close to when it was read could be rewritten at the same size without
  *  its mtime moving, so it is read again rather than trusted from cache. */
-const RACY_MTIME_WINDOW_MS = 2000;
+const RACY_MTIME_WINDOW_MS = RUNTIME_BUDGETS.turnChanges.racyMtimeWindowMs;
 
 /** What one scan saw of one Markdown file. `version` is `textVersion` of the
  *  bytes, the token the renderer's source load returns, which is what makes

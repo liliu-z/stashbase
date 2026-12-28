@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { derivedNoteFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
 import { managedConversionExtractor } from './python-host.ts';
 import { EnvironmentUnavailableConversionError, TransientConversionError, type ConversionSpec } from './conversion.ts';
@@ -30,11 +31,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = logger('pdf');
 const PDF_CONVERSION_COST = 10_000;
 const PDF_COMPLETE_MARKER = '<!-- stashbase-pdf-conversion: complete -->';
-const PDF_JS_INACTIVITY_TIMEOUT_MS = 60_000;
-const PDF_JS_TOTAL_TIMEOUT_MS = 180_000;
+const PDF_JS_INACTIVITY_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.pdfJsInactivityTimeoutMs;
+const PDF_JS_TOTAL_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.pdfJsTotalTimeoutMs;
 /** PDFs at or above 5 MiB are typically image-heavy or large scanned documents;
  *  push them into a deferred cost tier so lightweight/text PDFs finish first. */
-const LARGE_PDF_DEFER_BYTES = 5 * 1024 * 1024;
+const LARGE_PDF_DEFER_BYTES = RUNTIME_BUDGETS.preparation.largePdfDeferBytes;
 const LARGE_PDF_COST_OFFSET = 1_000_000_000;
 
 interface NativePdfExtractorBreaker {

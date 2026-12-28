@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isProtectedWorkspaceDirSegment } from '../shared/protected-paths.ts';
+import { STASHBASE_MCP_WRITE_TOOLS } from '../shared/stashbase-mcp-tools.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 import { registeredRootForAbs } from './folder.ts';
 import { attachRoot, resolveUploadedAttachmentForFolder } from './transient-attachments.ts';
@@ -144,11 +146,7 @@ export function isWorkspaceFileChange(
 ): boolean {
   return isPathWithinWorkspace(typeof params?.grantRoot === 'string' ? params.grantRoot : '', cwd);
 }
-const STASHBASE_WORKSPACE_EDIT_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'create_interactive_note',
-]);
+const STASHBASE_WORKSPACE_EDIT_TOOLS = STASHBASE_MCP_WRITE_TOOLS;
 
 /** Auto mode accepts in-project text edits and blank interactive note creation via StashBase MCP. */
 export function isStashbaseWorkspaceEdit(
@@ -172,8 +170,7 @@ export function isStashbaseWriteTool(tool: unknown): tool is string {
 /** Protected VCS and StashBase internal directory segments that native Agent
  *  file writes must never modify in either Auto or Turbo mode. */
 function isProtectedProjectSegment(segment: string): boolean {
-  const folded = segment.toLowerCase();
-  return folded === '.git' || folded === '.hg' || folded === '.stashbase' || folded.startsWith('.stashbase-');
+  return isProtectedWorkspaceDirSegment(segment);
 }
 
 function hasProtectedProjectSegment(relative: string): boolean {

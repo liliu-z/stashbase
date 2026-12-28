@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ProjectFolderScopeWarning } from '../shared/protocols/http/project.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import {
   createFilesystemPath,
   filesystemPath,
@@ -29,10 +30,10 @@ import {
   isIndexExcludedDirName,
 } from './indexable.ts';
 
-const LARGE_FOLDER_ENTRY_THRESHOLD = 3_000;
-const INSPECT_TIME_BUDGET_MS = 600;
-const INSPECT_TIMEOUT_MIN_ENTRIES = 500;
-const INSPECT_CONCURRENCY = 8;
+const LARGE_FOLDER_ENTRY_THRESHOLD = RUNTIME_BUDGETS.projectInspection.largeFolderEntryThreshold;
+const INSPECT_TIME_BUDGET_MS = RUNTIME_BUDGETS.projectInspection.timeBudgetMs;
+const INSPECT_TIMEOUT_MIN_ENTRIES = RUNTIME_BUDGETS.projectInspection.timeoutMinEntries;
+const INSPECT_CONCURRENCY = RUNTIME_BUDGETS.projectInspection.concurrency;
 
 const HOME_BUCKET_NAMES = [
   'Applications',

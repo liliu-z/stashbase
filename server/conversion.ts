@@ -23,6 +23,7 @@
  */
 import fs, { existsSync } from 'node:fs';
 import path from 'node:path';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import {
   clearConversionProgress,
   clearRecord,
@@ -169,9 +170,9 @@ const unavailableKinds = new Map<string, string>();
 const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the disk|\[WinError 112\]|\[Errno 28\]/i;
 // ponytail: fixed headroom in app data before writing again; tune if one
 // large file needs more.
-const RESUME_FREE_BYTES = 1024 ** 3;
-const DERIVED_BUDGET_CHECK_BYTES = 4 * 1024 * 1024;
-const DERIVED_BUDGET_CHECK_INTERVAL_MS = 30_000;
+const RESUME_FREE_BYTES = RUNTIME_BUDGETS.derivedCache.resumeFreeBytes;
+const DERIVED_BUDGET_CHECK_BYTES = RUNTIME_BUDGETS.derivedCache.budgetCheckBytes;
+const DERIVED_BUDGET_CHECK_INTERVAL_MS = RUNTIME_BUDGETS.derivedCache.budgetCheckIntervalMs;
 /** Set by a disk-full failure or low-space precheck. Queued work then holds
  *  until the derived store's volume has room again. */
 let diskFull = false;

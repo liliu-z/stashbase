@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -28,13 +29,13 @@ import { logger, errorMessage } from './log.ts';
 const log = logger('derived-store');
 
 /** Default total disk cap for `<appData>/derived.nosync/` (2 GiB). */
-export const DEFAULT_DERIVED_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-const DEFAULT_DERIVED_TARGET_RATIO = 0.85;
+export const DEFAULT_DERIVED_MAX_BYTES = RUNTIME_BUDGETS.derivedCache.maxBytes;
+const DEFAULT_DERIVED_TARGET_RATIO = RUNTIME_BUDGETS.derivedCache.targetRatio;
 const DERIVED_ENTRY_RE = /^([0-9a-f]{32})(\.md|\.md\.batches|\.batches)$/i;
 const BLOB_ENTRY_RE = /^([0-9a-f]{32})\.md$/i;
-const MANIFEST_FLUSH_DEBOUNCE_MS = 500;
-const FULL_FINGERPRINT_MAX_BYTES = 2 * 1024 * 1024;
-const SAMPLE_WINDOW_BYTES = 64 * 1024;
+const MANIFEST_FLUSH_DEBOUNCE_MS = RUNTIME_BUDGETS.derivedCache.manifestFlushDebounceMs;
+const FULL_FINGERPRINT_MAX_BYTES = RUNTIME_BUDGETS.derivedCache.fullFingerprintMaxBytes;
+const SAMPLE_WINDOW_BYTES = RUNTIME_BUDGETS.derivedCache.sampleWindowBytes;
 
 interface ManifestRecord {
   sourceAbs: string;

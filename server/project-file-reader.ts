@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { attachmentImageContentType } from '../shared/file-formats.ts';
 import type { ProjectReadWindow } from '../shared/project-files.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
 import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
@@ -594,11 +595,8 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
  *  Files within this size bound wait briefly for interactive extraction before
  *  falling back to 409 `CONVERSION_NOT_READY`; larger files return immediately
  *  while keeping background preparation queued. */
-const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = {
-  docx: 15 * 1024 * 1024,
-  pdf: 10 * 1024 * 1024,
-};
-const READ_FILE_WAIT_TIMEOUT_MS = 4_000;
+const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = RUNTIME_BUDGETS.preparation.readFileWaitMaxBytes;
+const READ_FILE_WAIT_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.readFileWaitTimeoutMs;
 
 async function waitForPreparationBounded(
   completion: Promise<void>,

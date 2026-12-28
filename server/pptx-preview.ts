@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { isPptxPath } from '../shared/file-formats.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import type { PptxPresentation, PptxPreview, PptxSlide } from '../shared/project-files.ts';
 import { pptxPresentationSchema } from '../shared/protocols/http/files.ts';
 import { fileStatVersion } from './active-file-operations.ts';
@@ -11,11 +12,11 @@ import { resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { rasterImageType } from './raster-image.ts';
 
-const MAX_PPTX_FILE_BYTES = 256 * 1024 * 1024;
+const MAX_PPTX_FILE_BYTES = RUNTIME_BUDGETS.pptx.maxFileBytes;
 
-const WORKER_TIMEOUT_MS = 15_000;
-const MAX_CACHE_ENTRIES = 32;
-const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+const WORKER_TIMEOUT_MS = RUNTIME_BUDGETS.pptx.workerTimeoutMs;
+const MAX_CACHE_ENTRIES = RUNTIME_BUDGETS.pptx.cacheMaxEntries;
+const MAX_CACHE_BYTES = RUNTIME_BUDGETS.pptx.cacheMaxBytes;
 const VALID_MEDIA_ENTRY_RE = /^ppt\/media\/[^/\\]+$/i;
 
 interface CachedPresentationEntry {

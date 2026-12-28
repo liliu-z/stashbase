@@ -17,11 +17,12 @@ import {
   type FailureView,
   type FeatureFailureKind,
 } from '@/shared/domain/feature-error';
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 /** While the list is open it follows the task file, which a template, the
  *  Agent or another editor may change at any time. */
-const REFRESH_MS = 3_000;
+const REFRESH_MS = RENDERER_POLLING_INTERVALS.scheduledTasksMs;
 
 const MESSAGES: Readonly<Record<FeatureFailureKind<ScheduledTasksExtra>, string>> = {
   conflict: 'The task file changed while you were editing. Your edit is still here; save it again.',

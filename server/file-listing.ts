@@ -5,6 +5,8 @@ import path from 'node:path';
 import {
   LEGACY_DERIVED_SOURCE_EXTENSION_ALTERNATION,
 } from '../shared/file-formats.ts';
+import { isProtectedHiddenDirSegment } from '../shared/protected-paths.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import {
   detectFormat,
   detectViewerFormat,
@@ -78,12 +80,7 @@ const VISIBLE_PROJECT_CONFIG_DIRS = new Set([
  * when ordinary user dot-directories are visible. This classification lives
  * beside traversal so renderers and tool callers cannot widen it. */
 function isProtectedHiddenDirName(name: string): boolean {
-  const normalized = name.toLowerCase();
-  return normalized === '.git'
-    || normalized === '.hg'
-    || normalized === '.svn'
-    || normalized === '.stashbase'
-    || normalized.startsWith('.stashbase-');
+  return isProtectedHiddenDirSegment(name);
 }
 
 /** Workspace visibility is intentionally wider than index visibility.
@@ -147,7 +144,7 @@ function unreadableFileEntry(entry: fs.Dirent, rel: string): FileEntry {
   };
 }
 
-const FILE_LISTING_CONCURRENCY = 16;
+const FILE_LISTING_CONCURRENCY = RUNTIME_BUDGETS.fileOperations.listingConcurrency;
 
 function hasKnownDirentType(entry: fs.Dirent): boolean {
   return entry.isFile()

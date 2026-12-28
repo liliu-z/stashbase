@@ -18,6 +18,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
 import { parseProjectReadWindow } from '../shared/project-files.ts';
+import { STASHBASE_BUILTIN_AGENT_MCP_TOOLS } from '../shared/stashbase-mcp-tools.ts';
 import { isSpreadsheetPath, viewerFormatOfPath } from '../shared/file-formats.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
@@ -46,24 +47,12 @@ export interface ProjectMcpServerOptions {
 const DEFAULT_TOP_K = 8;
 const MAX_TOP_K = 25;
 
-/** Built-in Agent chats run natively on the local workspace and use native
- *  Write/Edit/List tools; advertise only StashBase-specific capabilities in
- *  ListTools while external MCP clients see the full project bridge. Direct
- *  calls remain allowed under project scope instead of being hard-denied. */
-const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
-  'search_project',
-  'read_file',
-  'create_interactive_note',
-  'move_file',
-  'delete_file',
-]);
-
 export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
   const operations = withMcpErrors(opts.operations ?? createHttpProjectOperations(webBase, windowId, agentSessionId));
   const isBuiltInAgent = Boolean(agentSessionId?.trim());
   const visibleTools = isBuiltInAgent
-    ? BUILTIN_TOOLS.filter((tool) => BUILTIN_AGENT_MCP_TOOL_NAMES.has(tool.name))
+    ? BUILTIN_TOOLS.filter((tool) => STASHBASE_BUILTIN_AGENT_MCP_TOOLS.has(tool.name))
     : BUILTIN_TOOLS;
 
   function filePathArg(args: Record<string, unknown>): unknown {

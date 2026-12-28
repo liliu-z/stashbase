@@ -7,6 +7,7 @@
  * here instead of silently rendering nothing.
  */
 import type { FolderIndexStatus, PreparationProgress } from '@/shared/domain/folder-index-status';
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 
 export type SourceReadiness =
   | { readonly kind: 'current' }
@@ -36,8 +37,8 @@ export interface FolderPreparationSummary {
 const CURRENT: SourceReadiness = { kind: 'current' };
 const CANCELLED: SourceReadiness = { kind: 'cancelled' };
 
-const POLL_BUSY_MS = 1_500;
-const POLL_IDLE_MS = 8_000;
+const POLL_BUSY_MS = RENDERER_POLLING_INTERVALS.preparationBusyMs;
+const POLL_IDLE_MS = RENDERER_POLLING_INTERVALS.preparationIdleMs;
 
 export function sourceReadiness(
   status: FolderIndexStatus | null | undefined,

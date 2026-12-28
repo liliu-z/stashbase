@@ -37,6 +37,7 @@ import { Parser } from 'htmlparser2';
 import { gfm } from 'micromark-extension-gfm';
 import { decodeString } from 'micromark-util-decode-string';
 import { replaceMentionTokens } from '../shared/mention-tokens.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { detectFormat } from './format.ts';
 import { listFilesAsync } from './file-listing.ts';
 import { logger, errorMessage } from './log.ts';
@@ -371,7 +372,7 @@ function dirOf(name: string): string {
 /** A file that can't be read as text can't have a link rewritten, so it must
  *  not block a move elsewhere in the project. */
 const UNREADABLE_TEXT_CODES = new Set(['UNSUPPORTED_ENCODING', 'UNSUPPORTED_FORMAT', 'FILE_TOO_LARGE', 'EACCES', 'EPERM']);
-const LINK_SCAN_BATCH = 8;
+const LINK_SCAN_BATCH = RUNTIME_BUDGETS.fileOperations.linkScanBatch;
 
 /** `skipped` collects the Markdown/HTML files left unchanged because they
  *  can't be read as text (for example a Windows-1252 HTML export). */

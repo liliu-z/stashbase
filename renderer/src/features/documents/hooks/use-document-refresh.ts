@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import { usePageVisible } from '@/shared/runtime/use-page-visible';
 import { useWindowFocus } from '@/shared/runtime/use-window-focus';
 
@@ -25,7 +26,7 @@ export function useDocumentRefresh(
     if (!active || !visible) return;
     if (!skipCheck.current) refresh();
     skipCheck.current = false;
-    const timer = setInterval(refresh, 2_000);
+    const timer = setInterval(refresh, RENDERER_POLLING_INTERVALS.activeDocumentMs);
     return () => clearInterval(timer);
   }, [active, refresh, visible]);
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { detectFormat } from './format.ts';
 import { SHORTCUTS_FILE_NAME } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { htmlToPlaintext } from './html-plaintext.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 
@@ -37,11 +38,11 @@ export const INDEX_EXCLUDED_DIRS = new Set<string>([
 
 /** Large recursive scans yield after this many entries so folder entry and
  * reconcile cannot monopolize the shared Node event loop on flat code trees. */
-const FILESYSTEM_SCAN_YIELD_EVERY = 2_048;
+const FILESYSTEM_SCAN_YIELD_EVERY = RUNTIME_BUDGETS.indexing.scanYieldEvery;
 
 /** Wall-clock slice bound for background scans and reconcile loops so slow
  * external drives yield the shared Node event loop well before 2,048 entries. */
-const FILESYSTEM_SCAN_YIELD_MS = 20;
+const FILESYSTEM_SCAN_YIELD_MS = RUNTIME_BUDGETS.indexing.scanYieldMs;
 
 /** One macrotask turn: lets queued I/O callbacks and HTTP handlers run
  * before a long scan or reconcile continues. */
@@ -52,8 +53,8 @@ function yieldToEventLoop(): Promise<void> {
 /** Yield once either `maxEntries` items or `maxSliceMs` of wall time have
  * elapsed since the last turn, without allocating a Promise on fast iterations. */
 export function createEventLoopYielder(
-  maxEntries = FILESYSTEM_SCAN_YIELD_EVERY,
-  maxSliceMs = FILESYSTEM_SCAN_YIELD_MS,
+  maxEntries: number = FILESYSTEM_SCAN_YIELD_EVERY,
+  maxSliceMs: number = FILESYSTEM_SCAN_YIELD_MS,
 ): () => Promise<void> | undefined {
   let entries = 0;
   let lastYieldAt = performance.now();
@@ -68,7 +69,7 @@ export function createEventLoopYielder(
 /** Hard ceiling for a single source text that search will read.
  *  It must be large enough for book-length PDF/OCR derived markdown,
  *  while still catching accidental bundled app dumps or source trees. */
-export const MAX_INDEXABLE_BYTES = 8 * 1024 * 1024;
+export const MAX_INDEXABLE_BYTES = RUNTIME_BUDGETS.indexing.maxIndexableBytes;
 
 export function isIndexExcludedDirName(name: string): boolean {
   return INDEX_EXCLUDED_DIRS.has(name);
@@ -164,7 +165,7 @@ export function indexableFileSizeError(absPath: string): string | null {
  *  never match a search. Callers treat them like empty files.
  *
  *  Cached by (size, mtime) so repeated checks of a large HTML stay cheap. */
-const MAX_NO_TEXT_CACHE_ENTRIES = 2_000;
+const MAX_NO_TEXT_CACHE_ENTRIES = RUNTIME_BUDGETS.indexing.noTextCacheMaxEntries;
 const noTextCache = new Map<string, { size: number; mtimeMs: number; noText: boolean }>();
 
 export function hasNoExtractableText(absPath: string): boolean {

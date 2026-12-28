@@ -2,6 +2,7 @@
  * Upload ownership stays in the attachment store; no prompt prose grants access.
  * Preparation never imports a project source or starts indexing. */
 import path from 'node:path';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { detectViewerFormat } from './format.ts';
@@ -9,7 +10,7 @@ import { pptxAgentText, pptxFilePreviewFromBuffer } from './pptx-preview.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
-export const MAX_AGENT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_AGENT_ATTACHMENT_BYTES = RUNTIME_BUDGETS.indexing.maxAgentAttachmentBytes;
 const MAX_TEXT_CHARACTERS = 200_000;
 
 export interface PreparedAgentAttachment {
