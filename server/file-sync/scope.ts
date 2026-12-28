@@ -9,7 +9,7 @@ import {
   identifyRootAsync,
   withinIoBudget,
   type RootIdentity,
-} from "./root.ts";
+} from "../cloud-upload/root-identity.ts";
 import type { Binding } from "./store.ts";
 
 export function eligiblePath(

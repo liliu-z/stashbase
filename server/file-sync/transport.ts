@@ -1,8 +1,19 @@
 import { z } from "zod";
-import { getHostedAccountSession, syncAccountEpoch } from "../app-config.ts";
-import { hostedAccessToken, stashbaseClientVersion, STASHBASE_API_URL } from "../hosted-account.ts";
-import { wirePath, MAX_SYNC_FILE_BYTES } from "./policy.ts";
-import { contentDigest, type Binding } from "./store.ts";
+import { contentDigest } from "../cloud-upload/digest.ts";
+import {
+  CloudApiError,
+  HostedCloudClient,
+  cloudCounterSchema,
+  cloudSha256Schema,
+  cloudTimestampSchema,
+  cloudUuidSchema,
+  cloudVersionSchema,
+  defaultHostedCloudClientOptions,
+  presignedBlobPutSchema,
+  readLimited,
+  type HostedCloudClientOptions,
+} from "../cloud-upload/hosted-client.ts";
+import { MAX_SYNC_FILE_BYTES, wirePath } from "./policy.ts";
 import {
   RemoteSyncError,
   type ChangesQuery,
@@ -10,17 +21,15 @@ import {
   type RemoteChange,
   type SyncTransport,
 } from "./protocol.ts";
+import type { Binding } from "./store.ts";
 
-const counter = z
-  .string()
-  .regex(/^(0|[1-9][0-9]{0,18})$/)
-  .refine((value) => BigInt(value) <= 9223372036854775807n);
-const version = counter.refine((value) => value !== "0");
-const id = z.string().uuid();
+const counter = cloudCounterSchema;
+const version = cloudVersionSchema;
+const id = cloudUuidSchema;
 const path = z.string().refine((value) => wirePath(value) === value);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = cloudSha256Schema;
 const size = z.number().int().min(0).max(MAX_SYNC_FILE_BYTES);
-const timestamp = z.string().datetime();
+const timestamp = cloudTimestampSchema;
 const changeFields = { path, version, updatedByDevice: z.string(), updatedAt: timestamp };
 const change = z.union([
   z.object({ ...changeFields, sha256: digest, size, deletedAt: z.null() }),
@@ -50,14 +59,18 @@ const project = z.object({
 });
 // A complete list can prove the absence of a project after an uncertain
 // retirement. Legacy responses omit these flags, and unrelated fields are additive.
-const projectList = z.object({
-  projects: z.array(project),
-  partial: z.literal(false).optional(),
-  truncated: z.literal(false).optional(),
-  hasMore: z.literal(false).optional(),
-  complete: z.literal(true).optional(),
-  nextCursor: z.union([z.null(), z.literal("")]).optional(),
-}).refine(({ projects }) => new Set(projects.map(({ id }) => id.toLowerCase())).size === projects.length);
+const projectList = z
+  .object({
+    projects: z.array(project),
+    partial: z.literal(false).optional(),
+    truncated: z.literal(false).optional(),
+    hasMore: z.literal(false).optional(),
+    complete: z.literal(true).optional(),
+    nextCursor: z.union([z.null(), z.literal("")]).optional(),
+  })
+  .refine(
+    ({ projects }) => new Set(projects.map(({ id }) => id.toLowerCase())).size === projects.length,
+  );
 const usage = z.object({
   usedBytes: counter,
   limitBytes: counter,
@@ -74,15 +87,7 @@ const upload = z.discriminatedUnion("reused", [
     uploadId: id,
     reused: z.literal(false),
     expiresAt: timestamp,
-    put: z.object({
-      url: z.string().url(),
-      expiresAt: timestamp,
-      headers: z.object({
-        "if-none-match": z.literal("*"),
-        "content-length": counter,
-        "x-amz-checksum-sha256": z.string(),
-      }),
-    }),
+    put: presignedBlobPutSchema,
   }),
 ]);
 const download = z.object({
@@ -113,67 +118,57 @@ const cursor = z.string().nullable();
 const error = z.object({
   code: z.string(),
   current: z.array(z.union([change, z.object({ path, absent: z.literal(true) })])).optional(),
-  exceeded: z.array(z.unknown()).optional().transform((items) => items?.filter(
-    (item): item is "projects" | "files" | "bytes" => item === "projects" || item === "files" || item === "bytes",
-  )),
+  exceeded: z
+    .array(z.unknown())
+    .optional()
+    .transform((items) =>
+      items?.filter(
+        (item): item is "projects" | "files" | "bytes" =>
+          item === "projects" || item === "files" || item === "bytes",
+      ),
+    ),
 });
 export type HistoryVersion = z.infer<typeof retained>;
 
-interface Options {
-  origin: string;
-  subject: () => string | undefined;
-  epoch: () => string;
-  token: (forceRefresh: boolean) => Promise<string>;
-  clientVersion: () => string;
-  fetch?: typeof fetch;
-  allowLoopback?: boolean;
-}
-const loopback = (url: URL) => url.protocol === "http:" && url.hostname === "127.0.0.1";
-async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
-  const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const parts: Buffer[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      bytes += next.value.byteLength;
-      if (bytes > limit) throw new RemoteSyncError("invalid-response");
-      parts.push(Buffer.from(next.value));
-    }
-    return Buffer.concat(parts);
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-}
-const production: Options = {
-  origin: STASHBASE_API_URL,
-  subject: () => getHostedAccountSession()?.userId,
-  epoch: syncAccountEpoch,
-  token: (forceRefresh) => hostedAccessToken({ forceRefresh }),
-  clientVersion: stashbaseClientVersion,
-};
-export class HostedSyncTransport implements SyncTransport {
-  private readonly origin: URL;
-  private readonly fetch: typeof fetch;
-  constructor(private readonly options: Options = production) {
-    this.origin = new URL(options.origin);
+function mapCloudError(failure: unknown): never {
+  if (failure instanceof RemoteSyncError) throw failure;
+  if (failure instanceof CloudApiError) {
     if (
-      this.origin.username ||
-      this.origin.password ||
-      this.origin.pathname !== "/" ||
-      (this.origin.protocol !== "https:" && !(options.allowLoopback && loopback(this.origin)))
-    )
-      throw new Error("Invalid Sync API origin");
-    this.fetch = options.fetch ?? fetch;
+      failure.httpStatus !== undefined &&
+      failure.httpStatus >= 400 &&
+      failure.httpStatus < 500 &&
+      failure.httpStatus !== 401 &&
+      failure.httpStatus !== 429 &&
+      failure.rawBody !== undefined
+    ) {
+      const parsed = error.safeParse(failure.rawBody);
+      throw new RemoteSyncError(
+        parsed.success ? parsed.data.code : "invalid-response",
+        parsed.success ? parsed.data.current : undefined,
+        parsed.success ? parsed.data.exceeded : undefined,
+        undefined,
+        failure.httpStatus,
+      );
+    }
+    throw new RemoteSyncError(
+      failure.code,
+      undefined,
+      undefined,
+      failure.retryAfterMs,
+      failure.httpStatus,
+    );
   }
-  private fence(account: string) {
-    const epoch = this.options.epoch();
-    return () => {
-      if (this.options.subject() !== account || this.options.epoch() !== epoch)
-        throw new RemoteSyncError("auth");
-    };
+  throw failure;
+}
+
+export class HostedSyncTransport implements SyncTransport {
+  private readonly client: HostedCloudClient;
+  constructor(options: HostedCloudClientOptions = defaultHostedCloudClientOptions) {
+    try {
+      this.client = new HostedCloudClient(options);
+    } catch {
+      throw new Error("Invalid Sync API origin");
+    }
   }
   private async request<T>(
     account: string,
@@ -183,118 +178,10 @@ export class HostedSyncTransport implements SyncTransport {
     signal: AbortSignal,
     body?: unknown,
   ): Promise<T> {
-    const active = this.fence(account);
-    for (const refresh of [false, true]) {
-      active();
-      let token: string;
-      try {
-        token = await this.options.token(refresh);
-      } catch {
-        throw new RemoteSyncError("auth");
-      }
-      active();
-      signal.throwIfAborted();
-      let response: Response;
-      try {
-        response = await this.fetch(new URL("/v1/sync/" + endpoint, this.origin), {
-          method,
-          headers: {
-            authorization: "Bearer " + token,
-            "x-stashbase-client-version": this.options.clientVersion(),
-            ...(body === undefined ? {} : { "content-type": "application/json" }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          redirect: "error",
-          credentials: "omit",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-        });
-      } catch {
-        active();
-        throw new RemoteSyncError("offline");
-      }
-      active();
-      if (response.status === 401 && !refresh) {
-        await response.body?.cancel();
-        continue;
-      }
-      if (response.status === 429) {
-        const header = response.headers.get("retry-after");
-        const delay = header && (/^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now());
-        await response.body?.cancel().catch(() => undefined);
-        throw new RemoteSyncError("rate_limited", [], undefined,
-          typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : undefined);
-      }
-      if (response.status === 206) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new RemoteSyncError("invalid-response");
-      }
-      if (response.status === 204) {
-        return schema.parse(null);
-      }
-      let value: unknown;
-      try {
-        value = JSON.parse(
-          Buffer.from(await readLimited(response, 4 * 1024 * 1024)).toString("utf8"),
-        );
-      } catch {
-        active();
-        throw new RemoteSyncError(response.status >= 500 ? "offline" : "invalid-response", [], undefined, undefined, response.status);
-      }
-      active();
-      if (!response.ok) {
-        const parsed = error.safeParse(value);
-        throw new RemoteSyncError(
-          response.status === 401
-            ? "auth"
-            : response.status >= 500
-              ? "offline"
-              : parsed.success
-                ? parsed.data.code
-                : "invalid-response",
-          parsed.success ? parsed.data.current : undefined,
-          parsed.success ? parsed.data.exceeded : undefined,
-          undefined, response.status,
-        );
-      }
-      const parsed = schema.safeParse(value);
-      if (!parsed.success) throw new RemoteSyncError("invalid-response");
-      return parsed.data;
-    }
-    throw new RemoteSyncError("auth");
-  }
-  private signedUrl(input: string): URL {
-    const url = new URL(input);
-    const s3 = /^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com(?:\.cn)?$/i.test(
-      url.hostname,
-    );
-    if (
-      url.username ||
-      url.password ||
-      url.hash ||
-      !(
-        (url.protocol === "https:" && !url.port && s3) ||
-        (this.options.allowLoopback && loopback(this.origin) && loopback(url))
-      )
-    )
-      throw new RemoteSyncError("invalid-signed-url");
-    return url;
-  }
-  private async transfer(account: string, url: string, signal: AbortSignal, init?: RequestInit) {
-    const active = this.fence(account);
-    active();
     try {
-      const response = await this.fetch(this.signedUrl(url), {
-        ...init,
-        redirect: "error",
-        credentials: "omit",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-      });
-      active();
-      return response;
+      return await this.client.requestJson(account, method, "/v1/sync/" + endpoint, schema, signal, body);
     } catch (failure) {
-      active();
-      if (failure instanceof RemoteSyncError) throw failure;
-      throw new RemoteSyncError("offline");
+      mapCloudError(failure);
     }
   }
   private endpoint(binding: Pick<Binding, "project">, action = "") {
@@ -329,37 +216,32 @@ export class HostedSyncTransport implements SyncTransport {
     bytes: Uint8Array,
     signal: AbortSignal,
   ) {
-    const active = this.fence(binding.account);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const handle = await this.request(
-        binding.account,
-        "POST",
-        this.endpoint(binding, "/uploads"),
-        upload,
-        signal,
-        { path, sha256, size: bytes.byteLength },
-      );
-      active();
-      if (handle.reused) return handle.uploadId;
-      if (
-        handle.put.headers["content-length"] !== String(bytes.byteLength) ||
-        handle.put.headers["x-amz-checksum-sha256"] !==
-          Buffer.from(sha256, "hex").toString("base64")
-      )
-        throw new RemoteSyncError("invalid-upload");
-      if (Date.parse(handle.put.expiresAt) <= Date.now()) continue;
-      const reply = await this.transfer(binding.account, handle.put.url, signal, {
-        method: "PUT",
-        headers: handle.put.headers,
-        body: Buffer.from(bytes),
-      });
-      await reply.body?.cancel();
-      active();
-      if (reply.ok || reply.status === 412) return handle.uploadId;
-      if (reply.status === 403 || reply.status === 401) continue;
-      throw new RemoteSyncError(reply.status >= 500 ? "offline" : "upload-failed");
+    const active = this.client.fence(binding.account);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const handle = await this.request(
+          binding.account,
+          "POST",
+          this.endpoint(binding, "/uploads"),
+          upload,
+          signal,
+          { path, sha256, size: bytes.byteLength },
+        );
+        active();
+        if (handle.reused) return handle.uploadId;
+        const outcome = await this.client.uploadPresignedBlob(
+          binding.account,
+          handle.put,
+          sha256,
+          bytes,
+          signal,
+        );
+        if (outcome === "uploaded") return handle.uploadId;
+      }
+      throw new RemoteSyncError("link-expired");
+    } catch (failure) {
+      mapCloudError(failure);
     }
-    throw new RemoteSyncError("link-expired");
   }
   private async fetchDownload(
     binding: Pick<Binding, "account" | "project">,
@@ -367,42 +249,46 @@ export class HostedSyncTransport implements SyncTransport {
     expected: { path: string; version: string; sha256: string | null; size: number },
     signal: AbortSignal,
   ) {
-    const active = this.fence(binding.account);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const {
-        items: [item],
-      } = await this.request(
-        binding.account,
-        "POST",
-        this.endpoint(binding, "/downloads"),
-        z.object({ items: z.array(download).length(1) }),
-        signal,
-        { items: [selector] },
-      );
-      active();
-      if (
-        !item ||
-        item.path !== expected.path ||
-        item.version !== expected.version ||
-        item.sha256 !== expected.sha256 ||
-        item.size !== expected.size ||
-        ("versionId" in selector && item.versionId !== selector.versionId)
-      )
-        throw new RemoteSyncError("invalid-download");
-      if (Date.parse(item.expiresAt) <= Date.now()) continue;
-      const reply = await this.transfer(binding.account, item.url, signal);
-      if (!reply.ok) {
-        await reply.body?.cancel();
-        if (reply.status === 403 || reply.status === 401) continue;
-        throw new RemoteSyncError(reply.status >= 500 ? "offline" : "download-failed");
+    const active = this.client.fence(binding.account);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const {
+          items: [item],
+        } = await this.request(
+          binding.account,
+          "POST",
+          this.endpoint(binding, "/downloads"),
+          z.object({ items: z.array(download).length(1) }),
+          signal,
+          { items: [selector] },
+        );
+        active();
+        if (
+          !item ||
+          item.path !== expected.path ||
+          item.version !== expected.version ||
+          item.sha256 !== expected.sha256 ||
+          item.size !== expected.size ||
+          ("versionId" in selector && item.versionId !== selector.versionId)
+        )
+          throw new RemoteSyncError("invalid-download");
+        if (Date.parse(item.expiresAt) <= Date.now()) continue;
+        const reply = await this.client.transferSigned(binding.account, item.url, signal);
+        if (!reply.ok) {
+          await reply.body?.cancel();
+          if (reply.status === 403 || reply.status === 401) continue;
+          throw new RemoteSyncError(reply.status >= 500 ? "offline" : "download-failed");
+        }
+        const bytes = await readLimited(reply, expected.size);
+        active();
+        if (bytes.byteLength !== expected.size || contentDigest(bytes) !== expected.sha256)
+          throw new RemoteSyncError("download-checksum");
+        return bytes;
       }
-      const bytes = await readLimited(reply, expected.size);
-      active();
-      if (bytes.byteLength !== expected.size || contentDigest(bytes) !== expected.sha256)
-        throw new RemoteSyncError("download-checksum");
-      return bytes;
+      throw new RemoteSyncError("link-expired");
+    } catch (failure) {
+      mapCloudError(failure);
     }
-    throw new RemoteSyncError("link-expired");
   }
   download(binding: Binding, row: RemoteChange, signal: AbortSignal) {
     return this.fetchDownload(binding, { path: row.path, version: row.version }, row, signal);
@@ -415,16 +301,13 @@ export class HostedSyncTransport implements SyncTransport {
     return this.fetchDownload(binding, { versionId: row.versionId }, row, signal);
   }
   listProjects(account: string, signal: AbortSignal) {
-    return this.request(
-      account,
-      "GET",
-      "projects",
-      projectList,
-      signal,
-    );
+    return this.request(account, "GET", "projects", projectList, signal);
   }
   createProject(account: string, name: string, signal: AbortSignal, operationId?: string) {
-    return this.request(account, "POST", "projects", z.object({ project }), signal, { name, ...(operationId ? { operationId } : {}) });
+    return this.request(account, "POST", "projects", z.object({ project }), signal, {
+      name,
+      ...(operationId ? { operationId } : {}),
+    });
   }
   agentAccess(binding: Pick<Binding, "account" | "project">, signal: AbortSignal) {
     return this.request(
@@ -470,8 +353,20 @@ export class HostedSyncTransport implements SyncTransport {
       { path, version, sha256, syncEpoch: binding.syncEpoch },
     );
   }
-  unpublish(account: string, project: string, review: { syncEpoch: string; expectedHeadSeq: string }, signal: AbortSignal) {
-    return this.request(account, "POST", this.endpoint({ project }, "/unpublish"), z.null(), signal, review);
+  unpublish(
+    account: string,
+    project: string,
+    review: { syncEpoch: string; expectedHeadSeq: string },
+    signal: AbortSignal,
+  ) {
+    return this.request(
+      account,
+      "POST",
+      this.endpoint({ project }, "/unpublish"),
+      z.null(),
+      signal,
+      review,
+    );
   }
   usage(account: string, signal: AbortSignal) {
     return this.request(account, "GET", "usage", usage, signal);

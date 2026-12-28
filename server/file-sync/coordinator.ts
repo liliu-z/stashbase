@@ -12,7 +12,7 @@ import {
   type DiscoveryEntry,
 } from "./discovery.ts";
 import { subscribeLocalSync, type LocalSyncChange } from "./events.ts";
-import { withinIoBudget } from "./root.ts";
+import { withinIoBudget } from "../cloud-upload/root-identity.ts";
 import { SyncFileUnavailableError } from "./discovery.ts";
 import {
   InactiveSyncBindingError,
