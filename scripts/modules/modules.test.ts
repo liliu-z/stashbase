@@ -41,6 +41,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
       'fitness-tracker',
       'llm-wiki',
       'build-your-own-template',
+      'yearly-goals',
     ],
   );
 

@@ -1,0 +1,35 @@
+{
+  "id": "yearly-goals",
+  "name": "Yearly Goals",
+  "category": "planning",
+  "description": "Break yearly goals into monthly targets and track your progress.",
+  "about": "1. Click \"Plan my year\" to pick a few goals (or start from examples) and break them into monthly targets in yearly-goals/YYYY.md.\n\n2. Click \"Log progress\" anytime to record a dated update with a note and see how you are pacing for the month and year.\n\n3. Click \"Review my month\" to reflect on wins, blockers, and next month's targets. Click \"Review my year\" to capture lessons and carry goals into the next year.",
+  "dir": "yearly-goals",
+  "author": "AdityasagarR123",
+  "authorUrl": "https://github.com/AdityasagarR123",
+  "order": 14,
+  "shortcuts": [
+    {
+      "id": "plan-year",
+      "label": "Plan my year"
+    },
+    {
+      "id": "log-progress",
+      "label": "Log progress"
+    },
+    {
+      "id": "review-month",
+      "label": "Review my month"
+    },
+    {
+      "id": "review-year",
+      "label": "Review my year"
+    }
+  ],
+  "quickPrompts": [
+    "Plan my year",
+    "Log progress",
+    "Review my month",
+    "Review my year"
+  ]
+}
