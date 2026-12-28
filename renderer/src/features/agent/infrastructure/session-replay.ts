@@ -1,12 +1,19 @@
-import { passageContextItem, type AgentContextItem } from '@/features/agent/domain/context';
+import {
+  addContextItem,
+  passageContextItem,
+  type AgentContextItem,
+} from '@/features/agent/domain/context';
+import { fileContextItem } from '@/features/agent/domain/draft-context';
+import { changedSource } from '@/features/agent/domain/file-change';
 import type { AgentScope } from '@/features/agent/domain/session';
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session-transcript';
 import type { AgentSessionBlockWire } from '@/protocols/http/agent-sessions';
 
 /** One replayed block in the feature's terms. Image previews are server
- *  routes, absolutized here where the origin is known. A turn that carried a
- *  selected passage replays as bound context, so its passage reads as the
- *  chip it was sent as; a quote outside the chat's folder stays an upload. */
+ *  routes, absolutized here where the origin is known. Project files and
+ *  selected passages inside the chat's folder replay as bound context, so they
+ *  keep their chip or tile and remain reusable on edit; uploads and paths
+ *  outside the folder stay transient attachments. */
 export function replayedBlock(
   block: AgentSessionBlockWire,
   scope: AgentScope,
@@ -19,27 +26,27 @@ export function replayedBlock(
       : attachment,
     quote,
   }));
-  if (!attachments.some(({ quote }) => quote !== undefined))
+  let context: AgentContextItem[] = [];
+  for (const { attachment, quote } of attachments) {
+    const source = attachment.previewUrl ? null : changedSource(scope, attachment.path);
+    const transient: AgentContextItem = {
+      dims: attachment.dims,
+      kind: 'transient',
+      name: attachment.name,
+      path: attachment.path,
+      previewUrl: attachment.previewUrl,
+    };
+    const item =
+      quote !== undefined
+        ? ((source ? passageContextItem(source, quote) : null) ?? transient)
+        : source
+          ? fileContextItem(source)
+          : transient;
+    context = addContextItem(context, item);
+  }
+  if (!context.some((item) => item.kind !== 'transient')) {
     return { ...block, attachments: attachments.map(({ attachment }) => attachment) };
-  const folder = `${scope.path}/`;
-  const context = attachments.map(({ attachment, quote }): AgentContextItem => {
-    const passage =
-      quote !== undefined && attachment.path.startsWith(folder)
-        ? passageContextItem(
-            { folderPath: scope.path, path: attachment.path.slice(folder.length) },
-            quote,
-          )
-        : null;
-    return (
-      passage ?? {
-        dims: attachment.dims,
-        kind: 'transient',
-        name: attachment.name,
-        path: attachment.path,
-        previewUrl: attachment.previewUrl,
-      }
-    );
-  });
+  }
   const { attachments: _replayed, ...rest } = block;
   return { ...rest, context };
 }

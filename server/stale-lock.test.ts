@@ -42,6 +42,30 @@ test('spares a foreign process on the port', () => {
   assert.deepEqual(killed, []);
 });
 
+test('spares a process whose command only contains the entry path inside a longer path', () => {
+  // Another install's copy, and a renamed backup of the entry file: both
+  // contain ENTRY as a substring without being this install's server.
+  const { killed, deps } = harness({
+    321: { ppid: 1, command: `stashbase /Volumes/Backup${ENTRY}` },
+    322: { ppid: 1, command: `node ${ENTRY}.bak --port 8090` },
+  });
+  assert.equal(reclaimStaleServerPort(8090, ENTRY, deps), 0);
+  assert.deepEqual(killed, []);
+});
+
+test('an empty or whitespace-only entry path matches nothing', () => {
+  // '' would loop forever in the substring scan (`indexOf('', n)` clamps to
+  // the end of the command) and ' ' would match the gap between arguments;
+  // neither is an entry file, so no orphan may be killed for them.
+  for (const entryPath of ['', ' ', ' \t ']) {
+    const { killed, deps } = harness({
+      321: { ppid: 1, command: 'stashbase   --port 8090' },
+    });
+    assert.equal(reclaimStaleServerPort(8090, entryPath, deps), 0);
+    assert.deepEqual(killed, []);
+  }
+});
+
 test('never targets itself and skips unreadable processes', () => {
   const { killed, deps } = harness({
     100: { ppid: 1, command: `stashbase ${ENTRY}` },

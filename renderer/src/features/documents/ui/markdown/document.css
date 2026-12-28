@@ -985,6 +985,11 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   transition: background-color var(--motion-fast) ease;
 }
 
+.markdown-crepe .milkdown .milkdown-diff-controls button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .markdown-crepe .milkdown .milkdown-diff-controls button::before {
   content: '';
   flex: none;
@@ -1009,11 +1014,11 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
 }
 
-.markdown-crepe .milkdown .milkdown-diff-accept:hover {
+.markdown-crepe .milkdown .milkdown-diff-accept:not(:disabled):hover {
   background: var(--diff-add-line);
 }
 
-.markdown-crepe .milkdown .milkdown-diff-reject:hover {
+.markdown-crepe .milkdown .milkdown-diff-reject:not(:disabled):hover {
   background: var(--diff-remove-line);
 }
 
@@ -1059,11 +1064,11 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 
-.markdown-crepe[data-review-reversed] .milkdown .milkdown-diff-accept:hover {
+.markdown-crepe[data-review-reversed] .milkdown .milkdown-diff-accept:not(:disabled):hover {
   background: var(--diff-remove-line);
 }
 
-.markdown-crepe[data-review-reversed] .milkdown .milkdown-diff-reject:hover {
+.markdown-crepe[data-review-reversed] .milkdown .milkdown-diff-reject:not(:disabled):hover {
   background: var(--diff-add-line);
 }
 

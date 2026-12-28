@@ -25,7 +25,7 @@ try {
     }
   }
   const workers = new Set(Array.from(host.matchAll(/["']\.\/([\w-]+-worker\.mjs)["']/g), match => match[1]));
-  for (const worker of ['docx-worker.mjs', 'pptx-worker.mjs', 'speech-worker.mjs', 'spreadsheet-worker.mjs']) {
+  for (const worker of ['docx-worker.mjs', 'pdf-worker.mjs', 'pptx-worker.mjs', 'speech-worker.mjs', 'spreadsheet-worker.mjs']) {
     assert.ok(workers.has(worker), 'No packaged worker reference for ' + worker);
   }
   for (const worker of workers) fs.copyFileSync(path.join(output, worker), path.join(scratch, worker));
@@ -36,9 +36,23 @@ try {
     assert.equal(result.error, undefined);
     const fees = result.workbook.sheets.find(sheet => sheet.name === 'Fees');
     assert.equal(fees?.rows[2][4], 'MS-2609-B');
-    console.log('[package-inputs] emitted workers present, isolated workbook parsed');
   } finally {
     await worker.terminate();
+  }
+  const pdfFixture = path.join(root, 'scripts/fixtures/manual-test/template/project-a/sources/report.pdf');
+  const pdfWorker = new Worker(path.join(scratch, 'pdf-worker.mjs'), { workerData: { pdfPath: pdfFixture }, env: {} });
+  try {
+    let pdfResult;
+    while (!pdfResult) {
+      const [message] = await once(pdfWorker, 'message', { signal: AbortSignal.timeout(15_000) });
+      if (message?.type === 'result') pdfResult = message;
+    }
+    assert.equal(pdfResult.ok, true, pdfResult.error);
+    assert.equal(pdfResult.hasText, true);
+    assert.match(pdfResult.markdown, /<!-- stashbase-pdf-page: 1 -->/);
+    console.log('[package-inputs] emitted workers present, isolated workbook and PDF parsed');
+  } finally {
+    await pdfWorker.terminate();
   }
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

@@ -6,6 +6,7 @@
 import express from 'express';
 import path from 'node:path';
 import {
+  assertNoFileInUseAsync,
   createFolderAsync,
   deleteFolderAsync,
   pathExistsAsync,
@@ -70,6 +71,7 @@ export function mount(app: express.Express): void {
         const sourcePrefix = toSourcePath(p);
         const removed = await withProjectPathLock([{ path: targetAbs, kind: 'subtree' }], async () => {
           await cancelConversionsUnderAndWait(sourcePrefix);
+          await assertNoFileInUseAsync(p);
           // Recursive delete on disk — the route layer trusts the UI's
           // confirm prompt to be the guardrail against "oops, I just
           // wiped a populated folder".

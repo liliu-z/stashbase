@@ -315,3 +315,29 @@ it('leaves unavailable and unsupported source images as named attachments', () =
   expect(screen.queryByRole('button', { name: /^Preview/ })).toBeNull();
   expect(load).not.toHaveBeenCalled();
 });
+
+it('keeps the remove badge visible on stale tiles so unavailable uploads can be cleared', () => {
+  const staleUpload: AgentContextItem = {
+    kind: 'transient',
+    name: 'expired.png',
+    path: '/tmp/expired.png',
+  };
+  const readyPdf = sourceItem('report.pdf', 'pdf');
+  render(
+    <DraftSourceTiles
+      onRemove={vi.fn()}
+      size={80}
+      validations={[
+        validation(staleUpload, {
+          reason: 'Attachment unavailable. Reattach it or remove it before sending.',
+          status: 'stale',
+        }),
+        validation(readyPdf),
+      ]}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Remove expired.png' }).className).toContain(
+    'opacity-100',
+  );
+  expect(screen.getByRole('button', { name: 'Remove report.pdf' }).className).toContain('opacity-0');
+});

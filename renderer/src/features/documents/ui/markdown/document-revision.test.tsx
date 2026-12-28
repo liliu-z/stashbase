@@ -4,6 +4,9 @@
  * `revision-engine.test.ts` proves what the diff plugin does; this proves the
  * surface and the domain agree about it.
  */
+import { CrepeBuilder } from '@milkdown/crepe/builder';
+import { commandsCtx } from '@milkdown/kit/core';
+import { acceptAllDiffsCmd } from '@milkdown/kit/plugin/diff';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
@@ -15,6 +18,7 @@ import {
   createDocumentState,
   reconcileDocumentSource,
   type DocumentState,
+  type MarkdownViewMode,
 } from '@/features/documents/domain/document';
 import {
   publishDocumentRevisionCount,
@@ -25,6 +29,7 @@ import { textSource } from '@/test/fakes/documents';
 import { settleMarkdownListener } from '@/test/milkdown';
 
 import { MarkdownDocument } from './document';
+import { attachRevisionReview } from './revision-adapter';
 
 const BASE = '# Title\n\nThe first line.\n\nThe second line.\n';
 const PROPOSAL = '# Title\n\nThe line.\n\nThe second sentence.\n';
@@ -54,6 +59,8 @@ function loaded(content = BASE): DocumentState {
  *  component's props out, so the two cannot drift in this file. */
 function Surface({
   base = BASE,
+  locked = false,
+  mode = 'writer',
   onDocumentChange,
   proposal,
   reconciled,
@@ -61,6 +68,9 @@ function Surface({
   /** The document's own text. Only the case where a proposal spells the same
    *  document differently needs one that is not `BASE`. */
   base?: string | undefined;
+  /** True when the underlying document cannot be written right now. */
+  locked?: boolean | undefined;
+  mode?: MarkdownViewMode | undefined;
   onDocumentChange?: ((value: string) => void) | undefined;
   /** Who offered the review; `turn` runs it in reverse. */
   proposal: string | null;
@@ -103,7 +113,7 @@ function Surface({
       canChangeMode
       dirty={editor !== null && editor.value !== editor.baseline}
       holdEdits={() => () => undefined}
-      mode="writer"
+      mode={mode}
       name="plan.md"
       navigation={navigation}
       onChange={(value) => {
@@ -113,7 +123,7 @@ function Surface({
       onModeChange={vi.fn()}
       onNavigate={vi.fn()}
       onOpenExternal={vi.fn(async () => true)}
-      readOnly={false}
+      readOnly={locked}
       revision={{
         onPending: (reviewId, pending) =>
           setState((current) => publishDocumentRevisionCount(current, reviewId, pending)),
@@ -356,5 +366,291 @@ describe('a revision review on the Markdown surface', () => {
         '',
       ].join('\n'),
     );
+  });
+
+  it('persists undoing one change in Read mode across mode switch and reopen', async () => {
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    const { rerender, unmount } = await openSurface({
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: PROPOSAL,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    expect(
+      screen.getByRole('textbox', { name: 'Markdown editor' }).getAttribute('aria-readonly'),
+    ).toBe('true');
+
+    await user.click(acceptControls()[0] as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe('1 change from this turn'),
+    );
+    await act(settleMarkdownListener);
+
+    const expected = '# Title\n\nThe line.\n\nThe second line.\n';
+    expect(changes.at(-1)).toBe(expected);
+    expect(
+      screen.getByRole('textbox', { name: 'Markdown editor' }).getAttribute('aria-readonly'),
+    ).toBe('true');
+
+    // Switching back to Edit mode and reopening from the saved text must retain the undo.
+    rerender(
+      <Surface
+        mode="writer"
+        onDocumentChange={(value) => changes.push(value)}
+        proposal={PROPOSAL}
+      />,
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'Markdown editor' }).getAttribute('aria-readonly'),
+    ).toBe('false');
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).toContain('The line.');
+    unmount();
+
+    await openSurface({ base: changes.at(-1), mode: 'reading', proposal: null });
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).toContain('The line.');
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).not.toContain('The first line.');
+  });
+
+  it('persists Undo all byte-for-byte in Read mode while keeping Read mode active', async () => {
+    const original = [
+      '# Proposal',
+      '',
+      '- **Price:** _[TODO: confirm $1,200 quote]_',
+      '- **Owner:** Alex',
+      '',
+    ].join('\n');
+    const afterAgent = original.replace('_[TODO: confirm $1,200 quote]_', '$9,999');
+
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    const { rerender, unmount } = await openSurface({
+      base: afterAgent,
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: original,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(1));
+
+    await user.click(screen.getByRole('button', { name: 'Undo all' }));
+    await act(settleMarkdownListener);
+
+    expect(changes.at(-1)).toBe(original);
+    expect(screen.queryByRole('group', { name: 'Changes from this turn' })).toBeNull();
+    expect(
+      screen.getByRole('textbox', { name: 'Markdown editor' }).getAttribute('aria-readonly'),
+    ).toBe('true');
+
+    rerender(
+      <Surface
+        base={afterAgent}
+        mode="writer"
+        onDocumentChange={(value) => changes.push(value)}
+        proposal={original}
+      />,
+    );
+    unmount();
+
+    await openSurface({ base: changes.at(-1), mode: 'reading', proposal: null });
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).toContain('$1,200 quote');
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).not.toContain('$9,999');
+  });
+
+  it('persists keeping one change while undoing the rest in Read mode', async () => {
+    const original = [
+      '# Summary',
+      '',
+      '- **Active Users:** _[TODO: pull figure]_',
+      '- **QoQ Growth:** _[TODO: verify]_',
+      '',
+      'Closing note.',
+      '',
+    ].join('\n');
+    const afterAgent = [
+      '# Summary',
+      '',
+      '- **Active Users:** 1,240 users',
+      '- **QoQ Growth:** 24%',
+      '',
+      'Updated closing note.',
+      '',
+    ].join('\n');
+
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    const { unmount } = await openSurface({
+      base: afterAgent,
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: original,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(3));
+
+    const keeps = screen.getAllByRole('button', { name: 'Keep' });
+    await user.click(keeps.at(-1) as HTMLElement);
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    await user.click(screen.getByRole('button', { name: 'Undo all' }));
+    await act(settleMarkdownListener);
+
+    const expected = [
+      '# Summary',
+      '',
+      '- **Active Users:** _[TODO: pull figure]_',
+      '- **QoQ Growth:** _[TODO: verify]_',
+      '',
+      'Updated closing note.',
+      '',
+    ].join('\n');
+    expect(changes.at(-1)).toBe(expected);
+    unmount();
+
+    await openSurface({ base: changes.at(-1), mode: 'reading', proposal: null });
+    const reopened = screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent;
+    expect(reopened).toContain('[TODO: pull figure]');
+    expect(reopened).toContain('[TODO: verify]');
+    expect(reopened).toContain('Updated closing note.');
+  });
+
+  it('persists keeping one change and inline-undoing the last change in Read mode', async () => {
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    await openSurface({
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: PROPOSAL,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    await user.click(screen.getAllByRole('button', { name: 'Keep' })[0] as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe('1 change from this turn'),
+    );
+
+    await user.click(acceptControls()[0] as HTMLElement);
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Changes from this turn' })).toBeNull(),
+    );
+    await act(settleMarkdownListener);
+
+    expect(changes.at(-1)).toBe('# Title\n\nThe first line.\n\nThe second sentence.\n');
+  });
+
+  it('disables Undo controls and keeps text intact when locked during review', async () => {
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    const { rerender } = await openSurface({
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: PROPOSAL,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    rerender(
+      <Surface
+        locked
+        mode="reading"
+        onDocumentChange={(value) => changes.push(value)}
+        proposal={PROPOSAL}
+      />,
+    );
+
+    const undoAll = screen.getByRole<HTMLButtonElement>('button', { name: 'Undo all' });
+    expect(undoAll.disabled).toBe(true);
+    for (const button of acceptControls() as HTMLButtonElement[]) {
+      expect(button.disabled).toBe(true);
+    }
+
+    await user.click(undoAll);
+    await user.click(acceptControls()[0] as HTMLElement);
+    await act(settleMarkdownListener);
+
+    expect(changes).toEqual([]);
+    expect(screen.getByRole('status').textContent).toBe('2 changes from this turn');
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).toContain('The first ');
+    expect(
+      screen.getByRole('document', { name: 'plan.md Markdown content' }).textContent,
+    ).toContain('The second lin');
+
+    // Unlocking restores Undo while keeping Read mode active.
+    rerender(
+      <Surface
+        locked={false}
+        mode="reading"
+        onDocumentChange={(value) => changes.push(value)}
+        proposal={PROPOSAL}
+      />,
+    );
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Undo all' }).disabled).toBe(
+      false,
+    );
+    for (const button of acceptControls() as HTMLButtonElement[]) {
+      expect(button.disabled).toBe(false);
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Undo all' }));
+    await act(settleMarkdownListener);
+    expect(changes.at(-1)).toBe(PROPOSAL);
+  });
+
+  it('still allows Keep all to dismiss a locked review without modifying text', async () => {
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    await openSurface({
+      locked: true,
+      mode: 'reading',
+      onDocumentChange: (value) => changes.push(value),
+      proposal: PROPOSAL,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Undo all' }).disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Keep all' }));
+    await waitFor(() => expect(acceptControls()).toHaveLength(0));
+    await act(settleMarkdownListener);
+
+    expect(changes).toEqual([]);
+    expect(screen.queryByRole('group', { name: 'Changes from this turn' })).toBeNull();
+  });
+
+  it('blocks direct accept commands when the review surface is locked', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    let writable = false;
+    const editor = new CrepeBuilder({ root: host, defaultValue: BASE });
+    const surface = attachRevisionReview(editor, vi.fn(), () => writable);
+    try {
+      await editor.create();
+      surface.start(PROPOSAL);
+      editor.editor.action((context) => {
+        context.get(commandsCtx).call(acceptAllDiffsCmd.key);
+      });
+      await act(settleMarkdownListener);
+      expect(editor.getMarkdown()).toBe(BASE);
+
+      writable = true;
+      surface.syncWritable();
+      editor.editor.action((context) => {
+        context.get(commandsCtx).call(acceptAllDiffsCmd.key);
+      });
+      await act(settleMarkdownListener);
+      expect(editor.getMarkdown()).toBe(PROPOSAL);
+    } finally {
+      await editor.destroy();
+      host.remove();
+    }
   });
 });

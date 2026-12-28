@@ -200,6 +200,22 @@ test('text that is not UTF-8 is named by its likely encoding instead of being de
     }
     assert.deepEqual(fs.readFileSync(target), cp1252Sample);
   })();
+  // A UTF-8 BOM in front of Windows-1252 rows is a signature, not content:
+  // it must not land in the first header cell as mojibake.
+  const bomCp1252 = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from('name,city\ncaf', 'latin1'),
+    Buffer.from([0xe9]),
+    Buffer.from(',Paris\n', 'latin1'),
+  ]);
+  await withFile('bom-cp1252.csv', bomCp1252, async (target) => {
+    const table = await readDelimitedTable(target, 'bom-cp1252.csv', 0, 10);
+    assert.equal(table.kind, 'table');
+    if (table.kind === 'table') {
+      assert.equal(table.encoding, 'windows-1252');
+      assert.deepEqual(table.rows, [['name', 'city'], ['café', 'Paris']]);
+    }
+  })();
   await withFile('bad-cp1252.csv', Buffer.from([0x66, 0x81, 0x2c, 0x31, 0x0a]), async (target) => {
     assert.deepEqual(await readDelimitedTable(target, 'bad-cp1252.csv', 0, 10), {
       encoding: null,

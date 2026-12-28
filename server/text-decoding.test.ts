@@ -39,3 +39,26 @@ test('legacy decoding is a read-only fallback for older exports, never for UTF-8
   assert.equal(decodeLegacyTextBytes('export.csv', lateGbkCsv), undefined);
   assert.equal(decodeLegacyTextBytes('export.csv', Buffer.from([0x66, 0x81, 0x2c, 0x31, 0x0a])), undefined);
 });
+
+test('accented Western exports are not mistaken for Chinese', () => {
+  for (const content of [
+    'Kunde;Straße;Ort\nMüller;Hauptstraße 5;Köln\nJäger;Grünweg 7;München\n',
+    'Client;Ville\nLefèvre;Orléans\nFrançois;Besançon\n',
+    'Nombre;Ciudad\nMuñoz;Málaga\nIbáñez;Logroño\n',
+    // Two accents side by side are also a valid Chinese character.
+    'Avaliação;Produção;Edição\nOpções;Ações;Reuniões\n',
+  ]) {
+    assert.deepEqual(decodeLegacyTextBytes('export.csv', Buffer.from(content, 'latin1')), {
+      content,
+      encoding: 'windows-1252',
+    });
+  }
+
+  for (const [label, hex] of [
+    ['simplified names', 'd0d5c3fb2cb3c7cad00acdf5f6ce2cc9eedbda0ad5c5edb52ccedfbafe0a'],
+    ['traditional names', 'd0d5c3fb2cb5d8d6b70aea9087f8c8412cc55f9eb3c55fb1b1cad00a84a2fb90c6bc2c8f56967ccaa18f56d6ddcad00a'],
+    ['a single character', '610af6ce0a'],
+  ] as const) {
+    assert.equal(decodeLegacyTextBytes('export.csv', Buffer.from(hex, 'hex')), undefined, label);
+  }
+});

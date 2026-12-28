@@ -10,7 +10,8 @@ import { applyLineRange } from '../project-file-reader.ts';
 import { createProjectOperations } from '../project-operations/index.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from '../agent-session-registry.ts';
 import { mount } from './project-files.ts';
-import { registerProjectFolderAsync } from '../folder.ts';
+import { registerProjectFolderAsync, removeRecentAsync } from '../folder.ts';
+import { normalizeProjectSearchScope } from '../project-file-access.ts';
 import { fileSymlink } from '../__tests__/filesystem-links.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -416,6 +417,27 @@ test('nested project registration does not invalidate paths inside the bound par
   });
 });
 
+
+test('a search scope must exist, so a mistyped one is not reported as no matches', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-search-scope-'));
+  fs.mkdirSync(path.join(root, 'chapters'));
+  fs.writeFileSync(path.join(root, 'chapters', 'one.md'), 'needle');
+  await registerProjectFolderAsync(root);
+  t.after(async () => {
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const scope of ['chapters', 'chapters/', 'chapters/one.md']) {
+    const { pathPrefix } = await normalizeProjectSearchScope(root, path.join(root, scope));
+    assert.equal(path.relative(root, pathPrefix!).replaceAll('\\', '/'), scope.replace(/\/$/u, ''));
+  }
+  for (const scope of ['chaptres', 'chap', 'chapters/one.md/two']) {
+    await assert.rejects(normalizeProjectSearchScope(root, path.join(root, scope)), {
+      status: 404,
+      message: /path_prefix does not exist/,
+    });
+  }
+});
 
 test('HTTP search is keyword only and answers retired semantic mode with a clear error', async (t) => {
   const { createRetrieval } = await import('../retrieval/index.ts');

@@ -83,7 +83,7 @@ export function classifyPreparationFailureKind(lastError?: string): PreparationF
   if (/too large to read or search|too large to index/i.test(normalized)) return 'too_large';
   if (/timed out/i.test(normalized)) return 'timeout';
   if (/password|encrypted|needs_pass|crypt/i.test(normalized)) return 'encrypted';
-  if (/runtime is unavailable|not installed|No module named/i.test(normalized)) return 'env_unavailable';
+  if (/runtime is unavailable|not installed|No module named|application control|winerror 4551|could not start the pdf/i.test(normalized)) return 'env_unavailable';
   return 'extractor_error';
 }
 

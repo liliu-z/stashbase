@@ -18,6 +18,7 @@ const { metafile } = await esbuild.build({
     'spreadsheet-worker': path.join(root, 'server', 'spreadsheet-worker.mjs'),
     'pptx-worker': path.join(root, 'server', 'pptx-worker.mjs'),
     'docx-worker': path.join(root, 'server', 'docx-worker.ts'),
+    'pdf-worker': path.join(root, 'server', 'pdf-worker.ts'),
     'speech-worker': path.join(root, 'server', 'speech', 'worker.ts'),
   },
   outdir: outDir,
