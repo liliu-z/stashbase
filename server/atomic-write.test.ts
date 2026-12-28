@@ -42,8 +42,31 @@ test('atomic write applies an explicit mode despite the umask', async (t) => {
     const target = path.join(root, 'wrapper.sh');
     writeFileAtomic(target, '#!/bin/sh\n', { mode: 0o755 });
     assert.equal(modeOf(target), 0o755);
+
+    const asyncTarget = path.join(root, 'wrapper-async.sh');
+    await writeFileAtomicAsync(asyncTarget, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(modeOf(asyncTarget), 0o755);
   } finally {
     process.umask(previousUmask);
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('atomic replacement creates temp file restricted even if chmod is unsupported', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX modes do not apply on Windows');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-atomic-mode-'));
+  try {
+    const target = path.join(root, 'secret.json');
+    fs.writeFileSync(target, '{}', { mode: 0o600 });
+    t.mock.method(fs.promises, 'chmod', async () => {
+      throw Object.assign(new Error('not supported'), { code: 'ENOTSUP' });
+    });
+    await writeFileAtomicAsync(target, '{"secret":true}');
+    assert.equal(modeOf(target), 0o600);
+  } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }
 });

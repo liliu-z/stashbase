@@ -119,9 +119,12 @@ async function applyModeAsync(tmp: string, mode: number | undefined): Promise<vo
 export function writeFileAtomic(file: string, data: string | Uint8Array, options: { mode?: number } = {}): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
+  const mode = options.mode ?? existingModeSync(file);
   try {
-    fs.writeFileSync(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
-    applyModeSync(tmp, options.mode ?? existingModeSync(file));
+    // Pass the target mode at creation so replacing a restricted (e.g. 0600)
+    // file never writes its contents to a world-readable temp file first.
+    fs.writeFileSync(tmp, data, mode === undefined ? undefined : { mode });
+    applyModeSync(tmp, mode);
     renameSyncWithWindowsRetry(tmp, file);
   } catch (err) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
@@ -159,12 +162,13 @@ export async function writeFileAtomicAsync(
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
+  const mode = options.mode ?? (options.exclusive ? undefined : await existingModeAsync(file));
   try {
-    await fs.promises.writeFile(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
+    await fs.promises.writeFile(tmp, data, mode === undefined ? undefined : { mode });
     // Creation applies umask; an explicit mode (including a source file's
     // existing permissions) must survive replacement where the filesystem
     // supports POSIX chmod (FAT32/exFAT/SMB/cloud mounts may return ENOTSUP).
-    await applyModeAsync(tmp, options.mode ?? (await existingModeAsync(file)));
+    await applyModeAsync(tmp, mode);
     await options.beforeRename?.();
     if (options.exclusive) {
       try {
@@ -175,6 +179,7 @@ export async function writeFileAtomicAsync(
           flag: 'wx',
           ...(options.mode === undefined ? {} : { mode: options.mode }),
         });
+        await applyModeAsync(file, options.mode);
       }
       try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
     } else {
