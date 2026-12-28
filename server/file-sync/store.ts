@@ -122,6 +122,11 @@ export interface QuotaBlock {
   usage: string;
   exceeded: ("projects" | "files" | "bytes")[];
 }
+export interface MoveGuard {
+  source: string;
+  destination: string;
+  expectedVersion: string;
+}
 export class SyncStagingLimitError extends Error {}
 export interface ApplyRecord {
   path: string;
@@ -297,7 +302,11 @@ export class LocalSyncStore {
         account TEXT PRIMARY KEY, retryAt INTEGER NOT NULL, failures INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS quota_block (
         binding TEXT NOT NULL REFERENCES sync_bindings(id) ON DELETE CASCADE,
-        category TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(binding,category))`);
+        category TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(binding,category));
+        CREATE TABLE IF NOT EXISTS move_guard (
+        binding TEXT NOT NULL REFERENCES sync_bindings(id) ON DELETE CASCADE,
+        source TEXT NOT NULL, destination TEXT NOT NULL, expectedVersion TEXT NOT NULL,
+        PRIMARY KEY(binding,source))`);
     } catch (error) {
       this.db.close();
       throw error;
@@ -430,6 +439,24 @@ export class LocalSyncStore {
         this.db
           .prepare("DELETE FROM quota_block WHERE binding=? AND category=?")
           .run(scope.id, category);
+    });
+  }
+  moveGuards(scope: BindingScope): MoveGuard[] {
+    this.binding(scope);
+    return this.db.prepare(`SELECT source,destination,expectedVersion FROM move_guard
+      WHERE binding=?`).all(scope.id) as unknown as MoveGuard[];
+  }
+  saveMoveGuards(scope: BindingScope, remember: MoveGuard[], forget: string[]): void {
+    if (!remember.length && !forget.length) return;
+    this.transaction(() => {
+      this.active(scope);
+      const remove = this.db.prepare("DELETE FROM move_guard WHERE binding=? AND source=?");
+      const upsert = this.db.prepare(`INSERT INTO move_guard VALUES (?,?,?,?) ON CONFLICT(binding,source)
+        DO UPDATE SET destination=excluded.destination,expectedVersion=excluded.expectedVersion`);
+      for (const source of forget)
+        remove.run(scope.id, source);
+      for (const guard of remember)
+        upsert.run(scope.id, guard.source, guard.destination, guard.expectedVersion);
     });
   }
   binding(scope: BindingScope): Binding {
@@ -1282,6 +1309,7 @@ export class LocalSyncStore {
       this.db.prepare("DELETE FROM delete_review WHERE binding=?").run(scope.id);
       this.db.prepare("DELETE FROM remote_pending WHERE binding=?").run(scope.id);
       this.db.prepare("DELETE FROM quota_block WHERE binding=?").run(scope.id);
+      this.db.prepare("DELETE FROM move_guard WHERE binding=?").run(scope.id);
       this.db
         .prepare(
           `UPDATE sync_bindings SET syncEpoch=?,comparisonId=?,bootstrapThrough=?,lastSeq='0',
@@ -1503,6 +1531,8 @@ export class LocalSyncStore {
       version=excluded.version,digest=excluded.digest,size=excluded.size`,
       )
       .run(scope.id, row.path, row.nativePath, row.version, row.digest, row.size);
+    this.db.prepare("DELETE FROM move_guard WHERE binding=? AND source=? AND expectedVersion<>?")
+      .run(scope.id, row.path, row.version);
     const queued = this.db
       .prepare("SELECT version FROM remote_pending WHERE binding=? AND path=?")
       .get(scope.id, row.path);

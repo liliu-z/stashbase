@@ -12,6 +12,7 @@ import {
   type BindingScope,
   type LocalMutation,
   type LocalSyncStore,
+  type MoveGuard,
   type PendingRemoteDelete,
   type Submission,
 } from "./store.ts";
@@ -545,9 +546,9 @@ export class SyncLoop {
       })),
     ];
   }
-  /** Pair known moves, then send other upserts before independently safe deletes.
+  /** Pair known moves before releasing independent work.
    * A destination that has not converged cannot authorize removal of its source. */
-  private batches(scope: Binding, work: Work[], allowDeletes: boolean): Batch[] {
+  private batches(scope: Binding, work: Work[]): { batches: Batch[]; abandonedMove: boolean } {
     const upserts = work.filter((row) => row.digest !== null),
       deletes = work.filter((row) => row.digest === null);
     const entries = this.store.entries(scope),
@@ -558,6 +559,20 @@ export class SyncLoop {
     const missing = new Map(
       entries.filter((row) => row.state === "missing").map((row) => [row.nativePath, row]),
     );
+    const guards = new Map(this.store.moveGuards(scope).map((row) => [row.source, row]));
+    const guardedPaths = new Set(
+      [...guards.values()].flatMap((row) => [row.source, row.destination]),
+    );
+    const byPath = new Map(
+      upserts.filter((row) => guardedPaths.has(row.path)).map((row) => [row.path, row]),
+    );
+    const entriesByPath = new Map<string, typeof entries>();
+    for (const entry of entries) {
+      if (!guardedPaths.has(entry.path)) continue;
+      const group = entriesByPath.get(entry.path) ?? [];
+      group.push(entry);
+      entriesByPath.set(entry.path, group);
+    }
     const byIdentity = new Map<string, Work[]>(),
       byDigest = new Map<string, Work[]>();
     for (const upsert of upserts) {
@@ -574,21 +589,68 @@ export class SyncLoop {
     const paired = new Set<Work>(),
       pairs: Work[][] = [],
       standalone: Work[] = [];
+    const remember: MoveGuard[] = [],
+      forget: string[] = [];
+    let abandonedMove = false;
+    for (const [source, guard] of guards) {
+      if (
+        bases.get(source)?.version !== guard.expectedVersion ||
+        (!scope.dirty && entriesByPath.get(source)?.some((row) => row.state === "live"))
+      ) {
+        guards.delete(source);
+        forget.push(source);
+      }
+    }
     for (const deletion of deletes) {
       const absent = missing.get(deletion.nativePath);
-      const candidates = [
-        ...new Set([
+      const guard = guards.get(deletion.path);
+      const destination = guard ? entriesByPath.get(guard.destination) ?? [] : [];
+      const direct = guard && byPath.get(guard.destination);
+      let candidates: Work[];
+      if (direct) candidates = [direct];
+      else if (guard) {
+        candidates = destination.every((row) => row.state === "missing")
+          ? [...new Set(destination.flatMap((row) => [
+              ...(byIdentity.get(row.identity) ?? []),
+              ...(byDigest.get(row.digest) ?? []),
+            ]))]
+          : [];
+      } else {
+        candidates = [...new Set([
           ...(absent ? (byIdentity.get(absent.identity) ?? []) : []),
           ...(bases.get(deletion.path)?.digest
             ? (byDigest.get(bases.get(deletion.path)!.digest!) ?? [])
             : []),
-        ]),
-      ];
+        ])];
+      }
       if (candidates.length === 1 && !paired.has(candidates[0]!)) {
         paired.add(candidates[0]!);
-        if (allowDeletes) pairs.push([candidates[0]!, deletion]);
-      } else if (allowDeletes && !candidates.length) standalone.push(deletion);
+        const destination = candidates[0]!.path;
+        if (guard?.destination !== destination)
+          remember.push({
+            source: deletion.path,
+            destination,
+            expectedVersion: deletion.expectedVersion,
+          });
+        pairs.push([candidates[0]!, deletion]);
+      } else if (!candidates.length) {
+        if (guard) {
+          const present = destination.filter((row) => row.state !== "missing");
+          const applied = present.length === 1 &&
+            present[0]!.state === "live" &&
+            bases.get(guard.destination)?.digest === present[0]!.digest;
+          // If the destination was saved atomically, it may no longer share
+          // its inode or digest with the source. A held destination remains
+          // protected. If the destination vanished, the user must review
+          // removal of the last cloud copy, even for a single file.
+          if (scope.dirty || !destination.length || (present.length && !applied)) continue;
+          if (applied) forget.push(deletion.path);
+          else abandonedMove = true;
+        }
+        standalone.push(deletion);
+      }
     }
+    this.store.saveMoveGuards(scope, remember, forget);
     const budget = this.store.snapshotBudget(scope);
     const sizeOf = (row: Work) =>
       row.submission?.size ?? (row.mutation?.kind === "upsert" ? row.mutation.size : 0);
@@ -634,20 +696,23 @@ export class SyncLoop {
       group.reduce((sum, row) => sum + sizeOf(row) - (bases.get(row.path)?.size ?? 0), 0);
     // Send capacity-releasing work first. Keep every move indivisible and
     // distinguish byte growth of replacements from new live paths.
-    return [
-      ...pack("deletes", standalone.map((row) => [row])),
-      ...pack("safe-moves", pairs.filter((group) => growth(group) <= 0)),
-      ...pack(
-        "safe-replacements",
-        existing.filter((row) => growth([row]) <= 0).map((row) => [row]),
-      ),
-      ...pack("growing-moves", pairs.filter((group) => growth(group) > 0)),
-      ...pack(
-        "growing-replacements",
-        existing.filter((row) => growth([row]) > 0).map((row) => [row]),
-      ),
-      ...pack("creates", creates.map((row) => [row])),
-    ];
+    return {
+      abandonedMove,
+      batches: [
+        ...pack("deletes", standalone.map((row) => [row])),
+        ...pack("safe-moves", pairs.filter((group) => growth(group) <= 0)),
+        ...pack(
+          "safe-replacements",
+          existing.filter((row) => growth([row]) <= 0).map((row) => [row]),
+        ),
+        ...pack("growing-moves", pairs.filter((group) => growth(group) > 0)),
+        ...pack(
+          "growing-replacements",
+          existing.filter((row) => growth([row]) > 0).map((row) => [row]),
+        ),
+        ...pack("creates", creates.map((row) => [row])),
+      ],
+    };
   }
   private async freeze(scope: Binding, work: Work, signal: AbortSignal): Promise<Submission> {
     if (work.submission) return work.submission;
@@ -932,11 +997,14 @@ export class SyncLoop {
           }
         }
         const work = this.work(current);
+        const planned = work.length
+          ? this.batches(current, work)
+          : { batches: [], abandonedMove: false };
         const candidate = this.deletionReview(current);
         const brake = this.store.reviewDeletes(
           scope,
           candidate,
-          needsReview(candidate.paths.length, candidate.baselineCount),
+          planned.abandonedMove || needsReview(candidate.paths.length, candidate.baselineCount),
         );
         const allowed = !brake || (await this.options.approveDeletes?.(current, brake)) === true;
         let approvedRemaining = brake && allowed ? [...brake.paths] : undefined;
@@ -990,7 +1058,10 @@ export class SyncLoop {
           staging = false,
           changed = false,
           needsReset = false;
-        const batches = this.batches(current, work, allowed);
+        const batches = allowed
+          ? planned.batches
+          : planned.batches.filter((batch) => batch.rows.every((row) => row.digest !== null));
+        if (!batches.length && allowed) return { status: "needs-attention", reason: "local-review" };
         const blockedCategories = new Set<string>();
         const checkedCategories = new Set<string>();
         let dispatched = 0,

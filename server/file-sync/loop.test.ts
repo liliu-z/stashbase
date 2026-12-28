@@ -685,6 +685,84 @@ test("a full quota cannot block unrelated shrinking replacements in the same inv
   assert.deepEqual(peer.texts(), { "a-growing.txt": "new", "z-existing.txt": "small" });
 });
 
+test("a quota-blocked move remains paired after an atomic save and restart", async (t) => {
+  const { peer, profile } = workspace(t),
+    a = profile("A");
+  a.put("old.md", "old");
+  a.put("delete.md", "remove");
+  await settle(a);
+  peer.maxBytes = 9;
+  fs.renameSync(path.join(a.root, "old.md"), path.join(a.root, "moved.md"));
+  a.put("moved.md", "this exceeds capacity");
+  assert.equal((await a.sync()).reason, "quota");
+  assert.equal(a.store.submissions(a.scope).length, 0);
+  assert.deepEqual(peer.texts(), { "old.md": "old", "delete.md": "remove" });
+  fs.writeFileSync(path.join(a.root, "temporary"), "also exceeds capacity");
+  fs.renameSync(path.join(a.root, "temporary"), path.join(a.root, "moved.md"));
+  a.put("copy.md", "old");
+  a.rm("delete.md");
+  await a.restart();
+  assert.equal((await a.sync()).reason, "quota");
+  assert.deepEqual(peer.texts(), { "old.md": "old", "copy.md": "old" });
+  assert.equal(a.read("moved.md"), "also exceeds capacity");
+  a.store.clearQuota(a.scope);
+  assert.equal((await a.sync()).reason, "quota");
+  await a.restart();
+  assert.equal((await a.sync()).reason, "quota");
+  assert.deepEqual(peer.texts(), { "old.md": "old", "copy.md": "old" });
+  a.put("moved.md", "fits");
+  await settle(a);
+  assert.deepEqual(peer.texts(), { "moved.md": "fits", "copy.md": "old" });
+  assert.deepEqual(peer.commits.at(-1)?.mutations.map(({ kind, path }) => ({ kind, path })), [
+    { kind: "upsert", path: "moved.md" }, { kind: "delete", path: "old.md" },
+  ]);
+  assert.equal(a.store.moveGuards(a.scope).length, 0);
+});
+
+test("a disappeared blocked-move destination requires review of the remaining cloud copy", async (t) => {
+  const { peer, profile } = workspace(t),
+    a = profile("A");
+  a.put("old.md", "old");
+  await settle(a);
+  peer.maxBytes = 3;
+  fs.renameSync(path.join(a.root, "old.md"), path.join(a.root, "moved.md"));
+  a.put("moved.md", "too large");
+  assert.equal((await a.sync()).reason, "quota");
+  // Discovery deliberately does not enumerate excluded folders.
+  fs.mkdirSync(path.join(a.root, ".private"));
+  fs.renameSync(path.join(a.root, "moved.md"), path.join(a.root, ".private", "moved.md"));
+  await a.restart();
+  const pending = await a.sync();
+  assert.equal(pending.reason, "bulk-delete");
+  assert.deepEqual(pending.deletes?.paths.map(({ path }) => path), ["old.md"]);
+  assert.deepEqual(peer.texts(), { "old.md": "old" });
+  assert.equal(a.read(".private/moved.md"), "too large");
+  a.approve = true;
+  await settle(a);
+  assert.deepEqual(peer.texts(), {});
+  assert.equal(a.read(".private/moved.md"), "too large");
+  assert.equal(a.store.moveGuards(a.scope).length, 0);
+});
+
+test("restoring the old path retires an unfinished move association", async (t) => {
+  const { peer, profile } = workspace(t),
+    a = profile("A");
+  a.put("old.md", "old");
+  await settle(a);
+  peer.maxBytes = 3;
+  fs.renameSync(path.join(a.root, "old.md"), path.join(a.root, "moved.md"));
+  a.put("moved.md", "too large");
+  assert.equal((await a.sync()).reason, "quota");
+  assert.equal(a.store.moveGuards(a.scope).length, 1);
+  a.put("old.md", "old");
+  assert.equal((await a.sync()).reason, "quota");
+  assert.equal(a.store.moveGuards(a.scope).length, 0);
+  a.rm("moved.md");
+  await a.restart();
+  assert.equal((await a.sync()).status, "synced");
+  assert.deepEqual(peer.texts(), { "old.md": "old" });
+});
+
 test("a file-quota block cannot starve a growing replacement or delete behind 1000 creates", async (t) => {
   const { peer, profile } = workspace(t);
   const a = profile("A");
