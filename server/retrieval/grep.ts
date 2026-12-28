@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { rankFilePaths } from '../../shared/file-match.ts';
+import { RUNTIME_BUDGETS } from '../../shared/runtime-budgets.ts';
 import { collectSourceCandidates } from '../source-walk.ts';
 import { classifyUnpreparedSource, currentPreparedTextPathAsync, preparedTextCandidatePath } from '../conversion-dispatch.ts';
 import { existingDerivedFileNamesAsync } from '../derived-store.ts';
@@ -52,11 +53,17 @@ export interface ExactSearchOptions {
   fileMatchLimit?: number;
   /** Stops the search between files, e.g. when the request closes. */
   signal?: AbortSignal;
+  /** Overall wall-clock budget in milliseconds before returning partial hits. */
+  maxElapsedMs?: number;
+  /** Maximum number of cache-miss spreadsheets parsed on demand in one search. */
+  maxUncachedSpreadsheets?: number;
+  /** Maximum cumulative bytes of cache-miss spreadsheets parsed on demand in one search. */
+  maxUncachedSpreadsheetBytes?: number;
 }
 
 export interface ExactSearchDiagnostics {
   scannedFiles: number;
-  truncatedBy?: 'max_bytes' | 'max_documents' | 'max_matches' | 'max_file_bytes' | 'unreadable_dir';
+  truncatedBy?: 'max_bytes' | 'max_documents' | 'max_matches' | 'max_file_bytes' | 'unreadable_dir' | 'timeout';
   skippedUnpreparedTotal: number;
   skippedByReason: Partial<Record<PreparedTextUnavailableReason, number>>;
   sampleSkippedPaths: Array<{ path: string; reason: PreparedTextUnavailableReason }>;
@@ -87,15 +94,7 @@ export interface ExactSearchResult {
   truncated: boolean;
 }
 
-export const GREP_BUDGET = {
-  maxDocuments: 10_000,
-  maxBytes: 64 * 1024 * 1024,
-  maxFileBytes: 5 * 1024 * 1024,
-  maxMatches: 500,
-  /** Cap matches collected per single file so one dense file early in path
-   *  order cannot exhaust `maxMatches` and starve later folders. */
-  maxMatchesPerFile: 50,
-} as const;
+export const GREP_BUDGET = RUNTIME_BUDGETS.search;
 
 const SNIPPET_MAX_CHARS = 240;
 
@@ -723,6 +722,11 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   options.signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return { files: [], totalMatches: 0, truncated: false };
+  const startedAt = performance.now();
+  const maxElapsedMs = options.maxElapsedMs ?? GREP_BUDGET.maxElapsedMs;
+  const maxUncachedSpreadsheets = options.maxUncachedSpreadsheets ?? GREP_BUDGET.maxUncachedSpreadsheets;
+  const maxUncachedSpreadsheetBytes = options.maxUncachedSpreadsheetBytes ?? GREP_BUDGET.maxUncachedSpreadsheetBytes;
+  const remainingElapsedMs = () => maxElapsedMs - (performance.now() - startedAt);
   const parsedQuery = parseSearchQuery(text);
   const { list, fileMatches, unreadable, derivedFiles, unsupportedFiles } = await candidates(folderRoot, text, options);
   options.signal?.throwIfAborted();
@@ -733,6 +737,8 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   let bytesRead = 0;
   let matchesSeen = 0;
   let documentsSeen = 0;
+  let uncachedSpreadsheets = 0;
+  let uncachedSpreadsheetBytes = 0;
   const skippedByReason: Partial<Record<PreparedTextUnavailableReason, number>> = {};
   const sampleSkippedPaths: Array<{ path: string; reason: PreparedTextUnavailableReason }> = [];
   let skippedUnpreparedTotal = 0;
@@ -746,10 +752,20 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   const maybeYield = createEventLoopYielder(8);
   for (const candidate of list) {
     options.signal?.throwIfAborted();
+    if (remainingElapsedMs() <= 0) {
+      truncated = true;
+      truncatedBy = 'timeout';
+      break;
+    }
     const wait = maybeYield();
     if (wait) {
       await wait;
       options.signal?.throwIfAborted();
+      if (remainingElapsedMs() <= 0) {
+        truncated = true;
+        truncatedBy = 'timeout';
+        break;
+      }
     }
     // With no bytes left, a prepared source would read as empty; stop here
     // so the result is reported as incomplete.
@@ -767,6 +783,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       const limit = Math.min(MAX_INDEXABLE_BYTES, GREP_BUDGET.maxBytes - bytesRead);
       const perFileLimit = Math.min(GREP_BUDGET.maxMatchesPerFile, GREP_BUDGET.maxMatches - matchesSeen);
       let projected: { rows: Awaited<ReturnType<typeof spreadsheetSearchRows>>['rows']; truncated: boolean };
+      let timedOut = false;
       try {
         const stat = await fs.promises.stat(candidate.absolute);
         options.signal?.throwIfAborted();
@@ -782,9 +799,9 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         }
         const statKey = `${candidate.absolute}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
         const cached = cachedCompleteSpreadsheetByStat(statKey);
-        documentsSeen += 1;
-        bytesRead += stat.size;
         if (cached) {
+          documentsSeen += 1;
+          bytesRead += stat.size;
           projected = searchCachedSpreadsheetWorkbook(
             cached.workbook,
             candidate.relative,
@@ -794,6 +811,20 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
             parsedQuery.hasQuotes ? undefined : parsedQuery.terms,
           );
         } else {
+          if (
+            uncachedSpreadsheets >= maxUncachedSpreadsheets ||
+            uncachedSpreadsheetBytes + stat.size > maxUncachedSpreadsheetBytes
+          ) {
+            truncated = true;
+            truncatedBy ??= 'max_bytes';
+            continue;
+          }
+          const leftMs = remainingElapsedMs();
+          if (leftMs <= 0) {
+            truncated = true;
+            truncatedBy = 'timeout';
+            break;
+          }
           const read = await readBounded(candidate.absolute, limit, scratch);
           options.signal?.throwIfAborted();
           if (read.cut) {
@@ -802,17 +833,49 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
             skippedOther.too_large += 1;
             continue;
           }
+          documentsSeen += 1;
+          bytesRead += stat.size;
+          uncachedSpreadsheets += 1;
+          uncachedSpreadsheetBytes += read.bytes.length;
           const fileBytes = Buffer.from(read.bytes);
-          projected = await spreadsheetSearchRows(
-            fileBytes,
-            candidate.relative,
-            parsedQuery.exactPhrase,
-            { ...options, statKey, terms: parsedQuery.hasQuotes ? undefined : parsedQuery.terms },
-            perFileLimit,
+          const budgetController = new AbortController();
+          const budgetTimer = setTimeout(
+            () => budgetController.abort(new Error('Search time budget reached.')),
+            Math.max(1, Math.ceil(leftMs)),
           );
+          budgetTimer.unref?.();
+          const parseSignal = options.signal
+            ? AbortSignal.any([options.signal, budgetController.signal])
+            : budgetController.signal;
+          try {
+            projected = await spreadsheetSearchRows(
+              fileBytes,
+              candidate.relative,
+              parsedQuery.exactPhrase,
+              {
+                ...options,
+                signal: parseSignal,
+                statKey,
+                terms: parsedQuery.hasQuotes ? undefined : parsedQuery.terms,
+              },
+              perFileLimit,
+            );
+          } catch (parseError) {
+            if (budgetController.signal.aborted && !options.signal?.aborted) {
+              timedOut = true;
+            }
+            throw parseError;
+          } finally {
+            clearTimeout(budgetTimer);
+          }
         }
       } catch (error) {
         if (options.signal?.aborted) options.signal.throwIfAborted();
+        if (timedOut) {
+          truncated = true;
+          truncatedBy = 'timeout';
+          break;
+        }
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') {
           truncated = true;
@@ -875,18 +938,40 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         truncatedBy ??= 'max_documents';
         break;
       }
+      const leftMs = remainingElapsedMs();
+      if (leftMs <= 0) {
+        truncated = true;
+        truncatedBy = 'timeout';
+        break;
+      }
       let projected: Awaited<ReturnType<typeof pptxSearchLines>>;
+      const budgetController = new AbortController();
+      const budgetTimer = setTimeout(
+        () => budgetController.abort(new Error('Search time budget reached.')),
+        Math.max(1, Math.ceil(leftMs)),
+      );
+      budgetTimer.unref?.();
+      const parseSignal = options.signal
+        ? AbortSignal.any([options.signal, budgetController.signal])
+        : budgetController.signal;
       try {
-        projected = await pptxSearchLines(candidate.absolute, candidate.relative, options.signal);
+        projected = await pptxSearchLines(candidate.absolute, candidate.relative, parseSignal);
         options.signal?.throwIfAborted();
       } catch (error) {
         if (options.signal?.aborted) options.signal.throwIfAborted();
+        if (budgetController.signal.aborted) {
+          truncated = true;
+          truncatedBy = 'timeout';
+          break;
+        }
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') {
           truncated = true;
           truncatedBy ??= 'unreadable_dir';
         }
         continue;
+      } finally {
+        clearTimeout(budgetTimer);
       }
       if (!projected) {
         skippedOther.decode_error += 1;
