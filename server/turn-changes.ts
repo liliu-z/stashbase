@@ -121,6 +121,30 @@ const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 /** Insertion order is end order, which the per-folder retention relies on. */
 const recordedTurns = new Map<string, RecordedTurn>();
 
+/** Retain entries read before a timeout alongside earlier cached reads without
+ *  letting repeated aborted scans grow past the per-folder tracking bounds. */
+function mergePartialScanCache(
+  previous: ReadonlyMap<string, ScannedFile> | undefined,
+  partial: ReadonlyMap<string, ScannedFile>,
+): Map<string, ScannedFile> {
+  const merged = new Map<string, ScannedFile>();
+  let bytes = 0;
+  for (const [abs, file] of partial) {
+    if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+    merged.set(abs, file);
+    bytes += file.size;
+  }
+  if (previous) {
+    for (const [abs, file] of previous) {
+      if (merged.has(abs)) continue;
+      if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+      merged.set(abs, file);
+      bytes += file.size;
+    }
+  }
+  return merged;
+}
+
 function isUnderUnreadableDir(folder: string, absPath: string, unreadableDirs: ReadonlySet<string>): boolean {
   if (unreadableDirs.size === 0) return false;
   if (unreadableDirs.has('')) return true;
@@ -198,7 +222,7 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
   } catch (err: unknown) {
     // Every reuse checks mtime and size, so entries from a partial scan are safe.
     if (signal?.aborted && files.size > 0) {
-      scanCache.set(folder, new Map([...(scanCache.get(folder) ?? []), ...files]));
+      scanCache.set(folder, mergePartialScanCache(scanCache.get(folder), files));
     }
     throw err;
   }
