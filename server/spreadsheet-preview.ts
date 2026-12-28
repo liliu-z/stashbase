@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { isSpreadsheetPath } from '../shared/file-formats.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { spreadsheetPreviewSchema, spreadsheetViewSchema } from '../shared/protocols/http/files.ts';
 import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
 
@@ -12,8 +13,10 @@ interface CachedWorkbookEntry {
   estimatedBytes: number;
   statKey?: string;
 }
-const MAX_WORKBOOK_CACHE_ENTRIES = 64;
-const MAX_WORKBOOK_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_WORKBOOK_CACHE_ENTRIES = RUNTIME_BUDGETS.spreadsheet.cacheMaxEntries;
+const MAX_WORKBOOK_CACHE_BYTES = RUNTIME_BUDGETS.spreadsheet.cacheMaxBytes;
+const WORKBOOK_WORKER_TIMEOUT_MS = RUNTIME_BUDGETS.spreadsheet.workerTimeoutMs;
+const WORKBOOK_WORKER_MAX_HEAP_MB = RUNTIME_BUDGETS.spreadsheet.workerMaxOldGenerationSizeMb;
 const cache = new Map<string, CachedWorkbookEntry>();
 const statKeyToVersion = new Map<string, string>();
 let cacheBytes = 0;
@@ -89,13 +92,13 @@ async function parseWorkbook(bytes: Buffer, signal?: AbortSignal, task?: {
   signal?.throwIfAborted();
   const worker = new Worker(new URL('./spreadsheet-worker.mjs', import.meta.url), {
     workerData: { bytes, ...task },
-    resourceLimits: { maxOldGenerationSizeMb: 128 },
+    resourceLimits: { maxOldGenerationSizeMb: WORKBOOK_WORKER_MAX_HEAP_MB },
   });
   try {
     return await new Promise<Workbook>((resolve, reject) => {
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); };
       const abort = () => { cleanup(); reject(signal?.reason ?? new Error('Preview cancelled.')); };
-      const timer = setTimeout(() => { cleanup(); reject(new Error('This workbook took too long to preview.')); }, 15_000);
+      const timer = setTimeout(() => { cleanup(); reject(new Error('This workbook took too long to preview.')); }, WORKBOOK_WORKER_TIMEOUT_MS);
       timer.unref?.();
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();

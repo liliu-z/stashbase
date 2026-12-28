@@ -289,6 +289,7 @@ export const WorkspaceSessionError = featureErrorClass('WorkspaceSessionError');
 export type FilesOperationFailure =
   | 'companion-links-unreadable'
   | 'conflict'
+  | 'entry-in-use'
   | 'entry-missing'
   | 'entry-unsupported'
   | 'move-partial'

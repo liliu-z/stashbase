@@ -340,10 +340,7 @@ export function createSessionControls({
       }
       transition({ context, kind: 'set-context' });
       transition({ skill: turn?.skill ?? null, kind: 'set-skill' });
-      if (
-        prompt.attachments?.length ||
-        prompt.context?.some((item) => item.kind === 'transient' && !transientFiles.has(item.path))
-      ) {
+      if (context.some((item) => item.kind === 'transient' && !transientFiles.has(item.path))) {
         transition({
           kind: 'set-context-issue',
           message: 'Historical attachments are unavailable. Reattach them before sending.',

@@ -68,13 +68,63 @@ async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<v
   }
 }
 
+/**
+ * Permissions an atomic replacement must carry: an explicit mode, or the
+ * existing file's mode. Renaming a fresh temp file over a `0600` config
+ * otherwise silently widens it to the umask default. Special bits are
+ * never carried over, and a symlink destination has no mode to preserve
+ * (the rename replaces the link itself).
+ */
+function existingModeSync(file: string): number | undefined {
+  try {
+    const stat = fs.lstatSync(file);
+    return stat.isFile() ? stat.mode & 0o777 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function existingModeAsync(file: string): Promise<number | undefined> {
+  try {
+    const stat = await fs.promises.lstat(file);
+    return stat.isFile() ? stat.mode & 0o777 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function applyModeSync(tmp: string, mode: number | undefined): void {
+  if (mode === undefined) return;
+  try {
+    // Creation applies umask; chmod makes an explicit or preserved mode exact.
+    fs.chmodSync(tmp, mode);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (!code || !CHMOD_UNSUPPORTED_CODES.has(code)) throw err;
+  }
+}
+
+async function applyModeAsync(tmp: string, mode: number | undefined): Promise<void> {
+  if (mode === undefined) return;
+  try {
+    await fs.promises.chmod(tmp, mode);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (!code || !CHMOD_UNSUPPORTED_CODES.has(code)) throw err;
+  }
+}
+
 /** Write `data` to a temp sibling, then rename it over `file`. Creates the
  *  parent directory; removes the temp file when either step fails. */
 export function writeFileAtomic(file: string, data: string | Uint8Array, options: { mode?: number } = {}): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
+  const mode = options.mode ?? existingModeSync(file);
   try {
-    fs.writeFileSync(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
+    // Pass the target mode at creation so replacing a restricted (e.g. 0600)
+    // file never writes its contents to a world-readable temp file first.
+    fs.writeFileSync(tmp, data, mode === undefined ? undefined : { mode });
+    applyModeSync(tmp, mode);
     renameSyncWithWindowsRetry(tmp, file);
   } catch (err) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
@@ -112,19 +162,13 @@ export async function writeFileAtomicAsync(
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
+  const mode = options.mode ?? (options.exclusive ? undefined : await existingModeAsync(file));
   try {
-    await fs.promises.writeFile(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
+    await fs.promises.writeFile(tmp, data, mode === undefined ? undefined : { mode });
     // Creation applies umask; an explicit mode (including a source file's
     // existing permissions) must survive replacement where the filesystem
     // supports POSIX chmod (FAT32/exFAT/SMB/cloud mounts may return ENOTSUP).
-    if (options.mode !== undefined) {
-      try {
-        await fs.promises.chmod(tmp, options.mode);
-      } catch (err: unknown) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (!code || !CHMOD_UNSUPPORTED_CODES.has(code)) throw err;
-      }
-    }
+    await applyModeAsync(tmp, mode);
     await options.beforeRename?.();
     if (options.exclusive) {
       try {
@@ -135,6 +179,7 @@ export async function writeFileAtomicAsync(
           flag: 'wx',
           ...(options.mode === undefined ? {} : { mode: options.mode }),
         });
+        await applyModeAsync(file, options.mode);
       }
       try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
     } else {

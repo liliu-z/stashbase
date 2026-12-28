@@ -1,3 +1,5 @@
+/** Mirrors `shared/protocols/http/prompt-shortcuts.ts` (parity enforced by
+ *  `prompt-shortcuts-api.test.ts` so domain stays decoupled from wire schemas). */
 export const SHORTCUT_LIMITS = {
   shortcuts: 30,
   label: 80,

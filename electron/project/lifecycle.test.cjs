@@ -220,3 +220,91 @@ test('project entry waits for its own renderer acknowledgement and reports close
   await assert.rejects(coordinator.request(window, '/projects/Slow'), /did not become ready/);
   assert.equal(coordinator.finish(91, { ...request, failure: null }), false);
 });
+
+test('a manual selection joins the same automatic entry and preserves its outcome', async () => {
+  const { EventEmitter, getEventListeners } = require('node:events');
+  const { createProjectEntryCoordinator } = require('../../dist/electron/project/lifecycle.cjs');
+  const sent = [];
+  const window = new EventEmitter();
+  window.webContents = Object.assign(new EventEmitter(), {
+    id: 91,
+    send(channel, payload) { sent.push([channel, payload]); },
+  });
+  window.isDestroyed = () => false;
+  const coordinator = createProjectEntryCoordinator();
+  const folder = '/projects/Notes';
+  const owner = new AbortController();
+  const automatic = coordinator.request(window, folder, owner.signal);
+  const request = coordinator.pending(91);
+
+  const selection = new AbortController();
+  let joinedComplete = false;
+  const joined = coordinator.request(window, folder, selection.signal, 'manual')
+    .then(() => { joinedComplete = true; });
+  const cancelledSelection = new AbortController();
+  const cancelled = coordinator.request(window, folder, cancelledSelection.signal, 'manual');
+  cancelledSelection.abort();
+  await assert.rejects(cancelled, /cancelled/);
+  assert.equal(getEventListeners(cancelledSelection.signal, 'abort').length, 0);
+  assert.deepEqual(coordinator.pending(91), request);
+  assert.equal(sent.length, 1, 'only the automatic request is dispatched');
+  assert.equal(joinedComplete, false, 'the duplicate must await the original ACK');
+  await assert.rejects(coordinator.request(window, '/projects/Other', undefined, 'manual'), /already opening/);
+  await assert.rejects(coordinator.request(window, folder), /already opening/);
+  const otherWindow = new EventEmitter();
+  otherWindow.webContents = { id: 91 };
+  otherWindow.isDestroyed = () => false;
+  await assert.rejects(coordinator.request(otherWindow, folder, undefined, 'manual'), /already opening/);
+  assert.equal(coordinator.finish(92, { ...request, failure: null }), false);
+  assert.equal(coordinator.finish(91, { ...request, failure: null }), true);
+  await Promise.all([automatic, joined]);
+  assert.equal(joinedComplete, true);
+  assert.equal(coordinator.pending(91), null);
+  assert.equal(getEventListeners(owner.signal, 'abort').length, 0);
+  assert.equal(getEventListeners(selection.signal, 'abort').length, 0);
+  assert.equal(window.webContents.listenerCount('render-process-gone'), 0);
+
+  const failed = coordinator.request(window, folder);
+  const failedSelection = new AbortController();
+  const joinedFailure = coordinator.request(window, folder, failedSelection.signal, 'manual');
+  const failure = 'The project folder is unavailable.';
+  const rejected = Promise.all([
+    assert.rejects(failed, { message: failure }),
+    assert.rejects(joinedFailure, { message: failure }),
+  ]);
+  assert.equal(coordinator.finish(91, { ...coordinator.pending(91), failure }), true);
+  await rejected;
+  assert.equal(coordinator.pending(91), null);
+  assert.equal(getEventListeners(failedSelection.signal, 'abort').length, 0);
+
+  const cancelledOwner = new AbortController();
+  const waitingOwner = coordinator.request(window, folder, cancelledOwner.signal);
+  const waitingSelection = new AbortController();
+  const waitingJoin = coordinator.request(window, folder, waitingSelection.signal, 'manual');
+  const cancelledBoth = Promise.all([
+    assert.rejects(waitingOwner, /cancelled/),
+    assert.rejects(waitingJoin, /cancelled/),
+  ]);
+  cancelledOwner.abort();
+  await cancelledBoth;
+  assert.equal(coordinator.pending(91), null);
+  assert.equal(getEventListeners(cancelledOwner.signal, 'abort').length, 0);
+  assert.equal(getEventListeners(waitingSelection.signal, 'abort').length, 0);
+
+  const crashed = coordinator.request(window, folder);
+  const crashRequest = coordinator.pending(91);
+  const crashSelection = new AbortController();
+  const joinedCrash = coordinator.request(window, folder, crashSelection.signal, 'manual');
+  assert.equal(window.webContents.listenerCount('render-process-gone'), 1);
+  window.webContents.emit('render-process-gone');
+  await Promise.all([assert.rejects(crashed, /stopped/), assert.rejects(joinedCrash, /stopped/)]);
+  assert.equal(getEventListeners(crashSelection.signal, 'abort').length, 0);
+  assert.equal(window.listenerCount('closed'), 0);
+  assert.equal(window.webContents.listenerCount('render-process-gone'), 0);
+  assert.equal(coordinator.finish(91, { ...crashRequest, failure: null }), false);
+
+  const manual = coordinator.request(window, folder, undefined, 'manual');
+  await assert.rejects(coordinator.request(window, folder, undefined, 'manual'), /already opening/);
+  assert.equal(coordinator.finish(91, { ...coordinator.pending(91), failure: null }), true);
+  await manual;
+});

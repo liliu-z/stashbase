@@ -508,7 +508,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     total_matches: nonNegInt,
     file_name_matches: nonNegInt,
     truncated: z.boolean(),
-    truncated_by: z.enum(['max_bytes', 'max_documents', 'max_matches', 'max_file_bytes', 'unreadable_dir']).optional(),
+    truncated_by: z.enum(['max_bytes', 'max_documents', 'max_matches', 'max_file_bytes', 'unreadable_dir', 'timeout']).optional(),
     skipped_unprepared_total: nonNegInt,
     skipped_by_reason: z.record(preparedTextUnavailableReasonSchema, nonNegInt).optional(),
     skipped_other: z.object({

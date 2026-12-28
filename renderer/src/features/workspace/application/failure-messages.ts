@@ -31,6 +31,8 @@ const FILES_MESSAGES: Readonly<Record<FilesFailureKind, string>> = {
   'outcome-unknown':
     'Could not confirm the file operation. Retry the same action to check its result without repeating it.',
   conflict: 'Something with that name already exists.',
+  'entry-in-use':
+    'A file in this folder is open in another app. Close it and try again. Nothing was deleted.',
   'entry-missing': 'That file or folder is no longer available.',
   'entry-unsupported': 'StashBase cannot change this kind of file or folder.',
   'invalid-response': 'StashBase returned an unexpected response.',

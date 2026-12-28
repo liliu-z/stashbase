@@ -4,6 +4,7 @@
  * this module owns only the POSIX-spelled protocol path inside one folder.
  */
 import { windowsReservedDeviceName } from '../shared/folder-name.ts';
+import { isStashbaseInternalDirSegment } from '../shared/protected-paths.ts';
 import { isCloudPlaceholderName, isIndexExcludedDirName } from './indexable.ts';
 
 export interface FolderRelativePathOptions {
@@ -62,7 +63,7 @@ export function normalizeFolderRelativePath(
     // internals, so any spelling of a protected one is refused; plain names
     // such as `Build` stay exact, since a reader may own such a folder.
     const folded = segment.toLowerCase();
-    if (folded === '.stashbase' || folded.startsWith('.stashbase-')) {
+    if (isStashbaseInternalDirSegment(segment)) {
       throw new Error(`${label} cannot write into .stashbase`);
     }
     if (isIndexExcludedDirName(segment) || (segment.startsWith('.') && isIndexExcludedDirName(folded))) {

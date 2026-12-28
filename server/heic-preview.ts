@@ -10,21 +10,22 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { logger } from './log.ts';
 import { rasterImageType } from './raster-image.ts';
 
 const log = logger('heic-preview');
 
-const MAX_HEIC_SOURCE_BYTES = 32 * 1024 * 1024;
+const MAX_HEIC_SOURCE_BYTES = RUNTIME_BUDGETS.heic.maxSourceBytes;
 const MAX_HEIC_DIMENSION = 16_384;
 const MAX_HEIC_PIXELS = 50_000_000;
 const MAX_HEIC_PREVIEW_DIMENSION = 4_096;
-const MAX_HEIC_PREVIEW_OUTPUT_BYTES = 24 * 1024 * 1024;
-const HEIC_DECODE_TIMEOUT_MS = 15_000;
+const MAX_HEIC_PREVIEW_OUTPUT_BYTES = RUNTIME_BUDGETS.heic.maxPreviewOutputBytes;
+const HEIC_DECODE_TIMEOUT_MS = RUNTIME_BUDGETS.heic.decodeTimeoutMs;
 
-const MAX_CONCURRENT_DECODES = 2;
-const CACHE_MAX_ENTRIES = 6;
-const CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const MAX_CONCURRENT_DECODES = RUNTIME_BUDGETS.heic.maxConcurrentDecodes;
+const CACHE_MAX_ENTRIES = RUNTIME_BUDGETS.heic.cacheMaxEntries;
+const CACHE_MAX_BYTES = RUNTIME_BUDGETS.heic.cacheMaxBytes;
 const HEADER_PROBE_BYTES = 512;
 const MAX_CAPTURE_BYTES = 64 * 1024;
 

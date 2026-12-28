@@ -134,6 +134,21 @@ test('scope and type filters apply before the match budget, and per-file caps pr
   await assert.rejects(grepFolder('hit', root, { ...plain, pathPrefix: os.tmpdir() }), /outside the bound folder/);
 });
 
+test('a search scope can be one file and never reaches names that only start alike', async (t) => {
+  const root = project(t, {
+    'chap1.md': 'needle',
+    'chap1.md.txt': 'needle',
+    'chap10.md': 'needle',
+    'chapters/one.md': 'needle',
+    'chapters/two.md': 'needle',
+  });
+  const found = async (scope: string) =>
+    (await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, scope) })).files.map((file) => file.path);
+  assert.deepEqual(await found('chap1.md'), ['chap1.md']);
+  assert.deepEqual(await found('chapters/one.md'), ['chapters/one.md']);
+  assert.deepEqual(await found('chapters'), ['chapters/one.md', 'chapters/two.md']);
+});
+
 test('multi-term AND matches co-occurring terms while quoted phrases require exact adjacency', async (t) => {
   const root = project(t, {
     'both.md': 'Contract review notes.\nThe penalty clause applies after 30 days.\n',
@@ -563,4 +578,38 @@ test('Windows-1252 CSV exports search accurately while unsupported CSV encodings
 
   const euroHit = await grepFolder('€ 120,45', root, { ...plain, pathPrefix: undefined, extensions: ['.csv'] });
   assert.deepEqual(euroHit.files.map((file) => file.path), ['export.csv']);
+});
+
+test('grepFolder stops early with truncatedBy=timeout when maxElapsedMs is exceeded', async (t) => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 10; i += 1) files[`note-${i}.md`] = 'needle';
+  const root = project(t, files);
+
+  const result = await grepFolder('needle', root, { ...plain, maxElapsedMs: 0 });
+  assert.equal(result.truncated, true);
+  assert.equal(result.diagnostics?.truncatedBy, 'timeout');
+  assert.equal(result.diagnostics?.scannedFiles, 0);
+});
+
+test('grepFolder caps uncached spreadsheet parses per search without starving text files or cached workbooks', async (t) => {
+  const { spreadsheetFixture } = await import('../__tests__/spreadsheet-fixtures.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-grep-sheet-cap-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const xlsx = spreadsheetFixture();
+  fs.writeFileSync(path.join(root, 'a-sheet-1.xlsx'), xlsx);
+  fs.writeFileSync(path.join(root, 'a-sheet-2.xlsx'), xlsx);
+  fs.writeFileSync(path.join(root, 'a-sheet-3.xlsx'), xlsx);
+  fs.writeFileSync(path.join(root, 'z-notes.md'), 'Second sheet summary\n');
+
+  const first = await grepFolder('Second sheet', root, { ...plain, maxUncachedSpreadsheets: 1 });
+  assert.equal(first.truncated, true);
+  assert.equal(first.diagnostics?.truncatedBy, 'max_bytes');
+  // First uncached workbook AND trailing markdown file are both found; the other two uncached workbooks are skipped.
+  assert.deepEqual(first.files.map((file) => file.path), ['a-sheet-1.xlsx', 'z-notes.md']);
+
+  // On a second search, a-sheet-1.xlsx is now a cache hit (does not consume the uncached budget),
+  // so a-sheet-2.xlsx is parsed too.
+  const second = await grepFolder('Second sheet', root, { ...plain, maxUncachedSpreadsheets: 1 });
+  assert.equal(second.truncated, true);
+  assert.deepEqual(second.files.map((file) => file.path), ['a-sheet-1.xlsx', 'a-sheet-2.xlsx', 'z-notes.md']);
 });

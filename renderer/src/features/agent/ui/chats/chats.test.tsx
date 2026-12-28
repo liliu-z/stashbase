@@ -386,4 +386,33 @@ describe('AgentChats', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Today' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Today newer' })).toBeNull());
   });
+
+  it('skips listing history for uninstalled external agents instead of triggering 412 probes', async () => {
+    const list = vi.fn<AgentSessionPort['list']>(async (agent, scope) =>
+      agent === 'stashbase'
+        ? [
+            {
+              agent: 'stashbase',
+              hasContent: true,
+              id: 'sb-chat',
+              lastModified: 20,
+              scope,
+              title: 'StashBase chat',
+            },
+          ]
+        : [],
+    );
+    const uninstalledCodex = agentDefinition({
+      id: 'codex',
+      installed: false,
+      label: 'Codex',
+      needsSignIn: false,
+      ready: false,
+    });
+    renderWorkspace(idleAgentSessionPort({ list }), [BUILT_IN_AGENT, uninstalledCodex]);
+
+    await screen.findByRole('button', { name: 'StashBase chat' });
+    expect(list.mock.calls.map(([agent]) => agent)).not.toContain('codex');
+    expect(screen.queryByText(/Install Codex/)).toBeNull();
+  });
 });

@@ -69,6 +69,8 @@ function operationFailure({ response, serverMessage }: TransportFailure): FilesE
     );
   if (code === 'FILE_MOVE_PARTIAL')
     return new FilesError('move-partial', 'The file move was partially applied.', detail);
+  if (code === 'FILE_IN_USE')
+    return new FilesError('entry-in-use', 'A file in this folder is open in another app.', detail);
   if (response.status === 404)
     return new FilesError('entry-missing', 'That file or folder is no longer available.', detail);
   if (response.status === 415)

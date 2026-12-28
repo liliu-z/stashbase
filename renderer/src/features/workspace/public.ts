@@ -22,7 +22,6 @@ export type { WorkspaceRuntime } from './application/runtime';
 export { AGENT_PANE_WIDTH } from './domain/session';
 export {
   fileIsRestricted,
-  projectLandingPage,
   systemEntryPath,
   type WorkspaceEntry,
   type WorkspaceListing,

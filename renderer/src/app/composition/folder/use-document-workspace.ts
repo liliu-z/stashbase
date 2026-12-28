@@ -12,7 +12,7 @@ import {
 } from '@/features/documents/public';
 import { refreshFolderSearch } from '@/features/retrieval/public';
 import {
-  projectLandingPage,
+  fileIsRestricted,
   type WorkspaceListing,
   type WorkspaceRuntime,
   type WorkspaceSessionController,
@@ -104,8 +104,8 @@ export function useDocumentWorkspace(
     if (!listing) return;
     // Decide once per project entry, including when no landing page exists.
     initialized.current = runtime;
-    const landing = projectLandingPage(listing);
-    if (landing) {
+    const landing = listing.files.find((file) => file.path === 'index.html');
+    if (landing && !fileIsRestricted(landing)) {
       void runtime.open({ folderPath: runtime.scope.folderPath, path: landing.path });
     }
   }, [listing, runtime]);

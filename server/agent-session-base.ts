@@ -1,6 +1,6 @@
 /**
  * Shared WebSocket session base for all 4 Agent runtimes (StashBase Agent /
- * OpenCode, Claude, Codex, Antigravity).
+ * Pi, Claude, Codex, Antigravity).
  *
  * One owner manages:
  * - live attribution registration/unregistration and diagnostic context,

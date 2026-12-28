@@ -1,0 +1,25 @@
+{
+  "id": "build-your-own-template",
+  "name": "Build Your Own Template",
+  "category": "custom",
+  "description": "Design a custom template to try right away, then export a clean version to share.",
+  "about": "1. Click \"Build a template\". The agent looks at your folder, asks about your repeating workflow one question at a time, previews the setup, and installs it as a ready-to-use folder so you can try and refine it on real work.\n\n2. Once your setup works well, click \"Export as template\". The agent strips out private files and personal details and saves a clean, shareable copy with AGENTS.md and module.json in exports/.",
+  "dir": "build-your-own-template",
+  "author": "Komal Sharma",
+  "authorUrl": "https://github.com/komalsharma220206",
+  "order": 13,
+  "shortcuts": [
+    {
+      "id": "build-template",
+      "label": "Build a template"
+    },
+    {
+      "id": "export-template",
+      "label": "Export as template"
+    }
+  ],
+  "quickPrompts": [
+    "Build a template",
+    "Export as template"
+  ]
+}

@@ -234,6 +234,33 @@ test('a slow baseline scan times out, delivers the prompt promptly, and leaves t
   assert.equal(ws.sent.filter((raw) => JSON.parse(raw).t === 'turn-changes').length, 0);
 });
 
+test('a baseline that ran out of time leaves its reads for the next prompt', async (t) => {
+  const folder = tempFolder(t);
+  const settled = new Date(Date.now() - 60_000);
+  for (let index = 0; index < 6; index++) {
+    const file = write(folder, `Note ${index}.md`, `note ${index}\n`);
+    fs.utimesSync(file, settled, settled);
+  }
+  const capture = new AbortController();
+  let opened = 0;
+  const open = fs.promises.open;
+  t.mock.method(fs.promises, 'open', (...args: Parameters<typeof open>) => {
+    if (++opened === 4) capture.abort();
+    return open(...args);
+  });
+  await assert.rejects(beginTurnBaseline(folder, capture.signal));
+
+  opened = 0;
+  const baseline = await beginTurnBaseline(folder);
+  assert.equal(opened, 2, 'only the files the first scan never reached are read');
+  assert.equal(baseline.scan.files.size, 6);
+
+  const edited = write(folder, 'Note 0.md', 'changed after the first scan read it\n');
+  assert.deepEqual((await finishTurn(baseline))?.files, [
+    { path: edited, change: 'edited', additions: 1, deletions: 1 },
+  ]);
+});
+
 test('interrupt during a pending baseline cancels the queued prompt before it reaches the runtime', async (t) => {
   const folder = tempFolder(t);
   write(folder, 'Draft.md', 'text\n');

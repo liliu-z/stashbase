@@ -288,6 +288,43 @@ test('DOCX and PDF exports leave out HTML comments and keep the text around them
   }
 });
 
+test('export strips real frontmatter only and keeps opening text between rules', async () => {
+  const render = async (markdown: string) => {
+    const input = { sourcePath: 'memo.md', name: 'memo.md', markdown };
+    const { html } = await exportMarkdownToPdfHtml(input);
+    const { bytes } = await exportMarkdownToDocx(input);
+    const zip = readZipEntries(bytes);
+    return {
+      outputs: [html.slice(html.indexOf('<body')), zip.get('word/document.xml')!.toString('utf8')],
+      core: zip.get('docProps/core.xml')!.toString('utf8'),
+    };
+  };
+
+  for (const markdown of [
+    '---\n\nOpening words.\n\n---\n\nBody',
+    '---\n- Opening words.\n- Second\n---\n\nBody',
+    '---\nNote: a: b\nOpening words. [x\n---\n\nBody',
+  ]) {
+    for (const output of (await render(markdown)).outputs) {
+      assert.ok(output.includes('Opening words.'), `text is kept: ${markdown}`);
+      assert.ok(output.includes('Body'));
+    }
+  }
+
+  for (const markdown of [
+    '---\ntitle: Q4 Memo\n---\nBody',
+    '\uFEFF---\r\ntitle: Q4 Memo\r\n---\r\nBody',
+    '---\ntitle: Q4 Memo\n...\nBody',
+  ]) {
+    const { outputs, core } = await render(markdown);
+    for (const output of outputs) {
+      assert.ok(!output.includes('Q4 Memo'), `metadata is not printed: ${JSON.stringify(markdown)}`);
+      assert.ok(output.includes('Body'));
+    }
+    assert.ok(core.includes('Q4 Memo'), 'the title is still used');
+  }
+});
+
 test('export classifies >20MP images as too-large-skipped, blocks path traversal, and supports external standalone Markdown', async () => {
   await withRegisteredProject(async (projectDir) => {
     const over20MpPng = Buffer.from(TINY_PNG);

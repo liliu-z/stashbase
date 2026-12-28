@@ -324,6 +324,7 @@ function ChatWorkspace({
           <>
             {scheduledTasks && <ScheduledTasksButton runtime={runtime} />}
             <ChatHistoryPopover
+              catalog={catalog}
               onOpenAgentSettings={onOpenAgentSettings}
               runtime={runtime}
               scope={state.scope}

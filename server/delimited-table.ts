@@ -263,6 +263,7 @@ async function scanWindows1252Table(
   before: fs.BigIntStats,
   target: string,
   signal: AbortSignal,
+  bom: number,
 ): Promise<TableIndex | TableProblem | null> {
   const checkpoints: number[] = [];
   let rowCount = 0;
@@ -276,7 +277,9 @@ async function scanWindows1252Table(
     },
     'windows-1252',
   );
-  for (let offset = 0; offset < size; ) {
+  // A UTF-8 BOM is a signature, not content: starting past it keeps it out
+  // of the first header cell, where Windows-1252 would decode it as `ï»¿`.
+  for (let offset = bom; offset < size; ) {
     signal.throwIfAborted();
     const chunk = Buffer.alloc(Math.min(SCAN_CHUNK_BYTES, size - offset));
     const read = (await handle.read(chunk, 0, chunk.length, offset)).bytesRead;
@@ -373,8 +376,7 @@ async function scanTable(
             ...(canOpen ? { canOpenWindows1252: true } : {}),
           };
         }
-        const psDelimiter = bom > 0 ? delimiterFor(name, head, bytesRead === size) : delimiter;
-        const psResult = await scanWindows1252Table(handle, size, psDelimiter, before, target, signal);
+        const psResult = await scanWindows1252Table(handle, size, delimiter, before, target, signal, bom);
         if (psResult === null) continue;
         return psResult;
       }

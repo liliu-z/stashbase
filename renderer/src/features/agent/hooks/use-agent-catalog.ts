@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import { AGENT_ORDER, type Agent, type AgentCatalog } from '@/features/agent/domain/agent-catalog';
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 
 const AGENT_CATALOG_QUERY_KEY = ['agent', 'catalog'] as const;
-const PREPARATION_POLL_MS = 500;
+const PREPARATION_POLL_MS = RENDERER_POLLING_INTERVALS.agentCatalogPreparationMs;
 
 export interface AgentCatalogView {
   readonly agents: Agent[];

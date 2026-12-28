@@ -2,7 +2,7 @@
  * What each Agent turn changed in a project's Markdown files.
  *
  * The host cannot see most Agent writes. Native Write/Edit tools, Codex
- * patches and OpenCode writes happen inside the runtime's own process, and a
+ * patches and native tool writes happen outside the project file service, and a
  * shell command names no file at all. The turn lifecycle on the Agent socket is
  * the one thing every runtime shares, so the host compares the folder's
  * Markdown before a prompt reaches the runtime with what is on disk when the
@@ -25,6 +25,7 @@ import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 
 import type { AgentServerEvent, AgentTurnChangedFile } from '../shared/protocols/websocket/agent-session.ts';
 import { MAX_TURN_CHANGED_FILES } from '../shared/protocols/websocket/agent-session.ts';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { walkMarkdownSourcesAsync } from './file-listing.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -35,27 +36,27 @@ import { textVersion } from './text-file-transaction.ts';
 const log = logger('turn-changes');
 
 /** Baseline capture must never stall sending a prompt on slow or cloud-backed mounts. */
-const DEFAULT_BASELINE_TIMEOUT_MS = 400;
+const DEFAULT_BASELINE_TIMEOUT_MS = RUNTIME_BUDGETS.turnChanges.baselineTimeoutMs;
 
 /** Larger documents are not tracked for per-change prose review. */
-const MAX_TRACKED_FILE_BYTES = 1024 * 1024;
+const MAX_TRACKED_FILE_BYTES = RUNTIME_BUDGETS.turnChanges.maxTrackedFileBytes;
 
 /** Every prompt rescans the folder, so the number of files read and held must
  *  not grow with the size of a vault. Files past either bound are untracked
  *  for that turn, never reported as created or deleted. */
-const MAX_TRACKED_FILES = 5000;
-const MAX_TRACKED_BYTES = 32 * 1024 * 1024;
+const MAX_TRACKED_FILES = RUNTIME_BUDGETS.turnChanges.maxTrackedFiles;
+const MAX_TRACKED_BYTES = RUNTIME_BUDGETS.turnChanges.maxTrackedBytes;
 
 /** Enough history to review the turns of one sitting. */
-const MAX_RECORDED_TURNS_PER_FOLDER = 20;
+const MAX_RECORDED_TURNS_PER_FOLDER = RUNTIME_BUDGETS.turnChanges.maxRecordedTurnsPerFolder;
 
 /** A turn nobody reviews is released by age. */
-const TURN_TTL_MS = 6 * 60 * 60 * 1000;
+const TURN_TTL_MS = RUNTIME_BUDGETS.turnChanges.turnTtlMs;
 
 /** Coarse filesystems store mtime to the second or two. A file whose mtime is
  *  this close to when it was read could be rewritten at the same size without
  *  its mtime moving, so it is read again rather than trusted from cache. */
-const RACY_MTIME_WINDOW_MS = 2000;
+const RACY_MTIME_WINDOW_MS = RUNTIME_BUDGETS.turnChanges.racyMtimeWindowMs;
 
 /** What one scan saw of one Markdown file. `version` is `textVersion` of the
  *  bytes, the token the renderer's source load returns, which is what makes
@@ -113,11 +114,37 @@ interface RecordedTurn {
 
 /** The last scan of each folder, so an unchanged file is not read again on the
  *  next prompt. Each scan builds its own map and replaces this one, so two
- *  sessions scanning the same folder never see each other's half-done work. */
+ *  sessions scanning the same folder never see each other's half-done work. A
+ *  scan that runs out of time adds what it read, so a larger project can finish
+ *  on a later prompt instead of starting over on each one. */
 const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 
 /** Insertion order is end order, which the per-folder retention relies on. */
 const recordedTurns = new Map<string, RecordedTurn>();
+
+/** Retain entries read before a timeout alongside earlier cached reads without
+ *  letting repeated aborted scans grow past the per-folder tracking bounds. */
+function mergePartialScanCache(
+  previous: ReadonlyMap<string, ScannedFile> | undefined,
+  partial: ReadonlyMap<string, ScannedFile>,
+): Map<string, ScannedFile> {
+  const merged = new Map<string, ScannedFile>();
+  let bytes = 0;
+  for (const [abs, file] of partial) {
+    if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+    merged.set(abs, file);
+    bytes += file.size;
+  }
+  if (previous) {
+    for (const [abs, file] of previous) {
+      if (merged.has(abs)) continue;
+      if (merged.size >= MAX_TRACKED_FILES || bytes + file.size > MAX_TRACKED_BYTES) break;
+      merged.set(abs, file);
+      bytes += file.size;
+    }
+  }
+  return merged;
+}
 
 function isUnderUnreadableDir(folder: string, absPath: string, unreadableDirs: ReadonlySet<string>): boolean {
   if (unreadableDirs.size === 0) return false;
@@ -137,7 +164,7 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
   const unreadableDirs = new Set<string>();
   let hadReadError = false;
   let bytes = 0;
-  await walkMarkdownSourcesAsync(folder, async (rel, full) => {
+  const scanFile = async (rel: string, full: string): Promise<void> => {
     signal?.throwIfAborted();
     const abs = filesystemPath.join(folder, rel);
     let stat: fs.Stats;
@@ -184,13 +211,22 @@ async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderS
     }
     files.set(abs, file);
     bytes += file.size;
-  }, {
-    signal,
-    onUnreadableDir: (rel) => {
-      unreadableDirs.add(rel);
-      hadReadError = true;
-    },
-  });
+  };
+  try {
+    await walkMarkdownSourcesAsync(folder, scanFile, {
+      signal,
+      onUnreadableDir: (rel) => {
+        unreadableDirs.add(rel);
+        hadReadError = true;
+      },
+    });
+  } catch (err: unknown) {
+    // Every reuse checks mtime and size, so entries from a partial scan are safe.
+    if (signal?.aborted && files.size > 0) {
+      scanCache.set(folder, mergePartialScanCache(scanCache.get(folder), files));
+    }
+    throw err;
+  }
   const incomplete = hadReadError || unreadableDirs.size > 0;
   if (!incomplete) scanCache.set(folder, files);
   return { files, untracked, unreadableDirs, incomplete };
@@ -289,7 +325,7 @@ function retainNewest(folder: string): void {
 /** Lines added and removed, counted as a multiset difference rather than an
  *  alignment. A moved line counts as neither, which is close enough for a
  *  summary and needs no diff dependency. */
-function countLineChanges(before: string, after: string): { additions: number; deletions: number } {
+export function countLineChanges(before: string, after: string): { additions: number; deletions: number } {
   const remaining = new Map<string, number>();
   for (const line of lines(before)) remaining.set(line, (remaining.get(line) ?? 0) + 1);
   let additions = 0;

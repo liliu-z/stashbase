@@ -34,7 +34,7 @@ import {
   getPendingChanges,
   startDiffReviewCmd,
 } from '@milkdown/kit/plugin/diff';
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 
@@ -57,6 +57,21 @@ const CUSTOM_BLOCK_TYPES = ['table', 'image-block', 'code_block'];
 
 const pendingWatchKey = new PluginKey('STASHBASE_REVISION_PENDING');
 
+/** True when `transaction` applies an Undo command from the diff plugin
+ *  (single change, inline range, or Undo all). */
+export function isRevisionAcceptTransaction(transaction: Transaction): boolean {
+  const action = transaction.getMeta(diffPluginKey) as { type?: unknown } | undefined;
+  return (
+    action?.type === 'accept' || action?.type === 'acceptRange' || action?.type === 'acceptAll'
+  );
+}
+
+function syncAcceptButtons(dom: HTMLElement, writable: boolean): void {
+  for (const button of dom.querySelectorAll<HTMLButtonElement>('.milkdown-diff-accept')) {
+    button.disabled = !writable;
+  }
+}
+
 /** How many changes the review on `view` still has to decide. Zero covers both
  *  a review with nothing left and no review at all. */
 function pendingIn(view: EditorView): number {
@@ -78,6 +93,8 @@ export interface RevisionSurface {
   /** Compare the saved document with its pre-turn body. A review without
    *  any changes reports zero instead of leaving the editor locked. */
   start(beforeBody: string): void;
+  /** Keep inline Undo controls in sync with whether the document can be written. */
+  syncWritable(): void;
 }
 
 /**
@@ -88,6 +105,7 @@ export interface RevisionSurface {
 export function attachRevisionReview(
   editor: CrepeBuilder,
   reportPending: (pending: number) => void,
+  canWrite: () => boolean = () => true,
 ): RevisionSurface {
   /** Null while a review has been started and no count has gone out for it
    *  yet, so its first count reaches the caller even when that count is zero.
@@ -134,9 +152,17 @@ export function attachRevisionReview(
         () =>
           new Plugin({
             key: pendingWatchKey,
+            filterTransaction: (transaction) =>
+              !transaction.docChanged || canWrite() || !isRevisionAcceptTransaction(transaction),
             view: (view) => {
+              syncAcceptButtons(view.dom, canWrite());
               publish(view);
-              return { update: (updated, previous) => publish(updated, previous.doc) };
+              return {
+                update: (updated, previous) => {
+                  syncAcceptButtons(updated.dom, canWrite());
+                  publish(updated, previous.doc);
+                },
+              };
             },
           }),
       ),
@@ -175,6 +201,11 @@ export function attachRevisionReview(
         reviewOpen = false;
         run(clearDiffReviewCmd);
       }
+    },
+    syncWritable: () => {
+      editor.editor.action((context) => {
+        syncAcceptButtons(context.get(editorViewCtx).dom, canWrite());
+      });
     },
   };
 }

@@ -24,6 +24,7 @@ import type {
 import { pollWhileBusy, useSettingsCommand } from '@/features/settings/hooks/use-settings-command';
 import type { AgentId } from '@/shared/domain/agent-id';
 import type { FailureView } from '@/shared/domain/feature-error';
+import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 /** The commands a reader can aim at one runtime. Each opens a lane of its own
@@ -42,7 +43,7 @@ type RuntimeCommands = Partial<Record<AgentId, RuntimeCommandState>>;
 
 const IDLE: RuntimeCommandState = { refusal: null, running: null };
 
-const CATALOG_POLL_MS = 500;
+const CATALOG_POLL_MS = RENDERER_POLLING_INTERVALS.agentCatalogPreparationMs;
 
 interface AgentCatalogView {
   readonly runtimes: readonly AgentRuntime[];

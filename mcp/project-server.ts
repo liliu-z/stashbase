@@ -18,6 +18,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
 import { parseProjectReadWindow } from '../shared/project-files.ts';
+import { STASHBASE_BUILTIN_AGENT_MCP_TOOLS } from '../shared/stashbase-mcp-tools.ts';
 import { isSpreadsheetPath, viewerFormatOfPath } from '../shared/file-formats.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
@@ -46,24 +47,12 @@ export interface ProjectMcpServerOptions {
 const DEFAULT_TOP_K = 8;
 const MAX_TOP_K = 25;
 
-/** Built-in Agent chats run natively on the local workspace and use native
- *  Write/Edit/List tools; advertise only StashBase-specific capabilities in
- *  ListTools while external MCP clients see the full project bridge. Direct
- *  calls remain allowed under project scope instead of being hard-denied. */
-const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
-  'search_project',
-  'read_file',
-  'create_interactive_note',
-  'move_file',
-  'delete_file',
-]);
-
 export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
   const operations = withMcpErrors(opts.operations ?? createHttpProjectOperations(webBase, windowId, agentSessionId));
   const isBuiltInAgent = Boolean(agentSessionId?.trim());
   const visibleTools = isBuiltInAgent
-    ? BUILTIN_TOOLS.filter((tool) => BUILTIN_AGENT_MCP_TOOL_NAMES.has(tool.name))
+    ? BUILTIN_TOOLS.filter((tool) => STASHBASE_BUILTIN_AGENT_MCP_TOOLS.has(tool.name))
     : BUILTIN_TOOLS;
 
   function filePathArg(args: Record<string, unknown>): unknown {
@@ -448,8 +437,8 @@ const BUILTIN_TOOLS = [
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
-        'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
-        'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
+        'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to one ' +
+        'existing folder or file (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
         'the matching content, and optional heading and source line range. PDF, DOCX, PPTX, and transcribed recording hits include a `read_hint` (and `timestampMs` in milliseconds for transcripts); use `read_file` on that path to get ' +
         'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
@@ -471,9 +460,8 @@ const BUILTIN_TOOLS = [
           path_prefix: {
             type: 'string',
             description:
-              'Optional absolute path prefix (e.g. "/Users/me/notes/transcripts/"). Must remain inside ' +
-              'the effective folder scope. Matches any chunk whose source ' +
-              'starts with the prefix.',
+              'Optional absolute path of one existing folder or file (e.g. "/Users/me/notes/transcripts/" ' +
+              'or "/Users/me/notes/plan.md"). Must remain inside the effective folder scope.',
           },
           types: {
             type: 'array',

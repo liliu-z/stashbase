@@ -230,3 +230,81 @@ test('tracks active headless runs for sleep blocking across launch, completion, 
   scheduler.dispose();
   assert.deepEqual(states, [true, false, true, false, true, false]);
 });
+
+test('suspend pauses polling and resume delays checks past the wake settle window', async () => {
+  let clock = 1_000;
+  let scheduled = [];
+  let listCalls = 0;
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => { listCalls += 1; return []; },
+      execute: async () => ({ status: 'failed', reason: 'unused' }),
+    },
+    monotonicNow: () => clock,
+    resumeDelayMs: 8_000,
+    setTimer: (callback, ms) => {
+      const entry = { callback, ms, cleared: false };
+      scheduled.push(entry);
+      return entry;
+    },
+    clearTimer: (entry) => { if (entry) entry.cleared = true; },
+  });
+
+  scheduler.start();
+  assert.equal(scheduled.length, 1);
+
+  scheduler.suspend();
+  assert.equal(scheduled[0].cleared, true);
+  await scheduler.check();
+  assert.equal(listCalls, 0, 'check is ignored while suspended');
+
+  scheduler.resume();
+  assert.equal(scheduled.length, 2);
+  assert.equal(scheduled[1].ms, 8_000);
+
+  // An unlock-screen check arriving during the post-resume settle window waits for the delayed timer.
+  clock += 1_000;
+  await scheduler.check();
+  assert.equal(listCalls, 0);
+
+  // When the post-resume timer fires, the check runs normally.
+  clock += 7_000;
+  scheduled[1].callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(listCalls, 1);
+  scheduler.dispose();
+});
+
+test('transient transport/timeout list errors retry once quietly before reporting application_error', async () => {
+  const reports = [];
+  const transientReset = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+  });
+  const transientTimeout = Object.assign(new Error('The operation was aborted due to timeout'), {
+    name: 'TimeoutError',
+  });
+  const responses = [transientReset, [], transientTimeout, transientTimeout];
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => {
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return next;
+      },
+      execute: async () => ({ status: 'failed', reason: 'unused' }),
+    },
+    onDiagnostic: (error, action, severity) => reports.push([error.message, action, severity]),
+    retryDelayMs: 0,
+    setTimer: () => null,
+    clearTimer: () => {},
+  });
+
+  // First check hits ECONNRESET, retries once, succeeds quietly with zero diagnostics.
+  await scheduler.check();
+  assert.deepEqual(reports, []);
+
+  // Second check hits TimeoutError twice in a row and reports once.
+  await scheduler.check();
+  assert.deepEqual(reports, [['The operation was aborted due to timeout', 'list', undefined]]);
+  scheduler.dispose();
+});

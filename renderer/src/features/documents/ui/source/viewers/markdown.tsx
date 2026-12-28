@@ -94,7 +94,7 @@ export default function MarkdownViewer({
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}
             readingControl={renderReadingControl?.()}
-            readOnly={surface.readOnly || surface.markdownMode === 'reading'}
+            readOnly={surface.readOnly}
             resolveAssetUrl={assetApi.assetUrl}
             revision={{
               onPending: runtime.publishRevisionCount,

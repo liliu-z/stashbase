@@ -63,8 +63,8 @@ in provider history; absence is not evidence of source use.
 | `scheduled_task_run_result` | A scheduled or manual unattended task run completes, fails, is stopped, or is refused before starting | optional `runtime`, `trigger` (`schedule` / `manual`), `outcome` (`completed` / `failed` / `stopped` / `missed`), optional fixed `reason` and `elapsed_ms` |
 | `agent_model_call` | One observed hosted response or permission-review attempt settles | `turn_id`, accounting `call_id`, `attempt`, `purpose`, elapsed time, available HTTP status and token counts |
 | `agent_request_size_refused` | The local upload ceiling or gateway refuses a hosted request by size | `turn_id`, boundary, request byte count, and media part count and encoded bytes where available |
-| `agent_runtime_start_result` | One StashBase Agent/OpenCode startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
-| `agent_runtime_stop_result` | Managed OpenCode/Codex/Antigravity retirement succeeds, times out, or closes after timeout | `purpose`, initiating `reason`, stop `attempt_id`, original process-start ID, elapsed/deadline, exit/pipe observations and bounded termination evidence |
+| `agent_runtime_start_result` | One StashBase Agent/Pi startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
+| `agent_runtime_stop_result` | Managed Pi/Codex/Antigravity retirement succeeds, times out, or closes after timeout | `purpose`, initiating `reason`, stop `attempt_id`, original process-start ID, elapsed/deadline, exit/pipe observations and bounded termination evidence |
 | `agent_connection_closed` | Host observes a physical socket drop, replacement or deliberate close | `runtime`, shared `context.connection_id`, close code when available, initiator, reason and available process evidence |
 | `agent_connection_reattached` | Host accepts a replacement transport and its replay cursor | `runtime`, available `turn_id`, old and new connection IDs and replay frame count |
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
@@ -211,7 +211,7 @@ or another child-process stall.
 Allowance-query failures keep the local response status separate from the
 upstream status/request ID or original network cause. Agent startup
 exit diagnostics retain a bounded stderr tail and available exit code/signal.
-OpenCode startup stages are `prepare`, `spawn`, `waiting_ready`, `ready`, and
+Pi startup stages are `prepare`, `spawn`, `waiting_ready`, `ready`, and
 `cleanup` (retirement failed). Elapsed time covers preparation through settlement,
 including failed-process retirement; first-output time is absent if no output was
 observed. Optional `timings` separates monotonic, rounded-millisecond

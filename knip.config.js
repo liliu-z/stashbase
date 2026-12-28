@@ -9,13 +9,13 @@ export default {
       entry: [
         // dist/electron modules are required by path, so knip cannot follow them.
         ...Object.values(electronBoundaryEntries),
-        // Forked by speech/worker-client.ts and docx.ts, bundled separately by build-server.mjs.
+        // Forked by speech/worker-client.ts, docx.ts, and pdf.ts, bundled separately by build-server.mjs.
         'server/docx-worker.ts',
+        'server/pdf-worker.ts',
         'server/speech/worker.ts',
         // electron-builder hooks and subprocess entries are loaded by filename.
         pkg.build.afterPack,
         pkg.build.afterSign,
-        pkg.build.mac.sign,
         'scripts/pnpm-list-for-electron-builder.mjs',
         'scripts/profiling/project-move.mjs',
         'scripts/profiling/speech-desktop.cjs',
@@ -38,8 +38,8 @@ export default {
         'scripts/**/*.{mjs,cjs,ts}',
       ],
       ignoreDependencies: [
-        'opencode-ai', 'vite',
-        // Loaded only for Windows packaging through createRequire(import.meta.url).
+        'vite',
+        // Resolved dynamically for native search and platform packaging.
         '@vscode/ripgrep',
         // Smoke fixtures resolve these through the owning package/workspace.
         '@fontsource-variable/inter', 'app-builder-lib', 'react-dom', 'zustand',

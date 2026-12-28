@@ -2,11 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { ProjectRegistryPort } from '@/features/workspace/application/ports';
-import { createWorkspaceQueryScope, projectQuery } from '@/features/workspace/application/queries';
+import {
+  createWorkspaceQueryScope,
+  projectQuery,
+  workspaceQueryKeys,
+} from '@/features/workspace/application/queries';
 import {
   createWorkspaceRuntime,
   type WorkspaceRuntime,
 } from '@/features/workspace/application/runtime';
+import { usePageHide } from '@/shared/runtime/use-page-hide';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
 import type { WorkspaceSessionController } from './use-workspace-session';
@@ -64,6 +69,14 @@ export function useWorkspace(
     record();
     return runtime.store.subscribe(record);
   }, [runtime, sessionRuntime]);
+
+  // Abort in-flight folder listing/preparation queries as soon as the window
+  // begins unloading so they do not race against `DELETE /api/window`.
+  const cancelFolderQueries = useCallback(() => {
+    if (!folderPath) return;
+    void queryClient.cancelQueries({ queryKey: workspaceQueryKeys.folder(folderPath) });
+  }, [folderPath, queryClient]);
+  usePageHide(cancelFolderQueries, folderPath !== null);
 
   return runtime;
 }

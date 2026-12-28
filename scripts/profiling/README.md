@@ -188,9 +188,8 @@ first paint is part of the action.
 
 **Limits of the measurement**
 
-- The profile is signed out, so the StashBase Agent never starts or pre-warms
-  OpenCode, and agent memory is not counted. Agent process startup is covered
-  by the Default session scenario.
+- The profile is signed out and excludes bundled Agent sessions. Use the
+  Default session scenario for Pi startup and session memory.
 - The host runs from source through `tsx`, so cold start includes TypeScript
   loading that a packaged app does not do.
 
@@ -248,28 +247,25 @@ workspace session.
 
 ## Scenario: Default session startup
 
-`pnpm profile:default-session --label after --runs 3` measures the real pinned
-OpenCode process, MCP readiness, and native chat creation. Use `--checkout
-/path/to/baseline` to measure another checkout with its own runtime code and
-available dependencies/build output. Compare with
-`pnpm profile:compare default-session --labels before,after`.
+`pnpm profile:default-session --label after --runs 3` measures bundled Pi
+session creation, the first streamed text against a controlled gateway, and
+host RSS with one and four chats. Each run opens a chat, completes a turn,
+and waits five seconds before opening three more. Only the first run in a
+process pays the SDK import cost. The remaining runs start with no open
+chats and reuse the loaded SDK.
 
-The headless scenario isolates Settings and app data, supplies local catalog
-fixtures, and makes no external model requests. Each pair starts cold, ends a
-turn, waits five seconds to represent reading the answer, then starts another
-chat. The idle interval is excluded from startup latency. Renderer development
-build overhead does not apply to this scenario.
+Use `--checkout /path/to/baseline` to run that checkout's scenario. Its
+results are written in that checkout's profiling directory. Combine the
+result files to compare common metrics with
+`pnpm profile:compare default-session --labels before,after`. The OpenCode
+scenario measured session creation. It did not report RSS or first reply.
+These fixtures exclude provider network latency and UI rendering.
 
-| Metric | Before (`73aaa4c1`) | After (2.16 Crew changes) |
-|---|---|---|
-| `coldMs` | 1,160–1,406 ms | 1,123–1,508 ms |
-| `nextChatMs` | 1,115–2,792 ms | 14–16 ms |
-
-Reference ranges are three runs per label on the same macOS arm64 machine.
-The baseline worktree had unchanged source and untracked dependency/build
-symlinks, hence its raw revision label includes `+dirty`. These measurements
-exclude real catalog network latency, model generation, and UI rendering.
-An expired or incompatible spare still requires cold startup.
+The Linux x64 cutover sample measured about 408–454 MiB of RSS with four
+Pi chats, versus 1,811 MiB for the OpenCode process tree in one matching
+fixture. The first Pi session in its process took 6,505 ms, versus
+6,902 ms for the OpenCode sample. After the five-second idle period, the
+next Pi chat took 24–38 ms and the OpenCode sample took 93 ms.
 
 ## Scenario: PDF raster memory
 

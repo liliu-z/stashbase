@@ -18,7 +18,7 @@ import {
 } from '@/features/agent/application/failure-messages';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
-import { agentLabel, AGENT_ORDER } from '@/features/agent/domain/agent-catalog';
+import { agentLabel, AGENT_ORDER, type Agent } from '@/features/agent/domain/agent-catalog';
 import type { AgentHistoryEntry } from '@/features/agent/domain/conversation-history';
 import type { AgentId, AgentScope, AgentSessionState } from '@/features/agent/domain/session';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
@@ -129,10 +129,30 @@ function combineHistory(queries: UseQueryResult<AgentHistoryEntry[]>[]) {
   };
 }
 
+export interface ConversationHistoryCatalog {
+  readonly agents: readonly Agent[];
+  readonly error: boolean;
+  readonly loading: boolean;
+}
+
+function isAgentHistoryEnabled(
+  agent: AgentId,
+  enabled: boolean,
+  catalog?: ConversationHistoryCatalog,
+): boolean {
+  if (!enabled) return false;
+  if (!catalog) return true;
+  if (catalog.loading && catalog.agents.length === 0) return false;
+  if (catalog.error && catalog.agents.length === 0) return true;
+  const entry = catalog.agents.find((item) => item.id === agent);
+  return entry?.installed !== false;
+}
+
 export function useConversationHistory(
   runtime: AgentWorkspaceRuntime,
   scope: AgentScope,
   enabled = true,
+  catalog?: ConversationHistoryCatalog,
 ) {
   const queryClient = useQueryClient();
   const signalFor = useRequestSignals<'remove' | 'rename'>();
@@ -150,12 +170,13 @@ export function useConversationHistory(
   // this hook does not have, so a chat written by a `claude` run outside the
   // app still turns up. With rows retained that refetch now happens BEHIND the
   // list the reader is already looking at instead of in front of it.
+  const waitingForCatalog = enabled && Boolean(catalog?.loading && catalog.agents.length === 0);
   const result = useQueries({
     combine: combineHistory,
     queries: AGENT_ORDER.map((agent) => ({
       queryKey: historyQueryKey(agent, scope),
       queryFn: ({ signal }: { signal: AbortSignal }) => runtime.listHistory(agent, scope, signal),
-      enabled,
+      enabled: isAgentHistoryEnabled(agent, enabled, catalog),
       gcTime: Infinity,
       retry: false,
       staleTime: 5_000,
@@ -189,7 +210,7 @@ export function useConversationHistory(
     history,
     historyFailure,
     installationRequired: result.installationRequired,
-    historyLoading: result.loading,
+    historyLoading: result.loading || (waitingForCatalog && history.length === 0),
     mutationFailure,
     mutationPending: rename.isPending || remove.isPending,
     remove: async (entry: AgentHistoryEntry): Promise<AgentHistoryMutation> => {

@@ -954,7 +954,10 @@ if (!hasSingleInstanceLock) {
     }
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
       record: (...args) => nativeDiagnostics.record(...args) });
-    powerMonitor.on('suspend', () => { void serverHost.notifyPowerLifecycle('suspend'); });
+    powerMonitor.on('suspend', () => {
+      void serverHost.notifyPowerLifecycle('suspend');
+      scheduledTaskScheduler?.suspend();
+    });
     powerMonitor.on('resume', () => { void serverHost.notifyPowerLifecycle('resume'); });
     installReplacementBoundary();
     syncRequestAuthorization();
@@ -966,7 +969,7 @@ if (!hasSingleInstanceLock) {
     });
     powerMonitor.on('resume', () => {
       void desktopUpdates.checkOnActivity();
-      void scheduledTaskScheduler?.check();
+      scheduledTaskScheduler?.resume();
     });
     powerMonitor.on('unlock-screen', () => { void scheduledTaskScheduler?.check(); });
     // Scheduled tasks run only while StashBase is open. The first check, a

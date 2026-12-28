@@ -45,6 +45,7 @@ const currentFolders = new Map<string, string>();
 const windowFolderVersions = new Map<string, object>();
 const windowOpenIntents = new Map<string, object>();
 const retiredWindowIds = new Map<string, number>();
+const recentlyClearedWindows = new Map<string, number>();
 const removingFolders = new Map<string, string>();
 const switchListeners: Array<(newRoot: string, windowId: string) => void> = [];
 const closeListeners: Array<(oldRoot: string, windowId: string) => void> = [];
@@ -430,6 +431,7 @@ export async function openProjectFolder(absPath: string, signal?: AbortSignal): 
         signal?.throwIfAborted();
         writeConfigStrict(registration.config);
         windowFolderVersions.set(windowId, {});
+        recentlyClearedWindows.delete(windowId);
         currentFolders.set(windowId, current.path);
         return { changed, snapshot };
       }
@@ -451,12 +453,34 @@ function clearFolderBinding(id: string): void {
   windowFolderVersions.delete(id);
   currentFolders.delete(id);
   if (oldRoot) {
+    recentlyClearedWindows.delete(id);
+    recentlyClearedWindows.set(id, Date.now());
+    while (recentlyClearedWindows.size > MAX_RETIRED_WINDOW_IDS) {
+      const oldest = recentlyClearedWindows.keys().next().value;
+      if (typeof oldest !== 'string') break;
+      recentlyClearedWindows.delete(oldest);
+    }
     for (const fn of closeListeners) {
       try { fn(oldRoot, id); } catch (err) {
         log.error(`close listener threw:`, err);
       }
     }
   }
+}
+
+export function isWindowRetired(windowId = currentWindowId()): boolean {
+  return retiredWindowIds.has(normalizeWindowId(windowId));
+}
+
+export function wasFolderRecentlyCleared(windowId = currentWindowId(), windowMs = 5_000): boolean {
+  const id = normalizeWindowId(windowId);
+  const clearedAt = recentlyClearedWindows.get(id);
+  if (clearedAt === undefined) return false;
+  if (Date.now() - clearedAt > windowMs) {
+    recentlyClearedWindows.delete(id);
+    return false;
+  }
+  return true;
 }
 
 /** Permanently retire one native window identity for this app-server process.

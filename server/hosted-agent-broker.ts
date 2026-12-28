@@ -1,9 +1,9 @@
 /**
  * Loopback-only OpenAI-compatible model broker for the bundled Agent.
  *
- * OpenCode receives only a random process-local credential. The StashBase
+ * Pi receives only a random process-local credential. The StashBase
  * account token is added here immediately before the request leaves the
- * machine, so neither the renderer nor OpenCode's config/history stores can
+ * machine, so neither the renderer nor Pi's config/history stores can
  * persist it. The hosted service remains the owner of model routing,
  * token accounting, and allowance enforcement.
  */
@@ -141,7 +141,7 @@ const PROJECT_READ_FALLBACKS = new Map([
 ]);
 
 /** Put project routing on the competing tools where the model makes its choice.
- * Only name project tools OpenCode actually supplied for this request. */
+ * Only name project tools the harness actually supplied for this request. */
 function guideProjectReads(functions: ModelFunction[]): boolean {
   const names = new Set(functions.map((definition) => definition.name));
   const available = PROJECT_READ_ROUTES.filter(([name]) => names.has(name));
@@ -257,9 +257,9 @@ export class HostedAgentBroker {
       const server = http.createServer((request, response) => {
         void this.handle(request, response).catch((error: unknown) => {
           // A streamed response may fail only after its headers reached
-          // OpenCode (most commonly because the user interrupted the turn).
+          // Pi (most commonly because the user interrupted the turn).
           // At that point an error body is no longer legal; close the local
-          // leg and let OpenCode settle the interrupted request.
+          // leg and let Pi settle the interrupted request.
           if (response.headersSent || response.destroyed) {
             if (!response.destroyed) response.destroy();
             return;

@@ -10,6 +10,7 @@
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { isDocxFile } from './format.ts';
 import { derivedDir, derivedNoteFor } from './derived-store.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
@@ -21,7 +22,7 @@ const log = logger('docx');
 // reads consume text directly without HTML reparsing or preview coupling.
 // v4 appends headers/footers and a pending tracked-changes notice.
 export const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete v4 -->';
-const DOCX_CONVERSION_TIMEOUT_MS = 60_000;
+const DOCX_CONVERSION_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.docxTimeoutMs;
 
 type DocxWorkerMessage =
   | { ok: true; markdown: string; messages: string[] }
