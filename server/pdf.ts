@@ -123,28 +123,51 @@ export function extractPdfTextInWorker(
       worker.removeAllListeners();
     };
 
-    const finish = (result: { value?: { markdown: string; hasText: boolean; pageCount: number }; error?: Error }) => {
+    const finish = (
+      result: { value?: { markdown: string; hasText: boolean; pageCount: number }; error?: Error },
+      forceTerminate = false,
+    ) => {
       if (stopping) return;
       stopping = true;
       cleanup();
-      void worker.terminate().catch(() => undefined).then(() => {
+      const done = () => {
         if (result.error) reject(result.error);
         else resolve(result.value!);
-      });
+      };
+      if (forceTerminate) {
+        void worker.terminate().catch(() => undefined).then(done);
+        return;
+      }
+      // On normal completion, wait briefly for the worker to exit naturally
+      // before forcing termination; terminating mid-teardown can trigger a
+      // Windows Node 24 access violation (0xC0000005) under ESM loader hooks.
+      let settled = false;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(grace);
+        done();
+      };
+      worker.once('exit', settle);
+      const grace = setTimeout(() => {
+        if (settled) return;
+        void worker.terminate().catch(() => undefined).then(settle);
+      }, 1_000);
+      grace.unref?.();
     };
 
     const armInactivityTimer = () => {
       if (inactivityTimer) clearTimeout(inactivityTimer);
       inactivityTimer = setTimeout(() => {
-        finish({ error: new Error(`pdf_extract (js fallback) timed out after ${inactivityTimeoutMs}ms without progress`) });
+        finish({ error: new Error(`pdf_extract (js fallback) timed out after ${inactivityTimeoutMs}ms without progress`) }, true);
       }, inactivityTimeoutMs);
       inactivityTimer.unref?.();
     };
 
-    const onAbort = () => finish({ error: new TransientConversionError('pdf_extract cancelled') });
+    const onAbort = () => finish({ error: new TransientConversionError('pdf_extract cancelled') }, true);
     armInactivityTimer();
     totalTimer = setTimeout(() => {
-      finish({ error: new Error(`pdf_extract (js fallback) timed out after ${totalTimeoutMs}ms`) });
+      finish({ error: new Error(`pdf_extract (js fallback) timed out after ${totalTimeoutMs}ms`) }, true);
     }, totalTimeoutMs);
     totalTimer.unref?.();
 

@@ -198,10 +198,12 @@ async function run(): Promise<void> {
   });
 
   const doc = await loadingTask.promise;
+  let pageCount = 0;
+  let hasText = false;
+  let markdown = '';
   try {
-    const pageCount = doc.numPages;
+    pageCount = doc.numPages;
     const chunks: string[] = [];
-    let hasText = false;
 
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       if (pageNumber === 1 || pageNumber % 10 === 0 || pageNumber === pageCount) {
@@ -220,20 +222,21 @@ async function run(): Promise<void> {
       }
     }
 
-    const markdown = hasText
+    markdown = hasText
       ? `# ${pdfTitleFromPath(pdfPath)}\n\n${chunks.join('\n\n')}\n`
       : '';
-
-    parentPort?.postMessage({
-      type: 'result',
-      ok: true,
-      markdown,
-      hasText,
-      pageCount,
-    } satisfies PdfWorkerMessage);
   } finally {
     await doc.destroy().catch(() => undefined);
   }
+
+  parentPort?.postMessage({
+    type: 'result',
+    ok: true,
+    markdown,
+    hasText,
+    pageCount,
+  } satisfies PdfWorkerMessage);
+  parentPort?.close();
 }
 
 if (parentPort) {
@@ -245,5 +248,6 @@ if (parentPort) {
       error: err.message || String(error),
       errorName: err.name,
     } satisfies PdfWorkerMessage);
+    parentPort?.close();
   });
 }
