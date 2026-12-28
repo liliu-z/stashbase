@@ -72,6 +72,7 @@ When your change touches any area below, update its companion files, scripts, an
 
 ## Engineering Discipline
 
+- **Acknowledge real problems first, fix the root cause at low risk:** whether implementing or reviewing an issue or PR, first verify and acknowledge whether the reported problem is real before debating the fix. Prefer reasonable, root-cause, low-risk changes; whenever a high-risk change is unavoidable, call out the risk and trade-offs explicitly. In PR reviews, focus first on the problem the PR is solving and the right way to solve it—when the problem is real, add follow-up commits to bring the implementation up to our bar and merge rather than dismissing the PR over its initial approach.
 - **Trace owners and sibling callers:** follow changed decisions to their state owner and next user action; compare Documents, Chat, MCP, and scheduled tasks for duplicate logic or bypasses.
 - **Retire features end to end:** when retiring a feature, remove its UI, commands, API routes, protocol fields, persistence, tests, docs, and release checks together.
 - **Previous-version data policy:** previous-version application data is not a compatibility requirement at this stage. Remove code whose sole purpose is migrating or repairing retired config fields, schemas, storage paths, or derived formats. Keep current-format validation, persistence across restarts, crash recovery, rollback, cancellation, retry, and active external/provider protocol compatibility.
