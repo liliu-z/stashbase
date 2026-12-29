@@ -58,6 +58,29 @@ function assertProjectSource(source: SourceReference): void {
 }
 
 export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscriptPort {
+  const postForSource = <T>(
+    source: SourceReference,
+    path: string,
+    schema: z.ZodType<T>,
+    signal: AbortSignal,
+  ): Promise<T> => {
+    assertProjectSource(source);
+    const body = mediaTranscribeRequestSchema.parse({
+      folder: source.folderPath,
+      path: source.path,
+    });
+    return request(client, {
+      body,
+      error: MediaTranscriptError,
+      failure: transcriptFailure,
+      failureSchema: errorMessageSchema,
+      method: 'POST',
+      path,
+      schema,
+      signal,
+    });
+  };
+
   return {
     async load(source, signal): Promise<MediaTranscriptState> {
       assertProjectSource(source);
@@ -75,55 +98,22 @@ export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscrip
         signal,
       });
     },
-    async start(source, signal): Promise<MediaTranscriptState> {
-      assertProjectSource(source);
-      const body = mediaTranscribeRequestSchema.parse({
-        folder: source.folderPath,
-        path: source.path,
-      });
-      return request(client, {
-        body,
-        error: MediaTranscriptError,
-        failure: transcriptFailure,
-        failureSchema: errorMessageSchema,
-        method: 'POST',
-        path: '/api/files/transcribe',
-        schema: mediaTranscriptResponseSchema,
-        signal,
-      });
+    start(source, signal): Promise<MediaTranscriptState> {
+      return postForSource(source, '/api/files/transcribe', mediaTranscriptResponseSchema, signal);
     },
     async cancel(source, signal): Promise<void> {
-      assertProjectSource(source);
-      await request(client, {
-        body: { folder: source.folderPath, path: source.path },
-        error: MediaTranscriptError,
-        failure: transcriptFailure,
-        failureSchema: errorMessageSchema,
-        method: 'POST',
-        path: '/api/files/cancel-preparation',
-        schema: cancelPreparationSchema,
-        signal,
-      });
+      await postForSource(source, '/api/files/cancel-preparation', cancelPreparationSchema, signal);
     },
     async downloadModel(signal) {
       return callSpeechModelWire(client, { error: MediaTranscriptError }, signal, 'resume');
     },
-    async saveAsMarkdown(source, signal) {
-      assertProjectSource(source);
-      const body = mediaTranscribeRequestSchema.parse({
-        folder: source.folderPath,
-        path: source.path,
-      });
-      return request(client, {
-        body,
-        error: MediaTranscriptError,
-        failure: transcriptFailure,
-        failureSchema: errorMessageSchema,
-        method: 'POST',
-        path: '/api/files/transcript/save-markdown',
-        schema: mediaTranscriptSaveMarkdownResponseSchema,
+    saveAsMarkdown(source, signal) {
+      return postForSource(
+        source,
+        '/api/files/transcript/save-markdown',
+        mediaTranscriptSaveMarkdownResponseSchema,
         signal,
-      });
+      );
     },
   };
 }
