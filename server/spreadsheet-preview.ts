@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { runManagedWorker } from './managed-worker.ts';
 import { isSpreadsheetPath } from '../shared/file-formats.ts';
 import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { spreadsheetPreviewSchema, spreadsheetViewSchema } from '../shared/protocols/http/files.ts';
@@ -89,31 +89,22 @@ async function parseWorkbook(bytes: Buffer, signal?: AbortSignal, task?: {
   page?: SpreadsheetView;
   find?: { pattern: RegExp; limit: number; locationsOnly: boolean };
 }): Promise<Workbook> {
-  signal?.throwIfAborted();
-  const worker = new Worker(new URL('./spreadsheet-worker.mjs', import.meta.url), {
+  return runManagedWorker<Workbook>({
+    entry: new URL('./spreadsheet-worker.mjs', import.meta.url),
     workerData: { bytes, ...task },
     resourceLimits: { maxOldGenerationSizeMb: WORKBOOK_WORKER_MAX_HEAP_MB },
+    signal,
+    totalTimeoutMs: WORKBOOK_WORKER_TIMEOUT_MS,
+    onAbortError: (activeSignal) => activeSignal.reason ?? new Error('Preview cancelled.'),
+    onTimeoutError: () => new Error('This workbook took too long to preview.'),
+    onEarlyExitError: () => new Error('This workbook could not be read.'),
+    onMessage(raw, { resolve, reject }) {
+      const message = (raw && typeof raw === 'object' ? raw : {}) as { workbook?: unknown; error?: string };
+      const parsed = spreadsheetPreviewSchema.safeParse(message.workbook);
+      if (parsed.success) resolve(parsed.data);
+      else reject(new Error(message.error ?? 'This workbook could not be read.'));
+    },
   });
-  try {
-    return await new Promise<Workbook>((resolve, reject) => {
-      const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); };
-      const abort = () => { cleanup(); reject(signal?.reason ?? new Error('Preview cancelled.')); };
-      const timer = setTimeout(() => { cleanup(); reject(new Error('This workbook took too long to preview.')); }, WORKBOOK_WORKER_TIMEOUT_MS);
-      timer.unref?.();
-      signal?.addEventListener('abort', abort, { once: true });
-      if (signal?.aborted) abort();
-      worker.once('message', (message: { workbook?: unknown; error?: string }) => {
-        cleanup();
-        const parsed = spreadsheetPreviewSchema.safeParse(message.workbook);
-        if (parsed.success) resolve(parsed.data);
-        else reject(new Error(message.error ?? 'This workbook could not be read.'));
-      });
-      worker.once('error', (error) => { cleanup(); reject(error); });
-      worker.once('exit', () => { cleanup(); reject(new Error('This workbook could not be read.')); });
-    });
-  } finally {
-    await worker.terminate();
-  }
 }
 
 /** Compound File Binary, the container Excel encrypts a workbook into and

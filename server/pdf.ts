@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { runManagedWorker } from './managed-worker.ts';
 import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { derivedNoteFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
 import { managedConversionExtractor } from './python-host.ts';
@@ -108,111 +108,45 @@ export function extractPdfTextInWorker(
   signal?: AbortSignal,
   options: { inactivityTimeoutMs?: number; totalTimeoutMs?: number } = {},
 ): Promise<{ markdown: string; hasText: boolean; pageCount: number }> {
-  if (signal?.aborted) {
-    return Promise.reject(new TransientConversionError('pdf_extract cancelled'));
-  }
   const inactivityTimeoutMs = options.inactivityTimeoutMs ?? PDF_JS_INACTIVITY_TIMEOUT_MS;
   const totalTimeoutMs = options.totalTimeoutMs ?? PDF_JS_TOTAL_TIMEOUT_MS;
-
-  return new Promise((resolve, reject) => {
-    const built = import.meta.url.endsWith('.mjs');
-    const workerData: PdfWorkerInput = {
-      pdfPath: pdfAbsPath,
-      cMapUrl: resolvePdfjsAssetUrl('cmaps'),
-      standardFontDataUrl: resolvePdfjsAssetUrl('standard_fonts'),
-    };
-    let worker: Worker;
-    try {
-      worker = new Worker(
-        new URL(built ? './pdf-worker.mjs' : './pdf-worker.ts', import.meta.url),
-        {
-          // Never inherit `--import tsx` / loader hooks into the pdfjs worker:
-          // `pdf-worker.ts` uses erasable types only (supported natively by
-          // Node 24+), and running tsx's `module.register()` loader thread
-          // alongside pdfjs-dist causes intermittent 0xC0000005 crashes on Windows.
-          execArgv: [],
-          workerData,
-        },
-      );
-    } catch (error) {
-      reject(new PdfFallbackWorkerRuntimeError('Could not start built-in PDF text worker', { cause: error }));
-      return;
-    }
-
-    let stopping = false;
-    let inactivityTimer: ReturnType<typeof setTimeout> | undefined;
-    let totalTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const cleanup = () => {
-      if (inactivityTimer) clearTimeout(inactivityTimer);
-      if (totalTimer) clearTimeout(totalTimer);
-      signal?.removeEventListener('abort', onAbort);
-      worker.removeAllListeners();
-    };
-
-    const finish = (
-      result: { value?: { markdown: string; hasText: boolean; pageCount: number }; error?: Error },
-      forceTerminate = false,
-    ) => {
-      if (stopping) return;
-      stopping = true;
-      cleanup();
-      const done = () => {
-        if (result.error) reject(result.error);
-        else resolve(result.value!);
-      };
-      if (forceTerminate) {
-        void worker.terminate().catch(() => undefined).then(done);
-        return;
-      }
-      // On normal completion, wait briefly for the worker to exit naturally
-      // before forcing termination; terminating mid-teardown can trigger a
-      // Windows Node 24 access violation (0xC0000005) under ESM loader hooks.
-      let settled = false;
-      const settle = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(grace);
-        done();
-      };
-      worker.once('exit', settle);
-      const grace = setTimeout(() => {
-        if (settled) return;
-        void worker.terminate().catch(() => undefined).then(settle);
-      }, 1_000);
-      grace.unref?.();
-    };
-
-    const armInactivityTimer = () => {
-      if (inactivityTimer) clearTimeout(inactivityTimer);
-      inactivityTimer = setTimeout(() => {
-        finish({ error: new Error(`pdf_extract (js fallback) timed out after ${inactivityTimeoutMs}ms without progress`) }, true);
-      }, inactivityTimeoutMs);
-      inactivityTimer.unref?.();
-    };
-
-    const onAbort = () => finish({ error: new TransientConversionError('pdf_extract cancelled') }, true);
-    armInactivityTimer();
-    totalTimer = setTimeout(() => {
-      finish({ error: new Error(`pdf_extract (js fallback) timed out after ${totalTimeoutMs}ms`) }, true);
-    }, totalTimeoutMs);
-    totalTimer.unref?.();
-
-    worker.on('message', (raw: unknown) => {
+  const built = import.meta.url.endsWith('.mjs');
+  const workerData: PdfWorkerInput = {
+    pdfPath: pdfAbsPath,
+    cMapUrl: resolvePdfjsAssetUrl('cmaps'),
+    standardFontDataUrl: resolvePdfjsAssetUrl('standard_fonts'),
+  };
+  return runManagedWorker<{ markdown: string; hasText: boolean; pageCount: number }>({
+    entry: new URL(built ? './pdf-worker.mjs' : './pdf-worker.ts', import.meta.url),
+    // Never inherit `--import tsx` / loader hooks into the pdfjs worker:
+    // `pdf-worker.ts` uses erasable types only (supported natively by Node 24+).
+    execArgv: [],
+    workerData,
+    signal,
+    inactivityTimeoutMs,
+    totalTimeoutMs,
+    onAbortError: () => new TransientConversionError('pdf_extract cancelled'),
+    onStartError: (error) => new PdfFallbackWorkerRuntimeError('Could not start built-in PDF text worker', { cause: error }),
+    onWorkerError: (error) => new PdfFallbackWorkerRuntimeError(`Built-in PDF text worker failed: ${error.message}`, { cause: error }),
+    onEarlyExitError: (code) => new PdfFallbackWorkerRuntimeError(`Built-in PDF text worker exited before producing a result (code ${code})`),
+    onTimeoutError: (kind, timeoutMs) => new Error(
+      kind === 'inactivity'
+        ? `pdf_extract (js fallback) timed out after ${timeoutMs}ms without progress`
+        : `pdf_extract (js fallback) timed out after ${timeoutMs}ms`,
+    ),
+    onMessage(raw, { resolve, reject, resetInactivity }) {
       const message = raw as Partial<PdfWorkerMessage> | null;
       if (message?.type === 'progress' && typeof message.currentPage === 'number') {
-        armInactivityTimer();
+        resetInactivity();
         onProgress?.({ phase: 'extracting', currentPage: message.currentPage });
         return;
       }
       if (message?.type === 'result') {
         if (message.ok === true && typeof message.markdown === 'string' && typeof message.hasText === 'boolean') {
-          finish({
-            value: {
-              markdown: message.markdown,
-              hasText: message.hasText,
-              pageCount: typeof message.pageCount === 'number' ? message.pageCount : 0,
-            },
+          resolve({
+            markdown: message.markdown,
+            hasText: message.hasText,
+            pageCount: typeof message.pageCount === 'number' ? message.pageCount : 0,
           });
           return;
         }
@@ -223,21 +157,9 @@ export function extractPdfTextInWorker(
         if (message.ok === false && typeof message.errorName === 'string' && message.errorName) {
           err.name = message.errorName;
         }
-        finish({ error: err });
+        reject(err);
       }
-    });
-
-    worker.once('error', (error) => {
-      finish({ error: new PdfFallbackWorkerRuntimeError(`Built-in PDF text worker failed: ${error.message}`, { cause: error }) });
-    });
-    worker.once('exit', (code) => {
-      if (stopping) return;
-      stopping = true;
-      cleanup();
-      reject(new PdfFallbackWorkerRuntimeError(`Built-in PDF text worker exited before producing a result (code ${code})`));
-    });
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
+    },
   });
 }
 

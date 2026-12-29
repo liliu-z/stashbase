@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { runManagedWorker } from './managed-worker.ts';
 import { isPptxPath } from '../shared/file-formats.ts';
 import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import type { PptxPresentation, PptxPreview, PptxSlide } from '../shared/project-files.ts';
@@ -113,44 +113,19 @@ function runPptxWorker<T>(
   parseMessage: (message: Record<string, unknown>) => T,
   signal?: AbortSignal,
 ): Promise<T> {
-  signal?.throwIfAborted();
-  const worker = new Worker(new URL('./pptx-worker.mjs', import.meta.url), {
+  return runManagedWorker<T>({
+    entry: new URL('./pptx-worker.mjs', import.meta.url),
     workerData,
     resourceLimits: { maxOldGenerationSizeMb: 128 },
-  });
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (outcome: { value?: T; error?: unknown }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-      worker.removeAllListeners();
-      void worker.terminate().catch(() => undefined).then(() => {
-        if ('error' in outcome) reject(outcome.error);
-        else resolve(outcome.value as T);
-      });
-    };
-    const abort = () => finish({ error: signal?.reason ?? new Error('Presentation preview cancelled.') });
-    const timer = setTimeout(() => {
-      finish({ error: new Error('This presentation took too long to preview.') });
-    }, WORKER_TIMEOUT_MS);
-    timer.unref?.();
-    signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) {
-      abort();
-      return;
-    }
-    worker.once('message', (raw: unknown) => {
+    signal,
+    totalTimeoutMs: WORKER_TIMEOUT_MS,
+    onAbortError: (activeSignal) => activeSignal.reason ?? new Error('Presentation preview cancelled.'),
+    onTimeoutError: () => new Error('This presentation took too long to preview.'),
+    onEarlyExitError: () => new Error('This presentation could not be read.'),
+    onMessage(raw, { resolve }) {
       const message = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-      try {
-        finish({ value: parseMessage(message) });
-      } catch (error) {
-        finish({ error });
-      }
-    });
-    worker.once('error', (error) => finish({ error }));
-    worker.once('exit', () => finish({ error: new Error('This presentation could not be read.') }));
+      resolve(parseMessage(message));
+    },
   });
 }
 

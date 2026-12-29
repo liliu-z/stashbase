@@ -9,7 +9,7 @@
  */
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { runManagedWorker } from './managed-worker.ts';
 import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { isDocxFile } from './format.ts';
 import { derivedDir, derivedNoteFor } from './derived-store.ts';
@@ -36,66 +36,30 @@ export function extractDocxInWorker(
   docxAbsPath: string | Buffer,
   signal?: AbortSignal,
 ): Promise<{ markdown: string; messages: string[] }> {
-  if (signal?.aborted) {
-    return Promise.reject(new TransientConversionError('docx_extract cancelled'));
-  }
-
-  return new Promise((resolve, reject) => {
-    const built = import.meta.url.endsWith('.mjs');
-    const worker = new Worker(
-      new URL(built ? './docx-worker.mjs' : './docx-worker.ts', import.meta.url),
-      {
-        ...(built ? {} : { execArgv: ['--import', 'tsx'] }),
-        workerData: { docxPath: docxAbsPath },
-      },
-    );
-    let stopping = false;
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      worker.removeAllListeners();
-    };
-
-    const finish = (result: { value?: { markdown: string; messages: string[] }; error?: Error }) => {
-      if (stopping) return;
-      stopping = true;
-      cleanup();
-      // A task does not release its scheduler lane until its worker has
-      // actually terminated, including timeout and cancellation paths.
-      void worker.terminate().catch(() => undefined).then(() => {
-        if (result.error) reject(result.error);
-        else resolve(result.value!);
-      });
-    };
-
-    const onAbort = () => finish({ error: new TransientConversionError('docx_extract cancelled') });
-    const timer = setTimeout(() => {
-      finish({ error: new Error(`docx_extract timed out after ${DOCX_CONVERSION_TIMEOUT_MS}ms`) });
-    }, DOCX_CONVERSION_TIMEOUT_MS);
-    timer.unref?.();
-
-    worker.once('message', (message: unknown) => {
+  const built = import.meta.url.endsWith('.mjs');
+  return runManagedWorker<{ markdown: string; messages: string[] }>({
+    entry: new URL(built ? './docx-worker.mjs' : './docx-worker.ts', import.meta.url),
+    execArgv: built ? [] : ['--import', 'tsx'],
+    workerData: { docxPath: docxAbsPath },
+    signal,
+    totalTimeoutMs: DOCX_CONVERSION_TIMEOUT_MS,
+    onAbortError: () => new TransientConversionError('docx_extract cancelled'),
+    onTimeoutError: (_kind, timeoutMs) => new Error(`docx_extract timed out after ${timeoutMs}ms`),
+    onEarlyExitError: (code) => new Error(`DOCX worker exited before producing a result (code ${code})`),
+    onMessage(message, { resolve, reject }) {
       const result = message as Partial<DocxWorkerMessage>;
       if (result.ok === true && typeof result.markdown === 'string' && Array.isArray(result.messages)) {
-        finish({ value: { markdown: result.markdown, messages: result.messages.filter((item): item is string => typeof item === 'string') } });
+        resolve({
+          markdown: result.markdown,
+          messages: result.messages.filter((item): item is string => typeof item === 'string'),
+        });
         return;
       }
       const error = result.ok === false && typeof result.error === 'string'
         ? result.error
         : 'DOCX worker returned an invalid response';
-      finish({ error: new Error(error) });
-    });
-    worker.once('error', (error) => finish({ error }));
-    worker.once('exit', (code) => {
-      if (stopping) return;
-      stopping = true;
-      cleanup();
-      reject(new Error(`DOCX worker exited before producing a result (code ${code})`));
-    });
-    signal?.addEventListener('abort', onAbort, { once: true });
-    // Cover an abort racing worker construction and listener installation.
-    if (signal?.aborted) onAbort();
+      reject(new Error(error));
+    },
   });
 }
 
