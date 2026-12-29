@@ -72,8 +72,73 @@ test('clean renderer exits and app-quit window closure are observations, not err
   attachWindowDiagnostics(win, { windowId: 'window', appSessionId: 'app', hostInstanceId: () => undefined,
     record: (...args) => rows.push(args), quitting: () => true });
   webContents.emit('render-process-gone', {}, { reason: 'clean-exit', exitCode: 0 });
+  webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 15 });
   win.emit('closed');
   assert.ok(rows.every(row => row[3] === 'info'));
-  assert.equal(rows[1][2].reason, 'app_shutdown');
-  assert.equal(rows[1][2].pid, undefined);
+  assert.equal(rows[2][2].reason, 'app_shutdown');
+  assert.equal(rows[2][2].pid, undefined);
+});
+
+test('expected shutdown child-process terminations are filtered while mid-session kills and crashes stay errors', () => {
+  const app = new EventEmitter();
+  const rows = [];
+  let quitting = false;
+  attachChildProcessDiagnostics(app, {
+    appSessionId: 'app',
+    hostInstanceId: () => 'host',
+    record: (...args) => rows.push(args),
+    quitting: () => quitting,
+  });
+
+  // Mid-session SIGTERM against network-service is still an error.
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'killed', exitCode: 15,
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][3], 'error');
+  assert.equal(rows[0][2].process, 'network-service');
+  assert.equal(rows[0][0].exitCode, 15);
+
+  // During normal app shutdown, SIGTERM/killed/clean-exit teardown is filtered.
+  quitting = true;
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'killed', exitCode: 15,
+  });
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'abnormal-exit', exitCode: 15,
+  });
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'abnormal-exit', exitCode: 143,
+  });
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'clean-exit', exitCode: 0,
+  });
+  app.emit('child-process-gone', {}, {
+    type: 'GPU', reason: 'killed', exitCode: 15,
+  });
+  assert.equal(rows.length, 1);
+
+  // Genuine crashes during shutdown remain reportable errors.
+  app.emit('child-process-gone', {}, {
+    type: 'Utility', serviceName: 'network.mojom.NetworkService', reason: 'crashed', exitCode: 11,
+  });
+  app.emit('child-process-gone', {}, {
+    type: 'GPU', reason: 'oom', exitCode: 1,
+  });
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.slice(1).map(row => [row[2].process, row[2].reason, row[3]]), [
+    ['network-service', 'crashed', 'error'],
+    ['GPU', 'oom', 'error'],
+  ]);
+});
+
+test('renderer crashes during shutdown remain errors', () => {
+  const webContents = Object.assign(new EventEmitter(), { id: 7, getOSProcessId: () => 789 });
+  const win = Object.assign(new EventEmitter(), { webContents });
+  const rows = [];
+  attachWindowDiagnostics(win, { windowId: 'window', appSessionId: 'app', hostInstanceId: () => 'host',
+    record: (...args) => rows.push(args), quitting: () => true });
+  webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][3], 'error');
 });

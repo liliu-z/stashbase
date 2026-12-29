@@ -413,7 +413,9 @@ by `context.window_id` and `context.host_instance_id` (or the corresponding
 fields in `context.process_exits` for a grouped incident). These are ephemeral UUIDs,
 not project paths. Main records renderer load/exit, actual window closure and host
 exit, with available PID, webContents ID and app-session UUID. Expected closure
-uses `native_lifecycle`; a renderer crash or unexpected host exit remains an
+uses `native_lifecycle`, and expected child-process teardown during app shutdown
+(such as `network-service` exiting with `killed` or `SIGTERM` exit code `15`/`143`)
+is filtered out; a renderer crash or unexpected host exit remains an
 `application_error`. Abnormal native process exits within two seconds of the
 first exit in the same application session are imported from the native spool
 as one `application_error` with code `NATIVE_PROCESS_EXIT_GROUP` and

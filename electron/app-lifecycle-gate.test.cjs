@@ -60,5 +60,6 @@ test('AppLifecycleGate handles quit request, close-blocked cancellation, and one
   assert.equal(gate.beginQuitting(), false);
   assert.equal(gate.isQuitting(), true);
   assert.equal(gate.isClosing(), true);
+  assert.equal(gate.isUnexpectedServerExit(), false);
   assert.equal(gate.isSchedulerPaused(), true);
 });

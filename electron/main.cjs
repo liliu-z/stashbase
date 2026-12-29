@@ -220,6 +220,7 @@ attachChildProcessDiagnostics(app, {
   appSessionId,
   hostInstanceId: () => serverHost.getHostInstanceId(),
   record: (...args) => nativeDiagnostics.record(...args),
+  quitting: () => lifecycleGate.isClosing(),
 });
 let workspaceSessionRestoreWindow = null;
 // Windows a launch reopened a project in also restore that project's tabs.
@@ -765,7 +766,7 @@ async function createWindow({ reopensProject = false } = {}) {
   if (!workspaceSessionRestoreWindow) workspaceSessionRestoreWindow = win;
   if (reopensProject) reopenedProjectWindows.add(win);
   attachWindowDiagnostics(win, { windowId, appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
-    record: (...args) => nativeDiagnostics.record(...args), quitting: () => lifecycleGate.isQuitRequested() });
+    record: (...args) => nativeDiagnostics.record(...args), quitting: () => lifecycleGate.isClosing() });
   mainWindows.add(win);
   windowRegistry.add(windowId, win);
   if (mainWindowCapabilities.length > 0) {
@@ -794,7 +795,10 @@ async function createWindow({ reopensProject = false } = {}) {
       lastMainWindow = [...mainWindows].find((candidate) => isLiveMainWindow(candidate)) ?? null;
     }
     if (mainWindows.size === 0) {
-      if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) app.quit();
+      if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) {
+        lifecycleGate.requestQuit();
+        app.quit();
+      }
     }
   });
 
@@ -986,7 +990,10 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) app.quit();
+    if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) {
+      lifecycleGate.requestQuit();
+      app.quit();
+    }
   });
 }
 
@@ -1005,6 +1012,7 @@ app.on('will-quit', (event) => {
 });
 
 app.on('quit', () => {
+  lifecycleGate.beginQuitting();
   desktopUpdates.dispose();
   scheduledTaskScheduler?.dispose();
   sleepBlocker.dispose();

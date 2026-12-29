@@ -68,7 +68,7 @@ async function run() {
     native.clear();
   }
   await verifyNetworkExit(native, hostId, advanceExitWindow);
-  await verifyIntentionalClose();
+  await verifyIntentionalClose(native, hostId, advanceExitWindow);
 }
 
 async function verifyServerStartup() {
@@ -124,7 +124,7 @@ async function verifyServerStartup() {
   }
 }
 
-async function verifyIntentionalClose() {
+async function verifyIntentionalClose(native, hostId, advanceExitWindow) {
   const { registerWindowLifecycle } = require('../../dist/electron/window/lifecycle.cjs');
   const { AGENT_SESSION_CLOSE } = require(path.join(root, 'agent-protocol.cjs'));
   const server = require('node:http').createServer((_request, response) => {
@@ -134,6 +134,12 @@ async function verifyIntentionalClose() {
   const sockets = new WebSocketServer({ server });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const closeSessionId = randomUUID();
+  let closingApp = false;
+  attachWindowDiagnostics(win, { windowId: randomUUID(), appSessionId: closeSessionId, hostInstanceId: () => hostId,
+    record: (...args) => native.record(...args), quitting: () => closingApp });
+  attachChildProcessDiagnostics(app, { appSessionId: closeSessionId, hostInstanceId: () => hostId,
+    record: (...args) => native.record(...args), quitting: () => closingApp });
   const order = [];
   let peer;
   const lifecycle = registerWindowLifecycle({
@@ -170,10 +176,21 @@ async function verifyIntentionalClose() {
     [peer] = await connected;
     lifecycle.approveClose(win); // Saves were accepted by the shared barrier.
     const closed = once(win, 'closed');
-    win.on('closed', () => order.push('window-closed'));
+    win.on('closed', () => {
+      closingApp = true;
+      order.push('window-closed');
+    });
     win.close();
     await closed;
     assert.deepEqual(order, ['host-retired', 'window-closed']);
+    const shutdownRecords = [];
+    advanceExitWindow();
+    native.drain(record => { shutdownRecords.push(record); return true; });
+    assert.deepEqual(
+      shutdownRecords.filter(record => record.severity === 'error'),
+      [],
+      'normal window close and shutdown must produce zero application_error records',
+    );
     console.log('real Electron intentional close retires the socket before window destruction without a renderer error');
   } finally {
     if (!win.isDestroyed()) win.destroy();
@@ -181,6 +198,7 @@ async function verifyIntentionalClose() {
     await new Promise(resolve => sockets.close(resolve));
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    native.clear();
   }
 }
 

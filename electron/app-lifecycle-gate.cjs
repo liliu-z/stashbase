@@ -39,7 +39,7 @@ function createAppLifecycleGate({ isUpdateActive = () => false } = {}) {
     isUpdating,
     canCreateWindow: () => !isUpdating(),
     canRememberOpenProjects: () => !quitRequested && !isUpdating(),
-    isUnexpectedServerExit: () => !quitRequested,
+    isUnexpectedServerExit: () => !isClosing(),
     scheduledDispatchBlockReason,
     isSchedulerPaused: () => scheduledDispatchBlockReason() !== null,
   };
