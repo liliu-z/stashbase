@@ -37,7 +37,7 @@ const PREVIEW: PublishPreviewView = {
   uploadFileCount: 3,
   uploadBytes: 2048,
   skippedCount: 1,
-  skips: [{ path: 'AGENTS.md', reason: 'excluded' }],
+  skips: [{ path: '.env', reason: 'excluded' }],
   diff: { added: 3, modified: 0, removed: 0, unchanged: 0 },
   usage: { usedBytes: '0', limitBytes: '100000', publicationCount: 0, publicationLimit: 5 },
   projectedUsage: {
@@ -219,4 +219,67 @@ it('lists account publications in Settings and unpublishes only after inline con
     expect.any(AbortSignal),
   );
   expect(onRefresh).toHaveBeenCalled();
+});
+
+it('labels owner-only pilot preview links as Private preview, hides Copy link, and hides actions on publish.invalid', async () => {
+  const pilotUrl = `https://stashbase.ai/account/preview/#pilot-${'a'.repeat(32)}`;
+  const onOpenExternal = vi.fn();
+  const baseTarget = {
+    publicationId: '22222222-2222-4222-8222-222222222222',
+    slug: `pilot-${'a'.repeat(32)}`,
+    title: 'Case',
+    releaseId: '33333333-3333-4333-8333-333333333333',
+    releaseNumber: 1,
+    fileCount: 3,
+    storageBytes: 2048,
+    publishedAt: '2026-12-28T12:00:00.000Z',
+    hasUnpublishedChanges: false,
+  };
+
+  const { rerender } = render(
+    <PublishDialog
+      api={createPort()}
+      hasDirtyDrafts={() => false}
+      onFlushDrafts={vi.fn()}
+      onOpenAccount={vi.fn()}
+      onOpenChange={vi.fn()}
+      onOpenExternal={onOpenExternal}
+      onOpenManage={vi.fn()}
+      onRefresh={vi.fn()}
+      open
+      root="/projects/case"
+      signedIn
+      status={{ available: true, scope: 'scope-1', target: { ...baseTarget, url: pilotUrl }, activeJob: null }}
+    />,
+  );
+
+  expect(await screen.findByText('Private preview')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open in browser' })).toBeDefined();
+
+  rerender(
+    <PublishDialog
+      api={createPort()}
+      hasDirtyDrafts={() => false}
+      onFlushDrafts={vi.fn()}
+      onOpenAccount={vi.fn()}
+      onOpenChange={vi.fn()}
+      onOpenExternal={onOpenExternal}
+      onOpenManage={vi.fn()}
+      onRefresh={vi.fn()}
+      open
+      root="/projects/case"
+      signedIn
+      status={{
+        available: true,
+        scope: 'scope-1',
+        target: { ...baseTarget, url: `https://publish.invalid/p/pilot-${'a'.repeat(32)}` },
+        activeJob: null,
+      }}
+    />,
+  );
+
+  expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open in browser' })).toBeNull();
+  expect(screen.getByText(/Preview link unavailable/i)).toBeDefined();
 });

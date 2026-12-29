@@ -1,3 +1,4 @@
+import { isShortcutsFilePath } from "../../shared/protocols/http/prompt-shortcuts.ts";
 import { INDEX_EXCLUDED_DIRS } from "../indexable.ts";
 import { isSensitiveAgentReadPath } from "../sensitive-path.ts";
 
@@ -6,9 +7,6 @@ const MAX_CLOUD_UPLOAD_PATH_BYTES = 2048;
 const MAX_SEGMENT_BYTES = 255;
 const excluded = new Set([...INDEX_EXCLUDED_DIRS].map((name) => name.toLowerCase()));
 excluded.add("thumbs.db");
-/** Private workspace instructions that stay in private Cloud Sync but are
- * excluded by default from public Publications. */
-const publishExcluded = new Set(["agents.md", "claude.md"]);
 const deviceName = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/i;
 
 export type CloudUploadProfile = "sync" | "publish";
@@ -41,13 +39,14 @@ export function pathDisposition(
   )
     return "nonportable";
   if (segments.some((part) => part.toLowerCase().endsWith(".icloud"))) return "placeholder";
+  // Publish alone accepts exact `.shortcuts.json` at root or depth 1; Sync stays unchanged.
+  const allowShortcutsFile = profile === "publish" && isShortcutsFilePath(normalized);
   if (
     segments.some(
-      (part) =>
-        part.startsWith(".") ||
+      (part, index) =>
+        (part.startsWith(".") && !(allowShortcutsFile && index === segments.length - 1)) ||
         part.toLowerCase().endsWith(".nosync") ||
-        excluded.has(part.toLowerCase()) ||
-        (profile === "publish" && publishExcluded.has(part.toLowerCase())),
+        excluded.has(part.toLowerCase()),
     ) ||
     isSensitiveAgentReadPath(normalized)
   )

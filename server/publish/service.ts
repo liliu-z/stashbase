@@ -79,8 +79,17 @@ export interface ProjectPublishServiceOptions {
   directory: string;
   configuredRoots: () => string[];
   transport?: PublishTransport;
+  localPreviewOrigin?: string;
   session?: () => { userId: string; email?: string } | undefined;
   accountEpoch?: () => string;
+}
+
+interface LocalPublishedSnapshot {
+  title: string;
+  slug: string;
+  updatedAt: string;
+  files: Array<{ path: string; size: number; sha256: string }>;
+  readFile(file: { path: string; sha256: string }): Buffer | null;
 }
 
 function projectUsage(
@@ -167,6 +176,14 @@ function makeNestedFilter(root: string, nestedRoots: readonly string[]): (relati
   };
 }
 
+function isPlaceholderPublishUrl(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).hostname === "publish.invalid";
+  } catch {
+    return false;
+  }
+}
+
 export class ProjectPublishService {
   private readonly store: PublishStore;
   private readonly transport: PublishTransport;
@@ -184,6 +201,54 @@ export class ProjectPublishService {
 
   private currentEpoch(): string {
     return this.options.accountEpoch ? this.options.accountEpoch() : syncAccountEpoch();
+  }
+
+  private syncLocalTargetMetadata(
+    local: PublishTargetRecord,
+    remote: { url: string; slug: string; title: string },
+  ): PublishTargetRecord {
+    if (
+      local.url === remote.url &&
+      local.slug === remote.slug &&
+      local.title === remote.title
+    ) {
+      return local;
+    }
+    const updated: PublishTargetRecord = {
+      ...local,
+      url: remote.url,
+      slug: remote.slug,
+      title: remote.title,
+    };
+    this.store.upsert(updated);
+    return updated;
+  }
+
+  getLocalPreviewBySlug(slug: string): LocalPublishedSnapshot | null {
+    if (!this.options.localPreviewOrigin) return null;
+    const record = this.store.findBySlug(slug);
+    if (!record) return null;
+    return {
+      title: record.title,
+      slug: record.slug,
+      updatedAt: record.publishedAt,
+      files: record.manifest.map((entry) => ({
+        path: entry.path,
+        size: entry.size,
+        sha256: entry.sha256,
+      })),
+      readFile: (file) => {
+        const candidate = filesystemPath.join(record.root, file.path);
+        if (!filesystemPath.contains(record.root, candidate)) return null;
+        try {
+          const stat = fs.lstatSync(candidate);
+          if (!stat.isFile() || stat.isSymbolicLink()) return null;
+          return fs.readFileSync(candidate);
+        } catch {
+          return null;
+        }
+      },
+    };
   }
 
   private requireAccount(): { userId: string; email: string; epoch: string } {
@@ -330,12 +395,28 @@ export class ProjectPublishService {
       };
     }
 
-    const target = this.store.findByRoot(session.userId, identity);
+    let target = this.store.findByRoot(session.userId, identity);
     const job = this.activeJobs.get(identity.canonical);
     const activeJob =
       job && job.account === session.userId && job.epoch === this.currentEpoch()
         ? { jobId: job.jobId, progress: { ...job.progress } }
         : null;
+
+    // Refresh legacy unopenable publish.invalid placeholder URLs from GET /v1/publications.
+    if (target && isPlaceholderPublishUrl(target.url)) {
+      try {
+        const remote = await this.transport.listPublications(
+          session.userId,
+          AbortSignal.timeout(10_000),
+        );
+        const match = remote.publications.find((pub) => pub.id === target!.publicationId);
+        if (match) {
+          target = this.syncLocalTargetMetadata(target, match);
+        }
+      } catch {
+        /* Best-effort refresh: keep local target when offline or API is unreachable. */
+      }
+    }
 
     let targetView: PublishStatusWire["target"] = null;
     if (target) {
@@ -386,7 +467,10 @@ export class ProjectPublishService {
     const remoteExisting = localTarget
       ? remote.publications.find((pub) => pub.id === localTarget.publicationId)
       : undefined;
-    const existingTarget = remoteExisting ? localTarget : undefined;
+    const existingTarget =
+      localTarget && remoteExisting
+        ? this.syncLocalTargetMetadata(localTarget, remoteExisting)
+        : undefined;
     if (localTarget && !remoteExisting) {
       this.store.removeByPublication(userId, localTarget.publicationId);
     }
@@ -769,12 +853,18 @@ export class ProjectPublishService {
     if (this.activeJobs.has(identity.canonical)) throw new PublishError("publish-in-progress");
     const target = this.store.findByRoot(userId, identity);
     if (!target) throw new PublishError("not-published");
-    await this.transport.unpublish(
-      userId,
-      target.publicationId,
-      target.releaseId,
-      AbortSignal.timeout(30_000),
-    );
+    try {
+      await this.transport.unpublish(
+        userId,
+        target.publicationId,
+        target.releaseId,
+        AbortSignal.timeout(30_000),
+      );
+    } catch (error) {
+      if (!(error instanceof PublishError && error.code === "publish_not_found")) {
+        throw error;
+      }
+    }
     this.store.removeByPublication(userId, target.publicationId);
   }
 
@@ -801,9 +891,10 @@ export class ProjectPublishService {
     return {
       publications: remote.publications.map((pub) => {
         const local = byPubId.get(pub.id);
+        const synced = local ? this.syncLocalTargetMetadata(local, pub) : undefined;
         return {
           ...pub,
-          ...(local ? { boundRoot: local.root } : {}),
+          ...(synced ? { boundRoot: synced.root } : {}),
         };
       }),
       usage: remote.usage,

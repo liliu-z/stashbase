@@ -13,7 +13,13 @@ import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
-import { publishBytes, publishReason, publishText as t } from './publish-copy';
+import {
+  isPlaceholderPublishUrl,
+  isPrivatePreviewUrl,
+  publishBytes,
+  publishReason,
+  publishText as t,
+} from './publish-copy';
 
 export interface PublishedSettingsPanelProps {
   api: PublishPort;
@@ -134,82 +140,101 @@ export function PublishedSettingsPanel({
             <p className="text-caption text-muted-foreground">{t('No published pages yet')}</p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {list.data.publications.map((pub) => (
-                <li
-                  key={pub.id}
-                  className={cn('border border-border bg-surface-1 p-3', shape.item)}
-                >
-                  <div className="flex flex-col gap-1">
-                    <p className="text-body font-medium text-foreground">{pub.title}</p>
-                    <p className="text-caption break-all text-muted-foreground select-text">
-                      {pub.url}
-                    </p>
-                    <p className="text-caption text-muted-foreground">
-                      {pub.fileCount.toLocaleString()} {t('files')} ·{' '}
-                      {publishBytes(pub.storageBytes)} ·{' '}
-                      {new Date(pub.updatedAt).toLocaleString()}
-                    </p>
-                    <p className="text-caption break-all text-muted-foreground">
-                      {pub.boundRoot ?? t('No local folder')}
-                    </p>
-                  </div>
-
-                  {confirming === pub.id ? (
-                    <div className="mt-3 flex flex-col gap-2 border-t border-border pt-2">
-                      <p className="text-caption text-muted-foreground">
-                        {t(
-                          'Unpublishing immediately disables the public link. Your local project files remain untouched.',
+              {list.data.publications.map((pub) => {
+                const isPrivate = isPrivatePreviewUrl(pub.url);
+                const isPlaceholder = isPlaceholderPublishUrl(pub.url);
+                return (
+                  <li
+                    key={pub.id}
+                    className={cn('border border-border bg-surface-1 p-3', shape.item)}
+                  >
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-body font-medium text-foreground">{pub.title}</p>
+                        {isPrivate && (
+                          <span className="text-caption text-muted-foreground">
+                            · {t('Private preview')}
+                          </span>
                         )}
+                      </div>
+                      <p className="text-caption break-all text-muted-foreground select-text">
+                        {isPlaceholder
+                          ? t('Preview link unavailable. Refresh to fetch the updated link.')
+                          : pub.url}
                       </p>
-                      <div className="flex gap-2">
+                      <p className="text-caption text-muted-foreground">
+                        {pub.fileCount.toLocaleString()} {t('files')} ·{' '}
+                        {publishBytes(pub.storageBytes)} ·{' '}
+                        {new Date(pub.updatedAt).toLocaleString()}
+                      </p>
+                      <p className="text-caption break-all text-muted-foreground">
+                        {pub.boundRoot ?? t('No local folder')}
+                      </p>
+                    </div>
+
+                    {confirming === pub.id ? (
+                      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-2">
+                        <p className="text-caption text-muted-foreground">
+                          {t(
+                            isPrivate
+                              ? 'The private preview will be removed. Local files stay untouched.'
+                              : 'Unpublishing immediately disables the public link. Your local project files remain untouched.',
+                          )}
+                        </p>
+                        <div className="flex gap-2">
+                          <Button
+                            size="compact"
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() => setConfirming(null)}
+                          >
+                            {t('Cancel')}
+                          </Button>
+                          <Button
+                            size="compact"
+                            disabled={busy}
+                            onClick={() => void handleUnpublish(pub)}
+                          >
+                            {t('Unpublish')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {!isPrivate && !isPlaceholder && (
+                          <Button
+                            leadingIcon={copiedId === pub.id ? Check : Copy}
+                            size="compact"
+                            variant="secondary"
+                            onClick={() => void handleCopy(pub)}
+                          >
+                            {t(copiedId === pub.id ? 'Copied' : 'Copy link')}
+                          </Button>
+                        )}
+                        {!isPlaceholder && (
+                          <Button
+                            leadingIcon={ExternalLink}
+                            size="compact"
+                            variant="secondary"
+                            onClick={() => onOpenExternal(pub.url)}
+                          >
+                            {t('Open in browser')}
+                          </Button>
+                        )}
                         <Button
+                          leadingIcon={Trash2}
                           size="compact"
-                          variant="secondary"
+                          variant="ghost"
                           disabled={busy}
-                          onClick={() => setConfirming(null)}
-                        >
-                          {t('Cancel')}
-                        </Button>
-                        <Button
-                          size="compact"
-                          disabled={busy}
-                          onClick={() => void handleUnpublish(pub)}
+                          onClick={() => setConfirming(pub.id)}
                         >
                           {t('Unpublish')}
                         </Button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button
-                        leadingIcon={copiedId === pub.id ? Check : Copy}
-                        size="compact"
-                        variant="secondary"
-                        onClick={() => void handleCopy(pub)}
-                      >
-                        {t(copiedId === pub.id ? 'Copied' : 'Copy link')}
-                      </Button>
-                      <Button
-                        leadingIcon={ExternalLink}
-                        size="compact"
-                        variant="secondary"
-                        onClick={() => onOpenExternal(pub.url)}
-                      >
-                        {t('Open in browser')}
-                      </Button>
-                      <Button
-                        leadingIcon={Trash2}
-                        size="compact"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => setConfirming(pub.id)}
-                      >
-                        {t('Unpublish')}
-                      </Button>
-                    </div>
-                  )}
-                </li>
-              ))}
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>

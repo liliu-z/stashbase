@@ -67,7 +67,7 @@ test("publish status, preview, execute, and list schemas tolerate additive field
     uploadFileCount: 2,
     uploadBytes: 500,
     skippedCount: 1,
-    skips: [{ path: "AGENTS.md", reason: "excluded" }],
+    skips: [{ path: ".env", reason: "excluded" }],
     diff: { added: 1, modified: 1, removed: 0, unchanged: 2 },
     usage: { usedBytes: "0", limitBytes: "10000", publicationCount: 0, publicationLimit: 5 },
     projectedUsage: { usedBytes: "1200", limitBytes: "10000", publicationCount: 1, publicationLimit: 5 },

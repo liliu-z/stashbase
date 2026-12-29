@@ -243,8 +243,9 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
 
   fs.writeFileSync(path.join(projectDir, "index.html"), "<h1>Q4 Report</h1>");
   fs.writeFileSync(path.join(projectDir, "notes.md"), "Initial version");
-  fs.writeFileSync(path.join(projectDir, "AGENTS.md"), "Private agent instructions");
-  fs.writeFileSync(path.join(projectDir, "CLAUDE.md"), "Private claude instructions");
+  fs.writeFileSync(path.join(projectDir, "AGENTS.md"), "Project agent instructions");
+  fs.writeFileSync(path.join(projectDir, "CLAUDE.md"), "Project claude instructions");
+  fs.writeFileSync(path.join(projectDir, ".shortcuts.json"), "[]");
   fs.writeFileSync(path.join(projectDir, ".env"), "API_KEY=secret");
   fs.writeFileSync(path.join(nestedDir, "secret.md"), "In nested registered project");
 
@@ -264,19 +265,20 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
 
   // First preview
   const preview1 = await service.preview(projectDir);
-  assert.equal(preview1.fileCount, 2);
-  assert.equal(preview1.uploadFileCount, 2);
-  assert.deepEqual(preview1.diff, { added: 2, modified: 0, removed: 0, unchanged: 0 });
-  assert.ok(preview1.skips.some((s) => s.path === "AGENTS.md" && s.reason === "excluded"));
-  assert.ok(preview1.skips.some((s) => s.path === "CLAUDE.md" && s.reason === "excluded"));
+  assert.equal(preview1.fileCount, 5);
+  assert.equal(preview1.uploadFileCount, 5);
+  assert.deepEqual(preview1.diff, { added: 5, modified: 0, removed: 0, unchanged: 0 });
+  assert.ok(!preview1.skips.some((s) => s.path === "AGENTS.md"));
+  assert.ok(!preview1.skips.some((s) => s.path === "CLAUDE.md"));
+  assert.ok(!preview1.skips.some((s) => s.path === ".shortcuts.json"));
   assert.ok(preview1.skips.some((s) => s.path === ".env" && s.reason === "excluded"));
   assert.ok(preview1.skips.some((s) => s.path === "nested-project" && s.reason === "excluded"));
 
   // First publish (v1)
   const v1 = await service.publish(projectDir, preview1.previewId, "Q4 Report");
   assert.equal(v1.release.number, 1);
-  assert.equal(v1.publication.fileCount, 2);
-  assert.equal(backend.uploadedDigests.length, 2);
+  assert.equal(v1.publication.fileCount, 5);
+  assert.equal(backend.uploadedDigests.length, 5);
 
   // Immediately after publish: no unpublished changes
   const afterV1 = await service.status(projectDir, { checkChanges: true });
@@ -294,15 +296,15 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
     added: 1,
     modified: 1,
     removed: 0,
-    unchanged: 1,
+    unchanged: 4,
   });
 
-  // Second preview + publish update (v2): reuses unchanged index.html blob, keeps fixed URL
+  // Second preview + publish update (v2): reuses unchanged blobs, keeps fixed URL
   const preview2 = await service.preview(projectDir);
   assert.equal(preview2.existingPublication?.id, v1.publication.id);
-  assert.equal(preview2.fileCount, 3);
+  assert.equal(preview2.fileCount, 6);
   assert.equal(preview2.uploadFileCount, 2);
-  assert.deepEqual(preview2.diff, { added: 1, modified: 1, removed: 0, unchanged: 1 });
+  assert.deepEqual(preview2.diff, { added: 1, modified: 1, removed: 0, unchanged: 4 });
 
   backend.uploadedDigests.length = 0;
   const v2 = await service.publish(projectDir, preview2.previewId, "Q4 Report Final");
@@ -745,4 +747,96 @@ test("two-device conflict rejects stale preview with 412 and retries once on pub
   const v3 = await serviceA.publish(projectA, freshPreviewA.previewId, "Notes");
   assert.equal(droppedOnce, true);
   assert.equal(v3.release.number, 3);
+});
+
+test("HostedPublishTransport surfaces pilot 403 publish_access_denied and 503 service_unavailable distinctly", async () => {
+  const makeTransport = (status: number, body: unknown) =>
+    new HostedPublishTransport({
+      origin: "http://127.0.0.1:4101",
+      allowLoopback: true,
+      subject: () => "user-1",
+      epoch: () => "epoch-1",
+      token: async () => "token",
+      clientVersion: () => "2.22.26",
+      fetch: async () =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+
+  const denied = makeTransport(403, {
+    code: "publish_access_denied",
+    message: "Publish access is unavailable for this account.",
+  });
+  await assert.rejects(
+    denied.listPublications("user-1", AbortSignal.timeout(5_000)),
+    (error: unknown) =>
+      error instanceof PublishError &&
+      error.code === "publish_access_denied" &&
+      error.httpStatus === 403,
+  );
+
+  const unavailable = makeTransport(503, {
+    code: "service_unavailable",
+    message: "Publish unavailable.",
+  });
+  await assert.rejects(
+    unavailable.listPublications("user-1", AbortSignal.timeout(5_000)),
+    (error: unknown) =>
+      error instanceof PublishError &&
+      error.code === "service-unavailable" &&
+      error.httpStatus === 503,
+  );
+});
+
+test("legacy publish.invalid cached URLs refresh from GET /v1/publications without re-uploading", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-publish-refresh-"));
+  const storeDir = path.join(dir, "publish-store");
+  const projectDir = path.join(dir, "case");
+  fs.mkdirSync(projectDir);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  fs.writeFileSync(path.join(projectDir, "index.html"), "<h1>Case</h1>");
+
+  const backend = new FakePublishBackend();
+  const service = new ProjectPublishService({
+    enabled: true,
+    directory: storeDir,
+    configuredRoots: () => [projectDir],
+    transport: backend,
+    session: () => ({ userId: "user-1", email: "writer@example.invalid" }),
+    accountEpoch: () => "epoch-1",
+  });
+
+  const preview = await service.preview(projectDir);
+  const v1 = await service.publish(projectDir, preview.previewId, "Case");
+
+  // Simulate legacy cached publish.invalid URL while backend now returns owner-only private preview URL
+  const targetsPath = path.join(storeDir, "targets.json");
+  const rawStore = JSON.parse(fs.readFileSync(targetsPath, "utf8")) as {
+    targets: Array<{ publicationId: string; url: string }>;
+  };
+  rawStore.targets[0]!.url = `https://publish.invalid/p/pilot-${"a".repeat(32)}`;
+  fs.writeFileSync(targetsPath, JSON.stringify(rawStore, null, 2));
+
+  const newPreviewUrl = `https://stashbase.ai/account/preview/#pilot-${"a".repeat(32)}`;
+  const remotePub = backend.publications.get(v1.publication.id)!;
+  remotePub.url = newPreviewUrl;
+
+  const freshService = new ProjectPublishService({
+    enabled: true,
+    directory: storeDir,
+    configuredRoots: () => [projectDir],
+    transport: backend,
+    session: () => ({ userId: "user-1", email: "writer@example.invalid" }),
+    accountEpoch: () => "epoch-1",
+  });
+  const refreshed = await freshService.status(projectDir);
+  assert.equal(refreshed.target?.url, newPreviewUrl);
+
+  const persisted = JSON.parse(fs.readFileSync(targetsPath, "utf8")) as {
+    targets: Array<{ url: string }>;
+  };
+  assert.equal(persisted.targets[0]?.url, newPreviewUrl);
 });
