@@ -288,16 +288,15 @@ test("folder-scoped browser assets load without a window header", async () => {
       `http://127.0.0.1:${address.port}/asset/__folder/${folderToken}/font.woff2`,
       { headers: { Origin: 'null' } },
     );
-    assert.equal(font.status, 200);
-    assert.equal(font.headers.get('access-control-allow-origin'), 'null');
-    assert.equal(await font.text(), 'font fixture');
+    assert.equal(font.status, 403);
+    assert.equal(font.headers.get('access-control-allow-origin'), null);
 
     const outsider = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-folder-asset-outsider-"));
     try {
       const outsiderToken = encodeURIComponent(encodeURIComponent(outsider));
       const rejected = await fetch(
         `http://127.0.0.1:${address.port}/asset/__folder/${outsiderToken}/viewer.pdf`,
-        { headers: { Origin: 'null' } },
+        { headers: { Origin: 'app://renderer' } },
       );
       assert.equal(rejected.status, 404);
     } finally {

@@ -34,7 +34,7 @@ async function harness(t: { after(fn: () => unknown): void }) {
 
 test('a file disappearing after asset admission returns an error and the server stays responsive', async (t) => {
   const { root, origin } = await harness(t);
-  const target = path.join(root, 'gone.png');
+  const target = path.join(fs.realpathSync(root), 'gone.png');
   fs.writeFileSync(target, 'image');
   const createReadStream = fs.createReadStream;
   t.mock.method(fs, 'createReadStream', (...args: Parameters<typeof createReadStream>) => {
@@ -102,4 +102,27 @@ test('HEIC assets decode on demand without modifying disk and surface structured
   const bad = await fetch(`${origin}/asset/corrupt.heic`);
   assert.equal(bad.status, 422);
   assert.equal(((await bad.json()) as { code?: string }).code, 'HEIC_CORRUPT');
+});
+
+test('project assets serve supported types and exclude hidden and unknown files', async (t) => {
+  const { root, origin } = await harness(t);
+  for (const name of ['.env', '.env.local.js', '.git/config.json', '.hg/logo.png', '.stashbase/note.html', '.images/.secret.png', '.derived.html', 'unknown.bin']) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'fixture');
+    assert.equal((await fetch(origin + '/asset/' + name)).status, 404, name);
+  }
+  fs.writeFileSync(path.join(root, 'document.docx'), 'fixture');
+  const response = await fetch(origin + '/asset/document.docx');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(await response.text(), 'fixture');
+});
+
+test('asset paths cannot alias a protected directory', async (t) => {
+  const { root, origin } = await harness(t);
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.writeFileSync(path.join(root, '.git', 'logo.png'), 'fixture');
+  fs.symlinkSync(path.join(root, '.git'), path.join(root, 'pictures'), 'junction');
+  assert.equal((await fetch(origin + '/asset/pictures/logo.png')).status, 404);
 });

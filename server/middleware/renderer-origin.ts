@@ -37,12 +37,10 @@ export function createRendererOriginPolicy(
     }
     const origin = req.headers.origin;
     if (!origin) return next();
-    // Sandboxed HTML has an opaque origin. Fonts and modules use CORS even
-    // though ordinary images do not. Only reads of independently scoped
-    // resources cross this boundary; an opaque frame gains no API authority.
+    // Only bundled PDF.js resources are readable by opaque origins.
     const documentResource = origin === 'null'
       && (req.method === 'GET' || req.method === 'HEAD')
-      && /^\/(?:asset|pdfjs-assets)\//u.test(req.path);
+      && req.path.startsWith('/pdfjs-assets/');
     if (!allowedOrigins.has(origin) && !documentResource) {
       res.status(403).json({ error: 'cross-origin request rejected', code: 'BAD_ORIGIN' });
       return;

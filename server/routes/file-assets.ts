@@ -1,6 +1,8 @@
 import express from 'express';
 import path from 'node:path';
-import { isHeicImagePath } from '../../shared/file-formats.ts';
+import { realpath } from 'node:fs/promises';
+import { folderRoot } from '../file-paths.ts';
+import { isHeicImagePath, viewerFormatOfPath } from '../../shared/file-formats.ts';
 import { analyzeHtml } from '../html.ts';
 import { injectHtmlDataClient } from '../html-data.ts';
 import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from '../active-file-operations.ts';
@@ -49,6 +51,22 @@ export const ASSET_MIME_TYPES: Record<string, string> = {
   '.avi': 'video/x-msvideo',
 };
 
+function allowedAssetPath(relative: string): boolean {
+  const parts = relative.split(/[\\/]/u);
+  return !path.isAbsolute(relative) && parts.every((part, index) =>
+    !part.startsWith('.') || (part === '.images' && index < parts.length - 1));
+}
+
+async function projectAsset(relative: string) {
+  if (!allowedAssetPath(relative)) return null;
+  const file = await resolveAssetAsync(relative);
+  if (!file) return null;
+  const [root, absolute] = await Promise.all([realpath(folderRoot()), realpath(file)]);
+  const landing = path.relative(root, absolute);
+  if (!allowedAssetPath(landing) || path.extname(relative).toLowerCase() !== path.extname(landing).toLowerCase()) return null;
+  return { root, absolute, landing };
+}
+
 export function mountFileAssetRoutes(app: express.Express): void {
   // Embedded raster images inside `.pptx` decks are extracted one entry at a
   // time on demand, validated by magic bytes, and served under `/asset/` so
@@ -64,8 +82,9 @@ export function mountFileAssetRoutes(app: express.Express): void {
     try {
       await withAssetScope(scope, async () => {
         if (!isPptxFile(scope.rel)) return res.status(404).end();
-        const abs = await resolveAssetAsync(scope.rel);
-        if (!abs) return res.status(404).end();
+        const asset = await projectAsset(scope.rel);
+        if (!asset) return res.status(404).end();
+        const abs = asset.absolute;
         const version = await fileStatVersionAsync(scope.rel);
         if (!version) return res.status(404).end();
         const media = await readPptxMediaAsync(abs, entry, controller.signal);
@@ -96,15 +115,20 @@ export function mountFileAssetRoutes(app: express.Express): void {
     res.once('close', cancel);
     try {
       await withAssetScope(scope, async () => {
-        const abs = await resolveAssetAsync(scope.rel);
-        if (!abs) return res.status(404).end();
+        const asset = await projectAsset(scope.rel);
+        if (!asset) return res.status(404).end();
+        const abs = asset.absolute;
         const ext = path.extname(abs).toLowerCase();
-        if (ext === '.html' || ext === '.htm') {
+        if (viewerFormatOfPath(abs) === 'html') {
           const { content: raw } = decodeReadableTextBytes(scope.rel, await readFileBytesBoundedAsync(abs));
           const { preparedHtml } = analyzeHtml(raw);
           res.type('text/html').send(injectHtmlDataClient(preparedHtml));
           return;
         }
+        const mime = viewerFormatOfPath(abs) === 'docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : ASSET_MIME_TYPES[ext];
+        if (!mime && !isHeicImagePath(abs)) return res.status(404).end();
         // Relative subresources keep the same URL across HTML reloads. Use
         // the source's precise identity instead of sendFile's size/mtime
         // validator, which can reuse stale bytes after an external write.
@@ -120,12 +144,12 @@ export function mountFileAssetRoutes(app: express.Express): void {
           res.send(preview.bytes);
           return;
         }
-        res.type(ASSET_MIME_TYPES[ext] ?? 'application/octet-stream');
+        res.type(mime);
         res.setHeader('ETag', JSON.stringify(version));
         res.setHeader('Cache-Control', 'no-cache');
         // sendFile owns stream errors, Range requests and client disconnects.
         await new Promise<void>((resolve, reject) => {
-          res.sendFile(abs, { dotfiles: 'allow', etag: false, lastModified: false, cacheControl: false },
+          res.sendFile(asset.landing, { root: asset.root, dotfiles: asset.landing.split(path.sep).includes('.images') ? 'allow' : 'ignore', etag: false, lastModified: false, cacheControl: false },
             (error) => error ? reject(error) : resolve());
         });
       });

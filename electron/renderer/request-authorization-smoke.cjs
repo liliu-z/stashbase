@@ -23,7 +23,7 @@ const { createRendererOriginPolicy } = require(path.join(root, 'renderer-origin.
 const requestApp = require('express')();
 const origins = new Set([APP_ORIGIN]);
 requestApp.use(createRendererOriginPolicy(origins));
-let fontRequest;
+let fontServed = false;
 let cacheProbeRequests = 0;
 requestApp.use((request, response) => {
   // Deliberately accept all path spellings: the real Express router is case
@@ -35,7 +35,7 @@ requestApp.use((request, response) => {
     return;
   }
   if (request.path === '/asset/__folder/fixture/font.woff2') {
-    fontRequest = { origin: request.headers.origin, windowId: request.headers['x-stashbase-window-id'] ?? null };
+    fontServed = true;
     response.setHeader('content-type', 'font/woff2');
     response.end(fs.readFileSync(require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
       { paths: [path.resolve(__dirname, '../../renderer')] })));
@@ -46,10 +46,9 @@ requestApp.use((request, response) => {
     response.end(`<!doctype html><body><script>
       (async () => {
         try {
-          const font = await new FontFace('Fixture', 'url(font.woff2)').load();
-          document.fonts.add(font);
+          const status = await new FontFace('Fixture', 'url(font.woff2)').load().then(() => 'loaded', () => 'blocked');
           const api = await fetch('/api/probe').then(() => 'allowed', () => 'blocked');
-          parent.postMessage({ fixture: 'font', status: font.status, api }, '*');
+          parent.postMessage({ fixture: 'font', status, api }, '*');
         } catch (error) { parent.postMessage({ fixture: 'font', error: String(error) }, '*'); }
       })();
     </script></body>`);
@@ -168,8 +167,8 @@ app.whenReady().then(async () => {
     window.addEventListener('message', listener);
     document.body.append(frame);
   })`);
-  assert.deepEqual(preview, { fixture: 'font', status: 'loaded', api: 'blocked', origin: 'null' });
-  assert.deepEqual(fontRequest, { origin: 'null', windowId: null });
+  assert.deepEqual(preview, { fixture: 'font', status: 'blocked', api: 'blocked', origin: 'null' });
+  assert.equal(fontServed, false);
   assert.equal(requests.filter((request) => /\/api\//iu.test(request.url)).length, 1);
   assert.deepEqual(upgrades, [{ url: '/ws/agent?agent=codex', windowId: 'registered-window' }]);
   const cacheRecovery = await window.webContents.executeJavaScript(
