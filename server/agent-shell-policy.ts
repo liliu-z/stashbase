@@ -178,13 +178,74 @@ const SYSTEM_PACKAGE_MANAGERS = new Set([
 const NODE_PKG_MUTATE = new Set(['install', 'i', 'add', 'uninstall', 'remove', 'rm', 'publish', 'link', 'unlink']);
 const PYTHON_PKG_MUTATE = new Set(['install', 'uninstall', 'add', 'remove']);
 const SUBSHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'cmd', 'powershell', 'pwsh']);
-const WRAPPER_PROGRAMS = new Set(['env', 'nohup', 'time', 'nice', 'timeout', 'command', 'builtin', 'xargs']);
+const WRAPPER_PROGRAMS = new Set([
+  'env', 'nohup', 'time', 'nice', 'timeout', 'command', 'builtin', 'xargs',
+  // Transparent launchers: the guarded program is the one they run.
+  'stdbuf', 'setsid', 'ionice', 'taskset', 'flock', 'busybox', 'toybox',
+]);
 const SHELL_PREFIX_KEYWORDS = new Set(['do', 'then', 'else', 'elif', '!']);
 const PROTECTED_DIR_SEGMENT_RE = /^(?:\.git|\.hg|\.stashbase(?:-.*)?)$/i;
 
 function normalizeProgram(raw: string): string {
   const base = raw.split(/[\\/]/).at(-1) ?? '';
   return base.toLowerCase().replace(/\.(?:exe|cmd|bat|com|ps1)$/, '');
+}
+
+/** The inline-command flag of `env -S` / `flock -c`, in separate
+ *  (`-S 'rm …'`), attached (`-S'rm …'`, `--command='rm …'`), and combined
+ *  short-flag (`env -iS 'rm …'`, `flock lock -xc 'rm …'`) spellings.
+ *  `attached` is the command carried in the same token, if any. */
+function inlineLauncherFlag(program: string, arg: string): { attached?: string } | undefined {
+  const stripEq = (value: string) => (value.startsWith('=') ? value.slice(1) : value);
+  if (program === 'env') {
+    if (arg === '--split-string') return {};
+    if (arg.startsWith('--split-string=')) return { attached: arg.slice('--split-string='.length) };
+    const match = /^-[i0v]*S([\s\S]*)$/.exec(arg);
+    if (match) return match[1] ? { attached: stripEq(match[1]) } : {};
+  }
+  if (program === 'flock') {
+    if (arg === '--command') return {};
+    if (arg.startsWith('--command=')) return { attached: arg.slice('--command='.length) };
+    const match = /^-[sxenouFv]*c([\s\S]*)$/.exec(arg);
+    if (match) return match[1] ? { attached: stripEq(match[1]) } : {};
+  }
+  return undefined;
+}
+
+/** The inline command string of an `env -S` / `flock -c` invocation, when the
+ *  flag sits in the launcher's own option position (for flock, before the
+ *  lock file or right after it). A `-S`/`-c` belonging to the program the
+ *  launcher runs (`env echo -S rm`, `flock lock echo -c rm`) is that
+ *  program's argument, not an inline command. */
+function inlineLauncherCommand(program: string, tokens: string[]): string | undefined {
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    const flag = inlineLauncherFlag(program, tok);
+    if (flag) return flag.attached ?? tokens[i + 1];
+    if (program === 'env') {
+      if (tok === '-u' || tok === '--unset' || tok === '-C' || tok === '--chdir') { i += 1; continue; }
+      if (tok.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) continue;
+      return undefined; // the program env runs; later flags are its own
+    }
+    // flock: options first, then the lock file, then `-c` or the command.
+    if (tok === '-w' || tok === '--timeout' || tok === '-E' || tok === '--conflict-exit-code') { i += 1; continue; }
+    if (tok.startsWith('-')) continue;
+    const afterLock = tokens[i + 1];
+    if (afterLock === undefined) return undefined;
+    const lockFlag = inlineLauncherFlag(program, afterLock);
+    return lockFlag ? (lockFlag.attached ?? tokens[i + 2]) : undefined;
+  }
+  return undefined;
+}
+
+/** `command -v/-V …` (also combined, e.g. `-pv`) only looks a program up. */
+function isCommandLookup(tokens: string[]): boolean {
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (/^-[pvV]+$/.test(tok) && /[vV]/.test(tok)) return true;
+    if (!tok.startsWith('-') || tok === '--') return false;
+  }
+  return false;
 }
 
 /** Quote-aware split into top-level command segments (`;`, `&&`, `||`, `|`, `\n`).
@@ -263,6 +324,10 @@ function unwrapSegment(rawTokens: string[]): string[] {
     if (tokens.length === 0) break;
     const program = normalizeProgram(tokens[0]!);
     if (!WRAPPER_PROGRAMS.has(program)) break;
+    // `env -S '…'` / `flock lock -c '…'` keep their command in one string;
+    // leave those tokens whole for invocationsFromTokens to classify.
+    if ((program === 'env' || program === 'flock')
+      && inlineLauncherCommand(program, tokens) !== undefined) break;
     let next = 1;
     if (program === 'env') {
       while (next < tokens.length) {
@@ -278,10 +343,42 @@ function unwrapSegment(rawTokens: string[]): string[] {
       }
       next += 1; // duration
     } else if (program === 'nice' || program === 'xargs') {
+      // xargs options that take a separate value: without skipping it, the
+      // value (a file, a count) is mistaken for the program and the real
+      // one behind it is never classified (`xargs -a list rm`).
+      const valueFlags = new Set([
+        '-n', '-L', '-P', '-d', '-I', '-J', '-s', '-E', '-a',
+        '--arg-file', '--delimiter', '--eof', '--max-args', '--max-chars',
+        '--max-lines', '--max-procs', '--replace', '--process-slot-var', '--adjustment',
+      ]);
       while (next < tokens.length && tokens[next]!.startsWith('-')) {
         const flag = tokens[next]!;
-        next += (flag === '-n' || flag === '-L' || flag === '-P' || flag === '-d' || flag === '-I' || flag === '-J' || flag === '-s' || flag === '-E') ? 2 : 1;
+        next += valueFlags.has(flag) ? 2 : 1;
       }
+    } else if (program === 'stdbuf' || program === 'ionice' || program === 'taskset' || program === 'flock') {
+      // Per-program value flags: a shared set would eat flock's lock file
+      // after its valueless `-n`/`-o` and skip the guarded program behind it.
+      const valueFlags = new Set(
+        program === 'stdbuf' ? ['-i', '-o', '-e', '--input', '--output', '--error']
+          : program === 'ionice' ? ['-c', '-n', '-p', '--class', '--classdata', '--pid']
+            : program === 'taskset' ? ['-c', '-p', '--cpu-list', '--pid']
+              : ['-w', '-E', '--timeout', '--conflict-exit-code'],
+      );
+      let cpuListGiven = false;
+      while (next < tokens.length && tokens[next]!.startsWith('-')) {
+        const flag = tokens[next]!;
+        if (flag === '-c' || flag === '--cpu-list' || flag.startsWith('--cpu-list=')) cpuListGiven = true;
+        next += valueFlags.has(flag) ? 2 : 1;
+      }
+      // flock runs its command after the lock file; taskset after a CPU mask
+      // when no -c list was given (`taskset 0x1 rm …`).
+      if (program === 'flock' && next < tokens.length) next += 1;
+      if (program === 'taskset' && !cpuListGiven && next + 1 < tokens.length
+        && /^[0-9a-fx][0-9a-fx,.-]*$/i.test(tokens[next]!)) next += 1;
+    } else if (program === 'command' && isCommandLookup(tokens)) {
+      // `command -v rm` only looks the program up; it does not run it. Only
+      // leading flags count: `command rm -v …` runs rm with its own `-v`.
+      break;
     } else {
       while (next < tokens.length && tokens[next]!.startsWith('-')) next += 1;
     }
@@ -321,6 +418,13 @@ function invocationsFromTokens(tokens: string[], depth: number): Invocation[] {
   if (tokens.length === 0) return [];
   const program = normalizeProgram(tokens[0]!);
   const args = tokens.slice(1);
+  if (depth < 2 && (program === 'env' || program === 'flock')) {
+    // `env -S 'rm …'` and `flock lock -c 'rm …'` carry the command as one
+    // string, so tokenize and recursively classify that string by the
+    // program it actually runs instead of classifying the launcher.
+    const inline = inlineLauncherCommand(program, tokens);
+    if (inline) return collectInvocations(inline, depth + 1);
+  }
   if (depth < 2 && SUBSHELL_PROGRAMS.has(program)) {
     if ((program === 'powershell' || program === 'pwsh') && args.some((arg) => /^-(?:e|ec|enc|encodedcommand)$/i.test(arg))) {
       return [{ program, args, opaqueSubshell: true }];

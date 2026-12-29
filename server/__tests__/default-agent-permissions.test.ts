@@ -93,6 +93,17 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     'git -C clean status',
     'bash -ec "ls minutes"',
     'bash scripts/check.sh -c "rm -rf drafts"',
+    'command -v rm',
+    'command -V rm',
+    'command -pv rm',
+    "flock /tmp/stashbase.lock -c 'ls minutes'",
+    "env -S 'ls minutes'",
+    'stdbuf -oL ls minutes',
+    'flock /tmp/stashbase.lock ls minutes',
+    // A `-c`/`-S` belonging to the program a launcher runs is its argument,
+    // not an inline command.
+    'flock /tmp/stashbase.lock echo -c rm',
+    'env echo -S rm',
   ];
   for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -138,6 +149,39 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['git -C minutes push --force', 'shell_destructive'],
     ['bash -ec "rm -rf drafts"', 'shell_destructive'],
     ['bash -euo pipefail -c "rm -rf drafts"', 'shell_destructive'],
+    // Guarded programs behind transparent launchers are still guarded.
+    ['stdbuf -oL rm notes.md', 'shell_destructive'],
+    ['stdbuf --output=L rm notes.md', 'shell_destructive'],
+    ['setsid rm notes.md', 'shell_destructive'],
+    ['ionice -c 3 rm notes.md', 'shell_destructive'],
+    ['taskset -c 0 rm notes.md', 'shell_destructive'],
+    ['taskset 0x1 rm notes.md', 'shell_destructive'],
+    ['flock /tmp/stashbase.lock rm notes.md', 'shell_destructive'],
+    ['flock -w 5 /tmp/stashbase.lock -c "rm notes.md"', 'shell_destructive'],
+    ['busybox rm notes.md', 'shell_destructive'],
+    ['ls | xargs -a list.txt rm', 'shell_destructive'],
+    ['ls | xargs --arg-file list.txt rm', 'shell_destructive'],
+    ['env -S "rm notes.md"', 'shell_destructive'],
+    ['flock /tmp/stashbase.lock --command="rm notes.md"', 'shell_destructive'],
+    // Inline strings are classified by the program they run, in separate,
+    // attached, and combined-flag spellings alike.
+    ["flock -c 'rm -rf x'", 'shell_destructive'],
+    ["flock /tmp/stashbase.lock -c 'rm -rf x'", 'shell_destructive'],
+    ["flock /tmp/stashbase.lock -xc 'rm -rf x'", 'shell_destructive'],
+    ["flock /tmp/stashbase.lock -c'rm -rf x'", 'shell_destructive'],
+    ["env -S 'rm -rf x'", 'shell_destructive'],
+    ["env -iS 'rm -rf x'", 'shell_destructive'],
+    ["env -S'rm -rf x'", 'shell_destructive'],
+    ["env --split-string='rm -rf x'", 'shell_destructive'],
+    ["flock /tmp/stashbase.lock --command 'rm -rf x'", 'shell_destructive'],
+    // flock's valueless `-n`/`-o` must not eat the lock file and skip `rm`.
+    ['flock -n /tmp/stashbase.lock rm notes.md', 'shell_destructive'],
+    ['flock -o /tmp/stashbase.lock rm notes.md', 'shell_destructive'],
+    // `command -v` only looks up; plain `command` still runs its program,
+    // and a `-v` after the program is that program's own flag.
+    ['command rm notes.md', 'shell_destructive'],
+    ['command rm -v notes.md', 'shell_destructive'],
+    ['stdbuf -oL curl https://example.com', 'shell_network'],
 
     // Red line 2: sensitive credential paths.
     ['cat .env', 'shell_sensitive'],
