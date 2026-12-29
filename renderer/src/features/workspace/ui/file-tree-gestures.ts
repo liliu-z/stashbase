@@ -23,6 +23,7 @@ interface TreeGestureContext {
     beginRename(entry: WorkspaceEntry): void;
     requestDelete(entry: WorkspaceEntry): void;
   };
+  readOnly?: boolean | undefined;
   renderedRows: readonly TreeRow[];
   reveal: { reveal(path: string): void };
   runtime: Pick<WorkspaceRuntime, 'scope'>;
@@ -40,6 +41,7 @@ export function treeGestures({
   focus,
   onOpenSource,
   operations,
+  readOnly = false,
   renderedRows,
   reveal,
   runtime,
@@ -76,6 +78,7 @@ export function treeGestures({
   };
 
   const beginRename = (row: TreeRow, caretOffset?: number) => {
+    if (readOnly) return;
     tree.select(row.node.path);
     setRovingPath(row.node.path);
     setRenameCaret(caretOffset);
@@ -91,6 +94,7 @@ export function treeGestures({
       rows: tree.rows,
     });
     if (intent.kind === 'none') return;
+    if (readOnly && (intent.kind === 'rename' || intent.kind === 'delete')) return;
     event.preventDefault();
     if (intent.kind === 'focus') focus(intent.path);
     else if (intent.kind === 'activate') activate(row);

@@ -49,6 +49,7 @@ export default {
     },
     renderer: {
       entry: [
+        'src/app/published/main.tsx',
         'src/**/*.test.{ts,tsx}',
         'src/**/*.stories.tsx',
         'src/**/*.profile.tsx',

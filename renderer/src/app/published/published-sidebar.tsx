@@ -1,29 +1,13 @@
 /**
  * Read-only sidebar for the StashBase Published Web Edition.
  *
- * Reuses the desktop app's exact SidebarNavigator, TabsSubtle pill track,
- * ProjectSearch, FilenameLabel, compact Button tree rows, DocumentHistoryButtons,
- * and DocumentOutline so the column matches the desktop app pixel for pixel.
+ * Reuses the desktop app's exact FileTree (read-only), SidebarNavigator,
+ * ProjectSearch, DocumentHistoryButtons, and DocumentOutline so the column
+ * matches the desktop app pixel for pixel with zero duplicated tree or icon logic.
  */
-import {
-  ChevronDown,
-  ChevronRight,
-  ChevronsDownUp,
-  FileAudio,
-  FileCode2,
-  FileImage,
-  FileJson2,
-  FileQuestion,
-  FileSpreadsheet,
-  FileText,
-  FileType2,
-  FolderTree,
-  ListTree,
-  Presentation,
-  Search,
-  type LucideIcon,
-} from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ChevronRight, ChevronsDownUp, FolderTree, ListTree, Search } from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import type { SidebarPanelId } from '@/app/composition/commands/use-workspace-commands';
 import { SidebarNavigator } from '@/app/composition/layout/sidebar-navigator';
@@ -31,7 +15,6 @@ import type { SidebarPanel } from '@/app/composition/layout/sidebar-panels';
 import { Button } from '@/components/ui/button';
 import {
   Sidebar,
-  SidebarFooter,
   SidebarGroup,
   SidebarHeader,
   SidebarTrigger,
@@ -45,33 +28,22 @@ import {
   type PublishedManifestFile,
 } from '@/features/documents/public';
 import { ProjectSearch, type SearchNavigationIntent } from '@/features/retrieval/public';
+import {
+  buildPublishedWorkspaceListing,
+  createPublishedFilesAdapter,
+  createWorkspaceQueryScope,
+  createWorkspaceRuntime,
+  FileTree,
+} from '@/features/workspace/public';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
-import { FilenameLabel } from '@/shared/ui/filename-label';
+import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
 import { createPublishedSearchAdapters } from './published-search';
 import { PUBLISHED_FOLDER_SCOPE } from './types';
 
-interface TreeFolderNode {
-  kind: 'folder';
-  name: string;
-  path: string;
-  children: TreeNode[];
-}
-
-interface TreeFileNode {
-  kind: 'file';
-  name: string;
-  path: string;
-  size: number;
-}
-
-type TreeNode = TreeFolderNode | TreeFileNode;
-
-const TREE_ROOT_INSET = 8;
-const TREE_LEVEL_INDENT = 26;
 const EMPTY_PREPARATION = {
   cancelled: 0,
   failed: 0,
@@ -84,74 +56,15 @@ const EMPTY_PREPARATION = {
   total: 0,
 };
 
-function sortNodes(nodes: TreeNode[]): TreeNode[] {
-  const sorted = nodes.toSorted((a, b) => {
-    if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-  });
-  for (const node of sorted) {
-    if (node.kind === 'folder') node.children = sortNodes(node.children);
-  }
-  return sorted;
-}
-
-function buildTree(files: readonly PublishedManifestFile[]): TreeNode[] {
-  const root: TreeFolderNode = { kind: 'folder', name: '', path: '', children: [] };
-  for (const file of files) {
-    const parts = file.path.split('/');
-    let current = root;
-    for (let i = 0; i < parts.length; i += 1) {
-      const part = parts[i] ?? '';
-      if (i === parts.length - 1) {
-        current.children.push({ kind: 'file', name: part, path: file.path, size: file.size });
-      } else {
-        const folderPath = parts.slice(0, i + 1).join('/');
-        let folder = current.children.find(
-          (node): node is TreeFolderNode => node.kind === 'folder' && node.name === part,
-        );
-        if (!folder) {
-          folder = { kind: 'folder', name: part, path: folderPath, children: [] };
-          current.children.push(folder);
-        }
-        current = folder;
-      }
-    }
-  }
-  return sortNodes(root.children);
-}
-
-function fileIconFor(filePath: string): LucideIcon {
-  const lower = filePath.toLowerCase();
-  if (/\.(md|markdown|txt|docx|srt|vtt)$/u.test(lower)) return FileText;
-  if (lower.endsWith('.pdf')) return FileType2;
-  if (lower.endsWith('.pptx')) return Presentation;
-  if (/\.(csv|tsv|xlsx|ods)$/u.test(lower)) return FileSpreadsheet;
-  if (lower.endsWith('.json')) return FileJson2;
-  if (/\.(html|htm|js|ts|tsx|jsx|css|py|yaml|yml|toml|sql|xml)$/u.test(lower)) return FileCode2;
-  if (/\.(png|jpg|jpeg|webp|gif|svg|avif|heic)$/u.test(lower)) return FileImage;
-  if (/\.(mp3|wav|m4a|flac|ogg|opus|aac|mp4|mov|webm)$/u.test(lower)) return FileAudio;
-  return FileQuestion;
-}
-
-function ancestorFolders(filePath: string | null): string[] {
-  if (!filePath) return [];
-  const parts = filePath.split('/');
-  const result: string[] = [];
-  for (let i = 1; i < parts.length; i += 1) {
-    result.push(parts.slice(0, i).join('/'));
-  }
-  return result;
-}
-
 export interface PublishedSidebarProps {
   activePath: string | null;
   baseUrl: string;
   documents: DocumentTabsRuntime;
   files: readonly PublishedManifestFile[];
+  mode?: 'local-mock' | 'hosted' | undefined;
   onNavigateSearch(intent: SearchNavigationIntent): Promise<boolean>;
   onOpenFile(filePath: string, pin?: boolean): void;
   title: string;
-  updatedAt: string;
 }
 
 export function PublishedSidebar({
@@ -159,93 +72,67 @@ export function PublishedSidebar({
   baseUrl,
   documents,
   files,
+  mode,
   onNavigateSearch,
   onOpenFile,
   title,
-  updatedAt,
 }: PublishedSidebarProps) {
+  const queryClient = useQueryClient();
   const shape = useShape();
   const { isMobile, open, setOpenMobile } = useSidebar();
   const [selectedPanel, setSelectedPanel] = useState<SidebarPanelId>('files');
   const [searchFocusRevision, setSearchFocusRevision] = useState(0);
   const [folderOpen, setFolderOpen] = useState(true);
   const folderContentId = useId();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => {
-    const initial = new Set<string>(ancestorFolders(activePath));
-    for (const file of files) {
-      const slash = file.path.indexOf('/');
-      if (slash > 0) initial.add(file.path.slice(0, slash));
-    }
-    return initial;
-  });
 
-  const tree = useMemo(() => buildTree(files), [files]);
-  const searchAdapters = useMemo(() => createPublishedSearchAdapters(baseUrl), [baseUrl]);
+  const listing = useMemo(() => buildPublishedWorkspaceListing(title, files), [files, title]);
+  const filesPort = useMemo(() => createPublishedFilesAdapter(listing), [listing]);
+  const initialExpandedPaths = useMemo(
+    () =>
+      listing.folders
+        .map((folder) => folder.path)
+        .filter((folderPath) => !folderPath.includes('/')),
+    [listing.folders],
+  );
+  const workspace = useScopedRuntime(
+    `${baseUrl}\u0000${listing.files.length}`,
+    () =>
+      createWorkspaceRuntime({
+        folder: { name: title, path: baseUrl },
+        generation: 1,
+        queries: createWorkspaceQueryScope(queryClient, baseUrl),
+        restored: {
+          activeTabId: null,
+          expandedPaths: initialExpandedPaths,
+          folderPath: baseUrl,
+          selectedPath: activePath,
+          tabs: [],
+        },
+      }),
+    (runtime) => runtime.dispose(),
+  );
+
+  useEffect(() => {
+    if (!workspace) return;
+    if (activePath) workspace.revealPath(activePath);
+    else workspace.selectPath(null);
+  }, [activePath, workspace]);
+
+  const searchAdapters = useMemo(
+    () => createPublishedSearchAdapters(baseUrl, files, mode !== 'local-mock'),
+    [baseUrl, files, mode],
+  );
   const searchableFiles = useMemo<readonly SourceReference[]>(
-    () => files.map((file) => ({ folderPath: PUBLISHED_FOLDER_SCOPE, path: file.path })),
-    [files],
+    () =>
+      listing.files.map((file) => ({ folderPath: PUBLISHED_FOLDER_SCOPE, path: file.path })),
+    [listing.files],
   );
   const bandShowsArrows = open && !isMobile;
-
-  const toggleFolder = (folderPath: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderPath)) next.delete(folderPath);
-      else next.add(folderPath);
-      return next;
-    });
-  };
-
-  const handleSelectFile = (filePath: string, pin: boolean) => {
-    onOpenFile(filePath, pin);
-    if (isMobile) setOpenMobile(false);
-  };
 
   const handleSelectPanel = (panel: SidebarPanelId) => {
     setSelectedPanel(panel);
     if (panel === 'search') setSearchFocusRevision((rev) => rev + 1);
   };
-
-  const renderTree = (nodes: readonly TreeNode[], depth: number) =>
-    nodes.map((node) => {
-      const inset = { paddingLeft: `${TREE_ROOT_INSET + depth * TREE_LEVEL_INDENT}px` };
-      if (node.kind === 'folder') {
-        const isOpen = expanded.has(node.path);
-        return (
-          <div key={`dir:${node.path}`}>
-            <Button
-              aria-expanded={isOpen}
-              className="w-full justify-start gap-2 text-foreground [&>span:last-child]:w-full [&>span:last-child]:min-w-0 [&>span:last-child]:justify-start [&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:overflow-hidden [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal] [&_svg]:stroke-[1.5]! [&_svg]:text-foreground"
-              leadingIcon={isOpen ? ChevronDown : ChevronRight}
-              style={inset}
-              variant="ghost"
-              onClick={() => toggleFolder(node.path)}
-            >
-              <span className="block truncate">{node.name}</span>
-            </Button>
-            {isOpen && renderTree(node.children, depth + 1)}
-          </div>
-        );
-      }
-
-      const selected = node.path === activePath;
-      return (
-        <Button
-          key={`file:${node.path}`}
-          active={selected}
-          aria-current={selected ? 'page' : undefined}
-          className="w-full justify-start gap-2 text-foreground [&>span:last-child]:w-full [&>span:last-child]:min-w-0 [&>span:last-child]:justify-start [&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:overflow-hidden [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal] [&_svg]:stroke-[1.5]! [&_svg]:text-foreground"
-          leadingIcon={fileIconFor(node.path)}
-          style={inset}
-          title={node.path}
-          variant="ghost"
-          onClick={() => handleSelectFile(node.path, false)}
-          onDoubleClick={() => handleSelectFile(node.path, true)}
-        >
-          <FilenameLabel className="block truncate" name={node.name} />
-        </Button>
-      );
-    });
 
   const folderHead = (
     <SidebarGroup className="shrink-0 pb-0">
@@ -280,7 +167,7 @@ export function PublishedSidebar({
               className="opacity-0 transition-opacity group-focus-within/group-header-hover:opacity-100 group-hover/group-header-hover:opacity-100 pointer-coarse:opacity-100"
               size="icon-compact"
               variant="ghost"
-              onClick={() => setExpanded(new Set())}
+              onClick={() => workspace?.collapseAll()}
             >
               <ChevronsDownUp aria-hidden="true" />
             </Button>
@@ -297,11 +184,19 @@ export function PublishedSidebar({
       id: 'files',
       label: 'Files',
       mode: 'documents',
-      render: () => (
-        <div aria-label="Project files" className="flex flex-col px-2" role="tree">
-          {renderTree(tree, 0)}
-        </div>
-      ),
+      render: () =>
+        workspace ? (
+          <FileTree
+            api={filesPort}
+            readOnly
+            revealLabel="Published snapshot"
+            runtime={workspace}
+            onOpenSource={(source, options) => {
+              onOpenFile(source.path, Boolean(options?.keep));
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        ) : null,
     },
     {
       hidesTree: false,
@@ -327,7 +222,7 @@ export function PublishedSidebar({
           focusRevision={searchFocusRevision}
           indexWarning={null}
           preparation={EMPTY_PREPARATION}
-          readyCount={files.length}
+          readyCount={listing.files.length}
           onNavigate={async (intent) => {
             const ok = await onNavigateSearch(intent);
             if (ok && isMobile) setOpenMobile(false);
@@ -337,12 +232,6 @@ export function PublishedSidebar({
       ),
     },
   ];
-
-  const formattedDate = new Date(updatedAt).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
 
   return (
     <Sidebar className="bg-surface-1" variant="inset">
@@ -364,16 +253,6 @@ export function PublishedSidebar({
           selected={selectedPanel}
           onSelect={handleSelectPanel}
         />
-
-        <SidebarFooter className="pt-0">
-          <div className="mx-2 my-1 h-px bg-border" />
-          <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-caption text-muted-foreground">
-            <span>
-              Published with <span className="font-medium text-foreground">StashBase</span>
-            </span>
-            <span>Updated {formattedDate}</span>
-          </div>
-        </SidebarFooter>
       </SizeProvider>
     </Sidebar>
   );

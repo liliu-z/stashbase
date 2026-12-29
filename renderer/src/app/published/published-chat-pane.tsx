@@ -1,29 +1,43 @@
 /**
- * Right-side Ask-about-project Chat pane for the StashBase Published Web Edition.
+ * Right-side Chat pane for the StashBase Published Web Edition.
  *
- * Reuses StashBase's native ChatMessage, ChatMessageAction, ThinkingIndicator,
- * InputMessage composer shell, and AGENT_ICONS.stashbase feather mark so the
- * chat pane matches the desktop app's visual language and rhythm.
+ * Reuses StashBase's native ShortcutGrid, InputMessage, ChatMessage,
+ * ThinkingIndicator, AgentMarkdown, and Dialog primitives so the pane matches
+ * the desktop AgentWorkspace without duplicating shortcut or Markdown logic.
  *
- * Visitors must sign in with a StashBase account before asking questions.
+ * Until the hosted cloud Agent is enabled (`chatEnabled: true` in the
+ * manifest), submitting a prompt opens the StashBase for Desktop dialog.
  */
-import { Check, Copy, FileText, LogIn, LogOut, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, Download, FileText, MessageCirclePlus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChatMessage, ChatMessageAction } from '@/components/ui/chat-message';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { InputMessage } from '@/components/ui/input-message';
 import type { InputMessageEditorContext } from '@/components/ui/input-message-editor';
 import { ThinkingIndicator } from '@/components/ui/thinking-indicator';
 import { Tooltip } from '@/components/ui/tooltip';
+import { AgentMarkdown, ShortcutGrid, type ShortcutsPort } from '@/features/agent/public';
 import type { PublishedManifestFile } from '@/features/documents/public';
-import { useShape } from '@/lib/shape-context';
-import { SizeProvider } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
+import type { SourceReference } from '@/shared/domain/source-reference';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
-import type { PublishedChatCitation, PublishedChatReply } from './types';
+import {
+  PUBLISHED_FOLDER_SCOPE,
+  rejectPublishedWrite,
+  type PublishedChatCitation,
+  type PublishedChatReply,
+} from './types';
 
 interface ChatTurn {
   readonly id: string;
@@ -35,28 +49,53 @@ interface ChatTurn {
 export interface PublishedChatPaneProps {
   activePath: string | null;
   baseUrl: string;
+  chatEnabled?: boolean | undefined;
   files: readonly PublishedManifestFile[];
-  mode?: 'local-mock' | 'hosted' | undefined;
   onOpenFile(filePath: string): void;
   pendingQuestion: { id: number; text: string } | null;
   title: string;
 }
 
-const VISITOR_SESSION_KEY = 'stashbase-published-visitor-demo';
+const STASHBASE_HOME_URL = 'https://stashbase.ai';
 const StashBaseIcon = AGENT_ICONS.stashbase;
 const rejectDrag = () => false;
 
-function buildSuggestedPrompts(title: string, files: readonly PublishedManifestFile[]): string[] {
-  const firstDoc = files.find((file) => /\.(md|markdown|docx|pdf)$/iu.test(file.path));
-  const prompts = [`Summarize ${title}`];
-  if (firstDoc) {
-    const name = firstDoc.path.split('/').pop() ?? firstDoc.path;
-    prompts.push(`What are the key points in ${name}?`);
-  }
-  if (files.length > 1) {
-    prompts.push('Which files are included in this project?');
-  }
-  return prompts;
+function createPublishedShortcutsAdapter(
+  normalizedBase: string,
+  hasShortcutsFile: boolean,
+): ShortcutsPort {
+  const empty = { shortcuts: [], problem: null, version: null };
+  return {
+    async read(_folder, signal) {
+      if (!hasShortcutsFile) return empty;
+      try {
+        const response = await fetch(`${normalizedBase}/__raw/.shortcuts.json`, { signal });
+        if (!response.ok) return empty;
+        const raw = (await response.json()) as { shortcuts?: unknown };
+        if (!Array.isArray(raw?.shortcuts)) return empty;
+        const shortcuts = raw.shortcuts
+          .slice(0, 30)
+          .flatMap((entry, index) => {
+            if (!entry || typeof entry !== 'object') return [];
+            const record = entry as { id?: unknown; label?: unknown; prompt?: unknown };
+            const label = typeof record.label === 'string' ? record.label.trim() : '';
+            const rawPrompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+            const prompt = rawPrompt || label;
+            if (!label || !prompt) return [];
+            const id =
+              typeof record.id === 'string' && record.id.trim()
+                ? record.id.trim()
+                : `shortcut-${index}`;
+            return [{ id, label, prompt, usesLabel: !rawPrompt, problem: null }];
+          });
+        return { shortcuts, problem: null, version: null };
+      } catch {
+        return empty;
+      }
+    },
+    save: rejectPublishedWrite,
+    remove: rejectPublishedWrite,
+  };
 }
 
 function ComposerField(ctx: InputMessageEditorContext) {
@@ -93,31 +132,30 @@ function ComposerField(ctx: InputMessageEditorContext) {
 export function PublishedChatPane({
   activePath,
   baseUrl,
+  chatEnabled = false,
   files,
-  mode,
   onOpenFile,
   pendingQuestion,
   title,
 }: PublishedChatPaneProps) {
-  const shape = useShape();
   const request = useRequestSignals();
-  const [signedIn, setSignedIn] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(VISITOR_SESSION_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
   const [input, setInput] = useState('');
   const [lastPendingId, setLastPendingId] = useState(0);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [queuedAfterSignIn, setQueuedAfterSignIn] = useState<string | null>(null);
+  const [downloadPromptOpen, setDownloadPromptOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
 
-  const suggestions = useMemo(() => buildSuggestedPrompts(title, files), [files, title]);
+  const normalizedBase = baseUrl.replace(/\/+$/, '');
+  const fileSet = useMemo(() => new Set(files.map((file) => file.path)), [files]);
+  const hasShortcutsFile = fileSet.has('.shortcuts.json');
+  const shortcutsPort = useMemo(
+    () => createPublishedShortcutsAdapter(normalizedBase, hasShortcutsFile),
+    [hasShortcutsFile, normalizedBase],
+  );
 
   if (pendingQuestion && pendingQuestion.id !== lastPendingId) {
     setLastPendingId(pendingQuestion.id);
@@ -129,71 +167,78 @@ export function PublishedChatPane({
     if (el) el.scrollTop = el.scrollHeight;
   }, [turns, busy]);
 
-  const sendQuestion = async (rawQuestion: string) => {
-    const question = rawQuestion.trim();
-    if (!question || busy) return;
-    const signal = request('chat');
-    const userTurn: ChatTurn = {
-      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: 'user',
-      text: question,
-    };
-    setTurns((prev) => [...prev, userTurn]);
-    setInput('');
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/__chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question, ...(activePath ? { activeFile: activePath } : {}) }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-      });
-      if (!response.ok) throw new Error('chat-failed');
-      const reply = (await response.json()) as PublishedChatReply;
-      if (signal.aborted) return;
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'assistant',
-          text: reply.answer,
-          citations: reply.citations,
-        },
-      ]);
-    } catch {
-      if (!signal.aborted) {
-        setError('Could not answer right now. Try again.');
+  const sendQuestion = useCallback(
+    async (rawQuestion: string) => {
+      const question = rawQuestion.trim();
+      if (!question || busy) return;
+      const signal = request('chat');
+      const userTurn: ChatTurn = {
+        id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        text: question,
+      };
+      setTurns((prev) => [...prev, userTurn]);
+      setInput('');
+      setBusy(true);
+      setError(null);
+      try {
+        const response = await fetch(`${normalizedBase}/__chat`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ question, ...(activePath ? { activeFile: activePath } : {}) }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        if (!response.ok) throw new Error('chat-failed');
+        const reply = (await response.json()) as PublishedChatReply;
+        if (signal.aborted) return;
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: reply.answer,
+            citations: reply.citations,
+          },
+        ]);
+      } catch {
+        if (!signal.aborted) {
+          setError('Could not answer right now. Try again.');
+        }
+      } finally {
+        if (!signal.aborted) setBusy(false);
       }
-    } finally {
-      if (!signal.aborted) setBusy(false);
+    },
+    [activePath, busy, normalizedBase, request],
+  );
+
+  const handleSubmit = (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed || busy) return;
+    if (!chatEnabled) {
+      setDownloadPromptOpen(true);
+      return;
     }
+    void sendQuestion(trimmed);
   };
 
-  const handleSignIn = () => {
-    try {
-      window.sessionStorage.setItem(VISITOR_SESSION_KEY, '1');
-    } catch {
-      /* Ignore storage restrictions. */
-    }
-    setSignedIn(true);
-    if (queuedAfterSignIn) {
-      const next = queuedAfterSignIn;
-      setQueuedAfterSignIn(null);
-      void sendQuestion(next);
-    }
+  const handleDownloadStashBase = () => {
+    window.open(STASHBASE_HOME_URL, '_blank', 'noopener,noreferrer');
+    setDownloadPromptOpen(false);
   };
 
-  const handleSignOut = () => {
-    try {
-      window.sessionStorage.removeItem(VISITOR_SESSION_KEY);
-    } catch {
-      /* Ignore storage restrictions. */
-    }
-    setSignedIn(false);
+  const handleNewChat = () => {
+    request('chat');
+    setBusy(false);
     setTurns([]);
     setError(null);
   };
+
+  const insertShortcut = useCallback((prompt: string) => {
+    setInput((prev) => (prev.trim() ? `${prev.trimEnd()}\n${prompt}` : prompt));
+    requestAnimationFrame(() => {
+      composerRef.current?.querySelector('textarea')?.focus();
+    });
+  }, []);
 
   const copyTurn = async (turn: ChatTurn) => {
     try {
@@ -205,14 +250,28 @@ export function PublishedChatPane({
     }
   };
 
+  const sourceFor = useCallback(
+    (filePath: string): SourceReference | null =>
+      fileSet.has(filePath) ? { folderPath: PUBLISHED_FOLDER_SCOPE, path: filePath } : null,
+    [fileSet],
+  );
+
+  const handleOpenSource = useCallback(
+    (source: SourceReference) => {
+      onOpenFile(source.path);
+    },
+    [onOpenFile],
+  );
+
   const empty = turns.length === 0;
+  const chatTitle = empty ? 'New chat' : (turns[0]?.text ?? title);
 
   return (
     <section
       aria-label="Ask about this project"
-      className="flex h-full min-h-0 flex-col bg-surface-2"
+      className="flex h-full min-h-0 w-full flex-col bg-surface-2"
     >
-      {/* Mirrors desktop ChatHeader: 40px bar, no hard rule, soft top gradient fade. */}
+      {/* Mirrors desktop ChatHeader: 40px row, feather mark, title, right-aligned compact actions, soft top fade. */}
       <div className="relative flex h-10 shrink-0 items-center gap-2 px-4">
         <div
           aria-hidden="true"
@@ -223,99 +282,53 @@ export function PublishedChatPane({
           className="size-4 shrink-0 text-muted-foreground"
           strokeWidth={1.75}
         />
-        <span className="min-w-0 flex-1 truncate text-body text-muted-foreground">
-          {empty ? 'New chat' : `Ask about ${title}`}
+        <span
+          className={cn(
+            'min-w-0 truncate text-body',
+            empty ? 'text-muted-foreground' : 'text-foreground',
+          )}
+          title={chatTitle}
+        >
+          {chatTitle}
         </span>
-        {signedIn && (
-          <SizeProvider size="compact">
-            <div className="flex items-center gap-0.5">
-              {!empty && (
-                <Tooltip content="New chat" side="bottom">
-                  <Button
-                    aria-label="New chat"
-                    size="icon-compact"
-                    variant="ghost"
-                    onClick={() => {
-                      setTurns([]);
-                      setError(null);
-                    }}
-                  >
-                    <RotateCcw aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              )}
-              <Tooltip content="Sign out" side="bottom">
-                <Button
-                  aria-label="Sign out"
-                  size="icon-compact"
-                  variant="ghost"
-                  onClick={handleSignOut}
-                >
-                  <LogOut aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            </div>
-          </SizeProvider>
-        )}
+        <div className="-mr-2 ml-auto flex shrink-0 items-center gap-1">
+          <Tooltip content="New chat" side="bottom">
+            <Button
+              aria-label="New chat"
+              size="icon-compact"
+              variant="ghost"
+              onClick={handleNewChat}
+            >
+              <MessageCirclePlus aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
-      {/* Transcript / Greeting stage — mirrors desktop AgentWorkspace spacing & max-w-[46rem]. */}
+      {empty && <div aria-hidden className="min-h-0 grow basis-0" />}
+
+      {/* Transcript / Greeting stage — mirrors desktop AgentWorkspace exact spacing & flex balance. */}
       <div
+        aria-busy={busy}
+        aria-label="Chat transcript"
         aria-live="polite"
-        className="min-h-0 flex-1 overflow-y-auto"
+        className={cn(
+          'relative min-h-0 overflow-x-hidden overflow-y-auto',
+          empty ? 'flex-initial' : 'flex-1',
+        )}
         ref={scrollRef}
         role="log"
       >
         <div
           className={cn(
             'mx-auto flex min-h-full w-full max-w-[46rem] flex-col gap-3',
-            empty ? 'justify-center px-4 pt-8 pb-6 max-sm:px-3' : 'px-5 pt-4 pb-6 max-sm:px-4',
+            empty ? 'px-4 pt-8 pb-6 max-sm:px-3' : 'px-5 pt-4 pb-6 max-sm:px-4',
           )}
         >
           {empty ? (
-            <div className="flex flex-col items-center gap-5 text-center">
-              <div className="flex flex-col items-center gap-2">
-                <h2 className="m-0 text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
-                  What’s on your mind?
-                </h2>
-                <p className="m-0 max-w-sm text-caption text-muted-foreground">
-                  {signedIn
-                    ? `Ask anything grounded in the published files of ${title}.`
-                    : `Sign in with StashBase to ask questions about ${title}.`}
-                </p>
-              </div>
-
-              {!signedIn && (
-                <Button leadingIcon={LogIn} onClick={handleSignIn}>
-                  {mode === 'local-mock'
-                    ? 'Sign in with StashBase (Preview)'
-                    : 'Sign in with StashBase'}
-                </Button>
-              )}
-
-              <div className="flex w-full max-w-md flex-col gap-1.5">
-                {suggestions.map((prompt) => (
-                  <button
-                    key={prompt}
-                    className={cn(
-                      'cursor-pointer border border-border bg-surface-1 px-3 py-2 text-left text-caption text-foreground transition-colors hover:bg-hover',
-                      shape.item,
-                    )}
-                    type="button"
-                    onClick={() => {
-                      if (!signedIn) {
-                        setQueuedAfterSignIn(prompt);
-                        handleSignIn();
-                      } else {
-                        void sendQuestion(prompt);
-                      }
-                    }}
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
+              What’s on your mind?
+            </h2>
           ) : (
             <>
               {turns.map((turn) => (
@@ -330,7 +343,15 @@ export function PublishedChatPane({
                     }
                     from={turn.role}
                   >
-                    {turn.text}
+                    {turn.role === 'assistant' ? (
+                      <AgentMarkdown
+                        markdown={turn.text}
+                        sourceFor={sourceFor}
+                        onOpenSource={handleOpenSource}
+                      />
+                    ) : (
+                      turn.text
+                    )}
                   </ChatMessage>
                   {turn.citations && turn.citations.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -350,7 +371,7 @@ export function PublishedChatPane({
                   )}
                 </div>
               ))}
-              {busy && <ThinkingIndicator label="Searching published files" size="compact" />}
+              {busy && <ThinkingIndicator label="Thinking" size="compact" />}
               {error && (
                 <p role="alert" className="m-0 text-caption text-destructive">
                   {error}
@@ -361,49 +382,65 @@ export function PublishedChatPane({
         </div>
       </div>
 
-      {/* Floating InputMessage composer — mirrors desktop AgentWorkspace bottom band + gradient fade. */}
+      {/* Floating InputMessage composer + desktop ShortcutGrid pills. */}
       <div className="relative shrink-0 px-4 pb-3 max-sm:px-3">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-surface-2 to-transparent"
         />
-        <div className="@container relative mx-auto w-full max-w-[46rem]">
+        <div className="@container relative mx-auto w-full max-w-[46rem]" ref={composerRef}>
           <InputMessage
             acceptsDrag={rejectDrag}
-            actionSlot={
-              !signedIn ? (
-                <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-                  <span className="text-caption text-muted-foreground">
-                    Read-only · Sign in to ask
-                  </span>
-                  <Button leadingIcon={LogIn} size="compact" onClick={handleSignIn}>
-                    Sign in
-                  </Button>
-                </div>
-              ) : undefined
-            }
             editor={ComposerField}
             fieldProps={{ 'aria-label': `Ask about ${title}` }}
-            leftSlot={
-              <span className="px-1 text-caption text-muted-foreground">
-                Published snapshot · Read-only
-              </span>
-            }
             maxRows={6}
-            minRows={2}
-            placeholder={
-              signedIn ? `Ask about ${title}…` : 'Sign in with StashBase to ask about this project…'
-            }
-            readOnly={!signedIn}
-            sendable={signedIn && !busy}
+            minRows={3}
+            placeholder="Ask about this project…"
+            sendable={!busy}
+            status={busy ? 'streaming' : 'idle'}
             value={input}
-            onSend={(value) => {
-              if (signedIn) void sendQuestion(value);
+            onSend={handleSubmit}
+            onStop={() => {
+              request('chat');
+              setBusy(false);
             }}
             onValueChange={setInput}
           />
         </div>
+        {empty && hasShortcutsFile && (
+          <div className="mx-auto mt-5 w-full max-w-[46rem]">
+            <ShortcutGrid
+              disabled={busy}
+              folder={normalizedBase}
+              generation={1}
+              insert={insertShortcut}
+              port={shortcutsPort}
+            />
+          </div>
+        )}
       </div>
+
+      {empty && <div aria-hidden className="min-h-0 grow-[1.3] basis-0" />}
+
+      {/* StashBase for Desktop dialog shown when hosted cloud Agent is not yet enabled. */}
+      <Dialog open={downloadPromptOpen} onOpenChange={setDownloadPromptOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>StashBase for Desktop</DialogTitle>
+            <DialogDescription>
+              Where your agent can search and work with your files.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="tertiary" onClick={() => setDownloadPromptOpen(false)}>
+              Cancel
+            </Button>
+            <Button leadingIcon={Download} onClick={handleDownloadStashBase}>
+              Download App
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

@@ -5,6 +5,8 @@ export { createSpeechAdapter } from './infrastructure/speech-api';
 export type { VoiceTypingPorts } from './application/speech-port';
 export { VoiceReleaseBarrier } from './ui/voice-release-barrier';
 export { AgentChats, AgentWorkspace } from './ui/workspace-lazy';
+export { ShortcutGrid } from './ui/composer/prompt-shortcuts';
+export { AgentMarkdown } from './ui/transcript/markdown';
 export { ChatNavButtons } from './ui/chat-nav-buttons';
 export { ChatTitle } from './ui/chat-title';
 export { askAbout } from './application/ask-about';
