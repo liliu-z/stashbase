@@ -43,6 +43,23 @@ import type {
 
 export type { DocumentOpenOptions, DocumentTabsRuntime, DocumentTabsRuntimeOptions };
 
+function hasPendingProjectEdits(document: DocumentRuntime): boolean {
+  const state = document.store.getState();
+  if (isExternalSource(state.scope.source)) return false;
+  document.settleEdits();
+  const current = document.store.getState();
+  const editor = current.editor;
+  return (
+    current.mutationPending ||
+    current.releasePending ||
+    current.revision.kind !== 'idle' ||
+    Boolean(
+      editor &&
+      (isDocumentDirty(editor) || editor.save.kind === 'saving' || editor.save.kind === 'detached'),
+    )
+  );
+}
+
 export function createDocumentTabsRuntime({
   api,
   prepare,
@@ -397,6 +414,14 @@ export function createDocumentTabsRuntime({
     getDocument: (tabId) => documents.get(tabId) ?? null,
     hasDocuments() {
       return store.getState().tabs.length > 0 || store.getState().openFailure !== null;
+    },
+    hasUnsavedEdits() {
+      for (const document of documents.values()) {
+        if (hasPendingProjectEdits(document)) return true;
+        const data = document.htmlData?.store.getState().document;
+        if (data && hasPendingProjectEdits(data)) return true;
+      }
+      return false;
     },
     keep,
     openSources() {

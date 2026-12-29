@@ -16,6 +16,7 @@ import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
  *  typecheck instead of quietly rendering an empty pane. */
 const SETTINGS_SECTION_IDS = [
   'account',
+  'publish',
   'editor',
   'agents',
   'notifications',
@@ -28,6 +29,7 @@ export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 export type SettingsTarget = SettingsSectionId | 'mcp';
 
 export interface SettingsProps {
+  publishSection?: { label: string; content: ReactNode } | undefined;
   voiceModelApi?: VoiceModelPort | undefined;
   /** Optional app-composed development surfaces; absent in production. */
   revisionPreview?: ReactNode;

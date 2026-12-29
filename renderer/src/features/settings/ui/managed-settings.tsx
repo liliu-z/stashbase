@@ -1,6 +1,7 @@
 import {
   Bell,
   Bot,
+  Globe,
   Type,
   UserRound,
   Settings as SettingsIcon,
@@ -19,6 +20,7 @@ import { SettingsShell, type SettingsSectionDef } from './shell';
 
 export default function ManagedSettings({
   notifications,
+  publishSection,
   agentRuntimeApi,
   appearanceApi,
   mcpAccessApi,
@@ -42,6 +44,17 @@ export default function ManagedSettings({
       label: 'Account',
       render: () => <AccountPanel agentRuntimeApi={agentRuntimeApi} />,
     },
+    ...(publishSection
+      ? ([
+          {
+            available: true,
+            icon: Globe,
+            id: 'publish',
+            label: publishSection.label,
+            render: () => publishSection.content,
+          },
+        ] as SettingsSectionDef[])
+      : []),
     appearanceApi
       ? {
           available: true,

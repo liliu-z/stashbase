@@ -1,0 +1,222 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vite-plus/test';
+
+import type {
+  PublishPort,
+  PublishPreviewView,
+  PublishStatusView,
+} from '@/features/publish/application/ports';
+import { withQueryClient } from '@/test/query';
+
+import { PublishDialog } from './publish-dialog';
+import { PublishedSettingsPanel } from './published-settings-panel';
+
+afterEach(cleanup);
+
+function createPort(overrides: Partial<PublishPort> = {}): PublishPort {
+  return {
+    status: vi.fn(),
+    preview: vi.fn(),
+    publish: vi.fn(),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    unpublishProject: vi.fn().mockResolvedValue(undefined),
+    listPublications: vi.fn(),
+    unpublishById: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+}
+
+const PREVIEW: PublishPreviewView = {
+  previewId: '11111111-1111-4111-8111-111111111111',
+  account: 'writer@example.invalid',
+  root: '/projects/report',
+  defaultTitle: 'Q4 Report',
+  fileCount: 3,
+  totalBytes: 2048,
+  uploadFileCount: 3,
+  uploadBytes: 2048,
+  skippedCount: 1,
+  skips: [{ path: 'AGENTS.md', reason: 'excluded' }],
+  diff: { added: 3, modified: 0, removed: 0, unchanged: 0 },
+  usage: { usedBytes: '0', limitBytes: '100000', publicationCount: 0, publicationLimit: 5 },
+  projectedUsage: {
+    usedBytes: '2048',
+    limitBytes: '100000',
+    publicationCount: 1,
+    publicationLimit: 5,
+  },
+};
+
+it('requires flushing dirty drafts before previewing and publishes with the reviewed title', async () => {
+  const user = userEvent.setup();
+  let dirty = true;
+  const onFlushDrafts = vi.fn(async () => {
+    dirty = false;
+    return true;
+  });
+  const port = createPort({
+    preview: vi.fn().mockResolvedValue(PREVIEW),
+    publish: vi.fn().mockResolvedValue({
+      publication: {
+        id: '22222222-2222-4222-8222-222222222222',
+        slug: 'q4-report',
+        url: 'https://stashbase.pub/p/q4-report',
+        title: 'Q4 Final',
+        activeReleaseId: '33333333-3333-4333-8333-333333333333',
+        activeReleaseNumber: 1,
+        fileCount: 3,
+        storageBytes: '2048',
+        publishedAt: '2026-12-28T12:00:00.000Z',
+        updatedAt: '2026-12-28T12:00:00.000Z',
+      },
+      release: {
+        id: '33333333-3333-4333-8333-333333333333',
+        number: 1,
+        fileCount: 3,
+        storageBytes: '2048',
+        publishedAt: '2026-12-28T12:00:00.000Z',
+      },
+    }),
+  });
+  const onRefresh = vi.fn();
+
+  render(
+    <PublishDialog
+      api={port}
+      hasDirtyDrafts={() => dirty}
+      onFlushDrafts={onFlushDrafts}
+      onOpenAccount={vi.fn()}
+      onOpenChange={vi.fn()}
+      onOpenExternal={vi.fn()}
+      onOpenManage={vi.fn()}
+      onRefresh={onRefresh}
+      open
+      root="/projects/report"
+      signedIn
+      status={{ available: true, scope: 'scope-1', target: null, activeJob: null }}
+    />,
+  );
+
+  expect(await screen.findByText('Unsaved drafts')).toBeDefined();
+  expect(port.preview).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+  expect(onFlushDrafts).toHaveBeenCalledTimes(1);
+
+  await user.click(await screen.findByRole('button', { name: 'Publish' }));
+
+  expect(port.publish).toHaveBeenCalledWith(
+    '/projects/report',
+    'scope-1',
+    PREVIEW.previewId,
+    PREVIEW.defaultTitle,
+    expect.any(AbortSignal),
+  );
+  expect(onRefresh).toHaveBeenCalledWith(true);
+});
+
+it('shows unpublished changes on a live publication and requires confirmation before unpublishing', async () => {
+  const user = userEvent.setup();
+  const onOpenExternal = vi.fn();
+  const port = createPort();
+  const status: PublishStatusView = {
+    available: true,
+    scope: 'scope-live',
+    target: {
+      publicationId: '22222222-2222-4222-8222-222222222222',
+      slug: 'q4-report',
+      url: 'https://stashbase.pub/p/q4-report',
+      title: 'Q4 Report',
+      releaseId: '33333333-3333-4333-8333-333333333333',
+      releaseNumber: 2,
+      fileCount: 3,
+      storageBytes: 2048,
+      publishedAt: '2026-12-28T12:00:00.000Z',
+      hasUnpublishedChanges: true,
+      changedCounts: { added: 1, modified: 1, removed: 0, unchanged: 2 },
+    },
+    activeJob: null,
+  };
+
+  render(
+    <PublishDialog
+      api={port}
+      hasDirtyDrafts={() => false}
+      onFlushDrafts={() => Promise.resolve(true)}
+      onOpenAccount={vi.fn()}
+      onOpenChange={vi.fn()}
+      onOpenExternal={onOpenExternal}
+      onOpenManage={vi.fn()}
+      onRefresh={vi.fn()}
+      open
+      root="/projects/report"
+      signedIn
+      status={status}
+    />,
+  );
+
+  expect(await screen.findByText('https://stashbase.pub/p/q4-report')).toBeDefined();
+  await user.click(screen.getByRole('button', { name: 'Open in browser' }));
+  expect(onOpenExternal).toHaveBeenCalledWith('https://stashbase.pub/p/q4-report');
+
+  await user.click(screen.getByRole('button', { name: 'Unpublish' }));
+  expect(port.unpublishProject).not.toHaveBeenCalled();
+  expect(
+    await screen.findByText('The public link will stop working. Local files stay untouched.'),
+  ).toBeDefined();
+
+  await user.click(screen.getByRole('button', { name: 'Unpublish' }));
+  expect(port.unpublishProject).toHaveBeenCalledWith(
+    '/projects/report',
+    'scope-live',
+    expect.any(AbortSignal),
+  );
+});
+
+it('lists account publications in Settings and unpublishes only after inline confirmation', async () => {
+  const user = userEvent.setup();
+  const onRefresh = vi.fn();
+  const port = createPort({
+    listPublications: vi.fn().mockResolvedValue({
+      publications: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          slug: 'q4-report',
+          url: 'https://stashbase.pub/p/q4-report',
+          title: 'Q4 Report',
+          activeReleaseId: '33333333-3333-4333-8333-333333333333',
+          activeReleaseNumber: 2,
+          fileCount: 3,
+          storageBytes: '2048',
+          publishedAt: '2026-12-28T12:00:00.000Z',
+          updatedAt: '2026-12-28T12:05:00.000Z',
+          boundRoot: '/projects/report',
+        },
+      ],
+      usage: { usedBytes: '2048', limitBytes: '100000', publicationCount: 1, publicationLimit: 5 },
+    }),
+  });
+
+  withQueryClient(
+    <PublishedSettingsPanel
+      api={port}
+      generation="gen-1"
+      onOpenExternal={vi.fn()}
+      onRefresh={onRefresh}
+    />,
+  );
+
+  expect(await screen.findByText('Q4 Report')).toBeDefined();
+  await user.click(screen.getByRole('button', { name: 'Unpublish' }));
+  expect(port.unpublishById).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole('button', { name: 'Unpublish' }));
+  expect(port.unpublishById).toHaveBeenCalledWith(
+    'gen-1',
+    '22222222-2222-4222-8222-222222222222',
+    '33333333-3333-4333-8333-333333333333',
+    expect.any(AbortSignal),
+  );
+  expect(onRefresh).toHaveBeenCalled();
+});

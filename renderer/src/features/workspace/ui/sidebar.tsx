@@ -16,6 +16,7 @@ import {
   FolderOpen,
   FoldVertical,
   FolderPlus,
+  Globe,
   Plus,
   RefreshCw,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import { MenuItem } from '@/components/ui/menu-item';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { ProjectRegistryPort } from '@/features/workspace/application/ports';
+import type { ProjectPublishAction } from '@/features/workspace/application/project-publish';
 import { projectQuery } from '@/features/workspace/application/queries';
 import {
   displayFolderPath,
@@ -55,6 +57,7 @@ export interface ProjectSidebarProps {
   /** The window's one entry operation, shared with Welcome, which the
    *  switcher's rows start. */
   entry: ProjectEntry;
+  projectPublish?: ProjectPublishAction | undefined;
   /** Starts a new file in the folder, beside the tree's selection. Absent,
    *  the header offers no such action. */
   onNewFile?: (() => void) | undefined;
@@ -81,6 +84,7 @@ export function ProjectSidebar({
   api,
   contentId,
   entry,
+  projectPublish,
   onCollapseAll,
   onNewFile,
   onNewFolder,
@@ -256,6 +260,20 @@ export function ProjectSidebar({
               />
             ))}
             {recent.length > 0 && <DropdownSeparator />}
+            {projectPublish && (
+              <>
+                <MenuItem
+                  className={MENU_ROW}
+                  icon={Globe}
+                  label={projectPublish.label}
+                  {...(projectPublish.description
+                    ? { description: projectPublish.description }
+                    : {})}
+                  onSelect={projectPublish.open}
+                />
+                <DropdownSeparator />
+              </>
+            )}
             {/* The one row about this project rather than another: where its
              *  folder sits on disk, which the name alone does not say. */}
             <MenuItem

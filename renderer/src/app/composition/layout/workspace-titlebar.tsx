@@ -1,5 +1,6 @@
 /** Composes the window title row across welcome, document, and Chat states. */
 import { AnimatePresence, motion } from 'framer-motion';
+import { Globe } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import type { SidebarMode } from '@/app/composition/commands/use-workspace-commands';
@@ -15,6 +16,7 @@ import {
   type NewTab,
   type DocumentTabsRuntime,
 } from '@/features/documents/public';
+import type { ProjectPublishAction } from '@/features/workspace/public';
 import { useIcon } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider } from '@/lib/size-context';
@@ -58,6 +60,7 @@ export function WorkspaceTitlebar({
   mode,
   newTab,
   onToggleChatPane,
+  projectPublish,
   sidebarNotices,
   tabMenu,
   welcomeActions,
@@ -73,6 +76,8 @@ export function WorkspaceTitlebar({
   /** The New tab the strip's plus opens. */
   newTab: NewTab;
   onToggleChatPane(): void;
+  /** Active project's Publish button shown beside the chat toggle. */
+  projectPublish?: ProjectPublishAction | undefined;
   /** True while the sidebar's foot holds a notice, which a collapsed sidebar
    *  takes off screen with it. */
   sidebarNotices: boolean;
@@ -224,7 +229,20 @@ export function WorkspaceTitlebar({
         </AnimatePresence>
       </div>
       {hasActiveFolder && !chatHasCard ? (
-        <div className="workspace-titlebar-controls shrink-0">
+        <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">
+          {projectPublish && (
+            <Tooltip content={projectPublish.tooltip} side="bottom">
+              <Button
+                leadingIcon={Globe}
+                loading={projectPublish.state === 'publishing'}
+                onClick={projectPublish.open}
+                size="compact"
+                variant={projectPublish.state === 'changes' ? 'tertiary' : 'ghost'}
+              >
+                {projectPublish.label}
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip content={chatPaneLabel} side="bottom">
             <Button
               aria-label={chatPaneLabel}
@@ -234,6 +252,20 @@ export function WorkspaceTitlebar({
               variant="ghost"
             >
               <PanelRight aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </div>
+      ) : hasActiveFolder && projectPublish ? (
+        <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">
+          <Tooltip content={projectPublish.tooltip} side="bottom">
+            <Button
+              leadingIcon={Globe}
+              loading={projectPublish.state === 'publishing'}
+              onClick={projectPublish.open}
+              size="compact"
+              variant={projectPublish.state === 'changes' ? 'tertiary' : 'ghost'}
+            >
+              {projectPublish.label}
             </Button>
           </Tooltip>
         </div>
