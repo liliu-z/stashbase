@@ -57,6 +57,26 @@ test('Store listing links can await certification without replacing the current 
   assert.throws(() => checkWebsiteLinks(f.release, [...f.links.filter(link => link.platform !== 'windows_x64'), store]), /windows_x64/);
 });
 
+test('Windows website button may route through the first-party attribution endpoint for an exact release asset', () => {
+  const f = fixture();
+  const winAsset = 'https://downloads.stashbase.ai/v2.19.2/StashBase-2.19.2-win-x64.exe';
+  const withAttribution = f.links.map(link => link.platform === 'windows_x64'
+    ? { ...link, method: 'cdn_exe', url: `https://stashbase.ai/api/download/windows?asset=${encodeURIComponent(winAsset)}` }
+    : link);
+  checkWebsiteLinks(f.release, withAttribution);
+
+  const staleAsset = 'https://downloads.stashbase.ai/v2.19.1/StashBase-2.19.1-win-x64.exe';
+  assert.throws(() => checkWebsiteLinks(f.release, f.links.map(link => link.platform === 'windows_x64'
+    ? { ...link, url: `https://stashbase.ai/api/download/windows?asset=${encodeURIComponent(staleAsset)}` }
+    : link)), /windows_x64/);
+  assert.throws(() => checkWebsiteLinks(f.release, f.links.map(link => link.platform === 'windows_x64'
+    ? { ...link, url: `https://evil.example/api/download/windows?asset=${encodeURIComponent(winAsset)}` }
+    : link)), /windows_x64/);
+  assert.throws(() => checkWebsiteLinks(f.release, f.links.map(link => link.platform === 'macos_arm64'
+    ? { ...link, url: `https://stashbase.ai/api/download/windows?asset=${encodeURIComponent(link.url)}` }
+    : link)), /macos_arm64/);
+});
+
 test('publication and scheduled monitoring keep Store mutations serialized and audit failures visible', () => {
   const read = file => YAML.parse(fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
   const coordinator = read('.github/workflows/release.yml');

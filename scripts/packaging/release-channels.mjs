@@ -59,6 +59,20 @@ export function checkCask(release, source) {
   }
 }
 
+const WINDOWS_ATTRIBUTION_URL = 'https://stashbase.ai/api/download/windows';
+
+function isAllowedWebsiteDownloadUrl(platform, rawUrl, allowed) {
+  if (allowed.includes(rawUrl)) return true;
+  if (platform !== 'windows_x64') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}` === WINDOWS_ATTRIBUTION_URL
+      && allowed.includes(parsed.searchParams.get('asset') ?? '');
+  } catch {
+    return false;
+  }
+}
+
 export function checkWebsiteLinks(release, links) {
   const version = release.tag_name.slice(1);
   for (const link of links.filter(link => link.method === 'microsoft_store')) {
@@ -70,7 +84,7 @@ export function checkWebsiteLinks(release, links) {
     const matches = links.filter(link => link.platform === platform && link.method !== 'microsoft_store');
     const name = `StashBase-${version}-${suffix}`;
     const allowed = [`${DOWNLOAD_ORIGIN}/${release.tag_name}/${name}`, `https://github.com/liliu-z/stashbase/releases/download/${release.tag_name}/${name}`];
-    if (!matches.length || matches.some(link => link.version !== release.tag_name || !allowed.includes(link.url))) {
+    if (!matches.length || matches.some(link => link.version !== release.tag_name || !isAllowedWebsiteDownloadUrl(platform, link.url, allowed))) {
       throw new Error(`Website ${platform} download button has not reached ${release.tag_name}`);
     }
   }
