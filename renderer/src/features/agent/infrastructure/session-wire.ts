@@ -168,6 +168,7 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
       return {
         files: event.files,
         ...(event.incomplete ? { incomplete: true as const } : {}),
+        ...(event.promptTurnId ? { promptTurnId: event.promptTurnId } : {}),
         kind: 'turn-changed',
         turnId: event.turnId,
       };

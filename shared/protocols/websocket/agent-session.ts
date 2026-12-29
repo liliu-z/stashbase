@@ -132,6 +132,7 @@ export function clampAgentServerEvent(event: AgentServerEvent): AgentServerEvent
       return {
         ...event,
         turnId: clampText(event.turnId, WIRE_LIMITS.id),
+        ...(event.promptTurnId !== undefined ? { promptTurnId: clampText(event.promptTurnId, WIRE_LIMITS.id) } : {}),
         files: event.files.slice(0, MAX_TURN_CHANGED_FILES).map((file) => ({
           ...file,
           path: clampText(file.path, WIRE_LIMITS.file),
@@ -357,6 +358,7 @@ export const agentServerEventSchema = z.union([
     .object({
       t: z.literal("turn-changes"),
       turnId: boundedText(512),
+      promptTurnId: boundedText(512).optional(),
       files: z.array(agentTurnChangedFileSchema).max(MAX_TURN_CHANGED_FILES),
       incomplete: z.literal(true).optional(),
     })

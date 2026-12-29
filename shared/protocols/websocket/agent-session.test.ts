@@ -17,6 +17,8 @@ test("agent socket schemas accept lifecycle, transcript, and scope-retirement ev
     { t: "session-id", id: "native-1", resumable: true },
     { t: "turn-status", state: "retrying", message: "Connection lost.", attempt: 1, nextAt: 4000 },
     { t: "turn-status", state: "active" },
+    { t: "turn-changes", turnId: "t1", files: [{ path: "/p/a.md", change: "edited", additions: 1, deletions: 0 }] },
+    { t: "turn-changes", turnId: "t2", promptTurnId: "11111111-2222-4333-8444-555555555555", files: [{ path: "/p/a.md", change: "edited", additions: 1, deletions: 0 }] },
     { t: "text", delta: "hello" },
     { t: "exit", message: "Not logged in", failure: { kind: "auth-expired" } },
     { t: "exit", message: "Update StashBase", failure: { kind: "app-outdated" } },

@@ -250,6 +250,7 @@ type AgentSessionStateEvent =
        *  land after the next turn has started. */
       kind: 'turn-changed';
       turnId: string;
+      promptTurnId?: string | undefined;
       files: readonly AgentTurnChangedFile[];
       incomplete?: true;
     }
@@ -316,6 +317,7 @@ type AgentSessionLocalAction =
   | {
       kind: 'submit-prompt';
       id: string;
+      promptTurnId?: string | undefined;
       text: string;
       context: AgentContextItem[];
       at: number;

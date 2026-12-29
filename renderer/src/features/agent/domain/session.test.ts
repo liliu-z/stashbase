@@ -59,6 +59,66 @@ describe('Agent session domain', () => {
     expect(idle.transcript.at(-1)?.id).toBe('turn-changes-t1');
   });
 
+  it('places a late turn-changes card on its exact originating turn via promptTurnId even after later turns settle', () => {
+    const files = [
+      { additions: 1, change: 'edited' as const, deletions: 0, path: '/project/Research/plan.md' },
+    ];
+    const live = {
+      ...createAgentSessionState({
+        agent: 'stashbase',
+        id: 'chat-1',
+        scope: { kind: 'folder', path: '/project/Research' },
+      }),
+      connection: { kind: 'live' as const, turn: null },
+    };
+    const turn1 = transitionAgentSession(live, {
+      at: 1,
+      context: [],
+      id: 'u1',
+      kind: 'submit-prompt',
+      promptTurnId: '11111111-2222-4333-8444-555555555555',
+      text: 'Edit the plan',
+    });
+    const turn1Reply = transitionAgentSession(turn1, {
+      delta: 'Done.',
+      id: 'a1',
+      kind: 'append-text',
+    });
+    const turn1Settled = transitionAgentSession(turn1Reply, {
+      at: 2,
+      isError: false,
+      kind: 'settle-turn',
+    });
+    const turn2 = transitionAgentSession(turn1Settled, {
+      at: 3,
+      context: [],
+      id: 'u2',
+      kind: 'submit-prompt',
+      promptTurnId: '22222222-3333-4444-8555-666666666666',
+      text: 'Quick question',
+    });
+    const turn2Settled = transitionAgentSession(turn2, {
+      at: 4,
+      isError: false,
+      kind: 'settle-turn',
+    });
+
+    // Turn 1's report arrives after Turn 2 has already settled (idle connection).
+    const recorded = transitionAgentSession(turn2Settled, {
+      files,
+      kind: 'turn-changed',
+      promptTurnId: '11111111-2222-4333-8444-555555555555',
+      turnId: 't1',
+    });
+
+    expect(recorded.transcript.map((block) => block.id)).toEqual([
+      'u1',
+      'a1',
+      'turn-changes-t1',
+      'u2',
+    ]);
+  });
+
   it('treats only an identity-free empty transcript as reusable', () => {
     const session = createAgentSessionState({
       agent: 'stashbase',

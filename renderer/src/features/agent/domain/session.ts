@@ -225,6 +225,7 @@ export function transitionAgentSession(
         transcript: appendBlock(state.transcript, {
           at: action.at,
           ...(action.context.length > 0 ? { context: action.context } : {}),
+          ...(action.promptTurnId ? { promptTurnId: action.promptTurnId } : {}),
           id: action.id,
           kind: 'user',
           text: action.text,

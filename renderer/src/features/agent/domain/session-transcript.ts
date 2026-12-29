@@ -79,6 +79,8 @@ export type AgentTranscriptBlock =
   | {
       kind: 'user';
       id: string;
+      /** Client correlation id sent with this prompt, for placing late turn reports. */
+      promptTurnId?: string | undefined;
       text: string;
       /** Accepted into an existing turn rather than starting another one. */
       followUp?: boolean | undefined;
@@ -262,13 +264,19 @@ export function recordFileChange(
 
 /**
  * Records what turn `turnId` changed. The host rescans the folder after the
- * turn ends, so this can arrive after the next prompt was already sent; the
- * card then goes before that prompt, beside the turn it describes. Recording
- * twice is as safe as once.
+ * turn ends, so this can arrive after later turns have already started or even
+ * settled. When `promptTurnId` matches the originating prompt, the card is
+ * placed at the end of that exact turn; otherwise it falls back to inserting
+ * before the currently active prompt. Recording twice is as safe as once.
  */
 export function recordTurnChanges(
   transcript: AgentTranscriptBlock[],
-  changes: { turnId: string; files: readonly AgentTurnChangedFile[]; incomplete?: true },
+  changes: {
+    turnId: string;
+    promptTurnId?: string | undefined;
+    files: readonly AgentTurnChangedFile[];
+    incomplete?: true;
+  },
   nextPromptId: string | null,
 ): AgentTranscriptBlock[] {
   const id = `turn-changes-${changes.turnId}`;
@@ -280,6 +288,23 @@ export function recordTurnChanges(
     kind: 'turn-changes',
     turnId: changes.turnId,
   };
+  if (changes.promptTurnId) {
+    const ownerIndex = transcript.findLastIndex(
+      (entry) => entry.kind === 'user' && entry.promptTurnId === changes.promptTurnId,
+    );
+    if (ownerIndex >= 0) {
+      let nextTurnIndex = -1;
+      for (let i = ownerIndex + 1; i < transcript.length; i += 1) {
+        const entry = transcript[i];
+        if (entry?.kind === 'user' && !entry.followUp) {
+          nextTurnIndex = i;
+          break;
+        }
+      }
+      if (nextTurnIndex < 0) return [...transcript, block];
+      return [...transcript.slice(0, nextTurnIndex), block, ...transcript.slice(nextTurnIndex)];
+    }
+  }
   const index =
     nextPromptId === null
       ? -1

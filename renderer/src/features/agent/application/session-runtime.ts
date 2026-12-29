@@ -139,9 +139,10 @@ export function createAgentSessionRuntime({
     )
       return false;
     const titleHint = promptTitleHint(current, prompt);
+    const correlation = usage.correlation();
     const sent = transport.send({
       kind: 'prompt',
-      ...usage.correlation(),
+      ...correlation,
       ...attachmentFields(current.agent, prompt.context),
       skill: prompt.skill?.id ?? null,
       text: prompt.wire,
@@ -158,6 +159,7 @@ export function createAgentSessionRuntime({
     transition({
       at: Date.now(),
       ...(titleHint ? { titleHint } : {}),
+      ...(correlation.telemetryTurnId ? { promptTurnId: correlation.telemetryTurnId } : {}),
       context: prompt.context,
       id: blockId,
       text: prompt.skill ? `/${prompt.skill.label} ${prompt.display}`.trimEnd() : prompt.display,

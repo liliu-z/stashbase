@@ -370,6 +370,11 @@ test('trackAgentTurns forwards created root AGENTS.md and telemetryTurnId to onT
     files: [{ path: agentsPath, change: 'created' }],
     turnId: telemetryTurnId,
   });
+  const wireReport = agentServerEventSchema.parse(
+    JSON.parse(await until(() => ws.sent.find((raw) => raw.includes('"turn-changes"')))),
+  );
+  assert.equal(wireReport.t, 'turn-changes');
+  assert.equal(wireReport.promptTurnId, telemetryTurnId);
 });
 
 function parseTurnChanges(ws: { sent: string[] }) {
