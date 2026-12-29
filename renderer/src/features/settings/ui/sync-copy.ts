@@ -1,5 +1,13 @@
 /** Localized Cloud Sync controls, statuses and user-facing recovery reasons. */
 const zh: Record<string, string> = {
+  'Review local sharing exposure before continuing.': '请先审核本地分享范围，再继续操作。',
+  'The reviewed local changes changed. Review the folder again before continuing.':
+    '已审核的本地修改发生变化，请重新审核文件夹后继续。',
+  'Checking local sharing scope…': '正在检查本地分享范围…',
+  'Unable to check local sharing scope. Retry before continuing.':
+    '无法检查本地分享范围，请重试后继续。',
+  'Local sharing scope is unknown. More files may become visible when this device syncs.':
+    '本地分享范围未知。此设备同步时，可能有更多文件对读者可见。',
   'Update requested. Review the current cloud files again after synchronization.':
     '已请求更新。同步完成后请重新审核当前云端文件。',
   'Review the current cloud files again after synchronization.':
@@ -100,7 +108,8 @@ const zh: Record<string, string> = {
     '符合条件的已审核文件上传后可能向任何获得链接的人公开。',
   'Restoring an eligible original may make that version visible to anyone with the link. Generated recovery copies are excluded.':
     '恢复符合条件的原件时，该版本可能向任何获得链接的人公开。自动生成的恢复副本将被排除。',
-  'Unpublishing revokes any active sharing link.': '取消发布会撤销所有当前有效的分享链接。',
+  'Remove from Cloud immediately denies new reader requests for any active sharing link.':
+    '从云端移除后，所有当前有效的分享链接将立即拒绝新的读者请求。',
   'This sharing format scope requires an updated app.': '此分享文件格式范围要求升级应用。',
   'Confirm version restore': '确认恢复版本',
   'Reviewed cloud version': '已审核云端版本',
@@ -193,8 +202,8 @@ const zh: Record<string, string> = {
   'Unable to check synced projects. Try again online.': '无法检查已同步项目，请联网重试。',
   Unknown: '未知',
   'Remove from Cloud': '从云端移除',
-  'Removing from Cloud ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued file links may last up to 15 minutes.':
-    '从云端移除后，所有设备及关联聊天项目均无法访问云端文件。本地文件、待处理编辑和聊天记录仍保留。已签发的文件链接可能继续有效最多 15 分钟。',
+  'Removing from Cloud ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued private signed file URLs may last up to 15 minutes.':
+    '从云端移除后，所有设备及关联聊天项目均无法访问云端文件。本地文件、待处理编辑和聊天记录仍保留。已签发的私有文件签名链接可能继续有效最多 15 分钟。',
   'Update now': '立即更新',
   Upgrade: '升级',
   'cloud files are missing or unverified locally.': '个云端文件在本地缺失或未经验证。',
@@ -360,6 +369,10 @@ const reasons: Record<string, string> = {
   throttled: 'Transfer temporarily limited. Pending work will resume when available.',
   sync_precondition_failed:
     'The reviewed project changed. Review its latest files and local coverage before removing it from Cloud.',
+  share_precondition_failed: 'Sharing changed. Review the current status and confirm again.',
+  transfer_review_required: 'Review local sharing exposure before continuing.',
+  transfer_review_changed:
+    'The reviewed local changes changed. Review the folder again before continuing.',
   'preview-expired': 'The reviewed project changed. Review the folder again before continuing.',
   'publication-review-required':
     'Cloud project creation needs review. Review this folder and synced projects again.',

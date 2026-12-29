@@ -17,7 +17,7 @@ export function SyncRecoveryReview({
   sharePort?: SharePort | undefined;
   shareTarget?: ShareTarget | undefined;
   busy: boolean;
-  confirm(): void;
+  confirm(sharingFingerprint?: string): void;
 }) {
   return (
     <SettingsGroup title={t('Review local-only files')}>
@@ -49,7 +49,7 @@ export function SyncRecoveryReview({
               )}
             </ShareExposureReview>
           ) : (
-            <Button disabled={busy} onClick={confirm}>
+            <Button disabled={busy} onClick={() => confirm()}>
               {t('Accept reviewed files')}
             </Button>
           )}

@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { cleanup, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
@@ -17,14 +18,17 @@ import { ShareExposureReview } from './share-exposure-review';
 import { ShareOwnerPanel } from './share-owner-panel';
 import { SyncPanel } from './sync-panel';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  onlineManager.setOnline(true);
+});
 
 function sharingFixture(initiallyActive = false) {
   const timestamp = '2026-12-26T12:00:00Z';
   const status = (generation: string, active: boolean): ShareOwnerState => ({
     available: true,
     account: 'writer@example.test',
-    checkedAt: timestamp,
+    checkedAt: new Date().toISOString(),
     status: {
       generation,
       grant: active ? 'active' : 'private',
@@ -300,6 +304,12 @@ it('reviews pending eligible files before an Update now requested from the share
   };
   const api: SyncSettingsPort = {
     share: fixture.port,
+    transferReview: vi.fn().mockResolvedValue({
+      reviewId: 'transfer-review',
+      complete: true,
+      skippedCount: 0,
+      candidates: { count: 2, paths: ['drafts/chapter.md'] },
+    }),
     status: vi.fn().mockResolvedValue(status),
     preview: vi.fn(),
     history: vi.fn(),
@@ -329,7 +339,7 @@ it('reviews pending eligible files before an Update now requested from the share
     expect(api.mutate).toHaveBeenCalledWith(
       root,
       scope,
-      { action: 'refresh' },
+      { action: 'refresh', transferReviewId: 'transfer-review', sharingFingerprint: 'active:1:1' },
       expect.any(AbortSignal),
     ),
   );
@@ -392,4 +402,141 @@ it('updates immediately and requests a fresh review with no pending local change
   await user.click(await screen.findByRole('button', { name: 'Replace link' }));
   await screen.findByRole('button', { name: 'Confirm replacement' });
   expect(fixture.port.review).toHaveBeenCalledTimes(2);
+});
+
+it('settles a cold offline sharing check and permits the existing explicit local decision', async () => {
+  onlineManager.setOnline(false);
+  const fixture = sharingFixture();
+  vi.mocked(fixture.port.status).mockRejectedValue(new Error('offline'));
+  const confirm = vi.fn();
+  withQueryClient(
+    <ShareExposureReview
+      port={fixture.port}
+      target={fixture.target}
+      busy={false}
+      description="Review local changes"
+      candidateCoverageUnknown
+    >
+      {(verify, checking) => (
+        <button disabled={checking} onClick={() => verify(confirm)}>
+          Continue
+        </button>
+      )}
+    </ShareExposureReview>,
+  );
+  await screen.findByText(
+    'Local sharing scope is unknown. More files may become visible when this device syncs.',
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Continue' }).hasAttribute('disabled')).toBe(false),
+  );
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('unknown:::'));
+});
+
+it('clears a rejected pending outcome at the same generation when the owner checks again', async () => {
+  const fixture = sharingFixture();
+  fixture.setState({
+    ...fixture.status('0', false),
+    stale: true,
+    pending: { action: 'enable', generation: '0' },
+  });
+  withQueryClient(
+    <ShareOwnerPanel port={fixture.port} target={fixture.target} name="Cloud library" />,
+  );
+  const recheck = await screen.findByRole('button', { name: 'Recheck sharing' });
+  fixture.setState(fixture.status('0', false));
+  await userEvent.setup().click(recheck);
+  expect(
+    (await screen.findByRole('button', { name: 'Review files and create link' })).hasAttribute(
+      'disabled',
+    ),
+  ).toBe(false);
+});
+
+it('forwards the reviewed sharing state for both local recovery and original history restore', async () => {
+  const fixture = sharingFixture(true);
+  const root = '/local/cloud-library';
+  const scope = 'scope';
+  const recovery = [{ path: 'local.md', digest: 'fixture-digest' }];
+  const status: SyncStatusView = {
+    available: true,
+    sharingAvailable: true,
+    accountGeneration: fixture.target.accountGeneration,
+    scope,
+    account: 'writer@example.test',
+    binding: { project: fixture.target.project, status: 'needs-attention', recovery },
+  };
+  const api: SyncSettingsPort = {
+    share: fixture.port,
+    status: vi.fn().mockResolvedValue(status),
+    preview: vi.fn(),
+    history: vi.fn().mockResolvedValue({
+      versions: [
+        {
+          path: 'notes.md',
+          versionId: 'version-id',
+          version: '1',
+          size: 12,
+          createdAt: '2026-12-26T12:00:00Z',
+          expiresAt: '2026-12-27T12:00:00Z',
+        },
+      ],
+      currentVersion: '2',
+      nextCursor: null,
+    }),
+    usage: vi.fn(),
+    mutate: vi.fn().mockResolvedValue(undefined),
+  };
+  withQueryClient(
+    <SyncPanel
+      root={root}
+      api={api}
+      status={status}
+      refresh={vi.fn()}
+      onManage={vi.fn()}
+      onUpgrade={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Accept reviewed files' }));
+  await waitFor(() =>
+    expect(api.mutate).toHaveBeenCalledWith(
+      root,
+      scope,
+      {
+        action: 'recover',
+        reviewed: recovery,
+        sharingFingerprint: 'active:1:1',
+      },
+      expect.any(AbortSignal),
+    ),
+  );
+  const history = screen.getByRole('region', { name: '30-day history' });
+  await user.type(
+    within(history).getByRole('textbox', { name: 'Project-relative file path' }),
+    'notes.md',
+  );
+  const fileBrowse = within(history).getAllByRole('button', { name: 'Browse' })[1];
+  if (!fileBrowse) throw new Error('File history browse unavailable');
+  await user.click(fileBrowse);
+  await user.click(await within(history).findByRole('button', { name: 'Restore' }));
+  const confirm = await within(history).findByRole('button', { name: 'Confirm restore' });
+  await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(api.mutate).toHaveBeenCalledWith(
+      root,
+      scope,
+      {
+        action: 'restore',
+        relative: 'notes.md',
+        versionId: 'version-id',
+        expectedVersion: '2',
+        copy: false,
+        sharingFingerprint: 'active:1:1',
+      },
+      expect.any(AbortSignal),
+    ),
+  );
 });

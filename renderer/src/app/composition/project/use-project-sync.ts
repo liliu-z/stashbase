@@ -9,6 +9,8 @@ import {
   syncStatusLabel,
   quotaDimensions,
   useAccountView,
+  useShareState,
+  latestShareEvidence,
   type SyncSettingsPort,
 } from '@/features/settings/public';
 import type { ProjectSyncRows } from '@/features/workspace/public';
@@ -29,45 +31,28 @@ export function useProjectSync(
       api?.summaries?.(signal) ??
       Promise.resolve({ available: false, accountGeneration: null, projects: [] }),
     enabled: Boolean(account && api?.summaries),
+    networkMode: 'always',
     refetchInterval: (query) => (query.state.data?.available === false ? false : 3000),
     retry: false,
   });
   const active = summaries.data?.projects.find((project) => project.root === activeRoot);
   const activeBinding = active?.binding;
-  const activeShare = useQuery({
-    queryKey: [
-      'file-sync',
-      'share-exposure',
-      generation,
-      active?.root,
-      active?.scope,
-      activeBinding?.project,
-    ],
-    queryFn: ({ signal }) => {
-      if (!api?.share || !active || !activeBinding?.project || typeof generation !== 'string')
-        throw new Error('scope-changed');
-      return api.share.status(
-        {
-          accountGeneration: generation,
-          project: activeBinding.project,
-          root: active.root,
-          scope: active.scope,
-        },
-        signal,
-      );
+  const activeShare = useShareState(
+    api?.share,
+    {
+      accountGeneration: generation ?? '',
+      project: activeBinding?.project ?? '',
+      root: active?.root,
+      scope: active?.scope,
     },
-    enabled: Boolean(
+    Boolean(
       typeof generation === 'string' &&
       summaries.data?.sharingAvailable &&
       summaries.data.accountGeneration === generation &&
-      api?.share &&
       activeBinding?.project &&
       !activeBinding.foreign,
     ),
-    refetchOnWindowFocus: true,
-    staleTime: 30_000,
-    retry: false,
-  });
+  );
   const current = useRef(generation);
   current.current = generation;
   const signalFor = useRequestSignals();
@@ -104,6 +89,9 @@ export function useProjectSync(
             root: project.root,
             accountGeneration: generation,
             ...(mode ? { mode } : {}),
+            ...(binding?.project && (mode === 'share' || mode === 'resume' || mode === 'refresh')
+              ? { project: binding.project }
+              : {}),
           });
       };
       const run = (action: 'resume' | 'pause' | 'refresh') => {
@@ -137,9 +125,16 @@ export function useProjectSync(
           await api.mutate(project.root, key, { action }, signal);
         };
         void execute()
-          .catch(() => {
-            if (!signal.aborted && current.current === generation)
-              failed.current.set(project.root, key);
+          .catch((cause) => {
+            if (signal.aborted || current.current !== generation) return;
+            if (
+              (action === 'resume' || action === 'refresh') &&
+              supportsShare &&
+              cause instanceof Error &&
+              cause.message === 'transfer_review_required'
+            )
+              open(action);
+            else failed.current.set(project.root, key);
           })
           .finally(() => {
             if (inFlight.current.get(project.root) === signal) {
@@ -160,18 +155,31 @@ export function useProjectSync(
         !binding.foreign,
       );
       const share =
-        project.root === activeRoot ? (activeShare.data ?? binding?.share) : binding?.share;
+        project.root === activeRoot
+          ? latestShareEvidence(activeShare.state, binding?.share)
+          : binding?.share;
       const canManageShare = supportsShare && share?.available !== false;
       const shareDescription =
-        canManageShare && (share?.pending || share?.status?.grant === 'active')
+        canManageShare &&
+        (share?.pending ||
+          share?.stale ||
+          share?.status?.grant === 'active' ||
+          (project.root === activeRoot && !share?.status))
           ? [
               t(
-                share?.stale ||
-                  share?.pending ||
-                  (activeShare.isError && project.root === activeRoot)
+                share?.stale || share?.pending || !share?.status
                   ? 'Sharing status unknown'
                   : 'Anyone with the link · View only',
               ),
+              (share?.stale || share?.pending) &&
+                share?.status &&
+                t('Last known state') +
+                  ' · ' +
+                  t(
+                    share.status.grant === 'active'
+                      ? 'Anyone with the link · View only'
+                      : 'Private',
+                  ),
               share?.checkedAt &&
                 t('Last checked') + ' ' + new Date(share.checkedAt).toLocaleString(),
             ]

@@ -71,7 +71,10 @@ export function SyncPublishReview({
     project && (!chosen || (chosen.boundRoot && chosen.boundRoot !== root)),
   );
   const mustSelect = connectOnly;
-  const controls = (verify: (confirm: () => void) => void, checking: boolean) => (
+  const controls = (
+    verify: (confirm: (sharingFingerprint?: string) => void) => void,
+    checking: boolean,
+  ) => (
     <div className="flex flex-wrap gap-2">
       <Button variant="secondary" disabled={busy} onClick={onCancel}>
         {t('Cancel')}
@@ -87,11 +90,12 @@ export function SyncPublishReview({
           (changedIntent && !newDecision)
         }
         onClick={() =>
-          verify(() =>
+          verify((sharingFingerprint) =>
             onSubmit({
               action: 'enable',
               previewId: preview.previewId,
               selection: project ? { project } : { name: name.trim() },
+              ...(sharingFingerprint === undefined ? {} : { sharingFingerprint }),
               ...(changedIntent && newDecision ? { discardPending: true } : {}),
             }),
           )
@@ -263,6 +267,7 @@ export function SyncPublishReview({
               )}
               busy={busy}
               candidates={preview.shareCandidates}
+              candidateCoverageUnknown={!preview.shareCandidates}
             >
               {(verify, checking) => controls(verify, checking)}
             </ShareExposureReview>

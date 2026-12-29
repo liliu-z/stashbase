@@ -1,9 +1,14 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
 import type { SettingsCommand } from '@/app/composition/commands/use-workspace-commands';
-import { AccountProvider, type SyncSettingsPort } from '@/features/settings/public';
+import {
+  AccountProvider,
+  latestShareEvidence,
+  type SyncSettingsPort,
+} from '@/features/settings/public';
 import { accountPort, SIGNED_IN_ACCOUNT, TEST_GENERATION } from '@/test/fakes/settings';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
 
@@ -21,7 +26,7 @@ function mount(sharing = false) {
   const ownerStatus = vi.fn<NonNullable<SyncSettingsPort['share']>['status']>().mockResolvedValue({
     available: true,
     account: 'owner@example.invalid',
-    checkedAt: '2026-12-26T10:00:00Z',
+    checkedAt: new Date().toISOString(),
     status: {
       generation: '1',
       grant: 'active',
@@ -214,12 +219,68 @@ it('shows a scoped link indicator and routes resume through the reviewed device 
     root: other,
     accountGeneration: TEST_GENERATION,
     mode: 'share',
+    project: 'cloud-two',
   });
   act(() => result.current.rows?.get(other)?.toggle?.run());
   expect(openProjectSync).toHaveBeenLastCalledWith({
     root: other,
     accountGeneration: TEST_GENERATION,
     mode: 'resume',
+    project: 'cloud-two',
   });
   expect(mutate).not.toHaveBeenCalled();
+});
+
+it('refreshes the open paused project grant at the active and idle cadences without starting transfers', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  try {
+    const fixture = mount(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toContain(
+      'Anyone with the link',
+    );
+    const active = await fixture.ownerStatus.mock.results[0]?.value;
+    if (!active?.status) throw new Error('Missing fixture status');
+    fixture.ownerStatus.mockResolvedValue({
+      ...active,
+      checkedAt: new Date().toISOString(),
+      status: { ...active.status, generation: '2', grant: 'private', scopeVersion: null },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_100);
+    });
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toBeUndefined();
+
+    focusManager.setFocused(false);
+    fixture.ownerStatus.mockResolvedValue({
+      ...active,
+      checkedAt: new Date().toISOString(),
+      status: { ...active.status, generation: '3' },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_100);
+    });
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toContain(
+      'Anyone with the link',
+    );
+    expect(fixture.mutate).not.toHaveBeenCalled();
+    fixture.unmount();
+  } finally {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  }
+});
+
+it('keeps a later failed status ahead of an earlier summary with the same successful check time', async () => {
+  const fixture = mount(true);
+  await waitFor(() => expect(fixture.ownerStatus).toHaveBeenCalled());
+  const known = await fixture.ownerStatus.mock.results[0]?.value;
+  if (!known?.status) throw new Error('Missing fixture status');
+  const earlier = { ...known, observedAt: '2026-12-26T10:00:00Z' };
+  const later = { ...earlier, stale: true, observedAt: '2026-12-26T10:00:01Z' };
+  expect(latestShareEvidence(later, earlier)).toBe(later);
+  expect(latestShareEvidence(earlier, later)).toBe(later);
 });

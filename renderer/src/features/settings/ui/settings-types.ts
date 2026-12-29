@@ -39,7 +39,9 @@ export interface SettingsProps {
         available?: boolean | undefined;
         initialProject?: string | undefined;
         initialMode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
-        onOpenProject?: ((root: string, project?: string) => void) | undefined;
+        onOpenProject?:
+          | ((root: string, project?: string, mode?: 'share' | 'resume') => void)
+          | undefined;
         targetGeneration?: string | null | undefined;
         accountGeneration?: string | null | undefined;
         accountScoped?: boolean | undefined;

@@ -48,9 +48,16 @@ function definiteRejection(error: unknown) {
 export class ProjectShareService {
   private readonly cache = new Map<string, ShareOwnerState>();
   private readonly revisions = new Map<string, number>();
+  private readonly statusRequests = new Map<string, number>();
+  private readonly completedStatusRequests = new Map<string, number>();
   private readonly reviews = new Map<string, Review>();
+  private lastObservation = 0;
   constructor(private readonly directory: string, private readonly transport: HostedSyncTransport) {}
 
+  private observed(state: ShareOwnerState): ShareOwnerState {
+    this.lastObservation = Math.max(Date.now(), this.lastObservation + 1);
+    return { ...state, observedAt: new Date(this.lastObservation).toISOString() };
+  }
   private key(context: Pick<Context, "account" | "epoch" | "project">) {
     return JSON.stringify([context.account, context.epoch, context.project]);
   }
@@ -69,7 +76,9 @@ export class ProjectShareService {
     return writeFileAtomicAsync(file, JSON.stringify(pending ?? null), { mode: 0o600, durable: true });
   }
   cached(account: string, epoch: string, project: string) {
-    return this.cache.get(this.key({ account, epoch, project }));
+    const state = this.cache.get(this.key({ account, epoch, project }));
+    return state?.checkedAt && Date.now() - Date.parse(state.checkedAt) > 180_000
+      ? { ...state, stale: true } : state;
   }
   invalidate(account: string, epoch: string, project: string) {
     const key = this.key({ account, epoch, project });
@@ -88,20 +97,35 @@ export class ProjectShareService {
     context.check();
     if (this.revision(context) !== revision) throw changed();
   }
-  private async confirmed(context: Context, status: ShareStatus, revision: number) {
+  private async confirmed(context: Context, status: ShareStatus, revision: number, request?: number) {
     const file = this.journal(context);
     return withProjectPathLock([{ path: file, kind: "entry" }], async () => {
       this.checkRevision(context, revision);
+      const key = this.key(context);
+      const supersedingState = () => {
+        const prior = this.cache.get(key);
+        if (prior?.status && newer(prior.status.generation, status.generation)) return prior;
+        if (request !== undefined && (this.completedStatusRequests.get(key) ?? 0) > request &&
+          prior && (prior.stale || !prior.status || !newer(status.generation, prior.status.generation)))
+          return prior;
+      };
+      // A successful higher cloud generation supersedes a lower generation
+      // even if its request started earlier. A later failed check stays unknown.
+      const superseding = supersedingState();
+      if (request !== undefined) {
+        this.completedStatusRequests.set(key, Math.max(request, this.completedStatusRequests.get(key) ?? 0));
+      }
+      if (superseding) return superseding;
       let pending = this.pending(file);
       if (pending && newer(status.generation, pending.generation)) {
         await this.writePending(file, undefined);
         this.checkRevision(context, revision);
         pending = undefined;
       }
-      const state: ShareOwnerState = { available: true, account: context.email, status, checkedAt: new Date().toISOString(), ...(pending ? { pending } : {}) };
-      const prior = this.cache.get(this.key(context));
-      if (prior?.status && newer(prior.status.generation, status.generation)) throw changed();
-      this.cache.set(this.key(context), state);
+      const latest = supersedingState();
+      if (latest) return latest;
+      const state = this.observed({ available: true, account: context.email, status, checkedAt: new Date().toISOString(), ...(pending ? { pending } : {}) });
+      this.cache.set(key, state);
       return state;
     });
   }
@@ -109,19 +133,24 @@ export class ProjectShareService {
     const revision = this.revision(context);
     const check = () => this.checkRevision(context, revision);
     const key = this.key(context);
+    const request = (this.statusRequests.get(key) ?? 0) + 1;
+    this.statusRequests.set(key, request);
     try {
-      const status = await this.transport.shareStatus(context.account, context.project, AbortSignal.timeout(30_000), check);
-      return await this.confirmed(context, status, revision);
+      const status = await this.transport.shareStatus(context.account, context.project, AbortSignal.timeout(12_000), check);
+      check();
+      return await this.confirmed(context, status, revision, request);
     } catch (error) {
       check();
       const prior = this.cache.get(key);
+      if ((this.completedStatusRequests.get(key) ?? 0) > request && prior) return prior;
+      this.completedStatusRequests.set(key, request);
       const pending = this.pending(this.journal(context));
       // A missing route differs from a project-specific denial and an outage.
       const absent = error instanceof RemoteSyncError && error.httpStatus === 404 &&
         (error.code === "not_found" || error.code === "invalid-response");
-      const state: ShareOwnerState = absent && !prior?.status && !pending
+      const state = this.observed(absent && !prior?.status && !pending
         ? { available: false, account: context.email }
-        : { available: true, account: context.email, stale: true, ...(prior?.status ? { status: prior.status, checkedAt: prior.checkedAt } : {}), ...(pending ? { pending } : {}) };
+        : { available: true, account: context.email, stale: true, ...(prior?.status ? { status: prior.status, checkedAt: prior.checkedAt } : {}), ...(pending ? { pending } : {}) });
       this.cache.set(key, state);
       return state;
     }
@@ -180,6 +209,13 @@ export class ProjectShareService {
     const generation = input.action === "stop" ? input.generation : review!.pin.generation;
     const action = input.action;
     if (review && review.pin.scopeVersion !== approvedScopeVersion) throw new RemoteSyncError("share_scope_unsupported");
+    if (action === "replace") {
+      const latest = await this.status(context);
+      context.check();
+      if (latest.stale || latest.status?.scopeVersion !== approvedScopeVersion ||
+        latest.status.generation !== generation) throw new RemoteSyncError("share_scope_unsupported");
+      this.requireReview(context, input.reviewId);
+    }
     const file = this.journal(context);
     const intent: SharePending = { action, generation };
     const { prior, revision } = await withProjectPathLock([{ path: file, kind: "entry" }], async () => {
@@ -192,7 +228,7 @@ export class ProjectShareService {
       this.revisions.set(key, revision);
       await this.writePending(file, intent);
       const previous = this.cache.get(key);
-      this.cache.set(key, { ...previous, available: true, account: context.email, stale: true, pending: intent });
+      this.cache.set(key, this.observed({ ...previous, available: true, account: context.email, stale: true, pending: intent }));
       return { prior, revision };
     });
     const check = () => {
@@ -212,9 +248,11 @@ export class ProjectShareService {
       check();
       if (!newer(result.generation, generation)) throw new RemoteSyncError("invalid-response");
       const status = await this.transport.shareStatus(context.account, context.project, signal, check);
-      await this.confirmed(context, status, revision);
+      const confirmed = await this.confirmed(context, status, revision);
       check();
-      if (status.generation !== result.generation || status.grant !== (action === "stop" ? "private" : "active")) throw changed();
+      if (confirmed.stale || confirmed.pending || confirmed.status?.generation !== result.generation ||
+        confirmed.status.grant !== (action === "stop" ? "private" : "active") ||
+        (action !== "stop" && confirmed.status.scopeVersion !== approvedScopeVersion)) throw changed();
       if ("reviewId" in input) this.reviews.delete(input.reviewId);
       return result;
     } catch (error) {
@@ -242,11 +280,16 @@ export class ProjectShareService {
         const revision = this.revision(context);
         const check = () => this.checkRevision(context, revision);
         const signal = AbortSignal.timeout(30_000);
+        const before = await this.transport.shareStatus(context.account, context.project, signal, check);
+        if (before.scopeVersion !== approvedScopeVersion || before.generation !== input.generation || before.grant !== "active")
+          throw new RemoteSyncError("share_scope_unsupported");
         const result = await this.transport.shareCopy(context.account, context.project, input.generation, signal, check);
         const status = await this.transport.shareStatus(context.account, context.project, signal, check);
         const state = await this.confirmed(context, status, revision);
         check();
-        if (state.pending || result.generation !== input.generation || status.generation !== input.generation || status.grant !== "active") throw changed();
+        if (state.stale || state.pending || result.generation !== input.generation ||
+          state.status?.generation !== input.generation || state.status.grant !== "active" ||
+          state.status.scopeVersion !== approvedScopeVersion) throw changed();
         return result;
       }
     }

@@ -7,6 +7,7 @@ import {
 import type { HttpClient } from '@/platform/http/client';
 import {
   syncStatusSchema,
+  syncTransferReviewSchema,
   syncSummariesSchema,
   syncPreviewSchema,
   syncUsageSchema,
@@ -142,6 +143,11 @@ export function createSyncSettingsAdapter(http: HttpClient, registered = false):
       return syncAgentReferenceSchema.parse(
         await request(root, { action: 'agent-reference', relative }, signal, scope),
       ).reference;
+    },
+    async transferReview(root, scope, signal) {
+      return syncTransferReviewSchema.parse(
+        await request(root, { action: 'transfer-review' }, signal, scope),
+      );
     },
     async status(root, signal) {
       return syncStatusSchema.parse(await request(root, { action: 'status' }, signal));

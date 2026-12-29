@@ -18,7 +18,12 @@ import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { SettingsGroup, SettingsList, SettingsPane, SettingsRow } from './rows';
 import { ShareOwnerPanel } from './share-owner-panel';
 import { SyncAgentPanel } from './sync-agent-panel';
-import { requiresReviewedTransfer, localShareWarning, SyncBatchReview } from './sync-batch-review';
+import {
+  requiresReviewedTransfer,
+  localShareWarning,
+  SyncBatchReview,
+  SyncPendingDetails,
+} from './sync-batch-review';
 import { syncText as t, syncReason, syncStatusLabel } from './sync-copy';
 import { SyncHistoryPanel } from './sync-history-panel';
 import { SyncPublishReview } from './sync-publish-review';
@@ -48,7 +53,7 @@ export function SyncPanel({
 }) {
   const [preview, setPreview] = useState<SyncPreview | null>(null);
   const [connectOnly, setConnectOnly] = useState(
-    initialMode === 'connect' || Boolean(initialProject),
+    initialMode === 'connect' || (initialMode === undefined && Boolean(initialProject)),
   );
   const [usage, setUsage] = useState<SyncUsage | null>(null);
   const [usageCheckedAt, setUsageCheckedAt] = useState<string>();
@@ -143,24 +148,38 @@ export function SyncPanel({
       await mutate(action, signal);
     });
   const reviewBatch = (action: 'resume' | 'refresh') => {
-    if (
-      !shareTarget ||
-      binding?.share?.available === false ||
-      !requiresReviewedTransfer(binding, action)
-    )
-      return false;
+    if (!shareTarget || !requiresReviewedTransfer(binding, action)) return false;
     setBatchAction(action);
     return true;
   };
+  const runTransfer = async (action: 'resume' | 'refresh', signal: AbortSignal) => {
+    try {
+      await mutate({ action }, signal);
+      return !signal.aborted;
+    } catch (cause) {
+      if (
+        !signal.aborted &&
+        shareTarget &&
+        cause instanceof Error &&
+        cause.message === 'transfer_review_required'
+      ) {
+        setBatchAction(action);
+        return false;
+      }
+      throw cause;
+    }
+  };
   const transfer = (action: 'resume' | 'refresh') => {
-    if (!reviewBatch(action)) command({ action });
+    if (!reviewBatch(action))
+      void perform(async (signal) => {
+        await runTransfer(action, signal);
+      });
   };
   const updateForShareReview = async () => {
-    if (reviewBatch('refresh')) return false;
+    if (reviewBatch(binding?.status === 'paused' ? 'resume' : 'refresh')) return false;
     let completed = false;
     await perform(async (signal) => {
-      await mutate({ action: 'refresh' }, signal);
-      completed = !signal.aborted;
+      completed = await runTransfer('refresh', signal);
     });
     return completed;
   };
@@ -184,7 +203,9 @@ export function SyncPanel({
       !status.detached &&
       (initialMode === 'publish' || initialMode === 'connect' || initialProject)
     ) {
-      loadPreview(initialMode === 'connect' || Boolean(initialProject));
+      loadPreview(
+        initialMode === 'connect' || (initialMode === undefined && Boolean(initialProject)),
+      );
     }
   });
   useEffect(() => {
@@ -245,13 +266,22 @@ export function SyncPanel({
           action={batchAction}
           port={sharePort}
           target={shareTarget}
-          candidates={binding.shareCandidates}
+          api={api}
           busy={busy}
           detail={localWarning}
           cancel={() => setBatchAction(undefined)}
-          confirm={() => {
-            command({ action: batchAction });
+          confirm={(transferReviewId, sharingFingerprint) => {
+            const target = shareTarget;
+            const action = batchAction;
             setBatchAction(undefined);
+            void perform((signal) =>
+              api.mutate(
+                root,
+                target.scope ?? '',
+                { action, transferReviewId, sharingFingerprint },
+                AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+              ),
+            );
           }}
         />
       )}
@@ -272,8 +302,9 @@ export function SyncPanel({
             target={shareTarget}
             name={cloudName ?? t('Cloud project')}
             localWarning={localWarning}
+            localCandidates={binding?.shareCandidates}
             reviewBlocked={busy || Boolean(batchAction)}
-            updateNow={binding?.status !== 'paused' ? updateForShareReview : undefined}
+            updateNow={updateForShareReview}
           />
         )}
       {quota && (
@@ -512,51 +543,25 @@ export function SyncPanel({
               />
             </SettingsList>
           </SettingsGroup>
-          {Boolean(binding.skips?.length) && (
-            <SettingsGroup title={t('Skipped and excluded files')}>
-              <SettingsList>
-                {binding.skips?.map((row) => (
-                  <SettingsRow key={row.nativePath} title={row.nativePath} detail={t(row.reason)} />
-                ))}
-              </SettingsList>
-            </SettingsGroup>
-          )}
-          {binding.deletes && (
-            <SettingsGroup title={t('Review deletions')}>
-              <SettingsList>
-                <SettingsRow
-                  title={
-                    binding.deletes.paths.length +
-                    ' ' +
-                    t('files will be removed from other devices')
-                  }
-                  detail={t('Review the complete set before confirming.')}
-                >
-                  <ul className="max-h-56 overflow-auto text-caption">
-                    {binding.deletes.paths.map((row) => (
-                      <li key={row.path}>{row.path}</li>
-                    ))}
-                  </ul>
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      if (binding.deletes) command({ action: 'approve', review: binding.deletes });
-                    }}
-                  >
-                    {t('Confirm these deletions')}
-                  </Button>
-                </SettingsRow>
-              </SettingsList>
-            </SettingsGroup>
-          )}
+          <SyncPendingDetails
+            skips={binding.skips}
+            review={binding.deletes}
+            busy={busy}
+            confirm={(review) => command({ action: 'approve', review })}
+          />
           {binding.recovery && (
             <SyncRecoveryReview
               recovery={binding.recovery}
               busy={busy}
               sharePort={sharePort}
               shareTarget={shareTarget}
-              confirm={() => {
-                if (binding.recovery) command({ action: 'recover', reviewed: binding.recovery });
+              confirm={(sharingFingerprint) => {
+                if (binding.recovery)
+                  command({
+                    action: 'recover',
+                    reviewed: binding.recovery,
+                    ...(sharingFingerprint === undefined ? {} : { sharingFingerprint }),
+                  });
               }}
             />
           )}

@@ -67,7 +67,7 @@ export function SyncHistoryPanel({
       setRestore(null);
       setReviewRestore(null);
     });
-  const restoreVersion = (selection: Restore, copy: boolean) =>
+  const restoreVersion = (selection: Restore, copy: boolean, sharingFingerprint?: string) =>
     void perform(async (signal) => {
       try {
         await mutate(
@@ -77,6 +77,7 @@ export function SyncHistoryPanel({
             versionId: selection.versionId,
             expectedVersion: selection.expectedVersion,
             copy,
+            ...(sharingFingerprint === undefined ? {} : { sharingFingerprint }),
           },
           signal,
         );
@@ -202,7 +203,11 @@ export function SyncHistoryPanel({
                     selection={reviewRestore}
                     busy={busy || checking}
                     onCancel={() => setReviewRestore(null)}
-                    onRestore={(copy) => verify(() => restoreVersion(reviewRestore, copy))}
+                    onRestore={(copy) =>
+                      verify((sharingFingerprint) =>
+                        restoreVersion(reviewRestore, copy, sharingFingerprint),
+                      )
+                    }
                   />
                 )}
               </ShareExposureReview>

@@ -85,12 +85,13 @@ export function WorkspaceDialogs({
                 available: projectSync.available,
                 initialProject: explicit?.project,
                 initialMode: explicit?.mode,
-                onOpenProject: (selectedRoot, project) => {
+                onOpenProject: (selectedRoot, project, mode) => {
                   if (accountGeneration !== undefined)
                     settings.openProjectSync?.({
                       root: selectedRoot,
                       accountGeneration,
-                      ...(project ? { project, mode: 'connect' } : {}),
+                      ...(project ? { project } : {}),
+                      ...(mode ? { mode } : project ? { mode: 'connect' } : {}),
                     });
                 },
                 accountGeneration,

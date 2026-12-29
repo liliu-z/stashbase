@@ -62,6 +62,7 @@ export default function ManagedSettings({
     queryFn: ({ signal }) =>
       sync?.root ? sync.api.status(sync.root, signal) : Promise.resolve({ available: false }),
     enabled: open && Boolean(sync?.root) && accountMatches,
+    networkMode: 'always',
     refetchInterval: open && sync?.root && accountMatches ? 3000 : false,
   });
   const currentSync =
@@ -70,6 +71,14 @@ export default function ManagedSettings({
     (!sync?.accountScoped || syncStatus.data?.accountGeneration === sync?.accountGeneration)
       ? syncStatus.data
       : undefined;
+  const mismatchedProject = Boolean(
+    sync?.initialProject &&
+    (sync.initialMode === 'resume' ||
+      sync.initialMode === 'share' ||
+      sync.initialMode === 'refresh') &&
+    currentSync &&
+    currentSync.binding?.project !== sync.initialProject,
+  );
   const sections: SettingsSectionDef[] = [
     {
       available: true,
@@ -96,14 +105,14 @@ export default function ManagedSettings({
                   generation={sync.accountGeneration}
                   root={sync.root}
                   onBack={sync.root ? () => setManageTarget(undefined) : undefined}
-                  onOpenProject={(root, project) => {
+                  onOpenProject={(root, project, mode) => {
                     setManageTarget(undefined);
-                    sync.onOpenProject?.(root, project);
+                    sync.onOpenProject?.(root, project, mode);
                   }}
                   onUpgrade={() => onSectionChange('account')}
                   refresh={refresh}
                 />
-              ) : currentSync?.available && sync.root ? (
+              ) : currentSync?.available && sync.root && !mismatchedProject ? (
                 <SyncPanel
                   key={syncTarget + ':' + currentSync.scope}
                   root={sync.root}
@@ -123,7 +132,7 @@ export default function ManagedSettings({
                 >
                   <p role="status" className="text-caption text-muted-foreground">
                     {syncText(
-                      !accountMatches || syncStatus.isError
+                      !accountMatches || syncStatus.isError || mismatchedProject
                         ? 'Project or account changed. Reopen Cloud Sync.'
                         : syncStatus.isPending || syncStatus.isFetching
                           ? 'Loading project settings…'

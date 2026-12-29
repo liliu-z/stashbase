@@ -151,18 +151,31 @@ export type SyncAction =
       previewId: string;
       selection: { name: string } | { project: string };
       discardPending?: boolean | undefined;
+      sharingFingerprint?: string | undefined;
     }
-  | { action: 'pause' | 'resume' | 'disconnect' | 'refresh' | 'recover-detached' }
+  | {
+      action: 'pause' | 'resume' | 'disconnect' | 'refresh' | 'recover-detached';
+      transferReviewId?: string;
+      sharingFingerprint?: string;
+    }
   | { action: 'approve'; review: DeleteReview }
-  | { action: 'recover'; reviewed: RecoveryReview }
+  | { action: 'recover'; reviewed: RecoveryReview; sharingFingerprint?: string | undefined }
   | {
       action: 'restore';
       relative: string;
       versionId: string;
       expectedVersion: string;
       copy: boolean;
+      sharingFingerprint?: string | undefined;
     };
+interface SyncTransferReview {
+  reviewId: string;
+  candidates?: { count: number; paths: string[] } | undefined;
+  complete: boolean;
+  skippedCount: number;
+}
 export interface SyncSettingsPort {
+  transferReview?(root: string, scope: string, signal: AbortSignal): Promise<SyncTransferReview>;
   share?: SharePort;
   publishedProjects?(
     accountGeneration: string | null,

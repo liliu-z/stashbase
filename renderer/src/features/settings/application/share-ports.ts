@@ -23,6 +23,7 @@ export interface ShareOwnerState {
   stale?: boolean | undefined;
   account: string;
   checkedAt?: string | undefined;
+  observedAt?: string | undefined;
   status?: ShareStatus | undefined;
   pending?: { action: 'enable' | 'replace' | 'stop'; generation: string } | undefined;
 }

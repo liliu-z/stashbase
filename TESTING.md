@@ -57,6 +57,9 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # conditional retirement with incomplete local coverage.
 # The adjacent stashbase-api repository owns the authenticated PostgreSQL +
 # local signed-storage acceptance in tests/acceptance/desktop-sync.mjs.
+# Reviewed paused transfers, exact binding fences, unknown exposure, owner grant compatibility,
+# out-of-order owner status responses, recovered setup, and delayed original-restore/recovery
+# confirmations are in server/file-sync/project-sync.test.ts.
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
 pnpm test:sync-local
 

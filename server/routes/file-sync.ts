@@ -57,6 +57,10 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
       return;
     }
     const input = parsed.data;
+    const disconnect = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) disconnect.abort();
+    });
     try {
       if (registered && ["agent-access", "set-agent-access", "agent-reference"].includes(input.action)) {
         res.status(409).json({ code: "scope-changed" });
@@ -77,19 +81,22 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
           res.json(await service.preview(root));
           return;
         case "enable":
-          res.json(await service.enable(root, input.previewId, input.selection, input.discardPending));
+          res.json(await service.enable(root, input.previewId, input.selection, input.discardPending, input.sharingFingerprint, disconnect.signal));
+          return;
+        case "transfer-review":
+          res.json(await service.reviewTransfer(root, req.body.scope, disconnect.signal));
           return;
         case "pause":
         case "resume":
         case "disconnect":
         case "refresh":
-          res.json(await service.command(root, input.action));
+          res.json(await service.command(root, input.action, req.body.scope, input.transferReviewId, input.sharingFingerprint, disconnect.signal));
           return;
         case "approve":
           service.approve(root, input.review);
           break;
         case "recover":
-          service.finishRecovery(root, input.reviewed);
+          await service.finishRecovery(root, input.reviewed, input.sharingFingerprint, disconnect.signal);
           break;
         case "recover-detached":
           await service.recoverDetached(root);
@@ -117,6 +124,8 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
               input.versionId,
               input.expectedVersion,
               input.copy,
+              input.sharingFingerprint,
+              disconnect.signal,
             ),
           );
           return;

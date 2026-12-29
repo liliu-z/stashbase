@@ -17,8 +17,9 @@ import {
   overlaps,
   type RootIdentity,
   probeEntryIdentity,
+  fileObservationVersion,
 } from "../cloud-upload/root-identity.ts";
-import { inspectProjectScopeAsync, scopeInputs } from "./scope.ts";
+import { inspectProjectScopeAsync, scopeInputs, eligiblePath } from "./scope.ts";
 import { discover, readStableSnapshot } from "./discovery.ts";
 import { wirePath, copyPath, addPotentialShareCandidate } from "./policy.ts";
 import { RemoteSyncError, type QuotaDimension } from "./protocol.ts";
@@ -27,7 +28,7 @@ import { withProjectPathLock } from "../project-path-lock.ts";
 import { writeFileAtomicAsync } from "../atomic-write.ts";
 import { noteTreeChanged } from "../watcher.ts";
 import { ProjectShareService } from "./share.ts";
-import type { ShareAction, ShareSelection, ShareCandidates } from "../../shared/protocols/http/file-sync-share.ts";
+import { SHARE_CANDIDATE_SAMPLE_SIZE, shareEvidenceFingerprint, type ShareAction, type ShareSelection, type ShareCandidates, type ShareOwnerState } from "../../shared/protocols/http/file-sync-share.ts";
 
 const REVIEW_TTL = 10 * 60_000;
 const PUBLICATION_REPLAY_TTL = 24 * 60 * 60_000;
@@ -448,6 +449,8 @@ export class FileSyncService {
         ? this.recovery(local)
         : [];
 
+    const candidateHint = this.sharingAvailable && (state.status !== "synced" || pending !== 0)
+      ? this.store!.shareCandidates(local) : undefined;
     return {
       available: true,
       sharingAvailable: this.sharingAvailable,
@@ -456,8 +459,7 @@ export class FileSyncService {
       binding: {
         project: local.project,
         share: this.shareCache(local.account, epoch, local.project),
-        ...(this.sharingAvailable ? { shareCandidates: state.status === "synced" && pending === 0
-          ? { count: 0, paths: [] } : this.store!.shareCandidates(local) } : {}),
+        ...(candidateHint?.count ? { shareCandidates: candidateHint } : {}),
         ...state,
         progress: this.transferProgress(local),
         skips: this.store!.skips(local),
@@ -491,7 +493,97 @@ export class FileSyncService {
     if (this.store?.detached(owner, identity.root).length)
       throw new Error("Recover detached snapshots first");
   }
-  private async scanPublication(owner: string, epoch: string, root: string) {
+  private async reviewedObservation(binding: RootIdentity, relative: string) {
+    const stat = relative
+      ? await withinIoBudget(fs.promises.lstat(filesystemPath.join(binding.root, relative), { bigint: true }))
+      : await withinIoBudget(fs.promises.stat(binding.root, { bigint: true }));
+    return fileObservationVersion(stat);
+  }
+  /** Verify the existing discovery observations after the last remote await.
+   * Directory versions detect additions and moves, and file versions detect edits.
+   * No directory listing or content reads are repeated for this check. */
+  private async verifyReviewedObservations(binding: RootIdentity, observations: Map<string, string>, check: () => void) {
+    const deadline = AbortSignal.timeout(30_000);
+    const entries = [...observations];
+    for (let i = 0; i < entries.length; i += 64) {
+      check();
+      deadline.throwIfAborted();
+      try {
+        await Promise.all(entries.slice(i, i + 64).map(async ([relative, prior]) => {
+          if (await this.reviewedObservation(binding, relative) !== prior)
+            throw new RemoteSyncError("transfer_review_changed");
+        }));
+      } catch { throw new RemoteSyncError("transfer_review_changed"); }
+    }
+    check();
+    deadline.throwIfAborted();
+  }
+  /** Shared read-only evidence scan for explicit Sync setup and transfer review. */
+  private async scanReviewedFiles(binding: Binding, nested: readonly string[], check: () => void, signal?: AbortSignal, requestSignal?: AbortSignal, trackObservations = false) {
+    let count = 0, bytes = 0, skippedCount = 0;
+    const shareCandidates: ShareCandidates | undefined = this.sharingAvailable ? { count: 0, paths: [] } : undefined;
+    const skips: { path: string; reason: string }[] = [];
+    const evidence: string[] = [];
+    const files = new Map<string, { relative: string; digest: string; size: number }>();
+    let complete = true;
+    const observations = new Map<string, string>();
+    if (trackObservations) observations.set("", await this.reviewedObservation(binding, ""));
+    const candidates = new Map<string, { relative: string; digest: string; size: number }[]>();
+    const skip = (relative: string, reason: string) => {
+      skippedCount++;
+      if (!["excluded", "nonportable", "special", "oversized"].includes(reason)) complete = false;
+      evidence.push(JSON.stringify([relative, reason]));
+      if (skips.length < 200) skips.push({ path: relative, reason });
+    };
+    let visited = 0;
+    for await (const entry of discover(binding, nested)) {
+      signal?.throwIfAborted();
+      requestSignal?.throwIfAborted();
+      if (++visited % 64 === 0) check();
+      if (trackObservations && entry.kind !== "unavailable" &&
+        entry.reason !== "excluded" && entry.reason !== "nonportable") {
+        try { observations.set(entry.relative, await this.reviewedObservation(binding, entry.relative)); }
+        catch { skip(entry.relative, "unavailable"); continue; }
+      }
+      if (entry.kind === "directory") continue;
+      if (entry.kind !== "file") {
+        skip(entry.relative, entry.reason ?? "unavailable");
+        continue;
+      }
+      try {
+        const stable = await withinIoBudget(readStableSnapshot(binding, entry.relative));
+        if (!stable) { skip(entry.relative, "unavailable"); continue; }
+        if (trackObservations) observations.set(entry.relative, stable.version);
+        const key = wirePath(entry.relative);
+        const group = candidates.get(key) ?? [];
+        group.push({ relative: entry.relative, digest: stable.digest, size: stable.bytes.byteLength });
+        candidates.set(key, group);
+      } catch (error) {
+        skip(entry.relative, error instanceof Error && "reason" in error ? String(error.reason) : "unavailable");
+      }
+    }
+    const collisions = new Set<string>();
+    for (const [key, group] of candidates) {
+      if (group.length > 1) collisions.add(key);
+      for (let slash = key.indexOf("/"); slash !== -1; slash = key.indexOf("/", slash + 1)) {
+        const parent = key.slice(0, slash);
+        if (candidates.has(parent)) { collisions.add(parent); collisions.add(key); }
+      }
+    }
+    for (const [key, group] of candidates) {
+      for (const file of group) {
+        if (collisions.has(key)) skip(file.relative, "path-conflict");
+        else {
+          files.set(key, file);
+          count++; bytes += file.size; evidence.push(JSON.stringify([file.relative, file.digest, file.size]));
+          if (shareCandidates) addPotentialShareCandidate(shareCandidates, key, file.size);
+        }
+      }
+    }
+    check();
+    return { count, bytes, skippedCount, skips, shareCandidates, evidence, files, complete, observations };
+  }
+  private async scanPublication(owner: string, epoch: string, root: string, trackObservations = false) {
     this.exactRoot(root);
     const identity = await identifyRootAsync(root);
     this.publicationCheck(owner, epoch, identity);
@@ -513,50 +605,8 @@ export class FileSyncService {
     };
     check();
     if (!scope.available || !scope.registered) throw new RemoteSyncError("scope-changed");
-    let count = 0, bytes = 0, skippedCount = 0;
-    const shareCandidates: ShareCandidates | undefined = this.sharingAvailable ? { count: 0, paths: [] } : undefined;
-    const skips: { path: string; reason: string }[] = [];
-    const evidence: string[] = [];
-    const candidates = new Map<string, { relative: string; digest: string; size: number }[]>();
-    const skip = (relative: string, reason: string) => {
-      skippedCount++;
-      evidence.push(JSON.stringify([relative, reason]));
-      if (skips.length < 200) skips.push({ path: relative, reason });
-    };
-    for await (const entry of discover(previewBinding, scope.nested)) {
-      if (entry.kind === "directory") continue;
-      if (entry.kind !== "file") {
-        skip(entry.relative, entry.reason ?? "unavailable");
-        continue;
-      }
-      try {
-        const stable = await withinIoBudget(readStableSnapshot(previewBinding, entry.relative));
-        if (!stable) { skip(entry.relative, "unavailable"); continue; }
-        const key = wirePath(entry.relative);
-        const group = candidates.get(key) ?? [];
-        group.push({ relative: entry.relative, digest: stable.digest, size: stable.bytes.byteLength });
-        candidates.set(key, group);
-      } catch (error) {
-        skip(entry.relative, error instanceof Error && "reason" in error ? String(error.reason) : "unavailable");
-      }
-    }
-    const collisions = new Set<string>();
-    for (const [key, group] of candidates) {
-      if (group.length > 1) collisions.add(key);
-      for (let slash = key.indexOf("/"); slash !== -1; slash = key.indexOf("/", slash + 1)) {
-        const parent = key.slice(0, slash);
-        if (candidates.has(parent)) { collisions.add(parent); collisions.add(key); }
-      }
-    }
-    for (const [key, group] of candidates) {
-      for (const file of group) {
-        if (collisions.has(key)) skip(file.relative, "path-conflict");
-        else {
-          count++; bytes += file.size; evidence.push(JSON.stringify([file.relative, file.digest, file.size]));
-          if (shareCandidates) addPotentialShareCandidate(shareCandidates, key, file.size);
-        }
-      }
-    }
+    const { count, bytes, skippedCount, skips, shareCandidates, evidence, complete, observations } =
+      await this.scanReviewedFiles(previewBinding, scope.nested, check, undefined, undefined, trackObservations);
     check();
     const verifyScope = async () => {
       const currentScope = await inspectProjectScopeAsync(previewBinding, this.store?.bindings() ?? [], this.options.configuredRoots());
@@ -565,7 +615,7 @@ export class FileSyncService {
     };
     await verifyScope();
     const review = createHash("sha256").update(JSON.stringify([identity, scope.nested, removed, evidence.sort()])).digest("hex");
-    return { identity, review, count, bytes, skips, skippedCount, shareCandidates, check, verifyScope };
+    return { identity, review, count, bytes, skips, skippedCount, shareCandidates: complete ? shareCandidates : undefined, check, verifyScope, observations };
   }
   private publishedRows(owner: string, projects: HostedProject[]) {
     const rows = this.store?.bindings().filter((binding) => binding.account === owner) ?? [];
@@ -618,7 +668,7 @@ export class FileSyncService {
         exceeded: quotaExceeded(usage, count, bytes), connectProjectedUsage, pendingPublication };
     } finally { this.activePreviews.delete(root); }
   }
-  async enable(root: string, previewId: string, selection: { name: string } | { project: string }, discardPending = false) {
+  async enable(root: string, previewId: string, selection: { name: string } | { project: string }, discardPending = false, sharingFingerprint?: string, requestSignal?: AbortSignal) {
     const owner = this.owner(), epoch = syncAccountEpoch();
     this.exactRoot(root);
     const preview = this.previews.get(previewId);
@@ -627,7 +677,11 @@ export class FileSyncService {
     this.activePreviews.add(root);
     this.previews.delete(previewId);
     try {
-      const { identity, review, count, bytes, check, verifyScope } = await this.scanPublication(owner, epoch, root);
+      let checkedSharing: string | undefined;
+      const checkConnection = this.sharingAvailable && "project" in selection;
+      requestSignal?.throwIfAborted();
+      const { identity, review, count, bytes, check, verifyScope, observations } =
+        await this.scanPublication(owner, epoch, root, checkConnection);
       if (preview.review !== review || identity.physical !== preview.identity.physical) throw new RemoteSyncError("preview-expired");
       if ([...this.activePublicationRoots.values()].some((other) => overlaps(other, identity)))
         throw new RemoteSyncError("scope-changed");
@@ -664,6 +718,15 @@ export class FileSyncService {
           project = created.project.id;
           recovering = created.project.headSeq !== "0";
           store.publicationCreated(pending!, project);
+          if (replay && this.sharingAvailable) {
+            // Replaying creation may recover an ID which is already in use on
+            // another device. Persist that ID before requiring an explicit
+            // connection review; the original empty response is not evidence.
+            const state = await this.share({ project, accountGeneration: "" }, { action: "status" }) as ShareOwnerState;
+            requestSignal?.throwIfAborted();
+            if (state.available !== false) throw new RemoteSyncError("publication-review-required");
+            checkedSharing = shareEvidenceFingerprint(state);
+          }
         } catch (error) {
           if (error instanceof RemoteSyncError) {
             if (error.code === "sync_quota_exceeded") {
@@ -683,9 +746,18 @@ export class FileSyncService {
         if (!preview.projects.includes(project) || !projects.projects.some((row) => row.id === project) || this.retiring.has(project))
           throw new RemoteSyncError("scope-changed");
         if (pending && pending.project !== project && !discardPending) throw new RemoteSyncError("publication-review-required");
+        if (checkConnection) checkedSharing = await this.checkTransferSharing(undefined, undefined, project, sharingFingerprint);
       }
       await verifyScope();
+      if (checkConnection) await this.verifyReviewedObservations(identity, observations, () => {
+        requestSignal?.throwIfAborted();
+        check();
+      });
+      requestSignal?.throwIfAborted();
       if (this.retiring.has(project)) throw new RemoteSyncError("scope-changed");
+      if (checkedSharing !== undefined &&
+        shareEvidenceFingerprint(this.shareCache(owner, epoch, project)) !== checkedSharing)
+        throw new RemoteSyncError("share_precondition_failed");
       const binding = store.reserve({ root, account: owner, project, recovery: recovering,
         ...(pending ? { publication: pending } : {}),
         device: os.hostname().replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 200),
@@ -695,11 +767,168 @@ export class FileSyncService {
       return { project: binding.project };
     } finally { this.activePreviews.delete(root); this.activePublicationRoots.delete(root); }
   }
-  async command(root: string, action: "pause" | "resume" | "disconnect" | "refresh") {
+  private readonly transferReviews = new Map<string, {
+    root: string; scope: string; fingerprint: string; expires: number;
+  }>();
+  private async transferEvidence(root: string, scope: string, requestSignal?: AbortSignal, beforeDispatch?: () => Promise<void>) {
+    const binding = this.current(root);
+    const epoch = syncAccountEpoch();
+    const store = this.store!;
+    const signal = AbortSignal.timeout(60_000);
+    const current = () => {
+      requestSignal?.throwIfAborted();
+      this.accountCheck(binding.account, epoch);
+      this.exactRoot(root);
+      const fresh = this.binding(root);
+      if (this.closing || this.retiring.has(binding.project) || !fresh ||
+        this.scopeFor(root, epoch, fresh) !== scope || !verifyRoot(binding))
+        throw new RemoteSyncError("scope-changed");
+      return fresh;
+    };
+    const initial = current();
+    const view = await inspectProjectScopeAsync(binding, store.bindings(), this.options.configuredRoots());
+    current();
+    const pending = () => JSON.stringify([
+      store.bases(binding), store.submissions(binding), store.pendingApplies(binding),
+      store.skips(binding), store.heldPaths(binding),
+    ]);
+    const before = pending();
+    const checkScope = () => {
+      const fresh = current();
+      if (scopeInputs(fresh, store.bindings(), this.options.configuredRoots()) !== view.inputs)
+        throw new RemoteSyncError("scope-changed");
+      if (fresh.changeCounter !== initial.changeCounter) throw new RemoteSyncError("transfer_review_changed");
+    };
+    const check = () => {
+      signal.throwIfAborted();
+      checkScope();
+    };
+    let scanned: Awaited<ReturnType<FileSyncService["scanReviewedFiles"]>> | undefined;
+    try {
+      if (view.available && view.registered)
+        scanned = await this.scanReviewedFiles(binding, view.nested, check, signal, requestSignal, Boolean(beforeDispatch));
+    } catch (error) {
+      checkScope();
+      // Only the explicitly bounded scan deadline yields unknown coverage.
+      // Cancellation, scope changes and unexpected failures invalidate the review.
+      if (!signal.aborted || error !== signal.reason) throw error;
+    }
+    if (beforeDispatch) {
+      await beforeDispatch();
+      checkScope();
+    }
+    const freshView = await inspectProjectScopeAsync(binding, store.bindings(), this.options.configuredRoots());
+    checkScope();
+    if (freshView.fingerprint !== view.fingerprint) throw new RemoteSyncError("transfer_review_changed");
+    if (beforeDispatch && scanned) await this.verifyReviewedObservations(binding, scanned.observations, checkScope);
+    checkScope();
+    if (pending() !== before) throw new RemoteSyncError("transfer_review_changed");
+    const held = store.heldPaths(binding);
+    const complete = Boolean(scanned?.complete && !store.skips(binding).some((skip) => !["excluded", "nonportable", "special", "oversized"].includes(skip.reason)) && !held.length);
+    const fingerprint = createHash("sha256").update(JSON.stringify([
+      scope, initial.changeCounter, view.fingerprint, scanned?.evidence.sort() ?? null, complete, before,
+    ])).digest("hex");
+    const result = { fingerprint, changeCounter: initial.changeCounter,
+      skippedCount: scanned?.skippedCount ?? 0, complete };
+    if (!complete || !scanned) return { ...result, candidates: undefined };
+    const candidates = { count: 0, paths: [] as string[] };
+    const included = new Set<string>();
+    const bases = store.bases(binding);
+    const baseByPath = new Map(bases.map((base) => [base.path, base]));
+    const consider = (file: string, nativePath: string, size: number) => {
+      if (included.has(file) || !eligiblePath(binding, nativePath, view.nested)) return;
+      if (addPotentialShareCandidate(candidates, file, size)) included.add(file);
+    };
+    if (scanned) {
+      for (const [file, local] of scanned.files) {
+        const base = baseByPath.get(file);
+        if (base?.digest !== local.digest) {
+          consider(file, local.relative, local.size);
+          if (base?.digest) consider(file, local.relative, base.size);
+        }
+      }
+      for (const base of bases)
+        if (base.digest && !scanned.files.has(base.path)) consider(base.path, base.nativePath, base.size);
+    }
+    // Frozen eligible snapshots can still upload even when the disk has newer bytes.
+    for (const row of store.submissions(binding)) {
+      if (row.digest !== null) consider(row.path, row.nativePath, row.size);
+      else {
+        const base = baseByPath.get(row.path);
+        if (base?.digest) consider(row.path, row.nativePath, base.size);
+      }
+    }
+    candidates.paths = [...included].sort().slice(0, SHARE_CANDIDATE_SAMPLE_SIZE);
+    return { ...result, candidates };
+  }
+  async reviewTransfer(root: string, scope: string, signal?: AbortSignal) {
+    if (!this.sharingAvailable) throw new RemoteSyncError("share-disabled");
+    const evidence = await this.transferEvidence(root, scope, signal);
+    signal?.throwIfAborted();
+    if (this.scope(root) !== scope || this.current(root).changeCounter !== evidence.changeCounter)
+      throw new RemoteSyncError("transfer_review_changed");
+    const reviewId = randomUUID();
+    for (const [id, review] of this.transferReviews)
+      if (review.expires < Date.now() || this.transferReviews.size >= 64) this.transferReviews.delete(id);
+    this.transferReviews.set(reviewId, { root, scope, fingerprint: evidence.fingerprint, expires: Date.now() + REVIEW_TTL });
+    return { reviewId, candidates: evidence.candidates, complete: evidence.complete, skippedCount: evidence.skippedCount };
+  }
+  private async confirmTransfer(root: string, scope: string, reviewId: string, signal: AbortSignal | undefined, beforeDispatch: () => Promise<void>) {
+    const review = this.transferReviews.get(reviewId);
+    if (!review || review.root !== root || review.scope !== scope || review.expires < Date.now())
+      throw new RemoteSyncError("scope-changed");
+    this.transferReviews.delete(reviewId);
+    const evidence = await this.transferEvidence(root, scope, signal, beforeDispatch);
+    if (review.fingerprint !== evidence.fingerprint || this.scope(root) !== scope)
+      throw new RemoteSyncError("transfer_review_changed");
+    return evidence.changeCounter;
+  }
+  private async checkTransferSharing(root: string | undefined, scope: string | undefined, project: string, fingerprint?: string) {
+    const state = await this.share({ root, scope, project, accountGeneration: "" }, { action: "status" }) as ShareOwnerState;
+    const actual = shareEvidenceFingerprint(state);
+    if (fingerprint === undefined) {
+      if (state.available !== false) throw new RemoteSyncError("transfer_review_required");
+    } else if (actual !== fingerprint) throw new RemoteSyncError("share_precondition_failed");
+    return actual;
+  }
+  async command(root: string, action: "pause" | "resume" | "disconnect" | "refresh", scope?: string, transferReviewId?: string, sharingFingerprint?: string, signal?: AbortSignal) {
     this.requireEnabled();
     root = this.root(root);
+    const original = this.binding(root);
+    if (!original || !this.store) throw new Error("Project is not linked");
+    const reviewedTransfer = transferReviewId !== undefined;
+    if (reviewedTransfer !== (sharingFingerprint !== undefined) ||
+      (reviewedTransfer && (!this.sharingAvailable || (action !== "resume" && action !== "refresh"))))
+      throw new RemoteSyncError("transfer_review_required");
+    let confirmedCounter: number | undefined;
+    let checkedSharing: string | undefined;
+    const retry = this.sharingAvailable && action === "refresh" && original.mode === "active" &&
+      (["offline", "needs-attention"].includes(this.bindingState(original).status) ||
+        this.store.submissions(original).length > 0 || this.store.pendingApplies(original).length > 0 ||
+        this.store.shareCandidates(original).count > 0);
+    if (this.sharingAvailable && (reviewedTransfer || action === "resume" || retry)) {
+      if (!scope || scope !== this.scope(root) || !verifyRoot(original))
+        throw new RemoteSyncError("scope-changed");
+      signal?.throwIfAborted();
+      const checkSharing = async () => {
+        checkedSharing = await this.checkTransferSharing(root, scope, original.project, sharingFingerprint);
+        signal?.throwIfAborted();
+      };
+      // Check sharing after the content scan, then verify those disk observations
+      // and the original binding again before dispatch.
+      if (transferReviewId) confirmedCounter = await this.confirmTransfer(root, scope, transferReviewId, signal, checkSharing);
+      else await checkSharing();
+    }
+    signal?.throwIfAborted();
     const binding = this.binding(root);
     if (!binding || !this.store) throw new Error("Project is not linked");
+    if (scope && (scope !== this.scope(root) || ((action === "resume" || action === "refresh") && !verifyRoot(binding))))
+      throw new RemoteSyncError("scope-changed");
+    if (confirmedCounter !== undefined && binding.changeCounter !== confirmedCounter)
+      throw new RemoteSyncError("transfer_review_changed");
+    if (checkedSharing !== undefined &&
+      shareEvidenceFingerprint(this.shareCache(original.account, syncAccountEpoch(), original.project)) !== checkedSharing)
+      throw new RemoteSyncError("share_precondition_failed");
     if (this.retiring.has(binding.project)) throw new RemoteSyncError("scope-changed");
     if (action !== "disconnect" && binding.account !== this.owner())
       throw new Error("Account changed");
@@ -739,8 +968,21 @@ export class FileSyncService {
     });
     this.coordinator!.wake(root);
   }
-  finishRecovery(root: string, reviewed: { path: string; digest: string }[]) {
-    const binding = this.current(root);
+  async finishRecovery(root: string, reviewed: { path: string; digest: string }[], sharingFingerprint?: string, signal?: AbortSignal) {
+    const binding = this.current(root), epoch = syncAccountEpoch();
+    const scope = this.scopeFor(root, epoch, binding);
+    signal?.throwIfAborted();
+    const checkedSharing = this.sharingAvailable
+      ? await this.checkTransferSharing(root, scope, binding.project, sharingFingerprint)
+      : undefined;
+    signal?.throwIfAborted();
+    this.accountCheck(binding.account, epoch);
+    this.exactRoot(root);
+    if (this.closing || this.retiring.has(binding.project) || this.scope(root) !== scope || !verifyRoot(binding))
+      throw new RemoteSyncError("scope-changed");
+    if (checkedSharing !== undefined &&
+      shareEvidenceFingerprint(this.shareCache(binding.account, epoch, binding.project)) !== checkedSharing)
+      throw new RemoteSyncError("share_precondition_failed");
     this.store!.finishRecovery(binding, reviewed);
     this.coordinator!.wake(root);
   }
@@ -866,30 +1108,40 @@ export class FileSyncService {
     versionId: string,
     expectedVersion: string,
     copy: boolean,
+    sharingFingerprint?: string,
+    requestSignal?: AbortSignal,
   ) {
-    const binding = this.current(root),
-      signal = AbortSignal.timeout(120_000);
+    const binding = this.current(root), epoch = syncAccountEpoch();
+    const scope = this.scopeFor(root, epoch, binding);
+    const timeout = AbortSignal.timeout(120_000);
+    const signal = requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout;
     if (binding.mode !== "active" || !binding.syncEpoch)
       throw new Error("Resume Sync before restoring");
+    const active = () => {
+      signal.throwIfAborted();
+      this.accountCheck(binding.account, epoch);
+      this.exactRoot(root);
+      const current = this.current(root);
+      if (this.closing || this.retiring.has(binding.project) || current.mode !== "active" ||
+        this.scopeFor(root, epoch, current) !== scope || !verifyRoot(binding))
+        throw new RemoteSyncError("scope-changed");
+    };
+    active();
+    const checkedSharing = this.sharingAvailable && !copy
+      ? await this.checkTransferSharing(root, scope, binding.project, sharingFingerprint)
+      : undefined;
+    active();
     let version: HistoryVersion | undefined,
       cursor: string | null = null;
     for (let page = 0; page < 100; page++) {
       const response = await this.transport.versions(binding, relative, cursor, signal);
+      active();
       version = response.versions.find((row) => row.versionId === versionId);
       if (version || !response.nextCursor) break;
       cursor = response.nextCursor;
     }
     if (!version) throw new Error("Version expired");
     const retained = version;
-    const active = () => {
-      const current = this.current(root);
-      if (
-        current.id !== binding.id ||
-        current.generation !== binding.generation ||
-        current.mode !== "active"
-      )
-        throw new Error("Binding changed");
-    };
     const bytes = await this.transport.downloadVersion(binding, retained, signal);
     active();
     const suffix = " (restored " + randomUUID().slice(0, 8) + ")";
@@ -904,6 +1156,14 @@ export class FileSyncService {
         signal,
       );
       active();
+      if (checkedSharing !== undefined) {
+        // The upload reservation has no public effect until the original
+        // path is committed. Check reader access again at that boundary.
+        await this.checkTransferSharing(root, scope, binding.project, checkedSharing);
+        active();
+        if (shareEvidenceFingerprint(this.shareCache(binding.account, epoch, binding.project)) !== checkedSharing)
+          throw new RemoteSyncError("share_precondition_failed");
+      }
       await this.transport.commit(
         binding,
         {

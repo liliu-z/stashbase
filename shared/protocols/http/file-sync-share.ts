@@ -30,7 +30,7 @@ export const sharePendingSchema = z.object({
 });
 export const shareOwnerStateSchema = z.object({
   available: z.boolean(), account: z.string(), stale: z.boolean().optional(),
-  status: shareStatusSchema.optional(), checkedAt: timestamp.optional(), pending: sharePendingSchema.optional(),
+  status: shareStatusSchema.optional(), checkedAt: timestamp.optional(), observedAt: timestamp.optional(), pending: sharePendingSchema.optional(),
 });
 const shareFileSchema = z.object({
   path: relative, version, kind: z.enum(["markdown", "text"]),
@@ -68,3 +68,13 @@ export type ShareCloudReview = z.infer<typeof shareCloudReviewSchema>;
 export type ShareFile = z.infer<typeof shareFileSchema>;
 export type ShareAction = z.infer<typeof shareActionSchema>;
 export type ShareSelection = z.infer<typeof shareSelectionSchema>;
+
+
+/** A review records the status evidence it actually displayed. Unknown remains explicit. */
+export function shareEvidenceFingerprint(state: ShareOwnerState | undefined): string {
+  if (!state || state.stale || !state.status || state.pending) {
+    if (state?.available === false) return "unavailable";
+    return ["unknown", state?.status?.generation, state?.pending?.action, state?.pending?.generation].join(":");
+  }
+  return [state.status.grant, state.status.generation, state.status.scopeVersion].join(":");
+}

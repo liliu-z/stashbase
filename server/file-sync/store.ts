@@ -506,6 +506,11 @@ export class LocalSyncStore {
       .map((row) => String(row.path));
   }
 
+  heldPaths(scope: BindingScope): string[] {
+    this.binding(scope);
+    return this.holds(scope);
+  }
+
   private pathHeld(scope: BindingScope, relative: string): boolean {
     const binding = this.binding(scope);
     return this.holds(scope).some((held) => relativeContains(binding, held, relative));

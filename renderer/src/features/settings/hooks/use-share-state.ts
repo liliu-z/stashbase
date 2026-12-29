@@ -1,4 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+/** Scoped owner-sharing evidence, refresh cadence, and command lifetime. */
+import { focusManager, onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef } from 'react';
 
 import type {
@@ -7,11 +8,13 @@ import type {
   ShareTarget,
 } from '@/features/settings/application/share-ports';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
+import { useWindowActivity } from '@/shared/runtime/use-window-focus';
 
 function shareQueryKey(target: ShareTarget) {
   return ['settings', 'share', target.accountGeneration, target.project, target.root, target.scope];
 }
 
+/** Matches the scoped confirmation fingerprint validated by Node. */
 export function shareFingerprint(state: ShareOwnerState | undefined): string {
   if (!state || state.stale || !state.status || state.pending) {
     if (state?.available === false) return 'unavailable';
@@ -43,24 +46,66 @@ async function checkShare(
   } catch {
     signal.throwIfAborted();
     // Sharing is independent of local writes. An unsuccessful check cannot establish privacy.
-    return { available: true, stale: true, account: '' };
+    return { available: true, stale: true, account: '', observedAt: new Date().toISOString() };
   }
 }
 
-export function useShareState(port: SharePort, target: ShareTarget) {
+export function latestShareEvidence(
+  first: ShareOwnerState | undefined,
+  second: ShareOwnerState | undefined,
+) {
+  if (!first || !second) return first ?? second;
+  const current = expectedSharingGeneration(first);
+  const other = expectedSharingGeneration(second);
+  if (current !== undefined && other !== undefined && current !== other)
+    return BigInt(current) > BigInt(other) ? first : second;
+  return (second.observedAt ?? second.checkedAt ?? '') >=
+    (first.observedAt ?? first.checkedAt ?? '')
+    ? second
+    : first;
+}
+
+const ACTIVE_INTERVAL = 30_000;
+const IDLE_INTERVAL = 180_000;
+
+export function useShareState(port: SharePort | undefined, target: ShareTarget, enabled = true) {
   const client = useQueryClient();
   const key = shareQueryKey(target);
+  const lastActivity = useRef(Date.now());
+  useWindowActivity(
+    () => {
+      const wasIdle = Date.now() - lastActivity.current >= IDLE_INTERVAL;
+      lastActivity.current = Date.now();
+      if (wasIdle && client.getQueryData<ShareOwnerState>(key)?.available !== false)
+        void client.invalidateQueries({ queryKey: key, exact: true });
+    },
+    Boolean(port && enabled),
+  );
   const fetchState = async (signal: AbortSignal) => {
+    if (!port) return { available: false, account: '' };
     const next = await checkShare(port, target, signal);
-    if (!next.stale || next.status || next.pending) return next;
     const prior = client.getQueryData<ShareOwnerState>(key);
-    return prior?.available && prior.status ? { ...prior, stale: true } : next;
+    if (next.stale && !next.status && !next.pending && prior?.available && prior.status)
+      return { ...prior, stale: true, observedAt: next.observedAt };
+    return latestShareEvidence(prior, next) ?? next;
   };
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchState(signal),
+    enabled: Boolean(port && enabled),
+    networkMode: 'always',
+    refetchInterval: (request) =>
+      request.state.data?.available === false
+        ? false
+        : focusManager.isFocused() &&
+            onlineManager.isOnline() &&
+            Date.now() - lastActivity.current < IDLE_INTERVAL
+          ? ACTIVE_INTERVAL
+          : IDLE_INTERVAL,
+    refetchIntervalInBackground: true,
     refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnReconnect: 'always',
+    refetchOnWindowFocus: 'always',
     retry: false,
   });
   const update = async (signal: AbortSignal) => {
@@ -71,10 +116,15 @@ export function useShareState(port: SharePort, target: ShareTarget) {
     signal.throwIfAborted();
     client.setQueryData(key, next);
     void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
-    void client.invalidateQueries({ queryKey: ['file-sync', 'share-exposure'] });
     return next;
   };
-  return { state: query.data, loading: query.isPending || query.isFetching, update };
+  const state = query.data;
+  const expired = state?.checkedAt && Date.now() - Date.parse(state.checkedAt) > IDLE_INTERVAL;
+  return {
+    state: expired ? { ...state, stale: true } : state,
+    loading: query.isPending && query.isFetching,
+    update,
+  };
 }
 
 /** Commands that could expose a link must lose their authority synchronously with their view. */

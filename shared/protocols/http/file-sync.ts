@@ -21,14 +21,16 @@ export const syncActionSchema = z.discriminatedUnion("action", [
     action: z.literal("enable"),
     previewId: id,
     discardPending: z.boolean().optional(),
+    sharingFingerprint: z.string().max(256).optional(),
     selection: z.union([
       z.object({ name: z.string().trim().min(1).max(200) }),
       z.object({ project: id }),
     ]),
   }),
-  z.object({ action: z.enum(["pause", "resume", "disconnect", "refresh"]) }),
+  z.object({ action: z.literal("transfer-review") }),
+  z.object({ action: z.enum(["pause", "resume", "disconnect", "refresh"]), transferReviewId: id.optional(), sharingFingerprint: z.string().max(256).optional() }),
   z.object({ action: z.literal("approve"), review }),
-  z.object({ action: z.literal("recover"), reviewed: reviewedRecovery }),
+  z.object({ action: z.literal("recover"), reviewed: reviewedRecovery, sharingFingerprint: z.string().max(256).optional() }),
   z.object({ action: z.literal("usage") }),
   z.object({ action: z.literal("agent-access") }),
   z.object({ action: z.literal("set-agent-access"), enabled: z.boolean() }),
@@ -41,6 +43,7 @@ export const syncActionSchema = z.discriminatedUnion("action", [
     versionId: id,
     expectedVersion: counter,
     copy: z.boolean(),
+    sharingFingerprint: z.string().max(256).optional(),
   }),
 ]);
 export const syncPublishedActionSchema = z.discriminatedUnion("action", [
@@ -106,6 +109,7 @@ export const syncStatusSchema = z.object({
     .nullable()
     .optional(),
 });
+export const syncTransferReviewSchema = z.object({ reviewId: id, candidates: shareCandidatesSchema.optional(), complete: z.boolean(), skippedCount: z.number().int().nonnegative() });
 export const syncUsageSchema = z.object({
   usedBytes: counter,
   limitBytes: counter,

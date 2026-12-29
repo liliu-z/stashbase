@@ -20,6 +20,7 @@ export function ShareExposureReview({
   target,
   description,
   candidates,
+  candidateCoverageUnknown,
   busy,
   children,
 }: {
@@ -27,8 +28,9 @@ export function ShareExposureReview({
   target: ShareTarget;
   description: string;
   candidates?: { count: number; paths: string[] } | undefined;
+  candidateCoverageUnknown?: boolean | undefined;
   busy: boolean;
-  children(verify: (confirm: () => void) => void, checking: boolean): ReactNode;
+  children(verify: (confirm: (fingerprint: string) => void) => void, checking: boolean): ReactNode;
 }) {
   const { state, loading, update } = useShareState(port, target);
   const lifetime = useShareLifetime(target);
@@ -37,10 +39,10 @@ export function ShareExposureReview({
   const [notice, setNotice] = useState('');
   const active = state?.status?.grant === 'active';
   const generation = expectedSharingGeneration(state);
-  const verify = (confirm: () => void) => {
+  const verify = (confirm: (fingerprint: string) => void) => {
     if (checking || busy || loading) return;
     if (state?.available === false) {
-      confirm();
+      confirm(shareFingerprint(state));
       return;
     }
     const guard = lifetime();
@@ -50,7 +52,7 @@ export function ShareExposureReview({
     void update(guard.signal)
       .then((latest) => {
         guard.check();
-        if (shareFingerprint(latest) === reviewed) confirm();
+        if (shareFingerprint(latest) === reviewed) confirm(reviewed);
         else setNotice(t('Sharing changed. Review the current status and confirm again.'));
       })
       .catch(() => {
@@ -107,6 +109,11 @@ export function ShareExposureReview({
           <p role="status" className="font-medium">
             {loading && !state ? t('Checking sharing…') : shareStateLabel(state)}
           </p>
+          {(state?.stale || state?.pending) && state.status && (
+            <p className="text-muted-foreground">
+              {t('Last known state')} · {t(active ? 'Anyone with the link · View only' : 'Private')}
+            </p>
+          )}
           <p className="text-muted-foreground">{description}</p>
           {(active || !state || state.stale || state.pending) && candidates && (
             <div>
@@ -126,6 +133,13 @@ export function ShareExposureReview({
                 </p>
               )}
             </div>
+          )}
+          {(active || !state || state.stale || state.pending) && candidateCoverageUnknown && (
+            <p className="font-medium">
+              {t(
+                'Local sharing scope is unknown. More files may become visible when this device syncs.',
+              )}
+            </p>
           )}
           {shareCheckedLabel(state) && (
             <p className="text-muted-foreground">{shareCheckedLabel(state)}</p>
@@ -176,7 +190,7 @@ export function ShareUnpublishWarning({ port, target }: { port: SharePort; targe
   return (
     <p className="mt-2 text-caption text-muted-foreground" role="status">
       {loading && !state ? t('Checking sharing…') : shareStateLabel(state)} ·{' '}
-      {t('Unpublishing revokes any active sharing link.')}
+      {t('Remove from Cloud immediately denies new reader requests for any active sharing link.')}
       {shareCheckedLabel(state) && ' · ' + shareCheckedLabel(state)}
     </p>
   );

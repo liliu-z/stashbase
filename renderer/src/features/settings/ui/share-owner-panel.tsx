@@ -27,6 +27,7 @@ export function ShareOwnerPanel({
   target,
   name,
   localWarning,
+  localCandidates,
   updateNow,
   reviewBlocked = false,
 }: {
@@ -34,6 +35,7 @@ export function ShareOwnerPanel({
   target: ShareTarget;
   name: string;
   localWarning?: string | undefined;
+  localCandidates?: { count: number; paths: string[] } | undefined;
   updateNow?: (() => Promise<boolean>) | undefined;
   reviewBlocked?: boolean | undefined;
 }) {
@@ -185,6 +187,7 @@ export function ShareOwnerPanel({
         before.stale ||
         before.pending ||
         !before.status?.actions.copy ||
+        before.status.scopeVersion !== 1 ||
         shareFingerprint(before) !== shareFingerprint(state)
       ) {
         setError(t('Sharing changed. Review the current status before copying.'));
@@ -198,6 +201,7 @@ export function ShareOwnerPanel({
         after.stale ||
         after.pending ||
         !after.status?.actions.copy ||
+        after.status.scopeVersion !== 1 ||
         result.generation !== after.status.generation ||
         shareFingerprint(before) !== shareFingerprint(after)
       ) {
@@ -264,6 +268,18 @@ export function ShareOwnerPanel({
           {localWarning && (
             <p className="mt-1 text-caption text-muted-foreground">{localWarning}</p>
           )}
+          {localCandidates && localCandidates.count > 0 && (
+            <div className="mt-1 text-caption text-muted-foreground">
+              <p>{t('Sample of eligible local files. Other changes may sync later.')}</p>
+              <ul className="max-h-24 overflow-auto">
+                {localCandidates.paths.map((path) => (
+                  <li className="wrap-anywhere" key={path}>
+                    {path}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {reviewBlocked && (
             <p className="mt-1 text-caption text-muted-foreground">
               {t('Review the current cloud files again after synchronization.')}
@@ -310,20 +326,24 @@ export function ShareOwnerPanel({
                 {t('Review files and create link')}
               </Button>
             )}
-            {known && status.actions.copy && !pending && (
+            {known && status.scopeVersion === 1 && status.actions.copy && !pending && (
               <Button disabled={busy || loading} variant="secondary" onClick={copy}>
                 {t('Copy library link')}
               </Button>
             )}
-            {known && status.actions.replace && !pending && !review && (
-              <Button
-                disabled={busy || loading || reviewBlocked}
-                variant="secondary"
-                onClick={() => startReview('replace')}
-              >
-                {t('Replace link')}
-              </Button>
-            )}
+            {known &&
+              status.scopeVersion === 1 &&
+              status.actions.replace &&
+              !pending &&
+              !review && (
+                <Button
+                  disabled={busy || loading || reviewBlocked}
+                  variant="secondary"
+                  onClick={() => startReview('replace')}
+                >
+                  {t('Replace link')}
+                </Button>
+              )}
             {(status?.actions.stop || pending) && stopReview === undefined && (
               <Button
                 disabled={busy || loading}

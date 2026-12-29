@@ -131,8 +131,8 @@ function serviceFixture(t: import('node:test').TestContext, handler: typeof fetc
     token: async () => 'fixture', clientVersion: () => '1.0.0', fetch: handler,
   });
   const services: FileSyncService[] = [];
-  const create = () => {
-    const service = new FileSyncService({ enabled: true, directory, configuredRoots: () => roots,
+  const create = (sharingEnabled = false) => {
+    const service = new FileSyncService({ enabled: true, sharingEnabled, directory, configuredRoots: () => roots,
       session: () => ({ userId: 'owner', email: 'owner@example.invalid' }), transport,
       automatic: false, listenEvents: false, native: async () => true });
     services.push(service);
@@ -228,6 +228,71 @@ test('a lost Publish response replays the durable ID across restart even with a 
   const restarted = syncStatusSchema.parse(service.status(fixture.root));
   assert.equal(restarted.binding?.status, 'syncing');
   assert.equal(restarted.binding?.progress, undefined);
+});
+
+test('a recovered cloud creation requires a fresh connection review if live sharing may be supported', async (t) => {
+  for (const mode of ['active', 'unknown', 'legacy'] as const) {
+    await t.test(mode, async (subtest) => {
+      let remote: ReturnType<typeof cloudProject>[] = [];
+      let creates = 0, holdShare = false;
+      let enteredShare = () => {};
+      let releaseShare = () => {};
+      const fixture = serviceFixture(subtest, async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/v1/shares/projects/' + cloudId) {
+          if (mode === 'unknown') throw new Error('share status offline');
+          if (mode === 'legacy') return new Response('404 Not Found', { status: 404 });
+          if (holdShare) {
+            holdShare = false;
+            await new Promise<void>((resolve) => { releaseShare = resolve; enteredShare(); });
+          }
+          return Response.json({ generation: '1', grant: 'active', scopeVersion: 1, availability: 'available',
+            actions: { enable: false, replace: true, copy: true, stop: true },
+            usage: { used: '0', reserved: '0', limit: '100', resetAt: instant }, changedAt: instant });
+        }
+        if (url.pathname.endsWith('/usage')) return Response.json(usageResponse(remote.length));
+        if (init?.method === 'GET') return Response.json({ projects: remote });
+        creates++;
+        if (creates === 1) {
+          remote = [{ ...cloudProject(), headSeq: '2', fileCount: 1 }];
+          throw new Error('response lost');
+        }
+        // Idempotent replay may return the original empty creation response.
+        return Response.json({ project: cloudProject() }, { status: 201 });
+      });
+      fs.writeFileSync(path.join(fixture.root, 'draft.md'), 'draft');
+      let service = fixture.create(true);
+      const first = await service.preview(fixture.root);
+      await assert.rejects(service.enable(fixture.root, first.previewId, { name: 'Novel' }), /offline/);
+      await service.close();
+      service = fixture.create(true);
+      const replay = await service.preview(fixture.root);
+      assert.equal(replay.pendingPublication?.canRetry, true);
+      if (mode === 'legacy') {
+        assert.equal((await service.enable(fixture.root, replay.previewId, { name: 'Novel' })).project, cloudId);
+      } else {
+        await assert.rejects(service.enable(fixture.root, replay.previewId, { name: 'Novel' }), /publication-review-required/);
+        assert.equal(service.status(fixture.root).binding, null);
+        const next = await service.preview(fixture.root);
+        assert.equal(next.pendingPublication?.project, cloudId);
+        await assert.rejects(service.enable(fixture.root, next.previewId, { project: cloudId }), /transfer_review_required/);
+        if (mode === 'active') {
+          const revised = await service.preview(fixture.root);
+          holdShare = true;
+          const entered = new Promise<void>((resolve) => { enteredShare = resolve; });
+          const connecting = service.enable(fixture.root, revised.previewId, { project: cloudId }, false, 'active:1:1');
+          await entered;
+          fs.writeFileSync(path.join(fixture.root, 'late.md'), 'added during sharing check');
+          releaseShare();
+          await assert.rejects(connecting, /transfer_review_changed/);
+          assert.equal(service.status(fixture.root).binding, null);
+          const confirmed = await service.preview(fixture.root);
+          assert.equal((await service.enable(fixture.root, confirmed.previewId, { project: cloudId }, false, 'active:1:1')).project, cloudId);
+          assert.equal(syncStatusSchema.parse(service.status(fixture.root)).binding?.project, cloudId);
+        }
+      }
+    });
+  }
 });
 
 test('completed cloud creation with a failed local scope check leaves its exact ID for reviewed connection', async (t) => {
@@ -447,11 +512,12 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   const bytes = Buffer.from('Committed cloud original');
   const opaqueLink = 'https://stashbase.ai/share/#fixture.signature';
   let generation = '0', grant = 'private', scopeVersion = 1, headSeq = '1';
+  let availability = 'available';
   let pendingEnable = false, missingRoute = false, offline = false, requests = 0;
   let releaseCopy: () => void = () => {};
   let enteredCopy: () => void = () => {};
   const copyEntered = new Promise<void>((resolve) => { enteredCopy = resolve; });
-  let holdCopy = false, holdStatus = false;
+  let holdCopy = false, holdStatus = false, holdStatusBeforeRead = false;
   let releaseStatus: () => void = () => {};
   let enteredStatus: () => void = () => {};
   const statusEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
@@ -476,10 +542,12 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
       assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture');
       if (missingRoute) return new Response('404 Not Found', { status: 404 });
       if (url.pathname === base) {
-        if (holdStatus) await new Promise<void>((resolve) => { releaseStatus = resolve; enteredStatus(); });
-        return Response.json({ generation, grant, scopeVersion: grant === 'active' ? scopeVersion : null,
-          availability: 'available', actions: { enable: grant === 'private', replace: grant === 'active', copy: grant === 'active', stop: true },
+        if (holdStatusBeforeRead) await new Promise<void>((resolve) => { releaseStatus = resolve; enteredStatus(); });
+        const response = Response.json({ generation, grant, scopeVersion: grant === 'active' ? scopeVersion : null,
+          availability, actions: { enable: grant === 'private', replace: grant === 'active', copy: grant === 'active', stop: true },
           usage: { used: '1', reserved: '2', limit: '100', resetAt: at }, changedAt: at, additive: 'tolerated' });
+        if (holdStatus) await new Promise<void>((resolve) => { releaseStatus = resolve; enteredStatus(); });
+        return response;
       }
       if (url.pathname === base + '/review') return Response.json({ name: 'Cloud name', generation, syncEpoch, headSeq, scopeVersion,
         includedCount: 1, folderCount: 0, excludedCount: 1, included: [file], excluded: [{ path: 'AGENTS.md', reason: 'instruction' }] });
@@ -517,10 +585,22 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   const schemas = await import('../../shared/protocols/http/file-sync-share.ts');
   const state = async () => schemas.shareOwnerStateSchema.parse(await execute({ action: 'status' }));
   const review = async () => schemas.shareReviewSchema.parse(await execute({ action: 'review' }));
+  holdStatus = true;
+  const earlierCold = state();
+  await statusEntered;
+  holdStatus = false;
+  offline = true;
+  assert.equal((await state()).stale, true);
+  releaseStatus();
+  assert.equal((await earlierCold).stale, true);
+  assert.equal((await earlierCold).status, undefined);
+  assert.equal(schemas.shareEvidenceFingerprint(await earlierCold), 'unknown:::');
+  offline = false;
   missingRoute = true;
   assert.equal((await state()).available, false);
   missingRoute = false;
   assert.equal((await state()).status?.grant, 'private');
+  assert.equal(schemas.shareEvidenceFingerprint(await state()), 'private:0:');
   const first = await review();
   assert.equal(first.account, 'writer@example.invalid');
   assert.equal(first.excluded[0]?.reason, 'instruction');
@@ -554,11 +634,18 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   pendingEnable = false;
   const ready = await review();
   assert.deepEqual(await execute({ action: 'enable', reviewId: ready.reviewId }), { generation: '2', url: opaqueLink });
+  assert.equal(schemas.shareEvidenceFingerprint(await state()), 'active:2:1');
   assert.equal(fs.readFileSync(path.join(journal, journalName), 'utf8'), 'null');
   offline = true;
   assert.equal((await state()).status?.grant, 'active');
   assert.equal((await state()).stale, true);
   offline = false;
+  scopeVersion = 2;
+  assert.equal((await state()).status?.scopeVersion, 2);
+  const unsupportedReview = await review();
+  await assert.rejects(execute({ action: 'replace', reviewId: unsupportedReview.reviewId }), /share_scope_unsupported/);
+  await assert.rejects(execute({ action: 'copy', generation: '2' }), /share_scope_unsupported/);
+  scopeVersion = 1;
   holdCopy = true;
   const inflightCopy = execute({ action: 'copy', generation: '2' });
   await copyEntered;
@@ -581,8 +668,62 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   const scope = service.scope(root);
   assert.ok(scope);
   holdStatus = true;
+  const lateEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
+  const staleResponse = state();
+  await lateEntered;
+  holdStatus = false;
+  generation = '4';
+  grant = 'active';
+  assert.equal((await state()).status?.generation, '4');
+  releaseStatus();
+  assert.equal((await staleResponse).status?.generation, '4');
+
+  // The older request reaches the upstream state read last, after another
+  // device enables sharing. Both responses succeed, so generation must win.
+  generation = '5'; grant = 'private';
+  holdStatusBeforeRead = true;
+  const beforeReadEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
+  const beforeRead = service.share({ ...selection, root, scope }, { action: 'status' });
+  await beforeReadEntered;
+  holdStatusBeforeRead = false;
+  const newerRequest = schemas.shareOwnerStateSchema.parse(await service.share({ ...selection, root, scope }, { action: 'status' }));
+  assert.equal(newerRequest.status?.grant, 'private');
+  generation = '6'; grant = 'active';
+  releaseStatus();
+  const higherGeneration = schemas.shareOwnerStateSchema.parse(await beforeRead);
+  assert.equal(higherGeneration.status?.generation, '6');
+  assert.equal(higherGeneration.status?.grant, 'active');
+  assert.equal(syncStatusSchema.parse(service.status(root)).binding?.share?.status?.generation, '6');
+
+  // Within one generation, later successful evidence wins.
+  holdStatus = true;
+  const sameGenerationEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
+  const sameGeneration = state();
+  await sameGenerationEntered;
+  holdStatus = false;
+  availability = 'paused';
+  assert.equal((await state()).status?.availability, 'paused');
+  releaseStatus();
+  assert.equal((await sameGeneration).status?.availability, 'paused');
+
+  // A later failed check is still unknown even if a delayed success reads a higher generation.
+  holdStatusBeforeRead = true;
+  const failedLaterEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
+  const failedLater = state();
+  await failedLaterEntered;
+  holdStatusBeforeRead = false;
+  offline = true;
+  assert.equal((await state()).stale, true);
+  offline = false;
+  generation = '7'; grant = 'private';
+  releaseStatus();
+  assert.equal((await failedLater).stale, true);
+  assert.equal((await state()).status?.generation, '7');
+
+  holdStatus = true;
+  const originalEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
   const staleSelection = service.share({ ...selection, root, scope }, { action: 'status' });
-  await statusEntered;
+  await originalEntered;
   roots = [];
   releaseStatus();
   await assert.rejects(staleSelection, /scope-changed/);
@@ -598,19 +739,38 @@ test('Connect and Resume report bounded potential Share exposure from existing i
   const ordinary = Array.from({ length: 10 }, (_, index) => `note-${index}.md`);
   const excluded = ['AGENTS.md', 'guides/Claude.local.md', 'SKILL.md/file.txt', 'draft (conflict 2026-12-22 Writer 2).md',
     'Recovered Sync file 0123456789abcdef0123456789abcdef.txt', 'notes (restored 01234567).markdown',
-    'notes (mobile conflict 1234).md', 'notes.pdf', 'large.txt'];
-  const files = [...ordinary, 'nested/notes.md', 'frozen.txt', ...excluded];
+    'notes (mobile conflict 1234).md', 'notes.pdf', 'index.html', 'photo.png', 'large.txt'];
+  const files = [...ordinary, 'nested/notes.md', 'frozen.txt', 'boundary.txt', ...excluded];
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), file === 'large.txt' ? Buffer.alloc(1_000_001) : 'fixture');
+    fs.writeFileSync(path.join(root, file), file === 'large.txt' ? Buffer.alloc(1_000_001) : file === 'boundary.txt' ? Buffer.alloc(1_000_000) : 'fixture');
   }
   fs.writeFileSync(path.join(root, '.env'), 'synthetic credential');
   let owner = 'writer';
   let roots = [root];
+  let shareGeneration = '1', shareGrant = 'active', shareRouteMissing = false;
+  let shareReads = 0, holdShareStatus = false;
+  let enteredShareStatus = () => {};
+  let releaseShareStatus = () => {};
+  const shareGate = () => {
+    holdShareStatus = true;
+    return new Promise<void>((resolve) => { enteredShareStatus = resolve; });
+  };
   const transport = new HostedSyncTransport({ origin: 'http://127.0.0.1:1', allowLoopback: true,
     subject: () => owner, epoch: () => 'fixture', token: async () => 'fixture', clientVersion: () => '1.0.0',
     fetch: async (input) => {
       const url = new URL(String(input));
+      if (url.pathname === `/v1/shares/projects/${project}`) {
+        shareReads++;
+        if (holdShareStatus) {
+          holdShareStatus = false;
+          await new Promise<void>((resolve) => { releaseShareStatus = resolve; enteredShareStatus(); });
+        }
+        if (shareRouteMissing) return new Response('404 Not Found', { status: 404 });
+        return Response.json({ generation: shareGeneration, grant: shareGrant, scopeVersion: shareGrant === 'active' ? 1 : null,
+          availability: 'available', actions: { enable: shareGrant === 'private', replace: shareGrant === 'active', copy: shareGrant === 'active', stop: true },
+          usage: { used: '0', reserved: '0', limit: '100', resetAt: at }, changedAt: at });
+      }
       if (url.pathname === '/v1/sync/usage') return Response.json({ usedBytes: '0', limitBytes: '100000000', projectCount: 1 });
       assert.equal(url.pathname, '/v1/sync/projects');
       return Response.json({ projects: [{ id: project, name: 'Existing project', headSeq: '0', syncEpoch: epoch, storageBytes: '0', updatedAt: at }] });
@@ -621,9 +781,9 @@ test('Connect and Resume report bounded potential Share exposure from existing i
   let service = make();
   t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
   const preview = await service.preview(root);
-  assert.equal(preview.shareCandidates?.count, 12);
+  assert.equal(preview.shareCandidates?.count, 13);
   assert.equal(preview.shareCandidates?.paths.length, 8);
-  assert.ok(preview.shareCandidates?.paths.every((file) => [...ordinary, 'nested/notes.md', 'frozen.txt'].includes(file)));
+  assert.ok(preview.shareCandidates?.paths.every((file) => [...ordinary, 'nested/notes.md', 'frozen.txt', 'boundary.txt'].includes(file)));
   await service.close();
 
   const store = new LocalSyncStore(directory);
@@ -651,13 +811,319 @@ test('Connect and Resume report bounded potential Share exposure from existing i
   roots = [root, path.join(root, 'nested')];
   service = make();
   const status = syncStatusSchema.parse(service.status(root));
-  assert.equal(status.binding?.shareCandidates?.count, 10);
+  assert.equal(status.binding?.shareCandidates?.count, 11);
   assert.equal(status.binding?.shareCandidates?.paths.length, 8);
   assert.ok(status.binding?.shareCandidates?.paths.includes('frozen.txt'));
-  assert.ok(status.binding?.shareCandidates?.paths.every((file) => [...ordinary.slice(1), 'frozen.txt'].includes(file)));
+  assert.ok(status.binding?.shareCandidates?.paths.every((file) => [...ordinary.slice(1), 'frozen.txt', 'boundary.txt'].includes(file)));
   assert.equal(JSON.stringify(service.summaries()).includes('shareCandidates'), false);
+  await service.command(root, 'pause');
+  let scope = service.scope(root)!;
+  await assert.rejects(service.command(root, 'resume', scope), /transfer_review_required/);
+  const missingEvidence = await service.reviewTransfer(root, scope);
+  await assert.rejects(service.command(root, 'resume', scope, missingEvidence.reviewId), /transfer_review_required/);
+  await assert.rejects(service.command(root, 'resume', scope, undefined, 'active:1:1'), /transfer_review_required/);
+  assert.equal(service.status(root).binding?.status, 'paused');
+
+  // A disk change after the full candidate scan but during the final grant
+  // status check still invalidates confirmed evidence, even on a paused folder.
+  const lateFileReview = await service.reviewTransfer(root, scope);
+  const enteredLateFile = shareGate();
+  const lateFile = service.command(root, 'resume', scope, lateFileReview.reviewId, 'active:1:1');
+  await enteredLateFile;
+  fs.writeFileSync(path.join(root, 'late-private.md'), 'created during status check');
+  releaseShareStatus();
+  await assert.rejects(lateFile, /transfer_review_changed/);
+  fs.unlinkSync(path.join(root, 'late-private.md'));
+
+  const lateEditReview = await service.reviewTransfer(root, scope);
+  const enteredLateEdit = shareGate();
+  const lateEdit = service.command(root, 'resume', scope, lateEditReview.reviewId, 'active:1:1');
+  await enteredLateEdit;
+  fs.writeFileSync(path.join(root, ordinary[0]!), 'changed');
+  releaseShareStatus();
+  await assert.rejects(lateEdit, /transfer_review_changed/);
+  fs.writeFileSync(path.join(root, ordinary[0]!), 'fixture');
+
+  const lateCounterReview = await service.reviewTransfer(root, scope);
+  const enteredLateCounter = shareGate();
+  const lateCounter = service.command(root, 'resume', scope, lateCounterReview.reviewId, 'active:1:1');
+  await enteredLateCounter;
+  const lateDb = new DatabaseSync(path.join(directory, 'sync.sqlite'));
+  lateDb.prepare('UPDATE sync_bindings SET dirty=1,changeCounter=changeCounter+1 WHERE root=?').run(root);
+  lateDb.close();
+  releaseShareStatus();
+  await assert.rejects(lateCounter, /transfer_review_changed/);
+  assert.equal(service.status(root).binding?.status, 'paused');
+
+  fs.writeFileSync(path.join(root, 'private.md'), 'added while paused');
+  let transfer = await service.reviewTransfer(root, scope);
+  assert.equal(transfer.complete, true);
+  assert.equal(transfer.candidates?.count, 12);
+  assert.ok(transfer.candidates?.paths.includes('frozen.txt'));
+  fs.writeFileSync(path.join(root, 'private.md'), 'changed while confirming');
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:1:1'), /transfer_review_changed/);
+  assert.equal(service.status(root).binding?.status, 'paused');
+
+  fs.renameSync(path.join(root, 'private.md'), path.join(root, 'new-private.md'));
+  transfer = await service.reviewTransfer(root, scope);
+  fs.unlinkSync(path.join(root, 'new-private.md'));
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:1:1'), /transfer_review_changed/);
+  assert.equal(service.status(root).binding?.status, 'paused');
+
+  fs.writeFileSync(path.join(root, '.offline.md.icloud'), '');
+  transfer = await service.reviewTransfer(root, scope);
+  assert.equal(transfer.complete, false);
+  assert.equal(transfer.candidates, undefined);
+  fs.unlinkSync(path.join(root, '.offline.md.icloud'));
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:1:1'), /transfer_review_changed/);
+
+  transfer = await service.reviewTransfer(root, scope);
+  const db = new DatabaseSync(path.join(directory, 'sync.sqlite'));
+  db.prepare('UPDATE sync_bindings SET dirty=1,changeCounter=changeCounter+1 WHERE root=?').run(root);
+  db.close();
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:1:1'), /transfer_review_changed/);
+
+  transfer = await service.reviewTransfer(root, scope);
+  shareGeneration = '2'; shareGrant = 'private';
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:1:1'), /share_precondition_failed/);
+  assert.equal(service.status(root).binding?.status, 'paused');
+
+  shareGeneration = '3'; shareGrant = 'active';
+  transfer = await service.reviewTransfer(root, scope);
+  await service.command(root, 'resume', scope, transfer.reviewId, 'active:3:1');
+  await service.command(root, 'pause');
+  const nextScope = service.scope(root)!;
+  assert.notEqual(nextScope, scope);
+  await assert.rejects(service.command(root, 'resume', nextScope, transfer.reviewId, 'active:3:1'), /scope-changed/);
+  scope = nextScope;
+  transfer = await service.reviewTransfer(root, scope);
+  fs.renameSync(root, root + '-original');
+  fs.mkdirSync(root);
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:3:1'), /scope-changed/);
+  fs.rmdirSync(root);
+  fs.renameSync(root + '-original', root);
+
+  transfer = await service.reviewTransfer(root, scope);
   owner = 'other';
+  await assert.rejects(service.command(root, 'resume', scope, transfer.reviewId, 'active:3:1'));
+
   const foreign = syncStatusSchema.parse(service.status(root));
   assert.equal(foreign.binding?.foreign, true);
   assert.equal(foreign.binding?.shareCandidates, undefined);
+
+  // A fresh older API with no owner-share route keeps direct private Resume usable.
+  owner = 'writer';
+  await service.close();
+  shareRouteMissing = true;
+  service = make();
+  const checkedBefore = shareReads;
+  await service.command(root, 'resume', service.scope(root)!);
+  assert.equal(shareReads, checkedBefore + 1);
+  await service.command(root, 'pause');
+  await service.close();
+  // Turning off sharing keeps the private path entirely local.
+  service = new FileSyncService({ enabled: true, directory, configuredRoots: () => roots,
+    session: () => ({ userId: owner, email: owner + '@example.invalid' }), transport, automatic: false, listenEvents: false });
+  const disabledBefore = shareReads;
+  await service.command(root, 'resume', service.scope(root)!);
+  assert.equal(shareReads, disabledBefore);
+});
+
+test('original history restore rechecks sharing and cancellation after the upload and before commit', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-restore-'));
+  const root = path.join(temporary, 'project');
+  const directory = path.join(temporary, 'data');
+  const project = '10000000-0000-4000-8000-000000000005';
+  const epoch = '10000000-0000-4000-8000-000000000006';
+  const versionId = '10000000-0000-4000-8000-000000000007';
+  const uploadId = '10000000-0000-4000-8000-000000000008';
+  const at = '2026-12-22T12:00:00.000Z';
+  const expiresAt = '2099-01-01T00:00:00.000Z';
+  const bytes = Buffer.from('historical original');
+  const sha256 = contentDigest(bytes);
+  const retained = { path: 'notes.md', versionId, version: '1', sha256, size: bytes.length, createdAt: at, expiresAt };
+  const commits: { path: string }[] = [];
+  let generation = '1', grant = 'private', missingRoute = false, shareRequests = 0;
+  let holdUpload = false;
+  let uploadEntered = () => {};
+  let releaseUpload = () => {};
+  const uploadGate = () => {
+    holdUpload = true;
+    return new Promise<void>((resolve) => { uploadEntered = resolve; });
+  };
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'notes.md'), 'current original');
+  const store = new LocalSyncStore(directory);
+  store.setConfiguredRoots(() => [root]);
+  const binding = store.reserve({ root, account: 'writer', project, device: 'fixture' });
+  store.beginBootstrap(binding, epoch, '1');
+  store.close();
+  const transport = new HostedSyncTransport({ origin: 'http://127.0.0.1:1', allowLoopback: true,
+    subject: () => 'writer', epoch: () => 'fixture', token: async () => 'fixture', clientVersion: () => '1.0.0',
+    fetch: async (input, init) => {
+      const url = new URL(String(input)), base = '/v1/sync/projects/' + project;
+      if (url.pathname === '/v1/shares/projects/' + project) {
+        shareRequests++;
+        if (missingRoute) return new Response('404 Not Found', { status: 404 });
+        return Response.json({ generation, grant, scopeVersion: grant === 'active' ? 1 : null,
+          availability: 'available', actions: { enable: grant === 'private', replace: grant === 'active', copy: grant === 'active', stop: true },
+          usage: { used: '0', reserved: '0', limit: '100', resetAt: at }, changedAt: at });
+      }
+      if (url.pathname === base + '/versions') return Response.json({ versions: [retained], nextCursor: null });
+      if (url.pathname === base + '/downloads') return Response.json({ items: [{ ...retained, url: 'http://127.0.0.1:1/original' }] });
+      if (url.pathname === '/original') return new Response(bytes);
+      if (url.pathname === base + '/uploads') return Response.json({ uploadId, reused: false, expiresAt,
+        put: { url: 'http://127.0.0.1:1/upload', expiresAt, headers: { 'if-none-match': '*',
+          'content-length': String(bytes.length), 'x-amz-checksum-sha256': Buffer.from(sha256, 'hex').toString('base64') } } });
+      if (url.pathname === '/upload') {
+        if (holdUpload) {
+          holdUpload = false;
+          await new Promise<void>((resolve) => { releaseUpload = resolve; uploadEntered(); });
+        }
+        return new Response(null, { status: 200 });
+      }
+      if (url.pathname === base + '/commit') {
+        const payload = JSON.parse(String(init?.body));
+        commits.push(...payload.mutations);
+        return Response.json({ headSeq: '2', results: payload.mutations.map((row: { path: string }) => ({ path: row.path, version: '2' })) });
+      }
+      throw new Error('Unexpected synthetic endpoint');
+    },
+  });
+  const make = (sharingEnabled: boolean) => new FileSyncService({ enabled: true, sharingEnabled, directory,
+    configuredRoots: () => [root], session: () => ({ userId: 'writer', email: 'writer@example.invalid' }), transport, automatic: false, listenEvents: false });
+  let service = make(true);
+  t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
+  const restore = (fingerprint?: string, signal?: AbortSignal, copy = false) =>
+    service.restore(root, 'notes.md', versionId, '1', copy, fingerprint, signal);
+
+  await assert.rejects(restore(), /transfer_review_required/);
+  const enabledDuring = uploadGate();
+  const enabling = restore('private:1:');
+  await enabledDuring;
+  generation = '2'; grant = 'active';
+  releaseUpload();
+  await assert.rejects(enabling, /share_precondition_failed/);
+  assert.equal(commits.length, 0);
+
+  const stoppedDuring = uploadGate();
+  const stopping = restore('active:2:1');
+  await stoppedDuring;
+  generation = '3'; grant = 'private';
+  releaseUpload();
+  await assert.rejects(stopping, /share_precondition_failed/);
+  assert.equal(commits.length, 0);
+
+  const canceledDuring = uploadGate();
+  const cancel = new AbortController();
+  const canceled = restore('private:3:', cancel.signal);
+  await canceledDuring;
+  cancel.abort();
+  releaseUpload();
+  await assert.rejects(canceled);
+  assert.equal(commits.length, 0);
+
+  const readsBeforeCopy = shareRequests;
+  await restore(undefined, undefined, true);
+  assert.equal(shareRequests, readsBeforeCopy);
+  assert.match(commits[0]!.path, /notes \(restored [0-9a-f]{8}\)\.md/);
+
+  // Legacy and feature-disabled clients keep the ordinary original restore.
+  await service.close();
+  service = make(true);
+  missingRoute = true;
+  await restore();
+  assert.equal(commits[1]!.path, 'notes.md');
+  await service.close();
+  service = make(false);
+  const readsBeforePrivate = shareRequests;
+  await restore();
+  assert.equal(shareRequests, readsBeforePrivate);
+  assert.equal(commits[2]!.path, 'notes.md');
+});
+
+test('reviewed local recovery rechecks owner access before releasing the existing store recovery gate', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-recovery-share-'));
+  const root = path.join(temporary, 'project');
+  const directory = path.join(temporary, 'data');
+  const project = '10000000-0000-4000-8000-000000000009';
+  const epoch = '10000000-0000-4000-8000-000000000010';
+  const at = '2026-12-22T12:00:00.000Z';
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'local.md'), 'local');
+  let store = new LocalSyncStore(directory);
+  store.setConfiguredRoots(() => [root]);
+  let binding = store.reserve({ root, account: 'writer', project, device: 'fixture', recovery: true });
+  binding = store.beginBootstrap(binding, epoch, '0');
+  store.advancePull(binding, epoch, '0', '0', false);
+  store.advancePull(binding, epoch, '0', '0', false);
+  store.close();
+  let generation = '1', grant = 'private';
+  let holdStatus = false;
+  let statusEntered = () => {};
+  let releaseStatus = () => {};
+  const statusGate = () => {
+    holdStatus = true;
+    return new Promise<void>((resolve) => { statusEntered = resolve; });
+  };
+  const transport = new HostedSyncTransport({ origin: 'http://127.0.0.1:1', allowLoopback: true,
+    subject: () => 'writer', epoch: () => 'fixture', token: async () => 'fixture', clientVersion: () => '1.0.0',
+    fetch: async (input) => {
+      assert.equal(new URL(String(input)).pathname, '/v1/shares/projects/' + project);
+      if (holdStatus) {
+        holdStatus = false;
+        await new Promise<void>((resolve) => { releaseStatus = resolve; statusEntered(); });
+      }
+      return Response.json({ generation, grant, scopeVersion: grant === 'active' ? 1 : null,
+        availability: 'available', actions: { enable: grant === 'private', replace: grant === 'active', copy: grant === 'active', stop: true },
+        usage: { used: '0', reserved: '0', limit: '100', resetAt: at }, changedAt: at });
+    },
+  });
+  const service = new FileSyncService({ enabled: true, sharingEnabled: true, directory, configuredRoots: () => [root],
+    session: () => ({ userId: 'writer', email: 'writer@example.invalid' }), transport, automatic: false, listenEvents: false });
+  const inventory = async () => {
+    store = new LocalSyncStore(directory);
+    store.setConfiguredRoots(() => [root]);
+    binding = store.bindings()[0]!;
+    const stable = await readStableSnapshot(binding, 'local.md');
+    assert.ok(stable);
+    store.beginInventory(binding);
+    store.observe(binding, 'local.md', stable, 'fixture');
+    store.finishScan(binding, 'fixture', binding.changeCounter, true);
+    store.close();
+  };
+  t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
+  await inventory();
+  const recovery = () => syncStatusSchema.parse(service.status(root)).binding?.recovery;
+  const originals = recovery()!;
+  assert.deepEqual(originals, [{ path: 'local.md', digest: contentDigest(Buffer.from('local')) }]);
+
+  await assert.rejects(service.finishRecovery(root, originals), /transfer_review_required/);
+  const changedDuring = statusGate();
+  const changed = service.finishRecovery(root, originals, 'private:1:');
+  await changedDuring;
+  generation = '2'; grant = 'active';
+  releaseStatus();
+  await assert.rejects(changed, /share_precondition_failed/);
+  assert.deepEqual(recovery(), originals);
+
+  const canceledDuring = statusGate();
+  const cancellation = new AbortController();
+  const canceled = service.finishRecovery(root, originals, 'active:2:1', cancellation.signal);
+  await canceledDuring;
+  cancellation.abort();
+  releaseStatus();
+  await assert.rejects(canceled);
+  assert.deepEqual(recovery(), originals);
+
+  const editedDuring = statusGate();
+  const edited = service.finishRecovery(root, originals, 'active:2:1');
+  await editedDuring;
+  fs.writeFileSync(path.join(root, 'local.md'), 'edited during review');
+  releaseStatus();
+  await assert.rejects(edited, /recovery preview changed/);
+  await inventory();
+  const latest = recovery()!;
+  await service.finishRecovery(root, latest, 'active:2:1');
+  assert.equal(recovery(), undefined);
 });
