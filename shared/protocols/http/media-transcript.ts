@@ -41,3 +41,7 @@ export const mediaTranscriptResponseSchema = z.object({
   error: z.string().max(1000).optional(),
   modelStatus: speechModelStatusSchema.optional(),
 }).strict();
+
+export const mediaTranscriptSaveMarkdownResponseSchema = z.object({
+  path: z.string().min(1).max(4096),
+}).strict();

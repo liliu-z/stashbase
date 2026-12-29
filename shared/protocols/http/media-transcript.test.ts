@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   mediaTranscribeRequestSchema,
   mediaTranscriptResponseSchema,
+  mediaTranscriptSaveMarkdownResponseSchema,
   transcriptSegmentSchema,
 } from './media-transcript.ts';
 
@@ -46,5 +47,13 @@ test('media transcript protocol validates segments, status payloads, and request
       modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
     }).progress?.phase,
     'downloading-decoder',
+  );
+  assert.equal(
+    mediaTranscriptSaveMarkdownResponseSchema.parse({ path: 'assets/voicemail-2214.md' }).path,
+    'assets/voicemail-2214.md',
+  );
+  assert.equal(
+    mediaTranscriptSaveMarkdownResponseSchema.safeParse({ path: '' }).success,
+    false,
   );
 });

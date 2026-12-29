@@ -9,7 +9,12 @@ import express from 'express';
 import { AUDIO_COMPLETE_MARKER } from '../audio-transcription.ts';
 import { clearCurrentFolder, openProjectFolder, removeRecentAsync } from '../folder.ts';
 import { mount as mountIndexing } from './indexing.ts';
-import { mount as mountMediaTranscript, parseTranscriptMarkdown, type MediaTranscriptRouteDeps } from './media-transcript.ts';
+import {
+  formatTranscriptAsMarkdown,
+  mount as mountMediaTranscript,
+  parseTranscriptMarkdown,
+  type MediaTranscriptRouteDeps,
+} from './media-transcript.ts';
 
 async function listen(app: express.Express): Promise<{ origin: string; close(): Promise<void> }> {
   const server = http.createServer(app);
@@ -272,4 +277,74 @@ test('persisted .wav transcripts and stopped states survive simulated restart', 
     status: 'cancelled',
     modelStatus: { phase: 'ready', downloadedBytes: 100, totalBytes: 100, error: null },
   });
+});
+
+test('POST /api/files/transcript/save-markdown writes editable Markdown beside the recording without clobbering', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-media-save-md-'));
+  const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-media-save-note-'));
+  const mp3Rel = 'assets/voicemail-2214.mp3';
+  const mp3Abs = path.join(root, mp3Rel);
+  fs.mkdirSync(path.dirname(mp3Abs), { recursive: true });
+  fs.writeFileSync(mp3Abs, 'fixture');
+
+  const readyNote = path.join(noteDir, 'voicemail.md');
+  fs.writeFileSync(
+    readyNote,
+    `[00:01] This is Lucas Weber.\n[00:06] I just weighed the chronometer.\n\n${AUDIO_COMPLETE_MARKER}\n`,
+  );
+  await openProjectFolder(root);
+
+  let transcriptPath: string | null = null;
+  const app = express();
+  app.use(express.json());
+  mountMediaTranscript(app, {
+    readyTranscriptPath: async () => transcriptPath,
+  });
+  const server = await listen(app);
+  t.after(async () => {
+    await server.close();
+    clearCurrentFolder();
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(noteDir, { recursive: true, force: true });
+  });
+
+  const saveMd = () =>
+    fetch(`${server.origin}/api/files/transcript/save-markdown`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ folder: root, path: mp3Rel }),
+    });
+
+  // Returns 409 before a ready transcript exists.
+  const notReadyRes = await saveMd();
+  assert.equal(notReadyRes.status, 409);
+
+  // First save writes assets/voicemail-2214.md.
+  transcriptPath = readyNote;
+  const firstRes = await saveMd();
+  assert.equal(firstRes.status, 201);
+  assert.deepEqual(await firstRes.json(), { path: 'assets/voicemail-2214.md' });
+  const expectedMarkdown = formatTranscriptAsMarkdown('voicemail-2214.mp3', [
+    { startMs: 1_000, endMs: 6_000, text: 'This is Lucas Weber.' },
+    { startMs: 6_000, endMs: 6_000, text: 'I just weighed the chronometer.' },
+  ]);
+  assert.equal(fs.readFileSync(path.join(root, 'assets/voicemail-2214.md'), 'utf8'), expectedMarkdown);
+
+  // Repeating Save while the saved file is untouched reuses it without duplicating files.
+  const repeatRes = await saveMd();
+  assert.equal(repeatRes.status, 201);
+  assert.deepEqual(await repeatRes.json(), { path: 'assets/voicemail-2214.md' });
+
+  // Subsequent saves never clobber edited Markdown notes.
+  fs.writeFileSync(path.join(root, 'assets/voicemail-2214.md'), '# My edited copy\n');
+  const secondRes = await saveMd();
+  assert.equal(secondRes.status, 201);
+  assert.deepEqual(await secondRes.json(), { path: 'assets/voicemail-2214-transcript.md' });
+  assert.equal(fs.readFileSync(path.join(root, 'assets/voicemail-2214.md'), 'utf8'), '# My edited copy\n');
+
+  fs.writeFileSync(path.join(root, 'assets/voicemail-2214-transcript.md'), '# Another edited copy\n');
+  const thirdRes = await saveMd();
+  assert.equal(thirdRes.status, 201);
+  assert.deepEqual(await thirdRes.json(), { path: 'assets/voicemail-2214-transcript-2.md' });
 });

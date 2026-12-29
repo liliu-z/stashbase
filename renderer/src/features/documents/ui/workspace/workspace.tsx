@@ -63,6 +63,9 @@ const fallbackMediaTranscriptApi: MediaTranscriptPort = {
     totalBytes: 0,
     error: null,
   }),
+  saveAsMarkdown: async () => {
+    throw new Error('Saving transcript as Markdown is unavailable.');
+  },
 };
 
 export interface DocumentWorkspaceProps {

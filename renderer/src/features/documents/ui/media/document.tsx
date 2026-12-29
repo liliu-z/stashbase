@@ -19,8 +19,12 @@ import { mediaKind } from '@/features/documents/domain/media';
 import { canTranscribeMediaPath } from '@/features/documents/domain/transcript';
 import type { MediaTranscriptState } from '@/features/documents/domain/transcript';
 import { createMarkdownFindController } from '@/features/documents/ui/markdown/find-controller';
+import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
+import { AudioPlayer } from './audio-player';
 import { TranscriptPanel } from './transcript-panel';
 
 const TRANSCRIPT_POLL_MS = 750;
@@ -36,6 +40,7 @@ export function MediaDocument({
   isExternal = false,
   name,
   navigation,
+  onNavigate,
   path,
   resource,
   source,
@@ -46,12 +51,14 @@ export function MediaDocument({
   isExternal?: boolean | undefined;
   name: string;
   navigation?: DocumentNavigationRuntime | undefined;
+  onNavigate?: ((target: DocumentNavigationTarget) => void) | undefined;
   path: string;
   resource: MediaDocumentAsset;
   source?: SourceReference | undefined;
   tabId?: string | undefined;
   transcriptApi?: MediaTranscriptPort | undefined;
 }) {
+  const shape = useShape();
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const pendingSeekSecRef = useRef<number | null>(null);
   const transcriptScrollerRef = useRef<HTMLDivElement | null>(null);
@@ -60,7 +67,9 @@ export function MediaDocument({
   const [unavailable, setUnavailable] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [transcript, setTranscript] = useState<MediaTranscriptState | null>(null);
-  const [busy, setBusy] = useState<'starting' | 'cancelling' | 'downloading' | null>(null);
+  const [busy, setBusy] = useState<'starting' | 'cancelling' | 'downloading' | 'saving' | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const canTranscribe = Boolean(
     source && transcriptApi && !isExternal && canTranscribeMediaPath(path),
@@ -161,7 +170,7 @@ export function MediaDocument({
 
   const runAction = useCallback(
     async (
-      kind: 'starting' | 'cancelling' | 'downloading',
+      kind: 'starting' | 'cancelling' | 'downloading' | 'saving',
       fn: (signal: AbortSignal) => Promise<void>,
     ) => {
       actionControllerRef.current?.abort();
@@ -208,6 +217,27 @@ export function MediaDocument({
     });
   }, [runAction, source, transcriptApi]);
 
+  const handleSaveAsMarkdown = useCallback(() => {
+    if (!source || !transcriptApi) return;
+    void runAction('saving', async (signal) => {
+      const saved = await transcriptApi.saveAsMarkdown(source, signal);
+      if (signal.aborted) return;
+      onNavigate?.({ source: { folderPath: source.folderPath, path: saved.path } });
+    });
+  }, [onNavigate, runAction, source, transcriptApi]);
+
+  const handleSeekToSec = useCallback((seconds: number) => {
+    const safeSec = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+    setCurrentTimeMs(Math.round(safeSec * 1000));
+    const element = mediaRef.current;
+    if (!element || element.readyState === 0) {
+      pendingSeekSecRef.current = safeSec;
+      return;
+    }
+    pendingSeekSecRef.current = null;
+    element.currentTime = safeSec;
+  }, []);
+
   const handleSeek = useCallback((timestampMs: number) => {
     const seconds = Math.max(0, timestampMs / 1000);
     setCurrentTimeMs(Math.max(0, timestampMs));
@@ -218,7 +248,10 @@ export function MediaDocument({
     }
     pendingSeekSecRef.current = null;
     element.currentTime = seconds;
-    void element.play()?.catch?.(() => undefined);
+    void element.play()?.catch?.(
+      // swallowed: autoplay or playback rejection is handled by media events
+      () => undefined,
+    );
   }, []);
 
   const handleLoadedMetadata = useCallback((event: React.SyntheticEvent<HTMLMediaElement>) => {
@@ -228,7 +261,10 @@ export function MediaDocument({
     const element = event.currentTarget;
     element.currentTime = pendingSec;
     setCurrentTimeMs(Math.round(pendingSec * 1000));
-    void element.play()?.catch?.(() => undefined);
+    void element.play()?.catch?.(
+      // swallowed: autoplay or playback rejection is handled by media events
+      () => undefined,
+    );
   }, []);
 
   const handleTimeSync = useCallback((event: React.SyntheticEvent<HTMLMediaElement>) => {
@@ -292,45 +328,62 @@ export function MediaDocument({
     };
   }, [active, handleSeek, navigation, tabId, transcriptReady, transcriptSettled]);
 
+  const isVideo = mediaKind(path) === 'video';
+
   return (
     <section
       aria-label="Media playback"
       className={
-        canTranscribe
-          ? 'flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-hidden p-5'
-          : 'flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-5'
+        transcriptReady
+          ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+          : 'flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-8'
       }
     >
-      {unavailable ? (
-        <p className="text-caption text-muted-foreground" role="status">
-          This file cannot be played here. Open the source in an external application.
-        </p>
-      ) : mediaKind(path) === 'video' ? (
-        // Local source preview has no supplied caption track.
-        <video
-          aria-label={`${name} playback`}
-          className={canTranscribe ? 'max-h-[45%] max-w-full shrink-0' : 'max-h-full max-w-full'}
-          controls
-          onError={() => setUnavailable(true)}
-          onLoadedMetadata={handleLoadedMetadata}
-          onSeeked={handleTimeSync}
-          onTimeUpdate={handleTimeSync}
-          preload="metadata"
-          ref={assignMedia}
-        />
-      ) : (
-        <audio
-          aria-label={`${name} playback`}
-          className="w-full max-w-2xl shrink-0"
-          controls
-          onError={() => setUnavailable(true)}
-          onLoadedMetadata={handleLoadedMetadata}
-          onSeeked={handleTimeSync}
-          onTimeUpdate={handleTimeSync}
-          preload="metadata"
-          ref={assignMedia}
-        />
-      )}
+      <div
+        className={cn(
+          transcriptReady
+            ? isVideo
+              ? 'flex max-h-[45%] w-full shrink-0 justify-center px-6 pt-5 pb-4'
+              : 'mx-auto w-full max-w-2xl shrink-0 px-6 pt-5 pb-4'
+            : isVideo
+              ? 'flex w-full max-w-3xl shrink-0 justify-center'
+              : 'w-full max-w-2xl shrink-0',
+        )}
+      >
+        {unavailable ? (
+          <p className="text-center text-caption text-muted-foreground" role="status">
+            This file cannot be played here. Open the source in an external application.
+          </p>
+        ) : isVideo ? (
+          // Local source preview has no supplied caption track.
+          <video
+            aria-label={`${name} playback`}
+            className={cn(
+              'max-w-full bg-background shadow-surface-2',
+              shape.container,
+              transcriptReady ? 'max-h-full' : 'max-h-[70vh]',
+            )}
+            controls
+            onError={() => setUnavailable(true)}
+            onLoadedMetadata={handleLoadedMetadata}
+            onSeeked={handleTimeSync}
+            onTimeUpdate={handleTimeSync}
+            preload="metadata"
+            ref={assignMedia}
+          />
+        ) : (
+          <AudioPlayer
+            assignMedia={assignMedia}
+            currentTimeMs={currentTimeMs}
+            mediaRef={mediaRef}
+            name={name}
+            onError={() => setUnavailable(true)}
+            onLoadedMetadata={handleLoadedMetadata}
+            onSeekToSec={handleSeekToSec}
+            onTimeSync={handleTimeSync}
+          />
+        )}
+      </div>
       {canTranscribe && (
         <TranscriptPanel
           busy={busy}
@@ -339,6 +392,7 @@ export function MediaDocument({
           listRef={transcriptListRef}
           onCancel={handleCancel}
           onDownloadModel={handleDownloadModel}
+          onSaveAsMarkdown={handleSaveAsMarkdown}
           onSeek={handleSeek}
           onTranscribe={handleTranscribe}
           scrollerRef={transcriptScrollerRef}

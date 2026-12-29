@@ -41,6 +41,9 @@ function fakeTranscriptApi(
     })),
     cancel: vi.fn(async () => undefined),
     downloadModel: vi.fn(async () => readyModelStatus()),
+    saveAsMarkdown: vi.fn(async (source) => ({
+      path: source.path.replace(/\.[^/.]+$/u, '.md'),
+    })),
     ...overrides,
   };
 }
@@ -76,9 +79,33 @@ it('shows an unavailable preview when the source codec cannot play', () => {
   expect(screen.queryByLabelText('movie.mp4 playback')).toBeNull();
 });
 
-it('uses an audio player for audio sources', () => {
+it('uses an audio player with custom playback, seek, speed, and mute controls for audio sources', async () => {
+  const user = userEvent.setup();
   render(<MediaDocument active name="voice.wav" path="voice.wav" resource={resource} />);
-  expect(screen.getByLabelText('voice.wav playback').tagName).toBe('AUDIO');
+  const player = screen.getByLabelText('voice.wav playback') as HTMLAudioElement;
+  expect(player.tagName).toBe('AUDIO');
+
+  Object.defineProperty(player, 'duration', { configurable: true, get: () => 24 });
+  Object.defineProperty(player, 'readyState', { configurable: true, get: () => 4 });
+  fireEvent(player, new Event('loadedmetadata'));
+
+  const scrubber = screen.getByRole('slider', { name: 'Seek' }) as HTMLInputElement;
+  expect(scrubber.disabled).toBe(false);
+  fireEvent.change(scrubber, { target: { value: '12' } });
+  expect(player.currentTime).toBe(12);
+
+  await user.click(screen.getByRole('button', { name: 'Play' }));
+  expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+  fireEvent(player, new Event('play'));
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Playback speed 1×' }));
+  expect(player.playbackRate).toBe(1.25);
+  expect(screen.getByRole('button', { name: 'Playback speed 1.25×' })).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Mute' }));
+  expect(player.muted).toBe(true);
+  expect(screen.getByRole('button', { name: 'Unmute' })).toBeTruthy();
 });
 
 it('keeps transcription hidden for external file grants while enabling it for project compressed media', async () => {
@@ -507,4 +534,38 @@ it('matches whole-word search on the first word of a transcript segment and reco
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('saves a ready transcript as Markdown and navigates to the created note', async () => {
+  const user = userEvent.setup();
+  const onNavigate = vi.fn();
+  const saveAsMarkdown = vi.fn(async () => ({ path: 'calls/interview.md' }));
+  const transcriptApi = fakeTranscriptApi(
+    {
+      status: 'ready',
+      segments: [{ startMs: 1_000, endMs: 4_000, text: 'Key takeaway.' }],
+      modelStatus: readyModelStatus(),
+    },
+    { saveAsMarkdown },
+  );
+
+  render(
+    <MediaDocument
+      active
+      name="interview.wav"
+      onNavigate={onNavigate}
+      path={projectWav.path}
+      resource={resource}
+      source={projectWav}
+      transcriptApi={transcriptApi}
+    />,
+  );
+
+  const saveButton = await screen.findByRole('button', { name: 'Save as .md' });
+  await user.click(saveButton);
+
+  expect(saveAsMarkdown).toHaveBeenCalledWith(projectWav, expect.any(AbortSignal));
+  expect(onNavigate).toHaveBeenCalledWith({
+    source: { folderPath: projectWav.folderPath, path: 'calls/interview.md' },
+  });
 });

@@ -98,6 +98,9 @@ export function mediaTranscriptApi(
     start: vi.fn(async () => ({ status: 'queued' as const, modelStatus: READY_MODEL_STATUS })),
     cancel: vi.fn(async () => undefined),
     downloadModel: vi.fn(async () => READY_MODEL_STATUS),
+    saveAsMarkdown: vi.fn(async (source) => ({
+      path: source.path.replace(/\.[^/.]+$/u, '.md'),
+    })),
     ...overrides,
   };
 }

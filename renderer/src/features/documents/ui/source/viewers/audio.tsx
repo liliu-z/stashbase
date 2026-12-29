@@ -16,9 +16,10 @@ export default function AudioViewer({
   mediaTranscriptApi,
   name,
   navigation,
+  onNavigate,
   runtime,
   status,
-}: DocumentViewerProps<'assetApi' | 'mediaTranscriptApi' | 'navigation'>) {
+}: DocumentViewerProps<'assetApi' | 'mediaTranscriptApi' | 'navigation' | 'onNavigate'>) {
   return (
     <AssetSurface active={active} api={assetApi} name={name} runtime={runtime} status={status}>
       {({ asset, retry }) =>
@@ -29,6 +30,7 @@ export default function AudioViewer({
             key={asset.version}
             name={name}
             navigation={navigation}
+            onNavigate={onNavigate}
             path={runtime.scope.source.path}
             resource={asset}
             source={runtime.scope.source}

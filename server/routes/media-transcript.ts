@@ -5,9 +5,11 @@
  */
 import express from 'express';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   mediaTranscribeRequestSchema,
   mediaTranscriptResponseSchema,
+  mediaTranscriptSaveMarkdownResponseSchema,
   type TranscriptSegment,
 } from '../../shared/protocols/http/media-transcript.ts';
 import {
@@ -29,6 +31,7 @@ import { isOnDemandDerivedSource } from '../format.ts';
 import { sendError } from '../http.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
 import { requireMemberFolderRoot, routeError } from '../project-file-access.ts';
+import { writeProjectFile } from '../project-file-mutations.ts';
 import { speechModel } from '../speech/index.ts';
 import { speechPlatformSupported } from '../speech/model-manifest.ts';
 
@@ -105,6 +108,42 @@ async function requireExistingFileInFolderAsync(folderRoot: string, rel: string)
   return abs;
 }
 
+function formatCueTimestamp(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function formatTranscriptAsMarkdown(
+  fileName: string,
+  segments: readonly TranscriptSegment[],
+): string {
+  const lines = [`# ${fileName}`, ''];
+  for (const segment of segments) {
+    lines.push(`\`${formatCueTimestamp(segment.startMs)}\` ${segment.text}`, '');
+  }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+function transcriptMarkdownCandidates(relPath: string): string[] {
+  const posix = relPath.replace(/\\/gu, '/');
+  const dir = path.posix.dirname(posix);
+  const base = path.posix.basename(posix);
+  const ext = path.posix.extname(base);
+  const stem = ext && base.length > ext.length ? base.slice(0, -ext.length) : base;
+  const prefix = dir && dir !== '.' ? `${dir}/` : '';
+  const candidates = [`${prefix}${stem}.md`, `${prefix}${stem}-transcript.md`];
+  for (let i = 2; i <= 100; i += 1) {
+    candidates.push(`${prefix}${stem}-transcript-${i}.md`);
+  }
+  return candidates;
+}
+
 export interface MediaTranscriptRouteDeps {
   model?: Pick<typeof speechModel, 'initialize' | 'status'>;
   platformSupported?: () => boolean;
@@ -114,6 +153,7 @@ export interface MediaTranscriptRouteDeps {
   getProgress?: typeof getAudioTranscriptionProgress;
   readyTranscriptPath?: typeof currentPreparedTextPathAsync;
   stoppedRecord?: typeof stoppedConversion;
+  saveProjectFile?: typeof writeProjectFile;
 }
 
 export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {}): void {
@@ -125,6 +165,7 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
   const getProgress = deps.getProgress ?? getAudioTranscriptionProgress;
   const readyTranscriptPath = deps.readyTranscriptPath ?? currentPreparedTextPathAsync;
   const stoppedRecord = deps.stoppedRecord ?? stoppedConversion;
+  const saveProjectFile = deps.saveProjectFile ?? writeProjectFile;
 
   app.get('/api/files/transcript', async (req, res) => {
     try {
@@ -265,6 +306,70 @@ export function mount(app: express.Express, deps: MediaTranscriptRouteDeps = {})
         },
         modelStatus,
       }));
+    } catch (err: unknown) {
+      sendError(res, err);
+    }
+  });
+
+  app.post('/api/files/transcript/save-markdown', async (req, res) => {
+    try {
+      const parsed = mediaTranscribeRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw routeError('Specify a valid project folder and file path to save.', 400);
+      }
+      const { folder, path: rel } = parsed.data;
+      if (!isRetrievalEligiblePath(rel)) {
+        throw routeError('Recordings in hidden or excluded directories cannot be saved as transcripts.', 400, 'PATH_NOT_PREPARABLE');
+      }
+      const folderRoot = await requireMemberFolderRoot(folder);
+      const abs = await requireExistingFileInFolderAsync(folderRoot, rel);
+
+      if (!isOnDemandDerivedSource(rel)) {
+        throw routeError('On-demand transcription is not supported for this file format.', 415, 'UNSUPPORTED_FORMAT');
+      }
+
+      const derivedAbs = await readyTranscriptPath(abs, rel);
+      if (!derivedAbs) {
+        throw routeError('Transcript is not ready to save yet.', 409, 'TRANSCRIPT_NOT_READY');
+      }
+
+      let raw: string;
+      try {
+        raw = await fs.promises.readFile(derivedAbs, 'utf8');
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          throw routeError('Transcript is not ready to save yet.', 409, 'TRANSCRIPT_NOT_READY');
+        }
+        throw err;
+      }
+
+      const segments = parseTranscriptMarkdown(raw);
+      if (segments.length === 0) {
+        throw routeError('No timestamped speech segments are available to save.', 409, 'TRANSCRIPT_EMPTY');
+      }
+
+      const fileName = path.posix.basename(rel.replace(/\\/gu, '/'));
+      const markdown = formatTranscriptAsMarkdown(fileName, segments);
+
+      let savedRel: string | null = null;
+      for (const candidateRel of transcriptMarkdownCandidates(rel)) {
+        const targetAbs = path.join(folderRoot, ...candidateRel.split('/'));
+        try {
+          await saveProjectFile(targetAbs, markdown);
+          savedRel = candidateRel;
+          break;
+        } catch (err: unknown) {
+          if ((err as { code?: unknown })?.code === 'FILE_EXISTS') continue;
+          throw err;
+        }
+      }
+
+      if (!savedRel) {
+        throw routeError('Could not choose a free Markdown filename beside this recording.', 409, 'FILE_EXISTS');
+      }
+
+      res.status(201).json(mediaTranscriptSaveMarkdownResponseSchema.parse({ path: savedRel }));
     } catch (err: unknown) {
       sendError(res, err);
     }

@@ -179,6 +179,7 @@ export interface MediaTranscriptPort {
   start(source: SourceReference, signal: AbortSignal): Promise<MediaTranscriptState>;
   cancel(source: SourceReference, signal: AbortSignal): Promise<void>;
   downloadModel(signal: AbortSignal): Promise<SpeechModelStatus>;
+  saveAsMarkdown(source: SourceReference, signal: AbortSignal): Promise<{ path: string }>;
 }
 
 export interface DocumentQueryScope {

@@ -11,6 +11,7 @@ import { callSpeechModelWire } from '@/platform/http/endpoints';
 import {
   mediaTranscribeRequestSchema,
   mediaTranscriptResponseSchema,
+  mediaTranscriptSaveMarkdownResponseSchema,
 } from '@/protocols/http/media-transcript';
 import { isExternalSource } from '@/shared/domain/external-source';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -106,6 +107,23 @@ export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscrip
     },
     async downloadModel(signal) {
       return callSpeechModelWire(client, { error: MediaTranscriptError }, signal, 'resume');
+    },
+    async saveAsMarkdown(source, signal) {
+      assertProjectSource(source);
+      const body = mediaTranscribeRequestSchema.parse({
+        folder: source.folderPath,
+        path: source.path,
+      });
+      return request(client, {
+        body,
+        error: MediaTranscriptError,
+        failure: transcriptFailure,
+        failureSchema: errorMessageSchema,
+        method: 'POST',
+        path: '/api/files/transcript/save-markdown',
+        schema: mediaTranscriptSaveMarkdownResponseSchema,
+        signal,
+      });
     },
   };
 }

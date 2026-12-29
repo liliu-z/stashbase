@@ -169,7 +169,7 @@ const audio = viewerEntry({
   find: true,
   icon: (path) => (mediaKind(path) === 'video' ? FileVideo : FileAudio),
   outline: false,
-  services: ['assetApi', 'mediaTranscriptApi', 'navigation'],
+  services: ['assetApi', 'mediaTranscriptApi', 'navigation', 'onNavigate'],
   status: assetStatus,
 });
 

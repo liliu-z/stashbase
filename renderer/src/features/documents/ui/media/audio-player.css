@@ -1,0 +1,94 @@
+/* Custom range scrubber for the inline audio player. WebKit and Firefox
+   pseudo-elements stay in separate blocks so neither engine drops the rule. */
+.media-scrubber {
+  --slider-track-size: 3px;
+  --slider-thumb-size: 9px;
+  --slider-track-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --slider-fill-color: var(--foreground);
+  --slider-thumb-color: var(--foreground);
+  --slider-direction: to right;
+  --slider-progress: 0%;
+
+  appearance: none;
+  inline-size: 100%;
+  block-size: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.media-scrubber:dir(rtl) {
+  --slider-direction: to left;
+}
+
+.media-scrubber:hover:not(:disabled),
+.media-scrubber:focus-visible:not(:disabled) {
+  --slider-track-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --slider-thumb-size: 11px;
+}
+
+.media-scrubber:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.media-scrubber:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--shape-input-radius, 12px);
+}
+
+/* WebKit / Blink */
+.media-scrubber::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+  transition: background-color var(--motion-fast) ease;
+}
+
+.media-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--slider-thumb-color);
+  transition:
+    inline-size var(--motion-fast) ease,
+    block-size var(--motion-fast) ease,
+    margin-block-start var(--motion-fast) ease;
+}
+
+/* Firefox */
+.media-scrubber::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  background: var(--slider-track-color);
+}
+
+.media-scrubber::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: 9999px;
+  background: var(--slider-fill-color);
+}
+
+.media-scrubber::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 0;
+  border-radius: 9999px;
+  background: var(--slider-thumb-color);
+}

@@ -52,7 +52,10 @@
       // This viewer previews user-owned media files. StashBase does not generate
       // captions or accept a caption sidecar; an empty track would misrepresent
       // availability. The rule remains enabled for application-authored media.
-      "files": ["**/renderer/src/features/documents/ui/media/document.tsx"],
+      "files": [
+        "**/renderer/src/features/documents/ui/media/document.tsx",
+        "**/renderer/src/features/documents/ui/media/audio-player.tsx"
+      ],
       "rules": { "jsx-a11y/media-has-caption": "off" }
     },
     {
