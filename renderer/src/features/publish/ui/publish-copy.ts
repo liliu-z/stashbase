@@ -73,6 +73,14 @@ const zh: Record<string, string> = {
     '发布已取消，原有的线上版本保持不变。',
   'Publish quota reached. Review your published pages or upgrade your plan.':
     '发布配额已满，请管理已发布页面或升级方案。',
+  'A newer version was published elsewhere. Review and publish again.':
+    '其他设备已发布更新的版本，请重新核对后再发布。',
+  'This publish request conflicted with an earlier attempt. Review and try again.':
+    '发布请求与之前的操作冲突，请重新核对后再试。',
+  'Some uploaded files expired before publishing finished. Try again.':
+    '部分已上传的文件已过期，请重试。',
+  'Too many publish requests. Wait a moment and try again.':
+    '发布请求过于频繁，请稍后再试。',
   'The project or account changed. Reopen Publish and try again.':
     '项目或账户已变更，请重新打开后再试。',
   'Could not reach the publish service. Check your connection and try again.':
@@ -94,6 +102,12 @@ const reasons: Record<string, string> = {
   cancelled: 'Publish cancelled. Any previously live version remains unchanged.',
   publish_quota_exceeded:
     'Publish quota reached. Review your published pages or upgrade your plan.',
+  publish_precondition_failed:
+    'A newer version was published elsewhere. Review and publish again.',
+  idempotency_conflict:
+    'This publish request conflicted with an earlier attempt. Review and try again.',
+  publish_blob_missing: 'Some uploaded files expired before publishing finished. Try again.',
+  rate_limited: 'Too many publish requests. Wait a moment and try again.',
   'scope-changed': 'The project or account changed. Reopen Publish and try again.',
   offline: 'Could not reach the publish service. Check your connection and try again.',
   'service-unavailable': 'Publish service is not available on the server yet.',

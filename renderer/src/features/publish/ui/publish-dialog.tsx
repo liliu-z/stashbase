@@ -164,6 +164,14 @@ function PublishDialogContent({
       if (cause instanceof PublishRequestError && cause.exceeded?.length) {
         setQuotaError(cause.exceeded);
       }
+      if (
+        code === 'publish_precondition_failed' ||
+        code === 'idempotency_conflict' ||
+        code === 'preview-expired'
+      ) {
+        setPreview(null);
+        setMode('overview');
+      }
       onRefresh(true);
     } finally {
       if (!signal.aborted) setBusy(false);

@@ -58,6 +58,7 @@ interface ReviewedPreview {
   defaultTitle: string;
   files: ScannedPublishFile[];
   existingTarget?: PublishTargetRecord | undefined;
+  expectedReleaseId: string | null;
   createdPublicationId?: string | undefined;
   createOperationId: string;
   releaseOperationId: string;
@@ -479,6 +480,7 @@ export class ProjectPublishService {
       defaultTitle,
       files,
       existingTarget,
+      expectedReleaseId: remoteExisting?.activeReleaseId ?? null,
       createOperationId: randomUUID(),
       releaseOperationId: randomUUID(),
       exceeded,
@@ -583,109 +585,135 @@ export class ProjectPublishService {
         size: file.size,
       }));
 
-      const toUpload: Array<{ sha256: string; put: Extract<Awaited<ReturnType<PublishTransport["negotiateUploads"]>>[number], { reused: false }>["put"] }> = [];
-      for (let i = 0; i < uniqueBlobs.length; i += UPLOAD_NEGOTIATE_BATCH) {
-        const batch = uniqueBlobs.slice(i, i + UPLOAD_NEGOTIATE_BATCH);
-        const negotiated = await this.transport.negotiateUploads(
-          userId,
-          publicationId,
-          batch,
-          signal,
-        );
-        for (const item of negotiated) {
-          if (!item.reused) toUpload.push({ sha256: item.sha256, put: item.put });
-        }
-      }
-
-      job.progress = {
-        phase: "uploading",
-        filesUploaded: 0,
-        totalUploads: toUpload.length,
-        bytesUploaded: 0,
-        totalUploadBytes: toUpload.reduce(
-          (sum, item) => sum + (blobToFile.get(item.sha256)?.size ?? 0),
-          0,
-        ),
-      };
-
-      // Upload missing blobs with bounded concurrency; verify local bytes match reviewed digest.
-      let cursor = 0;
-      const uploadOne = async () => {
-        while (cursor < toUpload.length) {
-          const item = toUpload[cursor++]!;
-          signal.throwIfAborted();
-          const sourceFile = blobToFile.get(item.sha256);
-          if (!sourceFile) throw new PublishError("invalid-upload");
-          const stable = await readStableFile(
-            identity,
-            sourceFile.nativePath,
-            MAX_CLOUD_UPLOAD_FILE_BYTES,
+      const negotiateAndUploadMissing = async () => {
+        const toUpload: Array<{
+          sha256: string;
+          put: Extract<
+            Awaited<ReturnType<PublishTransport["negotiateUploads"]>>[number],
+            { reused: false }
+          >["put"];
+        }> = [];
+        for (let i = 0; i < uniqueBlobs.length; i += UPLOAD_NEGOTIATE_BATCH) {
+          const batch = uniqueBlobs.slice(i, i + UPLOAD_NEGOTIATE_BATCH);
+          const negotiated = await this.transport.negotiateUploads(
+            userId,
+            publicationId!,
+            batch,
+            signal,
           );
-          if (!stable || stable.digest !== sourceFile.sha256) {
-            throw new PublishError("source-changed");
+          for (const item of negotiated) {
+            if (!item.reused) toUpload.push({ sha256: item.sha256, put: item.put });
           }
-
-          let put = item.put;
-          let uploaded = false;
-          for (let attempt = 0; attempt < 2; attempt++) {
-            const outcome = await this.transport.uploadBlob(
-              userId,
-              put,
-              sourceFile.sha256,
-              stable.bytes,
-              signal,
-            );
-            if (outcome === "uploaded") {
-              uploaded = true;
-              break;
-            }
-            const refreshed = await this.transport.negotiateUploads(
-              userId,
-              publicationId!,
-              [{ sha256: sourceFile.sha256, size: sourceFile.size }],
-              signal,
-            );
-            const first = refreshed[0];
-            if (!first) throw new PublishError("invalid-upload");
-            if (first.reused) {
-              uploaded = true;
-              break;
-            }
-            put = first.put;
-          }
-          if (!uploaded) throw new PublishError("link-expired");
-
-          job.progress = {
-            ...job.progress,
-            filesUploaded: job.progress.filesUploaded + 1,
-            bytesUploaded: job.progress.bytesUploaded + sourceFile.size,
-          };
         }
+
+        job.progress = {
+          phase: "uploading",
+          filesUploaded: 0,
+          totalUploads: toUpload.length,
+          bytesUploaded: 0,
+          totalUploadBytes: toUpload.reduce(
+            (sum, item) => sum + (blobToFile.get(item.sha256)?.size ?? 0),
+            0,
+          ),
+        };
+
+        // Upload missing blobs with bounded concurrency; verify local bytes match reviewed digest.
+        let cursor = 0;
+        const uploadOne = async () => {
+          while (cursor < toUpload.length) {
+            const item = toUpload[cursor++]!;
+            signal.throwIfAborted();
+            const sourceFile = blobToFile.get(item.sha256);
+            if (!sourceFile) throw new PublishError("invalid-upload");
+            const stable = await readStableFile(
+              identity,
+              sourceFile.nativePath,
+              MAX_CLOUD_UPLOAD_FILE_BYTES,
+            );
+            if (!stable || stable.digest !== sourceFile.sha256) {
+              throw new PublishError("source-changed");
+            }
+
+            let put = item.put;
+            let uploaded = false;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const outcome = await this.transport.uploadBlob(
+                userId,
+                put,
+                sourceFile.sha256,
+                stable.bytes,
+                signal,
+              );
+              if (outcome === "uploaded") {
+                uploaded = true;
+                break;
+              }
+              const refreshed = await this.transport.negotiateUploads(
+                userId,
+                publicationId!,
+                [{ sha256: sourceFile.sha256, size: sourceFile.size }],
+                signal,
+              );
+              const first = refreshed[0];
+              if (!first) throw new PublishError("invalid-upload");
+              if (first.reused) {
+                uploaded = true;
+                break;
+              }
+              put = first.put;
+            }
+            if (!uploaded) throw new PublishError("link-expired");
+
+            job.progress = {
+              ...job.progress,
+              filesUploaded: job.progress.filesUploaded + 1,
+              bytesUploaded: job.progress.bytesUploaded + sourceFile.size,
+            };
+          }
+        };
+
+        const workers = Array.from(
+          { length: Math.min(UPLOAD_CONCURRENCY, Math.max(1, toUpload.length)) },
+          () => uploadOne(),
+        );
+        await Promise.all(workers);
       };
 
-      const workers = Array.from(
-        { length: Math.min(UPLOAD_CONCURRENCY, Math.max(1, toUpload.length)) },
-        () => uploadOne(),
-      );
-      await Promise.all(workers);
+      const commitPayload = {
+        operationId: reviewed.releaseOperationId,
+        title: cleanTitle,
+        expectedReleaseId: reviewed.expectedReleaseId,
+        files: reviewed.files.map((file) => ({
+          path: file.path,
+          sha256: file.sha256,
+          size: file.size,
+        })),
+      };
 
+      await negotiateAndUploadMissing();
       signal.throwIfAborted();
       job.progress = { ...job.progress, phase: "committing" };
 
-      const result = await this.transport.commitRelease(
-        userId,
-        publicationId,
-        {
-          operationId: reviewed.releaseOperationId,
-          title: cleanTitle,
-          files: reviewed.files.map((file) => ({
-            path: file.path,
-            sha256: file.sha256,
-            size: file.size,
-          })),
-        },
-        signal,
-      );
+      let result;
+      try {
+        result = await this.transport.commitRelease(userId, publicationId, commitPayload, signal);
+      } catch (commitError) {
+        if (commitError instanceof PublishError && commitError.code === "publish_blob_missing") {
+          await negotiateAndUploadMissing();
+          signal.throwIfAborted();
+          job.progress = { ...job.progress, phase: "committing" };
+          result = await this.transport.commitRelease(userId, publicationId, commitPayload, signal);
+        } else {
+          if (
+            commitError instanceof PublishError &&
+            (commitError.code === "publish_precondition_failed" ||
+              commitError.code === "idempotency_conflict")
+          ) {
+            this.previews.delete(previewId);
+          }
+          throw commitError;
+        }
+      }
 
       if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
         throw new PublishError("auth");

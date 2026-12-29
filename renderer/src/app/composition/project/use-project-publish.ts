@@ -106,7 +106,7 @@ export function useProjectPublish(
       onOpenManage: () => settings.openSettings('publish'),
       onRefresh: handleRefresh,
       root,
-      signedIn: Boolean(account?.signedIn),
+      signedIn: Boolean(account?.signedIn || status.data.account),
       status: status.data,
     },
   };
