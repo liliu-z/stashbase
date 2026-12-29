@@ -967,10 +967,10 @@ test('Codex Delete Chat uses the native irreversible thread/delete operation', a
   assert.deepEqual(requests, [{ method: 'thread/delete', params: { threadId: 'thread-123' } }]);
 });
 
-test('Codex Auto uses the app-server auto-reviewer wire value and Turbo bypasses approvals', () => {
+test('Codex Auto routes out-of-sandbox approvals to StashBase (user) and Turbo bypasses approvals', () => {
   assert.deepEqual(codexAccessOptions('auto'), {
     approvalPolicy: 'on-request',
-    approvalsReviewer: 'auto_review',
+    approvalsReviewer: 'user',
     sandbox: 'workspace-write',
   });
   assert.deepEqual(codexAccessOptions('turbo'), {
@@ -995,9 +995,9 @@ test('Codex applies permission mode changes to later turns on the same thread', 
   session.begin();
   await settle();
   for (const [mode, turnId, policy, reviewer, expectedSandbox] of [
-    ['auto', 'auto-turn', 'on-request', 'auto_review', undefined],
+    ['auto', 'auto-turn', 'on-request', 'user', undefined],
     ['turbo', 'turbo-turn', 'never', 'user', { type: 'dangerFullAccess' }],
-    ['auto', 'auto-again-turn', 'on-request', 'auto_review', workspacePolicy],
+    ['auto', 'auto-again-turn', 'on-request', 'user', workspacePolicy],
   ] as const) {
     ws.emit('message', JSON.stringify({ t: 'set-mode', mode }));
     ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Continue the task' }));

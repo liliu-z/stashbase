@@ -165,9 +165,11 @@ export function codexAccessOptions(mode: string | undefined): {
       return { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access' };
     case 'auto':
     default:
-      // `auto` is the panel's stable mode name. The Codex app-server wire
-      // protocol calls the equivalent approval reviewer `auto_review`.
-      return { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' };
+      // Keep Codex in its workspace-write sandbox while routing out-of-sandbox
+      // and MCP approvals to StashBase (`user`) instead of Codex's server-side
+      // `auto_review` classifier so custom/third-party models work consistently
+      // and all four runtimes enforce the same local Auto rules.
+      return { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' };
   }
 }
 

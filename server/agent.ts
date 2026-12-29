@@ -46,6 +46,7 @@ import {
   classifyAutoProjectCommand,
   type AutoShellGuardrailReason,
 } from './agent-shell-policy.ts';
+import { isRoutineWebUrl } from './default-agent-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
 import {
@@ -749,7 +750,8 @@ export class AgentSession extends AgentSessionBase {
       const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
         input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
       }, cwd ?? null);
-      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow') {
+      const routineWebRead = name === 'WebFetch' && isRoutineWebUrl(input.url ?? input.URL);
+      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow' || routineWebRead) {
         observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
@@ -1062,14 +1064,7 @@ export class AgentSession extends AgentSessionBase {
     const revision = this.nativeModeRevision;
     const nativeTarget = claudeNativePermissionMode(mode);
     try {
-      try {
-        await query.setPermissionMode(nativeTarget);
-      } catch (err: unknown) {
-        if (mode !== 'auto') throw err;
-        // Older CLIs or accounts without Anthropic's native `auto` classifier
-        // fall back to `acceptEdits` while StashBase enforces Auto rules locally.
-        await query.setPermissionMode('acceptEdits');
-      }
+      await query.setPermissionMode(nativeTarget);
       if (this.closed || query !== this.q) return;
       // A status event may report a native fallback while the request was
       // pending. That native report takes precedence over our requested mode.

@@ -239,7 +239,7 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   const send = (event: object) => ws.emit('message', JSON.stringify(event));
   session.begin();
   await settle();
-  assert.equal(capturedOptions.permissionMode, 'auto');
+  assert.equal(capturedOptions.permissionMode, 'acceptEdits');
   assert.equal(capturedOptions.allowDangerouslySkipPermissions, true);
 
   // Native fallback to `default` stays in StashBase Auto without crashing the chat.
@@ -269,7 +269,7 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   send({ t: 'set-mode', mode: 'auto' });
   send({ t: 'set-mode', mode: 'turbo' });
   await settle();
-  assert.deepEqual(changes.map((change) => change.mode), ['bypassPermissions', 'auto'], 'native switches run in order');
+  assert.deepEqual(changes.map((change) => change.mode), ['bypassPermissions', 'acceptEdits'], 'native switches run in order');
   changes[1]!.resolve();
   await settle();
   assert.equal(actualMode(), 'auto');
@@ -348,11 +348,23 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   await settle();
   assert.ok(canUseTool);
   const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
-  for (const name of ['Read', 'Glob', 'Grep', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project']) {
+  for (const name of ['Read', 'Glob', 'Grep', 'WebSearch', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project']) {
     const result = await canUseTool(name, {}, { signal: new AbortController().signal, toolUseID: name });
     assert.equal(result.behavior, 'allow');
   }
+  assert.equal(
+    (await canUseTool('WebFetch', { url: 'https://example.com/docs' }, { signal: new AbortController().signal, toolUseID: 'webfetch-routine' })).behavior,
+    'allow',
+    'Auto allows query-free public WebFetch reads without prompting',
+  );
   assert.equal(permissionEvents().length, 0);
+  const queryWebFetch = canUseTool('WebFetch', { url: 'https://example.com/api?token=secret' }, { signal: new AbortController().signal, toolUseID: 'webfetch-query' });
+  await settle();
+  const webFetchCard = permissionEvents().at(-1);
+  assert.equal(webFetchCard?.toolUseId, 'webfetch-query');
+  assert.deepEqual(webFetchCard?.approvalScopes, ['session']);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: webFetchCard.id, allow: true }));
+  assert.equal((await queryWebFetch).behavior, 'allow');
   await registerProjectFolderAsync(project);
   const pdf = path.join(project, 'document.pdf');
   fs.writeFileSync(pdf, 'updated source');

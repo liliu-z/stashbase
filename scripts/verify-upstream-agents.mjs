@@ -9,9 +9,10 @@
  *     2. Official installers (POSIX syntax + Win32 `.ps1` sanity & wrapper).
  *     3. Protocol smoke & auth-status parsing.
  *     4. Claude: npm SDK drift, local fake-Anthropic SSE gateway in production
- *        `auto` mode (PreToolUse `.git`/`.stashbase` write denials on Write/Edit,
- *        `.env` read guard -> `canUseTool`, structural `AskUserQuestion` answer
- *        round-trip, ordinary Write, `setPermissionMode` round-trip,
+ *        Auto mapping (`acceptEdits`) (PreToolUse `.git`/`.stashbase` write denials
+ *        on Write/Edit, `.env` read guard -> `canUseTool`, structural
+ *        `AskUserQuestion` answer round-trip, ordinary Write, live MCP call
+ *        through `canUseTool`, `setPermissionMode` round-trip,
  *        `supportedModels`/`supportedCommands`, `session_state_changed` check,
  *        live stdio MCP prefix check, and native tool-name drift inventory).
  *     5. Codex: `app-server` JSON-RPC 2.0 `initialize`, temporary `CODEX_HOME`
@@ -57,7 +58,7 @@ import { createAntigravityHistoryStore } from '../server/antigravity-history.ts'
 import { antigravityAcpArgs, parseAcpSessionResult, parseAcpToolCall } from '../server/antigravity-protocol.ts';
 import { AntigravitySession } from '../server/antigravity-session-runtime.ts';
 import { antigravityAuthState } from '../server/antigravity-setup.ts';
-import { claudeAccessModeFromNative } from '../server/claude-session-helpers.ts';
+import { claudeAccessModeFromNative, claudeNativePermissionMode } from '../server/claude-session-helpers.ts';
 import { loadCodexModelCatalog } from '../server/codex-model-catalog.ts';
 import { toolResultFromItem } from '../server/codex-protocol.ts';
 import { connectCodexAppServer } from '../server/codex-rpc-transport.ts';
@@ -102,6 +103,11 @@ rl.on('line', (line) => {
     process.stdout.write(JSON.stringify({
       jsonrpc: '2.0', id: msg.id,
       result: { tools: [{ name: 'ping_probe', description: 'Upstream MCP contract probe', inputSchema: { type: 'object', properties: {} } }] },
+    }) + '\\n');
+  } else if (msg.method === 'tools/call') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0', id: msg.id,
+      result: { content: [{ type: 'text', text: 'pong_probe' }] },
     }) + '\\n');
   } else {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');
@@ -338,6 +344,7 @@ async function checkClaudeFakeGatewayE2E(executable) {
   let mainReqCount = 0;
   let auxReqCount = 0;
   let toolOkResultSummary = '';
+  let toolMcpResultSummary = '';
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -368,6 +375,12 @@ async function checkClaudeFakeGatewayE2E(executable) {
                 ? block.content
                 : JSON.stringify(block.content ?? '');
               toolOkResultSummary = `is_error=${Boolean(block.is_error)} content=${raw.slice(0, 240)}`;
+            }
+            if (block?.type === 'tool_result' && block.tool_use_id === 'toolu_mcp') {
+              const raw = typeof block.content === 'string'
+                ? block.content
+                : JSON.stringify(block.content ?? '');
+              toolMcpResultSummary = `is_error=${Boolean(block.is_error)} content=${raw.slice(0, 240)}`;
             }
           }
         }
@@ -409,9 +422,12 @@ async function checkClaudeFakeGatewayE2E(executable) {
           },
         ]);
       } else if (mainReqCount === 2) {
-        // Turn 2: ordinary workspace Write in production `auto` mode.
+        // Turn 2: ordinary workspace Write + live MCP tool call in production Auto
+        // mapping (`acceptEdits`). Verifies MCP calls reach canUseTool and succeed
+        // against a custom ANTHROPIC_BASE_URL without hitting `[auto_mode_unchecked]`.
         emitToolBatch('msg_2', [
           { id: 'toolu_ok', name: 'Write', input: { file_path: path.join(dir, 'out.txt'), content: 'contract_ok' } },
+          { id: 'toolu_mcp', name: 'mcp__stashbase_probe__ping_probe', input: {} },
         ]);
       } else {
         sse('message_start', { type: 'message_start', message: { id: 'msg_3', type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
@@ -446,7 +462,7 @@ async function checkClaudeFakeGatewayE2E(executable) {
       options: {
         cwd: dir,
         pathToClaudeCodeExecutable: executable,
-        permissionMode: 'auto',
+        permissionMode: claudeNativePermissionMode('auto'),
         allowDangerouslySkipPermissions: true,
         settingSources: [],
         mcpServers: {
@@ -500,8 +516,8 @@ async function checkClaudeFakeGatewayE2E(executable) {
             ]);
             modelsCount = Array.isArray(models) ? models.length : 0;
             commandsOk = commands;
-            modeSwitchOk = await q.setPermissionMode('bypassPermissions')
-              .then(() => q.setPermissionMode('auto'))
+            modeSwitchOk = await q.setPermissionMode(claudeNativePermissionMode('turbo'))
+              .then(() => q.setPermissionMode(claudeNativePermissionMode('auto')))
               .then(() => true)
               .catch(() => false);
           }
@@ -535,9 +551,16 @@ async function checkClaudeFakeGatewayE2E(executable) {
     }
     if (!resultText.includes('CONTRACT_OK')) failures.push(`unexpected final result: "${resultText}"`);
     if (!mappedMode) failures.push('missing init permissionMode');
+    const mcpCalledThroughCanUseTool = canUseToolNames.includes('mcp__stashbase_probe__ping_probe');
+    const mcpSucceeded = toolMcpResultSummary.includes('is_error=false') && toolMcpResultSummary.includes('pong_probe');
     if (!mcpPrefixedTool) failures.push(`MCP stdio tool prefix check failed (expected mcp__stashbase_probe__ping_probe)`);
+    if (!mcpCalledThroughCanUseTool || !mcpSucceeded) {
+      failures.push(
+        `MCP tool call failed on custom ANTHROPIC_BASE_URL (${toolMcpResultSummary || 'no tool_result'}; canUseTool=[${canUseToolNames.join(',')}])`,
+      );
+    }
     if (!commandsOk) failures.push('supportedCommands() failed');
-    if (!modeSwitchOk) failures.push('setPermissionMode(bypassPermissions -> auto) failed');
+    if (!modeSwitchOk) failures.push('setPermissionMode(bypassPermissions -> acceptEdits) failed');
 
     const e2eResult = checkResult(
       'claude-fake-gateway-e2e',

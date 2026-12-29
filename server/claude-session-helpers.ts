@@ -82,8 +82,13 @@ export function claudePermissionMode(access?: string): AgentAccessMode {
   return isAgentAccessMode(access) ? access : 'auto';
 }
 
+/** Map StashBase's two modes to Claude SDK native permission modes.
+ * Auto uses `acceptEdits` rather than Claude's native `auto` classifier so
+ * third-party/local models never hit `[auto_mode_unchecked]` denials and all
+ * MCP, shell, external-write, and sensitive-read checks flow through
+ * StashBase's own `PreToolUse` guards and `canUseTool` Auto policy. */
 export function claudeNativePermissionMode(mode: AgentAccessMode): PermissionMode {
-  return mode === 'turbo' ? 'bypassPermissions' : 'auto';
+  return mode === 'turbo' ? 'bypassPermissions' : 'acceptEdits';
 }
 
 /** Map a native SDK permissionMode report back into StashBase's two modes.
@@ -177,7 +182,7 @@ export function spawnClaudeCodeProcess(options: SpawnOptions): SpawnedProcess {
 }
 
 const LOW_RISK_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'ToolSearch',
+  'Read', 'Glob', 'Grep', 'LS', 'ToolSearch', 'WebSearch',
   'ListMcpResourcesTool',
   ...['list_projects', 'list_directory', 'read_file', 'search_project']
     .map((name) => `mcp__stashbase__${name}`),
