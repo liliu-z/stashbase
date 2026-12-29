@@ -122,6 +122,198 @@ const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 /** Insertion order is end order, which the per-folder retention relies on. */
 const recordedTurns = new Map<string, RecordedTurn>();
 
+type ToolEvidence =
+  | { kind: 'read' }
+  | { kind: 'opaque' }
+  | { kind: 'named'; paths: ReadonlySet<string> }
+  | { kind: 'named-and-opaque'; paths: ReadonlySet<string> };
+
+interface ActiveTurn {
+  readonly folder: string;
+  readonly folderKey: string;
+  readonly toolsById: Map<string, ToolEvidence>;
+  readonly directPaths: Set<string>;
+  readonly overlappedPeers: Set<ActiveTurn>;
+  /** Canonical path identity -> resulting version (or `'deleted'`) claimed by this turn. */
+  readonly claimedChanges: Map<string, string>;
+  dispatched: boolean;
+  registered: boolean;
+}
+
+/** Active turns per canonical folder identity, so overlapping conversations in
+ *  the same project do not attribute one conversation's edits to another. */
+const activeTurnsByFolder = new Map<string, Set<ActiveTurn>>();
+
+function createActiveTurn(folder: string): ActiveTurn {
+  return {
+    folder,
+    folderKey: filesystemPath.identity(folder),
+    toolsById: new Map(),
+    directPaths: new Set(),
+    overlappedPeers: new Set(),
+    claimedChanges: new Map(),
+    dispatched: false,
+    registered: false,
+  };
+}
+
+function registerActiveTurn(turn: ActiveTurn): void {
+  if (turn.registered) return;
+  turn.registered = true;
+  let peers = activeTurnsByFolder.get(turn.folderKey);
+  if (!peers) {
+    peers = new Set();
+    activeTurnsByFolder.set(turn.folderKey, peers);
+  }
+  for (const peer of peers) {
+    turn.overlappedPeers.add(peer);
+    peer.overlappedPeers.add(turn);
+  }
+  peers.add(turn);
+}
+
+function unregisterActiveTurn(turn: ActiveTurn): void {
+  if (!turn.registered) return;
+  turn.registered = false;
+  const peers = activeTurnsByFolder.get(turn.folderKey);
+  if (peers) {
+    peers.delete(turn);
+    if (peers.size === 0) activeTurnsByFolder.delete(turn.folderKey);
+  }
+  // A prompt cancelled before reaching the runtime could not have mutated disk,
+  // so remove it from peers to avoid falsely treating them as concurrent.
+  if (!turn.dispatched) {
+    for (const peer of turn.overlappedPeers) {
+      peer.overlappedPeers.delete(turn);
+    }
+  }
+  // Drop outbound references to peers once this turn settles; still-running
+  // peers keep their own reference to `turn` so they can inspect `namedPaths`
+  // and `claimedChanges` until they finish too.
+  turn.overlappedPeers.clear();
+}
+
+function turnNamedPathIds(turn: ActiveTurn): Set<string> {
+  const paths = new Set<string>(turn.directPaths);
+  for (const entry of turn.toolsById.values()) {
+    if (entry.kind === 'named' || entry.kind === 'named-and-opaque') {
+      for (const id of entry.paths) paths.add(id);
+    }
+  }
+  return paths;
+}
+
+function turnHasOpaqueMutation(turn: ActiveTurn): boolean {
+  for (const entry of turn.toolsById.values()) {
+    if (entry.kind === 'opaque' || entry.kind === 'named-and-opaque') return true;
+  }
+  return false;
+}
+
+function shouldKeepConcurrentChange(
+  turn: ActiveTurn,
+  absPath: string,
+  versionKey: string,
+): boolean {
+  if (turn.overlappedPeers.size === 0) return true;
+  const pathId = filesystemPath.identity(absPath);
+  if (turnNamedPathIds(turn).has(pathId)) return true;
+  if (!turnHasOpaqueMutation(turn)) return false;
+  for (const peer of turn.overlappedPeers) {
+    if (turnNamedPathIds(peer).has(pathId)) return false;
+    if (peer.claimedChanges.get(pathId) === versionKey) return false;
+  }
+  return true;
+}
+
+function resolvePathIdentity(folder: string, raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    return filesystemPath.identity(filesystemPath.absolute(trimmed, folder));
+  } catch {
+    return null;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function unwrappedToolInput(rawInput: unknown): Record<string, unknown> {
+  const input = asRecord(rawInput);
+  if (!input) return {};
+  return asRecord(input.arguments) ?? input;
+}
+
+const READ_ONLY_TOOL_RE = /^(?:read|ls|list|glob|grep|find|search|askuserquestion|websearch|web search|webfetch|todoread|todowrite|enterplanmode|exitplanmode|skill)$/i;
+const READ_ONLY_SUFFIX_RE = /(?:^|__|[:.])(?:read_file|list_directory|search_project|list_projects)$/i;
+const NAMED_FILE_MUTATION_RE = /^(?:edit|multiedit|write|notebookedit|filediff)$/i;
+const NAMED_FILE_MUTATION_SUFFIX_RE = /(?:^|__|[:.])(?:edit_file|write_file|delete_file|create_interactive_note)$/i;
+const MOVE_FILE_SUFFIX_RE = /(?:^|__|[:.])move_file$/i;
+
+function extractPathIds(folder: string, record: Record<string, unknown>, keys: readonly string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const key of keys) {
+    const id = resolvePathIdentity(folder, record[key]);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+function classifyToolEvidence(folder: string, name: string, rawInput: unknown): ToolEvidence {
+  if (READ_ONLY_TOOL_RE.test(name) || READ_ONLY_SUFFIX_RE.test(name)) {
+    return { kind: 'read' };
+  }
+  const input = unwrappedToolInput(rawInput);
+  if (name === 'File change') {
+    const changes = Array.isArray(input.changes) ? input.changes : [];
+    const paths = new Set<string>();
+    for (const item of changes) {
+      const entry = asRecord(item);
+      if (!entry) continue;
+      for (const id of extractPathIds(folder, entry, ['path', 'file_path', 'filePath', 'file', 'old_path', 'oldPath', 'new_path', 'newPath', 'from', 'to'])) {
+        paths.add(id);
+      }
+    }
+    return paths.size > 0 ? { kind: 'named', paths } : { kind: 'opaque' };
+  }
+  if (MOVE_FILE_SUFFIX_RE.test(name)) {
+    const paths = extractPathIds(folder, input, ['path', 'new_path', 'newPath', 'from', 'to', 'source', 'destination', 'old_path', 'oldPath']);
+    // `move_file` cascades Markdown/HTML link rewrites by default (`cascade !== false`),
+    // so it may legitimately edit other Markdown files beyond source and destination.
+    if (input.cascade !== false) {
+      return paths.size > 0 ? { kind: 'named-and-opaque', paths } : { kind: 'opaque' };
+    }
+    return paths.size > 0 ? { kind: 'named', paths } : { kind: 'opaque' };
+  }
+  if (NAMED_FILE_MUTATION_RE.test(name) || NAMED_FILE_MUTATION_SUFFIX_RE.test(name)) {
+    const paths = extractPathIds(folder, input, ['file_path', 'filePath', 'path', 'file', 'notebook_path']);
+    return paths.size > 0 ? { kind: 'named', paths } : { kind: 'opaque' };
+  }
+  // Fail open for Bash/shell/subagent/unrecognized future tools.
+  return { kind: 'opaque' };
+}
+
+function recordOutboundTurnEvent(turn: ActiveTurn, data: unknown): void {
+  if (typeof data !== 'string' || !/"t":"(tool|file-diff)"/.test(data)) return;
+  let parsed: { t?: unknown; id?: unknown; name?: unknown; input?: unknown; file?: unknown } | null;
+  try { parsed = JSON.parse(data) as typeof parsed; } catch { return; }
+  if (!parsed) return;
+  if (parsed.t === 'file-diff') {
+    const id = resolvePathIdentity(turn.folder, parsed.file);
+    if (id) turn.directPaths.add(id);
+    return;
+  }
+  if (parsed.t === 'tool' && typeof parsed.name === 'string') {
+    const key = typeof parsed.id === 'string' && parsed.id ? parsed.id : `anon:${turn.toolsById.size}`;
+    turn.toolsById.set(key, classifyToolEvidence(turn.folder, parsed.name, parsed.input));
+  }
+}
+
 /** Retain entries read before a timeout alongside earlier cached reads without
  *  letting repeated aborted scans grow past the per-folder tracking bounds. */
 function mergePartialScanCache(
@@ -240,6 +432,14 @@ export async function beginTurnBaseline(folder: string, signal?: AbortSignal): P
 
 /** Rescan, record what the turn changed, and say so; null when nothing did. */
 export async function finishTurn(baseline: TurnBaseline, now: () => number = Date.now): Promise<TurnChanges | null> {
+  return finishTurnInternal(baseline, now, null);
+}
+
+async function finishTurnInternal(
+  baseline: TurnBaseline,
+  now: () => number,
+  activeTurn: ActiveTurn | null,
+): Promise<TurnChanges | null> {
   const before = baseline.scan;
   const after = await scanFolder(baseline.folder);
   const files = new Map<string, RecordedFile>();
@@ -247,6 +447,9 @@ export async function finishTurn(baseline: TurnBaseline, now: () => number = Dat
   for (const [path, file] of after.files) {
     const previous = before.files.get(path);
     if (previous ? previous.version === file.version : before.untracked.has(path) || isUnderUnreadableDir(baseline.folder, path, before.unreadableDirs)) {
+      continue;
+    }
+    if (activeTurn && !shouldKeepConcurrentChange(activeTurn, path, file.version)) {
       continue;
     }
     const change = previous ? 'edited' : 'created';
@@ -257,10 +460,21 @@ export async function finishTurn(baseline: TurnBaseline, now: () => number = Dat
     if (after.files.has(path) || after.untracked.has(path) || isUnderUnreadableDir(baseline.folder, path, after.unreadableDirs)) {
       continue;
     }
+    if (activeTurn && !shouldKeepConcurrentChange(activeTurn, path, 'deleted')) {
+      continue;
+    }
     files.set(path, { change: 'deleted', before: file.text });
     reported.push({ path, change: 'deleted', ...countLineChanges(file.text, '') });
   }
   if (!files.size) return null;
+  if (activeTurn) {
+    for (const [changedPath, record] of files) {
+      activeTurn.claimedChanges.set(
+        filesystemPath.identity(changedPath),
+        record.change === 'deleted' ? 'deleted' : record.afterVersion,
+      );
+    }
+  }
   sweepExpired(now());
   const turnId = randomUUID();
   recordedTurns.set(turnId, { turnId, folder: baseline.folder, endedAt: now(), files });
@@ -382,6 +596,25 @@ export interface TrackAgentTurnsOptions {
   onTurnChanges?: (changes: TurnChanges, telemetryTurnId?: string) => void;
 }
 
+async function awaitWithAbort(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw signal.reason ?? new Error('Aborted');
+  return new Promise<void>((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      reject(signal.reason ?? new Error('Aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.finally(() => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
+}
+
 /**
  * Bracket every Agent turn on this socket with a baseline and a report.
  *
@@ -401,6 +634,8 @@ export function trackAgentTurns(
   const send = ws.send.bind(ws);
   let baseline: Promise<TurnBaseline | null> | null = null;
   let baselineTurnId: string | undefined;
+  let activeTurn: ActiveTurn | null = null;
+  let pendingReport: Promise<void> | null = null;
   let captureAbort: AbortController | null = null;
   let captureTimer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
@@ -411,6 +646,12 @@ export function trackAgentTurns(
     if (captureAbort) { captureAbort.abort(); captureAbort = null; }
   };
 
+  const clearActiveTurn = (): void => {
+    if (!activeTurn) return;
+    unregisterActiveTurn(activeTurn);
+    activeTurn = null;
+  };
+
   const flushHeld = (items: Array<[string | symbol, unknown[]]>): void => {
     for (const [queuedEvent, queuedArgs] of items) emit(queuedEvent, ...queuedArgs);
   };
@@ -418,25 +659,31 @@ export function trackAgentTurns(
   ws.emit = ((event: string | symbol, ...args: unknown[]): boolean => {
     if (event === 'close') {
       clearPendingCapture();
+      clearActiveTurn();
       held = baseline = null;
       baselineTurnId = undefined;
+      started = false;
       return emit(event, ...args);
     }
     if (held) {
       const type = event === 'message' ? clientEventType(args[0]) : null;
       if (type === 'close') {
         clearPendingCapture();
+        clearActiveTurn();
         held = baseline = null;
         baselineTurnId = undefined;
+        started = false;
         return emit(event, ...args);
       }
       if (type === 'interrupt') {
         // The prompt has not reached the runtime yet: cancel it locally so a
         // slow baseline never fires a cancelled prompt into an idle runtime.
         clearPendingCapture();
+        clearActiveTurn();
         const queued = held;
         held = baseline = null;
         baselineTurnId = undefined;
+        started = false;
         const retained = queued.filter(([queuedEvent, queuedArgs]) => {
           if (queuedEvent !== 'message') return true;
           const queuedType = clientEventType(queuedArgs[0]);
@@ -451,11 +698,23 @@ export function trackAgentTurns(
       held.push([event, args]);
       return true;
     }
-    if (event !== 'message' || (baseline && started) || clientEventType(args[0]) !== 'prompt') return emit(event, ...args);
+    const type = event === 'message' ? clientEventType(args[0]) : null;
+    if (type === 'close') {
+      clearPendingCapture();
+      clearActiveTurn();
+      baseline = null;
+      baselineTurnId = undefined;
+      started = false;
+      return emit(event, ...args);
+    }
+    if (event !== 'message' || (baseline && started) || type !== 'prompt') return emit(event, ...args);
+    clearPendingCapture();
+    clearActiveTurn();
     held = [[event, args]];
     started = false;
     baselineTurnId = clientPromptTurnId(args[0]);
-    clearPendingCapture();
+    const turn = createActiveTurn(folder);
+    activeTurn = turn;
     const abort = new AbortController();
     captureAbort = abort;
 
@@ -477,7 +736,13 @@ export function trackAgentTurns(
     }, baselineTimeoutMs);
     captureTimer.unref?.();
 
-    void beginTurnBaseline(folder, abort.signal)
+    const priorReport = pendingReport;
+    void (async () => {
+      if (priorReport) await awaitWithAbort(priorReport, abort.signal);
+      if (activeTurn !== turn) return null;
+      registerActiveTurn(turn);
+      return beginTurnBaseline(folder, abort.signal);
+    })()
       .then((result) => settleCapture(result))
       .catch((error: unknown) => {
         if (!abort.signal.aborted) {
@@ -489,6 +754,8 @@ export function trackAgentTurns(
     baseline = capture;
     void capture.then(() => {
       if (baseline !== capture || !held) return;
+      registerActiveTurn(turn);
+      turn.dispatched = true;
       const queued = held;
       held = null;
       flushHeld(queued);
@@ -498,35 +765,54 @@ export function trackAgentTurns(
 
   ws.send = ((data: Parameters<AgentRuntimeSocket['send']>[0], ...rest: unknown[]): void => {
     (send as (...args: unknown[]) => void)(data, ...rest);
+    if (activeTurn) recordOutboundTurnEvent(activeTurn, data);
     if (!baseline) return;
     const boundary = turnBoundary(data);
-    if (boundary === 'turn-start') started = true;
+    if (boundary === 'turn-start') {
+      started = true;
+      if (activeTurn) registerActiveTurn(activeTurn);
+    }
     if (boundary !== 'turn-end') return;
     const pending = baseline;
     const turnId = baselineTurnId;
+    const finishedTurn = activeTurn;
     baseline = null;
     baselineTurnId = undefined;
-    void report(pending, turnId);
+    activeTurn = null;
+    started = false;
+    const job = report(pending, finishedTurn, turnId);
+    pendingReport = job;
+    void job.finally(() => {
+      if (pendingReport === job) pendingReport = null;
+    });
   }) as typeof ws.send;
 
-  async function report(pending: Promise<TurnBaseline | null>, turnId?: string): Promise<void> {
-    const started = await pending;
-    if (!started) return;
-    let changes: TurnChanges | null;
-    try { changes = await finishTurn(started); }
-    catch (error: unknown) {
-      log.debug(`rescan of ${folder} failed; the turn is untracked: ${errorMessage(error)}`);
-      return;
+  async function report(
+    pending: Promise<TurnBaseline | null>,
+    finishedTurn: ActiveTurn | null,
+    turnId?: string,
+  ): Promise<void> {
+    try {
+      const baselineResult = await pending;
+      if (!baselineResult) return;
+      let changes: TurnChanges | null;
+      try { changes = await finishTurnInternal(baselineResult, Date.now, finishedTurn); }
+      catch (error: unknown) {
+        log.debug(`rescan of ${folder} failed; the turn is untracked: ${errorMessage(error)}`);
+        return;
+      }
+      if (!changes) return;
+      try { options.onTurnChanges?.(changes, turnId); } catch { /* telemetry observer must not block delivery */ }
+      if (ws.readyState !== ws.OPEN) return;
+      const event: AgentServerEvent = {
+        t: 'turn-changes',
+        turnId: changes.turnId,
+        files: changes.files,
+        ...(changes.incomplete ? { incomplete: true as const } : {}),
+      };
+      try { send(JSON.stringify(event)); } catch { /* socket gone */ }
+    } finally {
+      if (finishedTurn) unregisterActiveTurn(finishedTurn);
     }
-    if (!changes) return;
-    try { options.onTurnChanges?.(changes, turnId); } catch { /* telemetry observer must not block delivery */ }
-    if (ws.readyState !== ws.OPEN) return;
-    const event: AgentServerEvent = {
-      t: 'turn-changes',
-      turnId: changes.turnId,
-      files: changes.files,
-      ...(changes.incomplete ? { incomplete: true as const } : {}),
-    };
-    try { send(JSON.stringify(event)); } catch { /* socket gone */ }
   }
 }

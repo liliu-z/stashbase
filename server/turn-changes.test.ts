@@ -371,3 +371,228 @@ test('trackAgentTurns forwards created root AGENTS.md and telemetryTurnId to onT
     turnId: telemetryTurnId,
   });
 });
+
+function parseTurnChanges(ws: { sent: string[] }) {
+  return ws.sent
+    .map((raw) => JSON.parse(raw) as { t?: string; turnId?: string; files?: Array<{ path: string; change: string; additions: number; deletions: number }> })
+    .filter((event) => event.t === 'turn-changes');
+}
+
+test('overlapping chats in the same folder do not attribute one chat’s named edit to a read-only chat (either finish order)', async (t) => {
+  for (const finishOrder of ['editor-first', 'reader-first'] as const) {
+    const folder = tempFolder(t);
+    const file = write(folder, 'workflows/user-activity.md', 'line 1\n');
+    const editor = fakeSocket();
+    const reader = fakeSocket();
+    trackAgentTurns(editor as never, folder);
+    trackAgentTurns(reader as never, folder);
+
+    const editorDelivered: string[] = [];
+    const readerDelivered: string[] = [];
+    editor.on('message', (raw: Buffer) => editorDelivered.push(String(raw)));
+    reader.on('message', (raw: Buffer) => readerDelivered.push(String(raw)));
+
+    editor.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'update workflow' })));
+    reader.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'explain workflow' })));
+    await until(() => (editorDelivered.length === 1 && readerDelivered.length === 1 ? true : undefined));
+
+    editor.send(JSON.stringify({ t: 'turn-start' }));
+    reader.send(JSON.stringify({ t: 'turn-start' }));
+
+    // Reader only reads; editor modifies workflows/user-activity.md.
+    reader.send(JSON.stringify({ t: 'tool', id: 'r1', name: 'Read', input: { file_path: file } }));
+    editor.send(JSON.stringify({ t: 'tool', id: 'e1', name: 'Edit', input: { file_path: 'workflows/user-activity.md' } }));
+    fs.writeFileSync(file, 'line 1\nline 2\n');
+
+    if (finishOrder === 'editor-first') {
+      editor.send(JSON.stringify({ t: 'turn-end', isError: false }));
+      await until(() => (parseTurnChanges(editor).length === 1 ? true : undefined));
+      reader.send(JSON.stringify({ t: 'turn-end', isError: false }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    } else {
+      reader.send(JSON.stringify({ t: 'turn-end', isError: false }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      editor.send(JSON.stringify({ t: 'turn-end', isError: false }));
+      await until(() => (parseTurnChanges(editor).length === 1 ? true : undefined));
+    }
+
+    const editorReports = parseTurnChanges(editor);
+    const readerReports = parseTurnChanges(reader);
+    assert.equal(editorReports.length, 1, `editor should report its own edit (${finishOrder})`);
+    assert.deepEqual(editorReports[0]?.files, [
+      { path: file, change: 'edited', additions: 1, deletions: 0 },
+    ]);
+    assert.equal(readerReports.length, 0, `read-only overlapping chat must not report editor’s change (${finishOrder})`);
+  }
+});
+
+test('overlapping chats editing different files each report only their own file', async (t) => {
+  const folder = tempFolder(t);
+  const fileA = write(folder, 'A.md', 'a0\n');
+  const fileB = write(folder, 'B.md', 'b0\n');
+  const chatA = fakeSocket();
+  const chatB = fakeSocket();
+  trackAgentTurns(chatA as never, folder);
+  trackAgentTurns(chatB as never, folder);
+
+  const deliveredA: string[] = [];
+  const deliveredB: string[] = [];
+  chatA.on('message', (raw: Buffer) => deliveredA.push(String(raw)));
+  chatB.on('message', (raw: Buffer) => deliveredB.push(String(raw)));
+
+  chatA.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'edit A' })));
+  chatB.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'edit B' })));
+  await until(() => (deliveredA.length === 1 && deliveredB.length === 1 ? true : undefined));
+
+  chatA.send(JSON.stringify({ t: 'turn-start' }));
+  chatB.send(JSON.stringify({ t: 'turn-start' }));
+
+  // Chat A uses Pi file-diff; Chat B uses Codex File change (initially empty, then populated).
+  chatB.send(JSON.stringify({ t: 'tool', id: 'fc1', name: 'File change', input: { changes: [] } }));
+  chatA.send(JSON.stringify({ t: 'file-diff', id: 'd1', file: fileA, before: 'a0\n', after: 'a0\na1\n', additions: 1, deletions: 0 }));
+  fs.writeFileSync(fileA, 'a0\na1\n');
+  chatB.send(JSON.stringify({ t: 'tool', id: 'fc1', name: 'File change', input: { changes: [{ path: fileB, kind: 'update' }] } }));
+  fs.writeFileSync(fileB, 'b0\nb1\n');
+
+  chatA.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  chatB.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await until(() => (parseTurnChanges(chatA).length === 1 && parseTurnChanges(chatB).length === 1 ? true : undefined));
+
+  assert.deepEqual(parseTurnChanges(chatA)[0]?.files?.map((f) => f.path), [fileA]);
+  assert.deepEqual(parseTurnChanges(chatB)[0]?.files?.map((f) => f.path), [fileB]);
+});
+
+test('overlapping Bash chat does not steal a file explicitly edited by a peer chat, and two Bash chats do not duplicate one edit', async (t) => {
+  const folder = tempFolder(t);
+  const file = write(folder, 'workflows/user-activity.md', 'start\n');
+  const namedChat = fakeSocket();
+  const bashChat = fakeSocket();
+  trackAgentTurns(namedChat as never, folder);
+  trackAgentTurns(bashChat as never, folder);
+
+  const deliveredNamed: string[] = [];
+  const deliveredBash: string[] = [];
+  namedChat.on('message', (raw: Buffer) => deliveredNamed.push(String(raw)));
+  bashChat.on('message', (raw: Buffer) => deliveredBash.push(String(raw)));
+
+  namedChat.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'edit' })));
+  bashChat.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'check git status' })));
+  await until(() => (deliveredNamed.length === 1 && deliveredBash.length === 1 ? true : undefined));
+
+  namedChat.send(JSON.stringify({ t: 'turn-start' }));
+  bashChat.send(JSON.stringify({ t: 'turn-start' }));
+  namedChat.send(JSON.stringify({ t: 'tool', id: 'e1', name: 'mcp__stashbase__edit_file', input: { path: file } }));
+  bashChat.send(JSON.stringify({ t: 'tool', id: 'b1', name: 'Bash', input: { command: 'git status' } }));
+  fs.writeFileSync(file, 'start\nadded\n');
+
+  // Even when the Bash chat finishes first, the named editor owns the file.
+  bashChat.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  namedChat.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await until(() => (parseTurnChanges(namedChat).length === 1 ? true : undefined));
+
+  assert.equal(parseTurnChanges(bashChat).length, 0);
+  assert.deepEqual(parseTurnChanges(namedChat)[0]?.files?.map((f) => f.path), [file]);
+
+  // Now two Bash chats overlap and only one shell write happens: claimed once, never duplicated.
+  const bashA = fakeSocket();
+  const bashB = fakeSocket();
+  trackAgentTurns(bashA as never, folder);
+  trackAgentTurns(bashB as never, folder);
+  const deliveredA: string[] = [];
+  const deliveredB: string[] = [];
+  bashA.on('message', (raw: Buffer) => deliveredA.push(String(raw)));
+  bashB.on('message', (raw: Buffer) => deliveredB.push(String(raw)));
+
+  bashA.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'append via shell' })));
+  bashB.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'run test' })));
+  await until(() => (deliveredA.length === 1 && deliveredB.length === 1 ? true : undefined));
+
+  bashA.send(JSON.stringify({ t: 'turn-start' }));
+  bashB.send(JSON.stringify({ t: 'turn-start' }));
+  bashA.send(JSON.stringify({ t: 'tool', id: 'ba1', name: 'Bash', input: { command: 'echo x >> workflows/user-activity.md' } }));
+  bashB.send(JSON.stringify({ t: 'tool', id: 'bb1', name: 'Bash', input: { command: 'ls' } }));
+  fs.writeFileSync(file, 'start\nadded\nshell\n');
+
+  bashA.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await until(() => (parseTurnChanges(bashA).length === 1 ? true : undefined));
+  bashB.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.equal(parseTurnChanges(bashA).length, 1);
+  assert.equal(parseTurnChanges(bashB).length, 0);
+});
+
+test('a second prompt on the same socket waits for the previous turn report before starting its turn', async (t) => {
+  const folder = tempFolder(t);
+  const file = write(folder, 'Draft.md', 'v0\n');
+  const ws = fakeSocket();
+  trackAgentTurns(ws as never, folder);
+
+  const delivered: string[] = [];
+  ws.on('message', (raw: Buffer) => delivered.push(String(raw)));
+
+  // Turn 1 edits Draft.md.
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'turn 1' })));
+  await until(() => (delivered.length === 1 ? true : undefined));
+  ws.send(JSON.stringify({ t: 'turn-start' }));
+  fs.writeFileSync(file, 'v0\nv1\n');
+  ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+
+  // Turn 2 arrives immediately after turn-end (like a queued follow-up).
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'turn 2' })));
+  await until(() => (delivered.length === 2 ? true : undefined));
+
+  // Turn 1's turn-changes event must have been emitted before Turn 2 even started.
+  assert.equal(parseTurnChanges(ws).length, 1);
+
+  ws.send(JSON.stringify({ t: 'turn-start' }));
+  ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(parseTurnChanges(ws).length, 1, 'turn 2 made no edits and must not re-report turn 1');
+});
+
+test('an untracked chat whose baseline timed out still shields an overlapping chat from claiming its edit', async (t) => {
+  const folder = tempFolder(t);
+  const file = write(folder, 'Note.md', 'before\n');
+
+  let blockFirstScan = true;
+  let releaseScan!: () => void;
+  const blocked = new Promise<void>((resolve) => { releaseScan = resolve; });
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (...args: Parameters<typeof fs.promises.readdir>) => {
+    if (blockFirstScan) {
+      blockFirstScan = false;
+      await blocked;
+    }
+    return (originalReaddir as (...a: unknown[]) => Promise<unknown>).apply(fs.promises, args);
+  });
+
+  const slowChat = fakeSocket();
+  const fastChat = fakeSocket();
+  trackAgentTurns(slowChat as never, folder, { baselineTimeoutMs: 30 });
+  trackAgentTurns(fastChat as never, folder, { baselineTimeoutMs: 500 });
+
+  const deliveredSlow: string[] = [];
+  const deliveredFast: string[] = [];
+  slowChat.on('message', (raw: Buffer) => deliveredSlow.push(String(raw)));
+  fastChat.on('message', (raw: Buffer) => deliveredFast.push(String(raw)));
+
+  slowChat.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'edit note' })));
+  await until(() => (deliveredSlow.length === 1 ? true : undefined));
+  releaseScan();
+
+  fastChat.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'summarize' })));
+  await until(() => (deliveredFast.length === 1 ? true : undefined));
+
+  slowChat.send(JSON.stringify({ t: 'turn-start' }));
+  fastChat.send(JSON.stringify({ t: 'turn-start' }));
+  slowChat.send(JSON.stringify({ t: 'tool', id: 'w1', name: 'Write', input: { file_path: file } }));
+  fs.writeFileSync(file, 'before\nafter\n');
+
+  fastChat.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  slowChat.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.equal(parseTurnChanges(fastChat).length, 0);
+});
