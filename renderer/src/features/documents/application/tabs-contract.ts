@@ -90,6 +90,8 @@ export interface DocumentTabsRuntime {
   getDocument(tabId: string): DocumentRuntime | null;
   /** Whether any document is open. */
   hasDocuments(): boolean;
+  /** Whether any open in-project document has unsaved edits or an in-flight save/mutation. */
+  hasUnsavedEdits(): boolean;
   /** Turns a preview into a kept tab; answers whether the tab exists. */
   keep(tabId: string): boolean;
   /** The sources behind the open tabs, as one cached array so a reader can

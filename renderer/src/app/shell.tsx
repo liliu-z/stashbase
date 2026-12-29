@@ -67,6 +67,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useProjectPublish } from './composition/project/use-project-publish';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
@@ -226,6 +227,8 @@ function WorkspaceWindow() {
     tabMenu,
     workspace,
   });
+
+  const projectPublish = useProjectPublish(activeFolder, documents, chrome.settings);
 
   useAgentNotifications(runtime, dependencies.notifications, () => {
     chrome.settings.close();
@@ -471,6 +474,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              projectPublish={projectPublish}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -551,6 +555,7 @@ function WorkspaceWindow() {
             onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
             preparationPending={preparation.policyPending}
             projectEntry={entry}
+            projectPublish={projectPublish.action}
             settings={chrome.settings}
             sources={sources}
             workspace={workspace}
@@ -563,6 +568,7 @@ function WorkspaceWindow() {
             chatPaneOpen={chatPaneOpen}
             newTab={newTab}
             onToggleChatPane={() => setChatPaneOpen((open) => !open)}
+            projectPublish={projectPublish.action}
             sidebarNotices={notices.cornerShown}
             tabMenu={tabMenu.actions}
             documents={documents}
