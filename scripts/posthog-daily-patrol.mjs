@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Daily PostHog health & friction patrol digest for packaged StashBase builds.
+ * Daily PostHog health & behavioral anomaly patrol digest for packaged StashBase builds.
  *
  * Requires only read access (`query:read`) to PostHog and posts a compact
  * structured summary to a Feishu custom bot webhook.
@@ -17,62 +17,18 @@
  *   --dry-run                  Print digest to stdout instead of posting to Feishu
  */
 
-const HOST = (process.env.POSTHOG_HOST || 'https://us.posthog.com').replace(/\/$/, '');
-const KEY = process.env.POSTHOG_PERSONAL_API_KEY;
-const PID = process.env.POSTHOG_PROJECT_ID;
-const WEBHOOK = process.env.FEISHU_PATROL_WEBHOOK_URL;
-const DASHBOARD_ID = process.env.POSTHOG_DASHBOARD_ID || '2520647';
+import { pathToFileURL } from 'node:url';
 
-const args = process.argv.slice(2);
-const dryRun = args.includes('--dry-run');
-const hoursArg = args.find((a) => a.startsWith('--hours='));
-const HOURS = Math.max(1, Math.min(720, Number(hoursArg?.split('=')[1] ?? 24) || 24));
-
-if (!KEY || !PID) {
-  console.error('Missing POSTHOG_PERSONAL_API_KEY or POSTHOG_PROJECT_ID');
-  process.exit(1);
-}
-if (!dryRun && !WEBHOOK) {
-  console.error('Missing FEISHU_PATROL_WEBHOOK_URL (or pass --dry-run)');
-  process.exit(1);
-}
-
-async function hogql(query) {
-  const res = await fetch(`${HOST}/api/projects/${PID}/query/`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ query: { kind: 'HogQLQuery', query } }),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error(`PostHog query failed (${res.status}): ${JSON.stringify(data)}`);
-  }
-  return data?.results ?? [];
-}
-
-function fmtPct(part, total) {
+export function fmtPct(part, total) {
   if (!total) return '0%';
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
-async function main() {
-  const windowSql = `timestamp >= now() - INTERVAL ${HOURS} HOUR`;
-
-  const [
-    overviewRows,
-    turnRows,
-    errorTopRows,
-    permissionRows,
-    frictionRows,
-    warningTopRows,
-    scheduledRows,
-    accountLoginRows,
-    agentLoginRows,
-  ] = await Promise.all([
-    hogql(`
+export function buildPatrolQueries(hours = 24) {
+  const safeHours = Math.max(1, Math.min(720, Math.trunc(Number(hours) || 24)));
+  const windowSql = `timestamp >= now() - INTERVAL ${safeHours} HOUR`;
+  return {
+    overview: `
       SELECT
         uniqExactIf(properties.installation_id, event IN ('app_active', 'document_engaged', 'agent_turn_started')) AS active_installs,
         uniqExactIf(properties.installation_id, event = 'application_error') AS error_installs,
@@ -81,8 +37,8 @@ async function main() {
         uniqExactIf(properties.installation_id, event = 'application_warning') AS warning_installs
       FROM events
       WHERE properties.app_distribution = 'packaged' AND ${windowSql}
-    `),
-    hogql(`
+    `,
+    turns: `
       SELECT
         coalesce(properties.outcome, 'unknown') AS outcome,
         count() AS cnt,
@@ -93,8 +49,21 @@ async function main() {
         AND ${windowSql}
       GROUP BY outcome
       ORDER BY cnt DESC
-    `),
-    hogql(`
+    `,
+    turnsByRuntime: `
+      SELECT
+        coalesce(properties.runtime, 'unknown') AS runtime,
+        coalesce(properties.outcome, 'unknown') AS outcome,
+        count() AS cnt,
+        uniqExact(properties.installation_id) AS installs
+      FROM events
+      WHERE event = 'agent_turn_finished'
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+      GROUP BY runtime, outcome
+      ORDER BY runtime ASC, cnt DESC
+    `,
+    errorTop: `
       SELECT
         coalesce(properties.source, '') AS source,
         coalesce(properties.operation, '') AS operation,
@@ -111,8 +80,62 @@ async function main() {
       GROUP BY source, operation, runtime, code, msg
       ORDER BY installs DESC, total DESC
       LIMIT 6
-    `),
-    hogql(`
+    `,
+    // Non-crash Agent behavioral anomalies:
+    // 1) Pre-turn / connection-level Agent failures (e.g. empty-session resume refusal)
+    agentConnectionAnomalies: `
+      SELECT
+        coalesce(properties.runtime, 'unknown') AS runtime,
+        left(coalesce(properties.diagnostic.message, ''), 80) AS msg,
+        uniqExact(properties.installation_id) AS installs,
+        sum(coalesce(toInt(properties.occurrences), 1)) AS total
+      FROM events
+      WHERE event = 'application_error'
+        AND properties.source = 'agent'
+        AND coalesce(properties.operation, '') = 'connection'
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+      GROUP BY runtime, msg
+      ORDER BY installs DESC, total DESC
+      LIMIT 6
+    `,
+    // 2) Unanswered turns: user stopped or turn interrupted before any response/tool started
+    unansweredTurns: `
+      SELECT
+        coalesce(properties.runtime, 'unknown') AS runtime,
+        coalesce(properties.outcome, 'unknown') AS outcome,
+        coalesce(properties.last_stage, 'none') AS last_stage,
+        count() AS cnt,
+        uniqExact(properties.installation_id) AS installs
+      FROM events
+      WHERE event = 'agent_turn_finished'
+        AND coalesce(properties.outcome, '') IN ('cancelled', 'interrupted')
+        AND coalesce(properties.last_stage, '') IN ('', 'submitted', 'host_accepted', 'runtime_dispatched')
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+      GROUP BY runtime, outcome, last_stage
+      ORDER BY cnt DESC
+      LIMIT 6
+    `,
+    // 3) Contract violation: internal AppData/ENOENT/SQLITE prose leaked into application_error
+    internalLeakErrors: `
+      SELECT
+        coalesce(properties.source, '') AS source,
+        coalesce(properties.operation, '') AS operation,
+        coalesce(properties.runtime, '') AS runtime,
+        left(coalesce(properties.diagnostic.message, ''), 80) AS msg,
+        uniqExact(properties.installation_id) AS installs,
+        sum(coalesce(toInt(properties.occurrences), 1)) AS total
+      FROM events
+      WHERE event = 'application_error'
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+        AND match(coalesce(properties.diagnostic.message, ''), '(?i)(ENOENT|SQLITE_|AppData|Application Support|chat\\.json|session\\.jsonl)')
+      GROUP BY source, operation, runtime, msg
+      ORDER BY installs DESC, total DESC
+      LIMIT 5
+    `,
+    permissions: `
       SELECT
         coalesce(properties.decision, '') AS decision,
         coalesce(properties.reason, '') AS reason,
@@ -125,8 +148,8 @@ async function main() {
       GROUP BY decision, reason
       ORDER BY cnt DESC
       LIMIT 8
-    `),
-    hogql(`
+    `,
+    friction: `
       SELECT
         coalesce(properties.kind, '') AS kind,
         coalesce(properties.runtime, '') AS runtime,
@@ -139,8 +162,8 @@ async function main() {
       GROUP BY kind, runtime
       ORDER BY cnt DESC
       LIMIT 8
-    `),
-    hogql(`
+    `,
+    warnings: `
       SELECT
         coalesce(properties.operation, '') AS operation,
         coalesce(properties.runtime, '') AS runtime,
@@ -155,8 +178,8 @@ async function main() {
       GROUP BY operation, runtime, code, tool_kind
       ORDER BY installs DESC, total DESC
       LIMIT 5
-    `),
-    hogql(`
+    `,
+    scheduled: `
       SELECT
         coalesce(properties.outcome, '') AS outcome,
         coalesce(properties.reason, '') AS reason,
@@ -168,8 +191,8 @@ async function main() {
       GROUP BY outcome, reason
       ORDER BY cnt DESC
       LIMIT 6
-    `),
-    hogql(`
+    `,
+    accountLogin: `
       SELECT
         coalesce(properties.method, 'unknown') AS method,
         coalesce(properties.outcome, 'unknown') AS outcome,
@@ -183,8 +206,8 @@ async function main() {
       GROUP BY method, outcome, reason
       ORDER BY cnt DESC
       LIMIT 10
-    `),
-    hogql(`
+    `,
+    agentLogin: `
       SELECT
         coalesce(properties.runtime, 'unknown') AS runtime,
         coalesce(properties.outcome, 'unknown') AS outcome,
@@ -200,9 +223,30 @@ async function main() {
       GROUP BY runtime, outcome, failure_stage
       ORDER BY cnt DESC
       LIMIT 10
-    `),
-  ]);
+    `,
+  };
+}
 
+export function formatPatrolDigest({
+  hours,
+  dateLabel,
+  host,
+  projectId,
+  dashboardId,
+  overviewRows = [],
+  turnRows = [],
+  turnsByRuntimeRows = [],
+  errorTopRows = [],
+  agentConnectionAnomalyRows = [],
+  unansweredTurnRows = [],
+  internalLeakRows = [],
+  permissionRows = [],
+  frictionRows = [],
+  warningTopRows = [],
+  scheduledRows = [],
+  accountLoginRows = [],
+  agentLoginRows = [],
+}) {
   const [activeInstalls = 0, errorInstalls = 0, errorEvents = 0, startFailed = 0, warningInstalls = 0] =
     overviewRows[0] ?? [];
 
@@ -212,14 +256,29 @@ async function main() {
     ? `共 ${totalTurns} 轮（成功 ${fmtPct(turnMap.success ?? 0, totalTurns)} · 失败 ${turnMap.failed ?? 0} · 拦截 ${turnMap.blocked ?? 0} · 中断 ${turnMap.interrupted ?? 0} · 取消 ${turnMap.cancelled ?? 0}）`
     : '无数据';
 
-  const dateLabel = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   const lines = [
-    `[StashBase 每日健康巡检] 过去 ${HOURS} 小时（${dateLabel}）`,
+    `[StashBase 每日健康巡检] 过去 ${hours} 小时（${dateLabel}）`,
     '',
     `📊 核心概览（packaged）`,
     `• 活跃安装: ${activeInstalls} | 报错安装: ${errorInstalls}（${errorEvents} 次）| 启动失败: ${startFailed} | 预警安装: ${warningInstalls}`,
     `• Agent 轮次: ${turnSummary}`,
   ];
+
+  if (turnsByRuntimeRows.length) {
+    const byRuntime = new Map();
+    for (const [runtime, outcome, cnt] of turnsByRuntimeRows) {
+      const bucket = byRuntime.get(runtime) ?? { total: 0, success: 0, failed: 0, interrupted: 0, cancelled: 0, blocked: 0 };
+      const n = Number(cnt ?? 0);
+      bucket.total += n;
+      if (outcome in bucket) bucket[outcome] += n;
+      byRuntime.set(runtime, bucket);
+    }
+    for (const [runtime, stats] of byRuntime) {
+      lines.push(
+        `  - ${runtime}: ${stats.total} 轮（成功 ${fmtPct(stats.success, stats.total)} · 失败 ${stats.failed} · 中断 ${stats.interrupted} · 取消 ${stats.cancelled}）`,
+      );
+    }
+  }
 
   lines.push('', `🔥 Top 报错（application_error）`);
   if (!errorTopRows.length) {
@@ -228,6 +287,20 @@ async function main() {
     for (const [source, op, rt, code, msg, installs, total, rtVer] of errorTopRows) {
       const tag = [source, op, rt, rtVer ? `v${rtVer}` : '', code].filter(Boolean).join('/');
       lines.push(`• [${installs}人/${total}次] ${tag}: ${msg || '(no message)'}`);
+    }
+  }
+
+  if (agentConnectionAnomalyRows.length || unansweredTurnRows.length || internalLeakRows.length) {
+    lines.push('', `🧭 Agent 行为异常信号（非崩溃退化）`);
+    for (const [runtime, msg, installs, total] of agentConnectionAnomalyRows) {
+      lines.push(`• [建连拒绝/断连] ${runtime} (${installs}人/${total}次): ${msg || '(no message)'}`);
+    }
+    for (const [runtime, outcome, lastStage, cnt, installs] of unansweredTurnRows) {
+      lines.push(`• [无响应放弃] ${runtime} ${outcome}@${lastStage}: ${cnt}次 / ${installs}人`);
+    }
+    for (const [source, op, rt, msg, installs, total] of internalLeakRows) {
+      const tag = [source, op, rt].filter(Boolean).join('/');
+      lines.push(`• [内部路径/原始错误泄漏] ${tag} (${installs}人/${total}次): ${msg}`);
     }
   }
 
@@ -280,8 +353,99 @@ async function main() {
     }
   }
 
-  lines.push('', `🔗 看板详情: ${HOST}/project/${PID}/dashboard/${DASHBOARD_ID}`);
-  const text = lines.join('\n');
+  lines.push('', `🔗 看板详情: ${host}/project/${projectId}/dashboard/${dashboardId}`);
+  return lines.join('\n');
+}
+
+async function main() {
+  const HOST = (process.env.POSTHOG_HOST || 'https://us.posthog.com').replace(/\/$/, '');
+  const KEY = process.env.POSTHOG_PERSONAL_API_KEY;
+  const PID = process.env.POSTHOG_PROJECT_ID;
+  const WEBHOOK = process.env.FEISHU_PATROL_WEBHOOK_URL;
+  const DASHBOARD_ID = process.env.POSTHOG_DASHBOARD_ID || '2520647';
+
+  const args = process.argv.slice(2);
+  const dryRun = args.includes('--dry-run');
+  const hoursArg = args.find((a) => a.startsWith('--hours='));
+  const HOURS = Math.max(1, Math.min(720, Number(hoursArg?.split('=')[1] ?? 24) || 24));
+
+  if (!KEY || !PID) {
+    console.error('Missing POSTHOG_PERSONAL_API_KEY or POSTHOG_PROJECT_ID');
+    process.exit(1);
+  }
+  if (!dryRun && !WEBHOOK) {
+    console.error('Missing FEISHU_PATROL_WEBHOOK_URL (or pass --dry-run)');
+    process.exit(1);
+  }
+
+  async function hogql(query) {
+    const res = await fetch(`${HOST}/api/projects/${PID}/query/`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query: { kind: 'HogQLQuery', query } }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(`PostHog query failed (${res.status}): ${JSON.stringify(data)}`);
+    }
+    return data?.results ?? [];
+  }
+
+  const queries = buildPatrolQueries(HOURS);
+  const [
+    overviewRows,
+    turnRows,
+    turnsByRuntimeRows,
+    errorTopRows,
+    agentConnectionAnomalyRows,
+    unansweredTurnRows,
+    internalLeakRows,
+    permissionRows,
+    frictionRows,
+    warningTopRows,
+    scheduledRows,
+    accountLoginRows,
+    agentLoginRows,
+  ] = await Promise.all([
+    hogql(queries.overview),
+    hogql(queries.turns),
+    hogql(queries.turnsByRuntime),
+    hogql(queries.errorTop),
+    hogql(queries.agentConnectionAnomalies),
+    hogql(queries.unansweredTurns),
+    hogql(queries.internalLeakErrors),
+    hogql(queries.permissions),
+    hogql(queries.friction),
+    hogql(queries.warnings),
+    hogql(queries.scheduled),
+    hogql(queries.accountLogin),
+    hogql(queries.agentLogin),
+  ]);
+
+  const dateLabel = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+  const text = formatPatrolDigest({
+    hours: HOURS,
+    dateLabel,
+    host: HOST,
+    projectId: PID,
+    dashboardId: DASHBOARD_ID,
+    overviewRows,
+    turnRows,
+    turnsByRuntimeRows,
+    errorTopRows,
+    agentConnectionAnomalyRows,
+    unansweredTurnRows,
+    internalLeakRows,
+    permissionRows,
+    frictionRows,
+    warningTopRows,
+    scheduledRows,
+    accountLoginRows,
+    agentLoginRows,
+  });
 
   if (dryRun) {
     console.log(text);
@@ -311,7 +475,9 @@ async function main() {
   console.log('\n--- Preview ---\n' + text);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
