@@ -19,6 +19,7 @@ export function publishedProjectDetail(project: SyncPublishedProject) {
     project.fileCount === undefined
       ? t('File count unknown')
       : `${project.fileCount.toLocaleString()} ${t('files')}`,
+    project.storageBytes === undefined ? t('Storage unknown') : syncBytes(project.storageBytes),
     project.createdAt ? new Date(project.createdAt).toLocaleString() : t('Creation time unknown'),
   ].join(' · ');
 }
@@ -28,7 +29,7 @@ export function SyncPublishReview({
   preview,
   busy,
   initialProject,
-  connectOnly,
+  connectOnly: requestedConnectOnly,
   sharePort,
   accountGeneration,
   onSubmit,
@@ -48,6 +49,8 @@ export function SyncPublishReview({
   onManage(): void;
   onUpgrade(): void;
 }) {
+  const retrieve = preview.usage.access === 'retrieve';
+  const connectOnly = retrieve || requestedConnectOnly;
   const pending = preview.pendingPublication;
   const [project, setProject] = useState(initialProject ?? pending?.project ?? '');
   const [name, setName] = useState(pending?.name ?? root.split(/[\\/]/).at(-1) ?? 'Project');
@@ -102,7 +105,15 @@ export function SyncPublishReview({
         }
       >
         {t(
-          connectOnly ? 'Connect' : retry ? 'Retry setup' : newPublish ? 'Enable Sync' : 'Connect',
+          retrieve
+            ? 'Retrieve files'
+            : connectOnly
+              ? 'Connect'
+              : retry
+                ? 'Retry setup'
+                : newPublish
+                  ? 'Enable Sync'
+                  : 'Connect',
         )}
       </Button>
     </div>
@@ -126,7 +137,7 @@ export function SyncPublishReview({
           </p>
           <p className="mt-1 text-caption text-muted-foreground">
             {t(
-              project
+              project || retrieve
                 ? 'The existing project may already be shared with readers.'
                 : 'New cloud projects start private.',
             )}
@@ -222,23 +233,25 @@ export function SyncPublishReview({
             </label>
           )}
         </SettingsRow>
-        <SettingsRow
-          title={t(newPublish && !connectOnly ? 'After enabling Sync' : 'After connecting')}
-          detail={
-            !newPublish || connectOnly
-              ? t(
-                  'An existing project uses no additional project slot. Net file and storage changes will be checked during synchronization.',
-                )
-              : undefined
-          }
-        >
-          <SyncUsageProjection
-            current={preview.usage}
-            projected={
-              newPublish && !connectOnly ? projection : preview.connectProjectedUsage?.[project]
+        {!retrieve && (
+          <SettingsRow
+            title={t(newPublish && !connectOnly ? 'After enabling Sync' : 'After connecting')}
+            detail={
+              !newPublish || connectOnly
+                ? t(
+                    'An existing project uses no additional project slot. Net file and storage changes will be checked during synchronization.',
+                  )
+                : undefined
             }
-          />
-        </SettingsRow>
+          >
+            <SyncUsageProjection
+              current={preview.usage}
+              projected={
+                newPublish && !connectOnly ? projection : preview.connectProjectedUsage?.[project]
+              }
+            />
+          </SettingsRow>
+        )}
         {blocked && !connectOnly && (
           <SettingsRow title={t('Plan limit reached')} detail={quotaDimensions(exceeded)}>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -252,12 +265,14 @@ export function SyncPublishReview({
           </SettingsRow>
         )}
         <SettingsRow
-          title={t('Two-way changes')}
+          title={t(retrieve ? 'Download only' : 'Two-way changes')}
           detail={t(
-            'Changes on your phone will update files in this folder. Local changes will also update synced files.',
+            retrieve
+              ? 'Cloud files download to this folder. Local edits stay here. To upload after access returns, disconnect and review a new connection.'
+              : 'Changes on your phone will update files in this folder. Local changes will also update synced files.',
           )}
         >
-          {sharePort && typeof accountGeneration === 'string' && project ? (
+          {!retrieve && sharePort && typeof accountGeneration === 'string' && project ? (
             <ShareExposureReview
               key={project}
               port={sharePort}

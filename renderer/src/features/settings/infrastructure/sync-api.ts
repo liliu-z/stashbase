@@ -11,6 +11,7 @@ import {
   syncSummariesSchema,
   syncPreviewSchema,
   syncUsageSchema,
+  quotaProjectionSchema,
   syncPublishedProjectsSchema,
   syncUnpublishReviewSchema,
   syncHistorySchema,
@@ -28,7 +29,11 @@ import {
 
 function checkResponse(response: { status: number; body: unknown }) {
   if (response.status >= 400) {
-    const body = response.body as { code?: string; exceeded?: unknown } | null;
+    const body = response.body as {
+      code?: string;
+      exceeded?: unknown;
+      projectedUsage?: unknown;
+    } | null;
     const exceeded = Array.isArray(body?.exceeded)
       ? body.exceeded.filter(
           (value): value is SyncQuotaDimension =>
@@ -38,6 +43,7 @@ function checkResponse(response: { status: number; body: unknown }) {
     throw new SyncRequestError(
       typeof body?.code === 'string' ? body.code : 'local-error',
       exceeded,
+      quotaProjectionSchema.safeParse(body?.projectedUsage).data,
     );
   }
   return response.body;

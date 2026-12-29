@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { syncActionSchema, syncPublishedActionSchema } from "../../shared/protocols/http/file-sync.ts";
 import { shareActionSchema, shareSelectionSchema } from "../../shared/protocols/http/file-sync-share.ts";
-import { hostedAccountGeneration } from "../hosted-account.ts";
+import { hostedAccountGeneration, stashbaseClientVersion } from "../hosted-account.ts";
 import { guardExplicitFolder } from "../http.ts";
 import type { FileSyncService } from "../file-sync/service.ts";
 import { RemoteSyncError } from "../file-sync/protocol.ts";
@@ -13,6 +13,7 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
   const sendSyncError = (res: Response, error: unknown) => {
     const code = error instanceof RemoteSyncError ? error.code : "local-error";
     res.status(code === "sync_precondition_failed" || code === "share_precondition_failed" ? 412 : 409).json({ code,
+      ...(error instanceof RemoteSyncError && error.projectedUsage ? { projectedUsage: error.projectedUsage } : {}),
       ...(error instanceof RemoteSyncError && error.exceeded ? { exceeded: error.exceeded } : {}),
     });
   };
@@ -75,7 +76,7 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
       }
       switch (input.action) {
         case "status":
-          res.json({ ...service.status(root), accountGeneration: hostedAccountGeneration() ?? null });
+          res.json({ ...service.status(root), clientVersion: stashbaseClientVersion(), accountGeneration: hostedAccountGeneration() ?? null });
           return;
         case "preview":
           res.json(await service.preview(root));
@@ -110,9 +111,12 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
         case "agent-reference":
           res.json(await service.agentReference(root, input.relative));
           return;
-        case "usage":
-          res.json(await service.usage());
+        case "usage": {
+          const usage = await service.usage();
+          if (req.body.scope !== service.scope(root)) throw new RemoteSyncError("scope-changed");
+          res.json(usage);
           return;
+        }
         case "history":
           res.json(await service.history(root, input.relative, input.cursor));
           return;

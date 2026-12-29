@@ -1,3 +1,4 @@
+import type { QuotaProjection } from "../../shared/protocols/http/file-sync.ts";
 import type { Binding } from "./store.ts";
 
 export interface RemoteChange {
@@ -46,6 +47,7 @@ export class RemoteSyncError extends Error {
     readonly exceeded?: QuotaDimension[],
     readonly retryAfterMs?: number,
     readonly httpStatus?: number,
+    readonly projectedUsage?: QuotaProjection,
   ) {
     super(code);
   }

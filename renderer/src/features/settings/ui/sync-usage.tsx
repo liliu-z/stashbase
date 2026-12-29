@@ -1,17 +1,34 @@
 /** Account usage and projected capacity displays use the same units and quota dimensions. */
-import type { SyncQuotaDimension, SyncUsage } from '@/features/settings/application/sync-ports';
+import { useEffect, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import type { ShareTransfer } from '@/features/settings/application/share-ports';
+import type {
+  SyncQuotaDimension,
+  SyncUsage,
+  SyncStatusView,
+} from '@/features/settings/application/sync-ports';
+import { useClipboardCopy } from '@/shared/ui/clipboard';
 
 import { SettingsRow } from './rows';
-import { syncText as t } from './sync-copy';
+import { diagnosticReason, syncText as t } from './sync-copy';
 
 export const syncBytes = (value: string | number) => {
   const number = Number(value);
-  const gigabytes = number >= 1_000_000_000;
+  const unit =
+    number >= 1_000_000_000
+      ? 'gigabyte'
+      : number >= 1_000_000
+        ? 'megabyte'
+        : number >= 1_000
+          ? 'kilobyte'
+          : 'byte';
+  const scale = { gigabyte: 1_000_000_000, megabyte: 1_000_000, kilobyte: 1_000, byte: 1 };
   return new Intl.NumberFormat(undefined, {
     style: 'unit',
-    unit: gigabytes ? 'gigabyte' : 'megabyte',
+    unit,
     maximumFractionDigits: 2,
-  }).format(number / (gigabytes ? 1_000_000_000 : 1_000_000));
+  }).format(number / scale[unit]);
 };
 
 const count = (value: number | undefined) =>
@@ -99,24 +116,155 @@ export function SyncUsageProjection({
   );
 }
 
-export function SyncUsageRows({ usage, checkedAt }: { usage: SyncUsage; checkedAt?: string }) {
+function limitLabel(used: bigint, limit: bigint) {
+  if (used > limit) return t('Over limit');
+  if (used === limit) return t('At limit');
+  return used * 10n >= limit * 9n ? t('Near limit') : undefined;
+}
+
+const usable = (n: string | number | bigint, bytes: boolean) =>
+  bytes ? syncBytes(String(n)) : n.toLocaleString();
+function capacity(used?: string | number, limit?: string | number) {
+  const bytes = typeof used === 'string';
+  if (used === undefined) return t('Unknown');
+  const formatted = usable(used, bytes);
+  if (limit === undefined) return formatted + ' / ' + t('Unknown');
+  const available = BigInt(limit) - BigInt(used);
+  return [
+    formatted + ' / ' + usable(limit, bytes),
+    t('Remaining') + ' ' + usable(available > 0n ? available : 0n, bytes),
+    limitLabel(BigInt(used), BigInt(limit)),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function TransferUsage({ usage }: { usage: ShareTransfer }) {
+  const reset = Date.parse(usage.resetAt);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!(reset > now)) return;
+    // A billing month can be longer than the maximum browser timeout.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(reset - Date.now(), 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [now, reset]);
+  if (!(reset > now))
+    return (
+      <p>
+        {t('Account public transfer')} · {t('Unknown')}
+      </p>
+    );
+  return (
+    <div className="space-y-1 text-caption text-muted-foreground tabular-nums">
+      <p>
+        {[
+          t('Account public transfer'),
+          syncBytes(usage.used) + ' / ' + syncBytes(usage.limit),
+          limitLabel(BigInt(usage.used) + BigInt(usage.reserved), BigInt(usage.limit)),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <p>
+        {t('Reserved')} · {syncBytes(usage.reserved)} · {t('Resets (UTC)')}{' '}
+        {new Date(reset).toISOString()}
+      </p>
+    </div>
+  );
+}
+
+export function SyncUsageRows({
+  usage,
+  checkedAt,
+  sharing,
+}: {
+  usage: SyncUsage;
+  checkedAt?: string;
+  sharing?: boolean | undefined;
+}) {
+  const { syncBytes: sync, publishBytes: publish } = usage;
+  const consistent =
+    sync !== undefined &&
+    publish !== undefined &&
+    BigInt(sync) + BigInt(publish) === BigInt(usage.usedBytes);
   return (
     <>
+      {usage.access === 'retrieve' && (
+        <SettingsRow
+          title={t(
+            'Read-only access. You can retrieve cloud files. Local changes stay on this device.',
+          )}
+        />
+      )}
       <SettingsRow
         title={t('Synced projects')}
-        detail={`${count(usage.projectCount)} / ${count(usage.projectLimit)}`}
+        detail={capacity(usage.projectCount, usage.projectLimit)}
       />
-      <SettingsRow
-        title={t('Live files')}
-        detail={`${count(usage.fileCount)} / ${count(usage.fileLimit)}`}
-      />
-      <SettingsRow
-        title={t('Storage')}
-        detail={`${syncBytes(usage.usedBytes)} / ${syncBytes(usage.limitBytes)}`}
-      />
+      <SettingsRow title={t('Live files')} detail={capacity(usage.fileCount, usage.fileLimit)} />
+      <SettingsRow title={t('Cloud storage')} detail={capacity(usage.usedBytes, usage.limitBytes)}>
+        <p className="text-caption text-muted-foreground tabular-nums">
+          {t('Sync storage')} · {consistent ? syncBytes(sync) : t('Unknown')} ·{' '}
+          {t('Publish storage')} · {consistent ? syncBytes(publish) : t('Unknown')}
+        </p>
+        <p className="mt-1 text-caption text-muted-foreground">
+          {t(
+            quotaOverage(usage).length
+              ? 'Over the plan limit. Cloud files stay readable. Reduce usage or upgrade before adding more.'
+              : 'Sync and Publish share storage. Disconnecting, clearing downloads or stopping sharing frees no space. Review cloud removal or retire a publication to free space.',
+          )}
+        </p>
+      </SettingsRow>
+      {sharing && usage.shareTransfer && (
+        <SettingsRow title={<TransferUsage usage={usage.shareTransfer} />} />
+      )}
       {checkedAt && (
         <SettingsRow title={t('Last checked')} detail={new Date(checkedAt).toLocaleString()} />
       )}
     </>
+  );
+}
+
+export function RefusedUsage({ projection }: { projection?: SyncUsage | undefined }) {
+  return (
+    <p className="mb-2 text-caption text-muted-foreground">
+      {projection
+        ? [
+            t('After the refused transfer'),
+            t('Synced projects') + ' ' + count(projection.projectCount),
+            t('Live files') + ' ' + count(projection.fileCount),
+            t('Storage') + ' ' + syncBytes(projection.usedBytes),
+          ].join(' · ')
+        : t('Projected usage unknown')}{' '}
+      {t('Check account usage, reduce pending additions or upgrade, then retry.')}
+    </p>
+  );
+}
+
+export function SyncDiagnostics({ status }: { status: SyncStatusView }) {
+  const binding = status.binding;
+  const date = binding?.checkedAt ? Date.parse(binding.checkedAt) : NaN;
+  // Never copy a raw error, a path, or any account or project identifiers.
+  const report = JSON.stringify({
+    surface: 'desktop-sync',
+    clientVersion: status.clientVersion?.match(/^\d+\.\d+\.\d+$/)?.[0],
+    status: binding?.status,
+    code: diagnosticReason(binding?.reason),
+    checkedAt: Number.isFinite(date) ? new Date(date).toISOString() : undefined,
+    pending: binding?.pending,
+    skipped: binding?.skips?.length,
+    recovery: binding?.recovery?.length,
+    exceeded: binding?.exceeded,
+  });
+  const { copy, copied } = useClipboardCopy(report);
+  return (
+    <SettingsRow
+      title={t('Sync diagnostics')}
+      detail={t('Status, version, counts and times only.')}
+      trail={
+        <Button variant="secondary" onClick={copy}>
+          {t(copied ? 'Copied' : 'Copy diagnostics')}
+        </Button>
+      }
+    />
   );
 }

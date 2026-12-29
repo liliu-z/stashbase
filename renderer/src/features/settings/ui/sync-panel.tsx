@@ -28,7 +28,14 @@ import { syncText as t, syncReason, syncStatusLabel } from './sync-copy';
 import { SyncHistoryPanel } from './sync-history-panel';
 import { SyncPublishReview } from './sync-publish-review';
 import { SyncRecoveryReview } from './sync-recovery-review';
-import { quotaDimensions, quotaOverage, syncBytes as bytes, SyncUsageRows } from './sync-usage';
+import {
+  quotaDimensions,
+  quotaOverage,
+  syncBytes as bytes,
+  SyncUsageRows,
+  RefusedUsage,
+  SyncDiagnostics,
+} from './sync-usage';
 
 export function SyncPanel({
   root,
@@ -57,6 +64,7 @@ export function SyncPanel({
   );
   const [usage, setUsage] = useState<SyncUsage | null>(null);
   const [usageCheckedAt, setUsageCheckedAt] = useState<string>();
+  const [refused, setRefused] = useState<SyncUsage>();
   const [quota, setQuota] = useState<SyncQuotaDimension[] | null>(null);
   const request = useRequestSignals();
   const [busy, setBusy] = useState(false);
@@ -113,6 +121,7 @@ export function SyncPanel({
     setBusy(true);
     setError(null);
     setQuota(null);
+    setRefused(undefined);
     try {
       await work(signal);
       if (!signal.aborted) refresh();
@@ -121,6 +130,7 @@ export function SyncPanel({
       const code = cause instanceof Error ? cause.message : 'local-error';
       setError(syncReason(code, true) ?? t('Sync failed.'));
       if (code === 'sync_quota_exceeded') {
+        if (cause instanceof SyncRequestError) setRefused(cause.projectedUsage);
         if (cause instanceof SyncRequestError && cause.exceeded?.length) setQuota(cause.exceeded);
         else {
           try {
@@ -148,7 +158,8 @@ export function SyncPanel({
       await mutate(action, signal);
     });
   const reviewBatch = (action: 'resume' | 'refresh') => {
-    if (!shareTarget || !requiresReviewedTransfer(binding, action)) return false;
+    if (binding?.retrieveOnly || !shareTarget || !requiresReviewedTransfer(binding, action))
+      return false;
     setBatchAction(action);
     return true;
   };
@@ -301,6 +312,7 @@ export function SyncPanel({
             port={sharePort}
             target={shareTarget}
             name={cloudName ?? t('Cloud project')}
+            showTransfer={!usage?.shareTransfer}
             localWarning={localWarning}
             localCandidates={binding?.shareCandidates}
             reviewBlocked={busy || Boolean(batchAction)}
@@ -314,6 +326,7 @@ export function SyncPanel({
               title={t('Plan limit reached')}
               detail={quotaDimensions(quota) ?? t('Affected limit unknown')}
             >
+              <RefusedUsage projection={refused} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={onManage}>
                   {t('Manage synced projects')}
@@ -360,6 +373,9 @@ export function SyncPanel({
                 title={binding.progress ? t('Syncing') : syncStatusLabel(binding.status)}
                 detail={[
                   syncReason(binding.reason, true),
+                  binding.retrieveOnly &&
+                    binding.reason !== 'retrieve-only' &&
+                    syncReason('retrieve-only'),
                   quotaDimensions(binding.exceeded),
                   binding.retryAt &&
                     t('Try again after') + ' ' + new Date(binding.retryAt).toLocaleString(),
@@ -400,6 +416,7 @@ export function SyncPanel({
                     ) ?? t('Affected limit unknown')
                   }
                 >
+                  <RefusedUsage projection={binding.projectedUsage} />
                   <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" onClick={onManage}>
                       {t('Manage synced projects')}
@@ -523,6 +540,7 @@ export function SyncPanel({
               {usage && (
                 <SyncUsageRows
                   usage={usage}
+                  sharing={status.sharingAvailable}
                   {...(usageCheckedAt ? { checkedAt: usageCheckedAt } : {})}
                 />
               )}
@@ -543,6 +561,9 @@ export function SyncPanel({
               />
             </SettingsList>
           </SettingsGroup>
+          <SettingsList>
+            <SyncDiagnostics status={status} />
+          </SettingsList>
           <SyncPendingDetails
             skips={binding.skips}
             review={binding.deletes}
@@ -565,7 +586,7 @@ export function SyncPanel({
               }}
             />
           )}
-          {onAgentReference && (
+          {onAgentReference && !binding.retrieveOnly && (
             <SyncAgentPanel
               api={api}
               root={root}
@@ -581,7 +602,7 @@ export function SyncPanel({
             root={root}
             scope={status.scope ?? ''}
             busy={busy}
-            paused={binding.status === 'paused'}
+            paused={binding.status === 'paused' || Boolean(binding.retrieveOnly)}
             perform={perform}
             mutate={mutate}
             sharePort={sharePort}

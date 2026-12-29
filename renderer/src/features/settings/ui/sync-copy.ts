@@ -1,5 +1,32 @@
 /** Localized Cloud Sync controls, statuses and user-facing recovery reasons. */
 const zh: Record<string, string> = {
+  'Download only': '仅下载',
+  'Retrieve files': '取回文件',
+  'Cloud files download to this folder. Local edits stay here. To upload after access returns, disconnect and review a new connection.':
+    '云端文件会下载到此目录，本地修改不会上传。恢复权限后，如需上传，请断开连接并重新审核关联。',
+  'Sync storage': '同步用量',
+  'Publish storage': '发布用量',
+  'Storage unknown': '存储用量未知',
+  Remaining: '剩余',
+  'Near limit': '即将用尽',
+  'At limit': '已达上限',
+  'Over limit': '超出上限',
+  'Over the plan limit. Cloud files stay readable. Reduce usage or upgrade before adding more.':
+    '已超出套餐上限。仍可读取云端文件，请先减少用量或升级套餐。',
+  'Sync and Publish share storage. Disconnecting, clearing downloads or stopping sharing frees no space. Review cloud removal or retire a publication to free space.':
+    '同步和发布共享存储空间。断开连接、清理下载或停止分享不会释放空间。请审核后移除云端项目或撤下发布内容。',
+  'Read-only access. You can retrieve cloud files. Local changes stay on this device.':
+    '当前为只读权限，仍可取回云端文件。本地修改会保留在此设备上。',
+  'Sync access is restricted. Keep your local files and check account usage or contact support.':
+    '同步权限受限。请保留本地文件，查看账户用量或联系支持。',
+  'After the refused transfer': '本次传输预计用量',
+  'Check account usage, reduce pending additions or upgrade, then retry.':
+    '请查看账户用量，减少待上传内容或升级套餐，再重试。',
+  'Sync diagnostics': '同步诊断',
+  'Copy diagnostics': '复制诊断信息',
+  Copied: '已复制',
+  'Status, version, counts and times only.': '仅包含状态、版本、计数和时间。',
+  'Sync is offline. Try again when connected.': '同步已离线，请联网后重试。',
   'Review local sharing exposure before continuing.': '请先审核本地分享范围，再继续操作。',
   'The reviewed local changes changed. Review the folder again before continuing.':
     '已审核的本地修改发生变化，请重新审核文件夹后继续。',
@@ -379,7 +406,14 @@ const reasons: Record<string, string> = {
   'local-review': 'Review the skipped or unavailable files.',
   recovery: 'Review local-only files before uploading again.',
   auth: 'Sign in to continue Sync.',
+  auth_required: 'Sign in to continue Sync.',
+  offline: 'Sync is offline. Try again when connected.',
+  'retrieve-only':
+    'Cloud files download to this folder. Local edits stay here. To upload after access returns, disconnect and review a new connection.',
+  sync_access_denied:
+    'Sync access is restricted. Keep your local files and check account usage or contact support.',
   'account-changed': 'Sign in to the original account or disconnect this project.',
+  sync_project_not_found: 'The cloud project is unavailable. Disconnect to keep the local project.',
   'project-unavailable': 'The cloud project is unavailable. Disconnect to keep the local project.',
   'trash-failed': 'Native Trash failed. Retry after checking file permissions.',
   sync_agent_access_denied: 'Cloud Agent permission is required.',
@@ -388,12 +422,14 @@ const reasons: Record<string, string> = {
   sync_conflict: 'A newer cloud version exists.',
   'local-error': 'The operation could not finish. Refresh or review the project.',
 };
+export const diagnosticReason = (reason?: string) =>
+  reason && Object.hasOwn(reasons, reason) ? reason : undefined;
 export const syncStatusLabel = (status: string) => syncText(statusLabels[status] ?? status);
 export const syncReason = (reason?: string, includeUnknown = false) =>
   reason
-    ? reasons[reason]
+    ? diagnosticReason(reason)
       ? syncText(reasons[reason] ?? '')
       : includeUnknown
-        ? syncText('Check the project and try again.') + ' (' + reason + ')'
+        ? syncText('Check the project and try again.')
         : undefined
     : undefined;

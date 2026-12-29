@@ -1,3 +1,4 @@
+import { syncUsageSchema as usage, quotaProjectionSchema } from "../../shared/protocols/http/file-sync.ts";
 import { z } from "zod";
 import { shareCloudReviewSchema, shareLinkSchema, shareStatusSchema, shareStoppedSchema, type ShareFile } from "../../shared/protocols/http/file-sync-share.ts";
 import { contentDigest } from "../cloud-upload/digest.ts";
@@ -72,14 +73,6 @@ const projectList = z
   .refine(
     ({ projects }) => new Set(projects.map(({ id }) => id.toLowerCase())).size === projects.length,
   );
-const usage = z.object({
-  usedBytes: counter,
-  limitBytes: counter,
-  projectCount: z.number().int().nonnegative(),
-  projectLimit: z.number().int().positive().optional().catch(undefined),
-  fileCount: z.number().int().nonnegative().optional().catch(undefined),
-  fileLimit: z.number().int().positive().optional().catch(undefined),
-});
 export type HostedProject = z.infer<typeof project>;
 export type HostedUsage = z.infer<typeof usage>;
 const upload = z.discriminatedUnion("reused", [
@@ -117,6 +110,7 @@ const deleted = z.object({
 });
 const cursor = z.string().nullable();
 const error = z.object({
+  projectedUsage: quotaProjectionSchema.optional().catch(undefined),
   code: z.string(),
   current: z.array(z.union([change, z.object({ path, absent: z.literal(true) })])).optional(),
   exceeded: z
@@ -149,6 +143,7 @@ function mapCloudError(failure: unknown): never {
         parsed.success ? parsed.data.exceeded : undefined,
         undefined,
         failure.httpStatus,
+        parsed.success && parsed.data.code === "sync_quota_exceeded" ? parsed.data.projectedUsage : undefined,
       );
     }
     throw new RemoteSyncError(

@@ -1,3 +1,4 @@
+import type { QuotaProjection } from "../../shared/protocols/http/file-sync.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -50,6 +51,9 @@ export interface BindingScope {
   project: string;
   generation: number;
 }
+// The existing SQLite recovery gate is binding-scoped. 0 is normal, 1 is
+// recoverable after review, and retrieval is held until explicit disconnect.
+export const RETRIEVE_ONLY = 2;
 export interface Binding extends BindingScope, RootIdentity {
   mode: "active" | "paused";
   policy: string[];
@@ -120,6 +124,7 @@ export interface SyncRetryWindow {
   failures: number;
 }
 export interface QuotaBlock {
+  projectedUsage?: QuotaProjection;
   work: string;
   usage: string;
   exceeded: ("projects" | "files" | "bytes")[];
@@ -697,7 +702,7 @@ export class LocalSyncStore {
     project: string;
     root: string;
     policy?: string[];
-    recovery?: boolean;
+    recovery?: boolean | "retrieve";
     publication?: PublicationIntent;
   }): Binding {
     if (!input.account || !input.device || !input.project)
@@ -780,7 +785,8 @@ export class LocalSyncStore {
       };
       for (const relative of input.policy ?? []) this.holdPath(scope, relative);
       if (input.recovery)
-        this.db.prepare("UPDATE sync_bindings SET recovering=1 WHERE id=?").run(id);
+        this.db.prepare("UPDATE sync_bindings SET recovering=? WHERE id=?")
+          .run(input.recovery === "retrieve" ? RETRIEVE_ONLY : 1, id);
       const binding = this.binding(scope);
       this.isolate(scope, binding, this.inspect(scope));
       if (input.publication) {
@@ -1349,7 +1355,7 @@ export class LocalSyncStore {
           epoch,
           randomUUID(),
           through,
-          reset || binding.recovering ? 1 : 0,
+          binding.recovering || Number(reset),
           reset ? 1 : 0,
           scope.id,
         );
@@ -1365,7 +1371,7 @@ export class LocalSyncStore {
     this.transaction(() => {
       const binding = this.active(scope);
       if (
-        !binding.recovering ||
+        binding.recovering !== 1 ||
         binding.bootstrapPending ||
         binding.catchupPending ||
         binding.dirty ||
@@ -1657,7 +1663,7 @@ export class LocalSyncStore {
   mutations(scope: BindingScope, proof?: ProjectScope, onlyPath?: string): LocalMutation[] {
     const binding = this.active(scope),
       view = this.inspect(scope, proof);
-    if (!view.available || !view.registered || binding.bootstrapPending || binding.catchupPending)
+    if (binding.recovering === RETRIEVE_ONLY || !view.available || !view.registered || binding.bootstrapPending || binding.catchupPending)
       return [];
     // Stage a selected mutation without repeating the inventory's filesystem
     // checks. Include lexical ancestors/descendants to catch NFC collisions.

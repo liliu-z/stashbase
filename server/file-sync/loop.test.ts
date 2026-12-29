@@ -185,7 +185,7 @@ function workspace(t: TestContext) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-sync-loop-"));
   const peer = new Peer();
   const profiles: { close(): Promise<void> }[] = [];
-  function profile(name: string, maxSnapshotBytes?: number, recovery = false) {
+  function profile(name: string, maxSnapshotBytes?: number, recovery: boolean | "retrieve" = false) {
     const root = path.join(temp, name),
       data = path.join(temp, name + "-private"),
       trash = path.join(temp, name + "-trash");
@@ -296,6 +296,31 @@ function texts(root: string) {
 async function settle(...profiles: ReturnType<ReturnType<typeof workspace>["profile"]>[]) {
   for (let i = 0; i < 5; i++) for (const p of profiles) await p.sync();
 }
+test("retrieval downloads originals and never submits edits after restart, resume or reset", async (t) => {
+  const { peer, profile } = workspace(t);
+  peer.edit([{ path: "note.md", bytes: bytes("original") }]);
+  const reader = profile("reader", undefined, "retrieve");
+  assert.equal((await reader.sync()).reason, "retrieve-only");
+  assert.equal(reader.read("note.md"), "original");
+  assert.throws(() => reader.store.finishRecovery(reader.scope, []));
+  reader.put("note.md", "my edit");
+  reader.put("other.md", "private");
+  await reader.restart();
+  reader.store.pause(reader.scope);
+  reader.store.resume(reader.scope, "synthetic");
+  assert.equal((await reader.sync()).reason, "retrieve-only");
+  assert.deepEqual(reader.store.mutations(reader.scope), []);
+  assert.equal(reader.read("note.md"), "my edit");
+  peer.epoch = randomUUID();
+  peer.edit([{ path: "more.md", bytes: bytes("another original") }]);
+  await settle(reader);
+  assert.equal(reader.read("more.md"), "another original");
+  assert.equal(reader.read("other.md"), "private");
+  assert.equal((await reader.sync()).reason, "retrieve-only");
+  assert.equal(peer.commits.length, 0);
+  assert.deepEqual(peer.texts(), { "note.md": "original", "more.md": "another original" });
+});
+
 test("two real roots converge through files, updates, folder moves and deletes", async (t) => {
   const { peer, profile } = workspace(t),
     a = profile("A"),
@@ -621,6 +646,45 @@ test("interrupted conflict copy can be reused, but a modified copy is never over
     assert.ok(contents.includes("local"));
     if (changed === "source") assert.ok(contents.includes("new local source"));
     assert.equal(a.store.pendingApplies(a.scope).length, 0);
+  }
+});
+
+test("refused batch projection survives restart without retrying the same work", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  peer.maxBytes = 1;
+  const projectedUsage = { usedBytes: "5", limitBytes: "1", projectCount: 1, fileCount: 1 };
+  let attempts = 0;
+  peer.commit = async () => {
+    attempts++;
+    throw new RemoteSyncError("sync_quota_exceeded", [], ["bytes"], undefined, 409, projectedUsage);
+  };
+  a.put("new.md", "hello");
+  assert.deepEqual((await a.sync()).projectedUsage, projectedUsage);
+  await a.restart();
+  assert.deepEqual((await a.sync()).projectedUsage, projectedUsage);
+  assert.equal(attempts, 1);
+  assert.equal(a.read("new.md"), "hello");
+});
+
+test("multiple refused batches do not present one projection as the combined result", async (t) => {
+  const { peer, profile } = workspace(t);
+  const a = profile("A");
+  a.put("old.md", "x");
+  await settle(a);
+  peer.maxFiles = 1;
+  peer.maxBytes = 1;
+  a.put("old.md", "growing");
+  a.put("new.md", "new");
+  peer.commit = async () => {
+    throw new RemoteSyncError("sync_quota_exceeded", [], undefined, undefined, 409,
+      { usedBytes: "7", limitBytes: "1", projectCount: 1, fileCount: 1 });
+  };
+  for (let i = 0; i < 2; i++) {
+    const outcome = await a.sync();
+    assert.deepEqual(outcome.exceeded?.sort(), ["bytes", "files"]);
+    assert.equal(outcome.projectedUsage, undefined);
+    await a.restart();
   }
 });
 

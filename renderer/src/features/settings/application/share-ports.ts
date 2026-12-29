@@ -6,13 +6,14 @@ export interface ShareTarget {
   scope?: string | undefined;
 }
 
+export type ShareTransfer = { used: string; reserved: string; limit: string; resetAt: string };
 interface ShareStatus {
   generation: string;
   grant: 'private' | 'active';
   scopeVersion: number | null;
   availability: 'available' | 'paused' | 'suspended' | 'rate_limited' | 'budget_limited';
   actions: { enable: boolean; replace: boolean; copy: boolean; stop: boolean };
-  usage: { used: string; reserved: string; limit: string; resetAt: string };
+  usage: ShareTransfer;
   changedAt: string | null;
   enableBlockedBy?: 'plan' | 'service' | 'suspended' | undefined;
   retryAt?: string | null | undefined;

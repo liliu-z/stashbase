@@ -264,7 +264,10 @@ function checkOfflineContracts(pkg) {
   const cloudClient = fs.readFileSync(path.resolve('server/cloud-upload/hosted-client.ts'), 'utf8');
   const sync = fs.readFileSync(path.resolve('server/file-sync/transport.ts'), 'utf8');
   const requiredSyncRoutes = ['/changes', '/uploads', '/commit', '/downloads', '/versions?', '/unpublish', 'projects', 'usage'];
-  const syncContract = cloudClient.includes('STASHBASE_API_URL') && requiredSyncRoutes.every(route=>sync.includes(route));
+  const usage = fs.readFileSync(path.resolve('shared/protocols/http/file-sync.ts'), 'utf8');
+  const syncContract = cloudClient.includes('STASHBASE_API_URL') && requiredSyncRoutes.every(route=>sync.includes(route)) &&
+    ['syncBytes', 'publishBytes', 'shareTransfer', 'projectedUsage'].every(field => usage.includes(field)) &&
+    sync.includes('syncUsageSchema') && sync.includes('projectedUsage');
   results.push(checkResult('sync-transport',syncContract?'pass':'fail',
     syncContract?'Fixed hosted origin and v1 route family present; authenticated acceptance is local':'Sync hosted transport route inventory drifted'));
   // Owner Share is opt-in and lives under the authenticated origin. The

@@ -50,6 +50,7 @@ export function SyncPublishedPanel({
       return api.publishedProjects(generation, signal);
     },
     enabled: Boolean(api.publishedProjects),
+    networkMode: 'always',
     retry: false,
   });
   const summaries = useQuery({
@@ -217,7 +218,8 @@ export function SyncPublishedPanel({
       )}
       {published.isError && (
         <p role="alert" className="text-caption text-muted-foreground">
-          {t('Unable to check synced projects. Try again online.')}
+          {syncReason(published.error instanceof Error ? published.error.message : undefined) ??
+            t('Unable to check synced projects. Try again online.')}
         </p>
       )}
       {!published.data && !published.isError && (
@@ -250,6 +252,7 @@ export function SyncPublishedPanel({
               <SettingsList>
                 <SyncUsageRows
                   usage={published.data.usage}
+                  sharing={published.data.sharingAvailable}
                   checkedAt={new Date(published.dataUpdatedAt).toISOString()}
                 />
               </SettingsList>

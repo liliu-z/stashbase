@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { shareCandidatesSchema, shareOwnerStateSchema } from "./file-sync-share.js";
+import { shareCandidatesSchema, shareOwnerStateSchema, shareStatusSchema } from "./file-sync-share.js";
 
 const relative = z.string().min(1).max(4096);
 const counter = z
@@ -59,6 +59,21 @@ const firstTransferProgress = z.object({
   bytesTransferred: z.number().int().nonnegative(),
   totalBytes: z.number().int().nonnegative(),
 });
+export const quotaProjectionSchema = z.object({
+  usedBytes: counter,
+  limitBytes: counter,
+  projectCount: z.number().int().nonnegative(),
+  projectLimit: z.number().int().positive().optional().catch(undefined),
+  fileCount: z.number().int().nonnegative().optional().catch(undefined),
+  fileLimit: z.number().int().positive().optional().catch(undefined),
+});
+export type QuotaProjection = z.infer<typeof quotaProjectionSchema>;
+export const syncUsageSchema = quotaProjectionSchema.extend({
+  syncBytes: counter.optional().catch(undefined),
+  publishBytes: counter.optional().catch(undefined),
+  access: z.enum(["full", "retrieve"]).optional().catch(undefined),
+  shareTransfer: shareStatusSchema.shape.usage.optional().catch(undefined),
+});
 const quotaDimensions = z.array(z.enum(["projects", "files", "bytes"]));
 export const syncSummariesSchema = z.object({
   available: z.boolean(),
@@ -82,6 +97,7 @@ export const syncSummariesSchema = z.object({
   })),
 });
 export const syncStatusSchema = z.object({
+  clientVersion: z.string().optional(),
   available: z.boolean(),
   sharingAvailable: z.boolean().optional(),
   accountGeneration: z.string().nullable().optional(),
@@ -101,6 +117,8 @@ export const syncStatusSchema = z.object({
       progress: firstTransferProgress.optional(),
       exceeded: quotaDimensions.optional(),
       retryAt: z.string().optional(),
+      retrieveOnly: z.boolean().optional(),
+      projectedUsage: quotaProjectionSchema.optional().catch(undefined),
       deletes: review.optional(),
       pending: z.number().optional(),
       skips: z.array(z.object({ nativePath: z.string(), reason: z.string() })).optional(),
@@ -110,15 +128,8 @@ export const syncStatusSchema = z.object({
     .optional(),
 });
 export const syncTransferReviewSchema = z.object({ reviewId: id, candidates: shareCandidatesSchema.optional(), complete: z.boolean(), skippedCount: z.number().int().nonnegative() });
-export const syncUsageSchema = z.object({
-  usedBytes: counter,
-  limitBytes: counter,
-  projectCount: z.number().int(),
-  projectLimit: z.number().int().optional(),
-  fileCount: z.number().int().optional(),
-  fileLimit: z.number().int().optional(),
-});
 const publishedProject = z.object({
+  storageBytes: counter.optional(),
   id, name: z.string(), createdAt: z.string().optional(), fileCount: z.number().int().optional(),
   boundRoot: z.string().optional(), bindingPaused: z.boolean().optional(),
 });

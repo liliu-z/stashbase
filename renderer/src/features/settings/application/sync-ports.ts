@@ -1,10 +1,14 @@
 /** Scoped project and account publication contracts for Settings and project chrome. */
 import { FeatureError } from '@/shared/domain/feature-error';
 
-import type { ShareOwnerState, SharePort } from './share-ports';
+import type { ShareOwnerState, SharePort, ShareTransfer } from './share-ports';
 
 export type SyncQuotaDimension = 'projects' | 'files' | 'bytes';
 export interface SyncUsage {
+  syncBytes?: string | undefined;
+  publishBytes?: string | undefined;
+  shareTransfer?: ShareTransfer | undefined;
+  access?: 'full' | 'retrieve' | undefined;
   usedBytes: string;
   limitBytes: string;
   projectCount: number;
@@ -13,6 +17,7 @@ export interface SyncUsage {
   fileLimit?: number | undefined;
 }
 export interface SyncPublishedProject {
+  storageBytes?: string | undefined;
   id: string;
   name: string;
   createdAt?: string | undefined;
@@ -42,6 +47,7 @@ export class SyncRequestError extends FeatureError {
   constructor(
     code: string,
     readonly exceeded?: SyncQuotaDimension[],
+    readonly projectedUsage?: SyncUsage,
   ) {
     super('SyncRequestError', code === 'scope-changed' ? 'scope-lost' : 'unavailable', code);
   }
@@ -72,6 +78,7 @@ export interface SyncPreview {
 type DeleteReview = { paths: { path: string; expectedVersion: string }[]; baselineCount: number };
 type RecoveryReview = { path: string; digest: string }[];
 export interface SyncStatusView {
+  clientVersion?: string | undefined;
   sharingAvailable?: boolean | undefined;
   available: boolean;
   accountGeneration?: string | null | undefined;
@@ -89,11 +96,13 @@ export interface SyncStatusView {
         status: 'synced' | 'syncing' | 'offline' | 'paused' | 'needs-attention';
         reason?: string | undefined;
         foreign?: boolean | undefined;
+        retrieveOnly?: boolean | undefined;
         checkedAt?: string | undefined;
         deletes?: DeleteReview | undefined;
         pending?: number | undefined;
         progress?: SyncTransferProgress | undefined;
         exceeded?: SyncQuotaDimension[] | undefined;
+        projectedUsage?: SyncUsage | undefined;
         retryAt?: string | undefined;
         skips?: { nativePath: string; reason: string }[] | undefined;
         recovery?: RecoveryReview | undefined;

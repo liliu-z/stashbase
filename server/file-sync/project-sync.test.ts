@@ -160,7 +160,71 @@ test('publication rejects known overage before creation and rechecks a changed q
   usage = usageResponse(0);
   const second = await service.preview(fixture.root);
   usage = usageResponse(1);
-  await assert.rejects(service.enable(fixture.root, second.previewId, { name: 'Novel' }), { code: 'sync_quota_exceeded' });
+  await assert.rejects(service.enable(fixture.root, second.previewId, { name: 'Novel' }), {
+    code: 'sync_quota_exceeded', exceeded: ['projects'],
+    projectedUsage: { ...usageResponse(2, 1), usedBytes: '5' },
+  });
+  usage = Object.assign(usageResponse(0), { access: 'full' });
+  const third = await service.preview(fixture.root);
+  usage = Object.assign(usageResponse(0), {
+    limitBytes: '4', syncBytes: '0', publishBytes: '0', access: 'full',
+    shareTransfer: { used: '1', reserved: '2', limit: '500', resetAt: instant },
+  });
+  await assert.rejects(service.enable(fixture.root, third.previewId, { name: 'Novel' }), {
+    code: 'sync_quota_exceeded', exceeded: ['bytes'],
+    projectedUsage: { ...usageResponse(1, 1), usedBytes: '5', limitBytes: '4' },
+  });
+});
+
+test('connect requires stable access and retrieval cannot authorize future uploads', async (t) => {
+  let access = 'retrieve';
+  const fixture = serviceFixture(t, async (input, init) => {
+    assert.equal(init?.method, 'GET');
+    if (new URL(String(input)).pathname.endsWith('/usage'))
+      return Response.json({ ...usageResponse(1), access });
+    return Response.json({ projects: [cloudProject()] });
+  });
+  const service = fixture.create(true);
+  for (const next of ['full', 'retrieve']) {
+    const preview = await service.preview(fixture.root);
+    access = next;
+    await assert.rejects(service.enable(fixture.root, preview.previewId, { project: cloudId }), { code: 'preview-expired' });
+    assert.equal(service.status(fixture.root).binding, null);
+  }
+  const denied = await service.preview(fixture.root);
+  await assert.rejects(service.enable(fixture.root, denied.previewId, { name: 'Novel' }), { code: 'sync_access_denied' });
+  const reviewed = await service.preview(fixture.root);
+  await service.enable(fixture.root, reviewed.previewId, { project: cloudId });
+  access = 'full';
+  assert.equal(syncStatusSchema.parse(service.status(fixture.root)).binding?.retrieveOnly, true);
+  await assert.rejects(service.finishRecovery(fixture.root, []), { code: 'retrieve-only' });
+  for (const copy of [true, false])
+    await assert.rejects(service.restore(fixture.root, 'note.md', 'v', '1', copy), { code: 'retrieve-only' });
+  await service.command(fixture.root, 'disconnect');
+  assert.equal(service.status(fixture.root).binding, null);
+});
+
+test('account transfer drift cannot invalidate a private Sync review; project sizes stay separate from Publish', async (t) => {
+  const projects: ReturnType<typeof cloudProject>[] = [];
+  let used = 0;
+  const fixture = serviceFixture(t, async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith('/usage')) return Response.json({
+      ...usageResponse(projects.length), usedBytes: '22', syncBytes: '7', publishBytes: '15', access: 'full',
+      shareTransfer: { used: String(++used), reserved: '2', limit: '500', resetAt: instant },
+    });
+    if (init?.method === 'GET') return Response.json({ projects });
+    const project = { ...cloudProject(), storageBytes: '7' };
+    projects.push(project);
+    return Response.json({ project });
+  });
+  const service = fixture.create();
+  const review = await service.preview(fixture.root);
+  assert.equal(review.usage.shareTransfer?.used, '1');
+  await service.enable(fixture.root, review.previewId, { name: 'Novel' });
+  const report = await service.publishedProjects();
+  assert.equal(report.projects[0]?.storageBytes, '7');
+  assert.equal(report.usage.publishBytes, '15');
+  assert.equal(report.usage.access, 'full');
 });
 
 test('legacy publication uses the original strict request and never retries an uncertain creation', async (t) => {
@@ -192,9 +256,10 @@ test('legacy publication uses the original strict request and never retries an u
 test('a lost Publish response replays the durable ID across restart even with a full project slot', async (t) => {
   let remote: ReturnType<typeof cloudProject>[] = [];
   const operationIds: string[] = [];
+  let access = 'full';
   const fixture = serviceFixture(t, async (input, init) => {
     const url = new URL(String(input));
-    if (url.pathname.endsWith('/usage')) return Response.json(usageResponse(remote.length));
+    if (url.pathname.endsWith('/usage')) return Response.json({ ...usageResponse(remote.length), access });
     if (init?.method === 'GET') return Response.json({ projects: remote });
     assert.equal(init?.method, 'POST');
     const request = JSON.parse(String(init?.body));
@@ -214,6 +279,11 @@ test('a lost Publish response replays the durable ID across restart even with a 
   await service.close();
   service = fixture.create();
   assert.equal(syncStatusSchema.parse(service.status(fixture.root)).pendingPublication?.name, 'Novel');
+  const stale = await service.preview(fixture.root);
+  access = 'retrieve';
+  await assert.rejects(service.enable(fixture.root, stale.previewId, { name: 'Novel' }), { code: 'preview-expired' });
+  assert.equal(operationIds.length, 1);
+  access = 'full';
   const replay = await service.preview(fixture.root);
   assert.equal(replay.pendingPublication?.canRetry, true);
   assert.deepEqual(replay.exceeded, ['projects']);
@@ -484,7 +554,7 @@ test('transport tolerates unknown optional metadata and reports quota dimensions
   let errorResponse: Response;
   const fixture = serviceFixture(t, async (input, init) => {
     if (new URL(String(input)).pathname.endsWith('/usage'))
-      return Response.json({ usedBytes: '1', limitBytes: '99', projectCount: 0, fileCount: 'unknown', futureField: true });
+      return Response.json({ usedBytes: '1', limitBytes: '99', projectCount: 0, fileCount: 'unknown', syncBytes: -1, shareTransfer: {}, access: 'future', futureField: true });
     if (init?.method === 'GET') return Response.json({ projects: [
       { ...cloudProject(), fileCount: 'unknown', createdAt: false, futureField: true },
       cloudProject(otherId),
@@ -493,12 +563,23 @@ test('transport tolerates unknown optional metadata and reports quota dimensions
   });
   const transport = fixture.transport;
   const signal = AbortSignal.timeout(10_000);
-  assert.equal((await transport.usage('owner', signal)).fileCount, undefined);
+  const old = await transport.usage('owner', signal);
+  assert.equal(old.fileCount, undefined);
+  assert.equal(old.syncBytes, undefined);
+  assert.equal(old.shareTransfer, undefined);
+  assert.equal(old.access, undefined);
   const list = await transport.listProjects('owner', signal);
   assert.equal(list.projects[0]?.createdAt, undefined);
   assert.equal(list.projects[1]?.createdAt, instant);
   errorResponse = Response.json({ code: 'sync_quota_exceeded', exceeded: ['files', 'future', 'bytes'] }, { status: 409 });
   await assert.rejects(transport.createProject('owner', 'Novel', signal, cloudId), { code: 'sync_quota_exceeded', exceeded: ['files', 'bytes'] });
+  const projectedUsage = usageResponse(2, 101);
+  errorResponse = Response.json({
+    code: 'sync_quota_exceeded', projectedUsage: { ...projectedUsage, path: 'private' },
+  }, { status: 409 });
+  await assert.rejects(transport.createProject('owner', 'Novel', signal, cloudId), {
+    code: 'sync_quota_exceeded', projectedUsage,
+  });
   errorResponse = new Response('unavailable', { status: 429, headers: { 'Retry-After': '123' } });
   await assert.rejects(transport.createProject('owner', 'Novel', signal, cloudId), { code: 'rate_limited', retryAfterMs: 123_000 });
 });

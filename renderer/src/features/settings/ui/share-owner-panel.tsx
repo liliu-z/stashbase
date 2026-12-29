@@ -20,7 +20,7 @@ import { writeToClipboard } from '@/shared/ui/clipboard';
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
 import { SHARE_CONSENT, shareAvailability, shareCheckedLabel, shareStateLabel } from './share-copy';
 import { syncText as t } from './sync-copy';
-import { syncBytes } from './sync-usage';
+import { TransferUsage, syncBytes } from './sync-usage';
 
 export function ShareOwnerPanel({
   port,
@@ -30,6 +30,7 @@ export function ShareOwnerPanel({
   localCandidates,
   updateNow,
   reviewBlocked = false,
+  showTransfer = true,
 }: {
   port: SharePort;
   target: ShareTarget;
@@ -38,6 +39,7 @@ export function ShareOwnerPanel({
   localCandidates?: { count: number; paths: string[] } | undefined;
   updateNow?: (() => Promise<boolean>) | undefined;
   reviewBlocked?: boolean | undefined;
+  showTransfer?: boolean | undefined;
 }) {
   const [review, setReview] = useState<ShareReview>();
   const [reviewedName, setReviewedName] = useState<string>();
@@ -294,17 +296,8 @@ export function ShareOwnerPanel({
               )}
             </p>
           )}
-          {known && (active || !status.actions.enable) && (
-            <div className="mt-2 space-y-1 text-caption text-muted-foreground">
-              <p>
-                {t('Account public transfer')} · {syncBytes(status.usage.used)} /{' '}
-                {syncBytes(status.usage.limit)}
-              </p>
-              <p>
-                {t('Reserved')} · {syncBytes(status.usage.reserved)} · {t('Resets (UTC)')}{' '}
-                {new Date(status.usage.resetAt).toISOString()}
-              </p>
-            </div>
+          {known && showTransfer && (active || !status.actions.enable) && (
+            <TransferUsage usage={status.usage} />
           )}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button

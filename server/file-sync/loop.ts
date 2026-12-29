@@ -1,9 +1,11 @@
+import type { QuotaProjection } from "../../shared/protocols/http/file-sync.ts";
 import { filesystemPath } from "../filesystem-path.ts";
 import { createHash } from "node:crypto";
 import { withProjectPathLock } from "../project-path-lock.ts";
 import { readStableSnapshot } from "./discovery.ts";
 import {
   assertCounter,
+  RETRIEVE_ONLY,
   contentDigest,
   InactiveSyncBindingError,
   SyncStagingLimitError,
@@ -38,6 +40,7 @@ export interface SyncOutcome {
   reason?: string;
   deletes?: DeleteReview;
   exceeded?: QuotaDimension[];
+  projectedUsage?: QuotaProjection;
   retryAt?: string;
 }
 export interface SyncLoopOptions extends SyncLocalCapabilities {
@@ -965,6 +968,10 @@ export class SyncLoop {
         await this.scan(pulled.scope, signal);
         let current = await this.current(scope, signal);
         this.options.inventoried?.(current);
+        // A retrieval decision authorizes pulls only, even after later account
+        // upgrades, successful empty scans or epoch resets.
+        if (current.recovering === RETRIEVE_ONLY)
+          return { status: "needs-attention", reason: "retrieve-only" };
         const proof = await this.store.inspectAsync(scope);
         for (const submission of this.store.submissions(current))
           if (
@@ -1053,6 +1060,7 @@ export class SyncLoop {
           return { status: "synced" };
         }
         const quota = new Set<QuotaDimension>();
+        let projectedUsage: QuotaProjection | undefined;
         let quotaBlocked = false,
           quotaChanged = false,
           staging = false,
@@ -1084,6 +1092,8 @@ export class SyncLoop {
                 blocked.work === this.workFingerprint(batches, category) &&
                 blocked.usage === this.usageFingerprint(usage, blocked.exceeded)
               ) {
+                // Distinct denied batches have no single aggregate projection.
+                projectedUsage = quotaBlocked ? undefined : blocked.projectedUsage;
                 quotaBlocked = true;
                 for (const dimension of blocked.exceeded) quota.add(dimension);
                 blockedCategories.add(category);
@@ -1132,8 +1142,10 @@ export class SyncLoop {
                 this.store.blockQuota(scope, category, {
                   work: this.workFingerprint(batches.slice(index), category),
                   usage: this.usageFingerprint(usage, exceeded),
+                  ...(error.projectedUsage && { projectedUsage: error.projectedUsage }),
                   exceeded,
                 });
+              projectedUsage = quotaBlocked ? undefined : error.projectedUsage;
               for (const dimension of exceeded) quota.add(dimension);
               quotaBlocked = true;
               blockedCategories.add(category);
@@ -1173,6 +1185,7 @@ export class SyncLoop {
             status: "needs-attention",
             reason: "quota",
             ...(quota.size ? { exceeded: [...quota] } : {}),
+            ...(projectedUsage && { projectedUsage }),
           };
         if (changed && pass === 2) return { status: "needs-attention", reason: "changing" };
       }
@@ -1198,7 +1211,7 @@ export class SyncLoop {
         if (error.code === "sync_project_not_found")
           return { status: "paused", reason: "project-unavailable" };
         if (error.code === "sync_quota_exceeded")
-          return { status: "needs-attention", reason: "quota", exceeded: error.exceeded };
+          return { status: "needs-attention", reason: "quota", exceeded: error.exceeded, projectedUsage: error.projectedUsage };
         if (error.code === "auth_required" || error.code === "auth")
           return { status: "needs-attention", reason: "auth" };
         if (error.code === "offline" || error.code === "service_unavailable")

@@ -59,7 +59,9 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # local signed-storage acceptance in tests/acceptance/desktop-sync.mjs.
 # Reviewed paused transfers, exact binding fences, unknown exposure, owner grant compatibility,
 # out-of-order owner status responses, recovered setup, and delayed original-restore/recovery
-# confirmations are in server/file-sync/project-sync.test.ts.
+# confirmations, optional usage fields, quota changes and independent Share transfer accounting
+# are in server/file-sync/project-sync.test.ts. Check localized usage, retrieval mode and explicit
+# redacted diagnostics with pnpm test:renderer src/features/settings/ui/share-owner-panel.test.tsx.
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
 pnpm test:sync-local
 
@@ -115,6 +117,7 @@ Automated CI and authenticated dev runs cannot prove real OS packaging, Gatekeep
 - [ ] **Start without an account:** choose **Continue without signing in**, open two disposable projects, edit and search locally with no repeated login prompt.
 - [ ] **Real Agent connect + first reply + reopen:** verify StashBase Agent (including send-before-sign-in draft preservation), Claude, Codex, and Antigravity across testers. Require visible completed output and login reuse after reopen; also check desktop-launcher CLI discovery with terminal closed.
 - [ ] **Attributed download (isolated staging API/analytics fixture with collection enabled):** verify renamed Windows EXE has the canonical SHA-256 and Authenticode status, installs with its opaque handoff, and claims using the same installation UUID as usage statistics. Verify normal and duplicate filename variants, expired ticket, ordinary installer and update, macOS browser handoff, native email and Google sign-in with or without the ticket, and opt-out using disposable staging identities.
+- [ ] **Rollback to a pre-R11 desktop.** Pause cloud writes before launching an older binary. With the current desktop, disconnect every download-only folder and verify its local files are intact. Earlier builds can release the retrieval gate during bootstrap or recovery. Keep writes paused until every affected profile is checked. Restore two-way Sync only through a newly reviewed connection.
 - [ ] **Real N → N+1 upgrade:** update from published version N to candidate N+1 with an unsaved edit open (macOS DMG, Windows NSIS, Linux AppImage/deb, plus Windows Store channel separately). Confirm save-barrier handling, relaunch on N+1, single instance, and quiet offline check + Settings Retry.
 - [ ] **Native OS integration (when touched or on major releases):** native folder picker & OS drag-and-drop, native menus/shortcuts, signed PDF/OCR component download & offline reuse, packaged media playback (PDF/DOCX/image/audio), OS notifications & tray/Dock badges, and offline voice dictation with real OS microphone permission.
 

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getHostedAccountSession, syncAccountEpoch, syncProjectRemovals } from "../app-config.ts";
 import { filesystemPath } from "../filesystem-path.ts";
 import { syncNativeRequest } from "../hosted-auth-transport.ts";
-import { LocalSyncStore, contentDigest, type Binding, type PublicationIntent } from "./store.ts";
+import { LocalSyncStore, RETRIEVE_ONLY, contentDigest, type Binding, type PublicationIntent } from "./store.ts";
 import { LocalSyncCoordinator } from "./coordinator.ts";
 import { SyncLoop, type DeleteReview, type SyncOutcome } from "./loop.ts";
 import { HostedSyncTransport, type HistoryVersion, type HostedProject, type HostedUsage } from "./transport.ts";
@@ -28,6 +28,7 @@ import { withProjectPathLock } from "../project-path-lock.ts";
 import { writeFileAtomicAsync } from "../atomic-write.ts";
 import { noteTreeChanged } from "../watcher.ts";
 import { ProjectShareService } from "./share.ts";
+import { quotaProjectionSchema } from "../../shared/protocols/http/file-sync.ts";
 import { SHARE_CANDIDATE_SAMPLE_SIZE, shareEvidenceFingerprint, type ShareAction, type ShareSelection, type ShareCandidates, type ShareOwnerState } from "../../shared/protocols/http/file-sync-share.ts";
 
 const REVIEW_TTL = 10 * 60_000;
@@ -37,10 +38,17 @@ const supportsReplay = (usage: HostedUsage) => usage.projectLimit !== undefined 
 function projectUsage(usage: HostedUsage, projects: number, files: number, bytes: number): HostedUsage {
   return {
     ...usage,
+    ...(usage.syncBytes !== undefined && { syncBytes: String(BigInt(usage.syncBytes) + BigInt(bytes)) }),
     projectCount: usage.projectCount + projects,
     ...(usage.fileCount === undefined ? {} : { fileCount: usage.fileCount + files }),
     usedBytes: String(BigInt(usage.usedBytes) + BigInt(bytes)),
   };
+}
+// Public reads may accrue transfer bytes between preview and confirmation.
+// Compare only the reviewed private capacity and eligibility.
+function capacityKey(usage: HostedUsage) {
+  return JSON.stringify([usage.usedBytes, usage.limitBytes, usage.fileCount, usage.fileLimit,
+    usage.projectCount, usage.projectLimit, usage.access]);
 }
 function quotaExceeded(usage: HostedUsage, count: number, bytes: number): QuotaDimension[] {
   const projected = projectUsage(usage, 1, count, bytes);
@@ -49,6 +57,11 @@ function quotaExceeded(usage: HostedUsage, count: number, bytes: number): QuotaD
   if (count && projected.fileCount !== undefined && usage.fileLimit !== undefined && projected.fileCount > usage.fileLimit) result.push("files");
   if (bytes && BigInt(projected.usedBytes) > BigInt(usage.limitBytes)) result.push("bytes");
   return result;
+}
+function quotaRefusal(usage: HostedUsage, count: number, bytes: number, exceeded: QuotaDimension[],
+  projection?: RemoteSyncError["projectedUsage"]) {
+  return new RemoteSyncError("sync_quota_exceeded", [], exceeded, undefined, undefined,
+    projection ?? quotaProjectionSchema.parse(projectUsage(usage, 1, count, bytes)));
 }
 interface PublicationReview {
   account: string;
@@ -439,7 +452,7 @@ export class FileSyncService {
     const pending =
       this.store!.submissions(local).length + this.store!.pendingApplies(local).length;
     const localOnly =
-      local.recovering &&
+      local.recovering === 1 &&
       local.mode === "active" &&
       local.health === "ready" &&
       !local.dirty &&
@@ -458,6 +471,7 @@ export class FileSyncService {
       account: account?.email,
       binding: {
         project: local.project,
+        ...(local.recovering === RETRIEVE_ONLY && { retrieveOnly: true }),
         share: this.shareCache(local.account, epoch, local.project),
         ...(candidateHint?.count ? { shareCandidates: candidateHint } : {}),
         ...state,
@@ -619,9 +633,9 @@ export class FileSyncService {
   }
   private publishedRows(owner: string, projects: HostedProject[]) {
     const rows = this.store?.bindings().filter((binding) => binding.account === owner) ?? [];
-    return projects.map(({ id, name, createdAt, fileCount }) => {
+    return projects.map(({ id, name, createdAt, fileCount, storageBytes }) => {
       const local = rows.find((binding) => binding.project === id);
-      return { id, name, createdAt, fileCount, ...(local ? { boundRoot: local.root, bindingPaused: local.mode === "paused" } : {}) };
+      return { id, name, createdAt, fileCount, storageBytes, ...(local ? { boundRoot: local.root, bindingPaused: local.mode === "paused" } : {}) };
     });
   }
   async publishedProjects() {
@@ -678,7 +692,8 @@ export class FileSyncService {
     this.previews.delete(previewId);
     try {
       let checkedSharing: string | undefined;
-      const checkConnection = this.sharingAvailable && "project" in selection;
+      const retrieveOnly = preview.usage.access === "retrieve";
+      const checkConnection = !retrieveOnly && this.sharingAvailable && "project" in selection;
       requestSignal?.throwIfAborted();
       const { identity, review, count, bytes, check, verifyScope, observations } =
         await this.scanPublication(owner, epoch, root, checkConnection);
@@ -690,6 +705,8 @@ export class FileSyncService {
       const signal = AbortSignal.timeout(30_000);
       const [usage, projects] = await Promise.all([this.transport.usage(owner, signal), this.transport.listProjects(owner, signal)]);
       await verifyScope();
+      if (usage.access !== preview.usage.access) throw new RemoteSyncError("preview-expired");
+      if (retrieveOnly && "name" in selection) throw new RemoteSyncError("sync_access_denied");
       let pending = this.publicationAt(owner, identity);
       if (pending?.operationId !== preview.pendingId) throw new RemoteSyncError("preview-expired");
       let project: string;
@@ -699,11 +716,11 @@ export class FileSyncService {
         const exceeded = quotaExceeded(usage, count, bytes);
         if (replay && usage.projectLimit !== undefined && usage.projectCount < usage.projectLimit &&
           exceeded.some((dimension) => dimension !== "projects"))
-          throw new RemoteSyncError("sync_quota_exceeded", [], exceeded);
+          throw quotaRefusal(usage, count, bytes, exceeded);
         if (!replay) {
           if (pending && !discardPending) throw new RemoteSyncError("publication-review-required");
-          if (exceeded.length) throw new RemoteSyncError("sync_quota_exceeded", [], exceeded);
-          if (JSON.stringify(usage) !== JSON.stringify(preview.usage) ||
+          if (exceeded.length) throw quotaRefusal(usage, count, bytes, exceeded);
+          if (capacityKey(usage) !== capacityKey(preview.usage) ||
             JSON.stringify(projects.projects.map((row) => row.id).sort()) !== JSON.stringify([...preview.projects].sort()))
             throw new RemoteSyncError("preview-expired");
           if (pending) store.clearPublication(pending);
@@ -734,7 +751,7 @@ export class FileSyncService {
               if (!error.exceeded?.length) {
                 const fresh = await this.transport.usage(owner, signal).catch(() => undefined);
                 check();
-                if (fresh) throw new RemoteSyncError(error.code, [], quotaExceeded(fresh, count, bytes));
+                if (fresh) throw quotaRefusal(fresh, count, bytes, quotaExceeded(fresh, count, bytes), error.projectedUsage);
               }
             } else if (error.code === "idempotency_conflict" || error.httpStatus === 422)
               store.disablePublicationReplay(pending!);
@@ -758,7 +775,7 @@ export class FileSyncService {
       if (checkedSharing !== undefined &&
         shareEvidenceFingerprint(this.shareCache(owner, epoch, project)) !== checkedSharing)
         throw new RemoteSyncError("share_precondition_failed");
-      const binding = store.reserve({ root, account: owner, project, recovery: recovering,
+      const binding = store.reserve({ root, account: owner, project, recovery: retrieveOnly ? "retrieve" : recovering,
         ...(pending ? { publication: pending } : {}),
         device: os.hostname().replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 200),
       });
@@ -906,7 +923,7 @@ export class FileSyncService {
       (["offline", "needs-attention"].includes(this.bindingState(original).status) ||
         this.store.submissions(original).length > 0 || this.store.pendingApplies(original).length > 0 ||
         this.store.shareCandidates(original).count > 0);
-    if (this.sharingAvailable && (reviewedTransfer || action === "resume" || retry)) {
+    if (original.recovering !== RETRIEVE_ONLY && this.sharingAvailable && (reviewedTransfer || action === "resume" || retry)) {
       if (!scope || scope !== this.scope(root) || !verifyRoot(original))
         throw new RemoteSyncError("scope-changed");
       signal?.throwIfAborted();
@@ -971,6 +988,7 @@ export class FileSyncService {
   async finishRecovery(root: string, reviewed: { path: string; digest: string }[], sharingFingerprint?: string, signal?: AbortSignal) {
     const binding = this.current(root), epoch = syncAccountEpoch();
     const scope = this.scopeFor(root, epoch, binding);
+    if (binding.recovering === RETRIEVE_ONLY) throw new RemoteSyncError("retrieve-only");
     signal?.throwIfAborted();
     const checkedSharing = this.sharingAvailable
       ? await this.checkTransferSharing(root, scope, binding.project, sharingFingerprint)
@@ -1039,8 +1057,11 @@ export class FileSyncService {
       }
     });
   }
-  usage() {
-    return this.transport.usage(this.owner(), AbortSignal.timeout(30_000));
+  async usage() {
+    const owner = this.owner(), epoch = syncAccountEpoch();
+    const usage = await this.transport.usage(owner, AbortSignal.timeout(30_000));
+    this.accountCheck(owner, epoch);
+    return usage;
   }
   agentAccess(root: string) {
     return this.transport.agentAccess(this.current(root), AbortSignal.timeout(30_000));
@@ -1115,6 +1136,7 @@ export class FileSyncService {
     const scope = this.scopeFor(root, epoch, binding);
     const timeout = AbortSignal.timeout(120_000);
     const signal = requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout;
+    if (binding.recovering === RETRIEVE_ONLY) throw new RemoteSyncError("retrieve-only");
     if (binding.mode !== "active" || !binding.syncEpoch)
       throw new Error("Resume Sync before restoring");
     const active = () => {
