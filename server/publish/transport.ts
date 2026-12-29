@@ -88,6 +88,7 @@ type NegotiatedBlobUpload = z.infer<typeof negotiatedBlobSchema>;
 export interface CommitReleaseRequest {
   operationId: string;
   title: string;
+  expectedReleaseId?: string | null;
   files: Array<{ path: string; sha256: string; size: number }>;
 }
 
@@ -291,13 +292,22 @@ export class HostedPublishTransport implements PublishTransport {
       sha256: sha256.parse(file.sha256),
       size: size.parse(file.size),
     }));
+    const body: Record<string, unknown> = {
+      operationId: payload.operationId,
+      title: payload.title,
+      files: validatedFiles,
+    };
+    if (payload.expectedReleaseId !== undefined) {
+      body.expectedReleaseId =
+        payload.expectedReleaseId === null ? null : id.parse(payload.expectedReleaseId);
+    }
     return this.request(
       account,
       "POST",
       this.publicationPath(publicationId, "/releases"),
       z.object({ publication: hostedPublicationSchema, release: hostedReleaseSchema }),
       signal,
-      { operationId: payload.operationId, title: payload.title, files: validatedFiles },
+      body,
     );
   }
 

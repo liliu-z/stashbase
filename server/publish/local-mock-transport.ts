@@ -231,8 +231,11 @@ export class LocalMockPublishTransport implements PublishTransport {
       (item) => item.id === publicationId && item.account === account,
     );
     if (!pub) throw new PublishError("not-found");
+    if (payload.expectedReleaseId !== undefined && pub.activeReleaseId !== payload.expectedReleaseId) {
+      throw new PublishError("publish_precondition_failed", undefined, undefined, 412);
+    }
     for (const file of payload.files) {
-      if (!fs.existsSync(this.blobPath(file.sha256))) throw new PublishError("missing-blob");
+      if (!fs.existsSync(this.blobPath(file.sha256))) throw new PublishError("publish_blob_missing");
     }
 
     const now = new Date().toISOString();
