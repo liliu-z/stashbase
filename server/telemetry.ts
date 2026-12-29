@@ -1,9 +1,12 @@
 /** One Node owner for identity, opt-out and durable delivery across windows.
  * Only allowlisted facts enter the queue; account credentials never do. */
+import fs from 'node:fs';
 import { createNativeDiagnostics, type NativeDiagnostic } from './native-diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import type { AppConfigFile } from './app-config.ts';
 import { readAppConfigStrict, writeAppConfigStrict } from './app-config.ts';
+import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
+import { logger } from './log.ts';
 import { boundedDiagnosticContext, telemetryEventSchema, type TelemetryEvent, type ErrorContext,
   type RendererTelemetryRequest, type TelemetryReceiptStatus } from '../shared/protocols/http/telemetry.ts';
 import { diagnosticAlreadyReported, diagnosticOperation, errorDiagnostic } from './error-diagnostics.ts';
@@ -12,8 +15,10 @@ import { diagnosticScope, type DiagnosticScope } from './diagnostic-context.ts';
 import { powerLifecycle } from './power-lifecycle.ts';
 import {
   accountUsageId, clearServerStartTelemetry, initialUsageIdentity, noteDelivery,
-  QUEUE_LIMIT, telemetryAvailable, TURN_LIMIT, turnCapacity, usageIdentity, usagePayload, usageState,
-  type PendingTurn, type QueuedUsage, type TelemetryState, type UsageIdentity,
+  QUEUE_LIMIT, sameTelemetryConfig, telemetryAvailable, telemetryConfigFields,
+  telemetrySpoolFields, telemetrySpoolPath, TURN_LIMIT, turnCapacity, usageIdentity,
+  usagePayload, usageState,
+  type PendingTurn, type QueuedUsage, type TelemetrySpoolState, type TelemetryState, type UsageIdentity,
 } from './telemetry-state.ts';
 import { finishTelemetryTurn, recordTelemetryToolResult, type TurnObservation } from './telemetry-turns.ts';
 import destination from '../shared/telemetry-destination.json' with { type: 'json' };
@@ -21,6 +26,51 @@ import { hostedUsageFetch } from './hosted-auth-transport.ts';
 import { TEMPLATE_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import packageInfo from '../package.json' with { type: 'json' };
 export type { TelemetryState } from './telemetry-state.ts';
+
+const log = logger('telemetry');
+const SPOOL_FLUSH_DELAY_MS = 250;
+const SPOOL_RETRY_BASE_MS = 1000;
+const SPOOL_RETRY_MAX_MS = 30_000;
+const STORAGE_LOG_COOLDOWN_MS = 60_000;
+
+export interface TelemetrySpool {
+  read(): unknown;
+  writeAsync(state: TelemetrySpoolState, options?: { beforeRename?: () => Promise<void> }): Promise<void>;
+  writeSync(state: TelemetrySpoolState): void;
+  clear(): void;
+}
+
+class SpoolWriteAbortedError extends Error {
+  constructor() { super('Telemetry spool write superseded'); }
+}
+
+/** Owner-only local spool for high-frequency queue/turn/delivery state so
+ * routine captures never contend with `~/.stashbase/config.json` or block the
+ * event loop on Windows rename retries. */
+export function createDiskTelemetrySpool(file = telemetrySpoolPath()): TelemetrySpool {
+  return {
+    read() {
+      try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        return undefined;
+      }
+    },
+    async writeAsync(state, options) {
+      await writeFileAtomicAsync(file, `${JSON.stringify(state)}\n`, {
+        mode: 0o600,
+        ...(options?.beforeRename ? { beforeRename: options.beforeRename } : {}),
+      });
+    },
+    writeSync(state) {
+      writeFileAtomic(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+    },
+    clear() {
+      try { fs.rmSync(file, { force: true }); }
+      catch { /* A failed cleanup must not block privacy preferences. */ }
+    },
+  };
+}
 
 const turnIdentity = (turn: PendingTurn): UsageIdentity => ({ installationId: turn.installationId, anonymousId: turn.anonymousId, firstSeenAt: turn.firstSeenAt, ...(turn.userId ? { userId: turn.userId } : {}) });
 
@@ -59,6 +109,8 @@ export function createTelemetry(options: {
   native?: ReturnType<typeof createNativeDiagnostics>;
   read(): AppConfigFile;
   write(config: AppConfigFile): void;
+  spool?: TelemetrySpool;
+  spoolFlushDelayMs?: number;
   fetch?: typeof fetch;
   now?: () => number;
   initialIdentity?: () => UsageIdentity | undefined;
@@ -66,6 +118,8 @@ export function createTelemetry(options: {
 }) {
   const now = options.now ?? Date.now;
   const sendFetch = options.fetch ?? fetch;
+  const spool = options.spool;
+  const spoolFlushDelayMs = options.spoolFlushDelayMs ?? SPOOL_FLUSH_DELAY_MS;
   let opened = false;
   let stopped = false;
   let collectionStopped = false;
@@ -80,7 +134,16 @@ export function createTelemetry(options: {
   let isolate = 0;
   let generation = 0;
   let storageFailures = 0;
+  let lastStorageLogAt = -Infinity;
   let refusedDelivery: Partial<Record<Parameters<typeof noteDelivery>[1], number>> = {};
+  let spoolLoaded = false;
+  let spoolCache: TelemetrySpoolState = {};
+  let spoolDirty = false;
+  let spoolCleared = false;
+  let spoolGeneration = 0;
+  let spoolTimer: ReturnType<typeof setTimeout> | undefined;
+  let spoolWriting: Promise<void> | null = null;
+  let spoolRetryDelay = SPOOL_RETRY_BASE_MS;
   // Receipts only cover short renderer retries. The existing disk queue remains
   // the sole durable owner; a new host refuses retries from its predecessor.
   let rendererSince = now() - 1;
@@ -102,14 +165,111 @@ export function createTelemetry(options: {
   const earlyTurns = new Map<string, { at: number; observations: TurnObservation[] }>();
   const allowed = () => options.available && !stopped && !collectionStopped;
   const preferences = () => ({ enabled: usageState(options.read(), now()).enabled, available: options.available });
+  const noteStorageError = (stage: string, error: unknown) => {
+    const at = now();
+    if (at - lastStorageLogAt < STORAGE_LOG_COOLDOWN_MS) return;
+    lastStorageLogAt = at;
+    const cause = error instanceof Error && error.cause ? error.cause : error;
+    const errno = cause as NodeJS.ErrnoException | undefined;
+    const detail = [errno?.code, errno?.syscall].filter(Boolean).join('/');
+    // Log at info (never warn/error) so storage errors never recurse into telemetry.
+    log.info(`telemetry storage write failed (${stage})${detail ? `: ${detail}` : ''}`);
+  };
+  const ensureSpoolLoaded = (): unknown => {
+    if (!spool) return undefined;
+    if (!spoolLoaded) {
+      spoolLoaded = true;
+      const raw = spool.read();
+      spoolCache = raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? raw as TelemetrySpoolState : {};
+    }
+    return spoolCache;
+  };
+  const loadState = (config: AppConfigFile): TelemetryState =>
+    spool ? usageState(config, now(), ensureSpoolLoaded()) : usageState(config, now());
+  const hasStoredQueue = (config: AppConfigFile): boolean =>
+    Boolean(spool ? spoolCache.queue?.length : config.telemetry?.queue?.length);
+  const scheduleSpoolFlush = (delayMs = spoolFlushDelayMs) => {
+    if (!spool || !allowed() || spoolTimer || spoolWriting) return;
+    spoolTimer = setTimeout(() => {
+      spoolTimer = undefined;
+      void flushSpoolAsync();
+    }, delayMs);
+    spoolTimer.unref();
+  };
+  const flushSpoolAsync = (): Promise<void> => {
+    if (!spool || !allowed() || !spoolDirty) return Promise.resolve();
+    if (spoolWriting) return spoolWriting;
+    const capturedGen = spoolGeneration;
+    const snapshot = structuredClone(spoolCache);
+    spoolDirty = false;
+    let nextDelay = spoolFlushDelayMs;
+    const work = spool.writeAsync(snapshot, {
+      beforeRename: async () => {
+        if (capturedGen !== spoolGeneration || !allowed()) throw new SpoolWriteAbortedError();
+      },
+    }).then(() => {
+      if (capturedGen !== spoolGeneration) {
+        if (spoolCleared) spool.clear();
+        return;
+      }
+      spoolRetryDelay = SPOOL_RETRY_BASE_MS;
+    }, (error: unknown) => {
+      if (error instanceof SpoolWriteAbortedError || capturedGen !== spoolGeneration || !allowed()) {
+        if (spoolCleared) spool.clear();
+        return;
+      }
+      storageFailures++;
+      spoolDirty = true;
+      noteStorageError('spool', error);
+      nextDelay = spoolRetryDelay;
+      spoolRetryDelay = Math.min(spoolRetryDelay * 2, SPOOL_RETRY_MAX_MS);
+    }).finally(() => {
+      if (spoolWriting !== work) return;
+      spoolWriting = null;
+      if (capturedGen === spoolGeneration && allowed() && spoolDirty && !spoolTimer) {
+        scheduleSpoolFlush(nextDelay);
+      }
+    });
+    spoolWriting = work;
+    return work;
+  };
+  const clearSpool = () => {
+    spoolGeneration++;
+    spoolCleared = true;
+    clearTimeout(spoolTimer);
+    spoolTimer = undefined;
+    spoolCache = {};
+    spoolLoaded = true;
+    spoolDirty = false;
+    spoolRetryDelay = SPOOL_RETRY_BASE_MS;
+    spool?.clear();
+  };
   const save = (config: AppConfigFile, state: TelemetryState) => {
     if (state.enabled) {
       noteDelivery(state, 'storage_failed', now(), storageFailures);
       for (const [key, amount] of Object.entries(refusedDelivery))
         noteDelivery(state, key as Parameters<typeof noteDelivery>[1], now(), amount);
     }
-    config.telemetry = state;
-    options.write(config);
+    if (spool) {
+      const nextConfig = telemetryConfigFields(state);
+      if (!sameTelemetryConfig(config.telemetry, nextConfig)) {
+        config.telemetry = nextConfig;
+        options.write(config);
+      }
+      if (state.enabled) {
+        spoolCleared = false;
+        spoolLoaded = true;
+        spoolCache = telemetrySpoolFields(state);
+        spoolDirty = true;
+        scheduleSpoolFlush();
+      } else {
+        clearSpool();
+      }
+    } else {
+      config.telemetry = state;
+      options.write(config);
+    }
     storageFailures = 0;
     refusedDelivery = {};
   };
@@ -244,11 +404,11 @@ export function createTelemetry(options: {
     const deferredEvents = new Set<string>();
     while (allowed() && capturedGeneration === generation) {
       const config = options.read();
-      const state = usageState(config, now());
+      const state = loadState(config);
       if (!state.enabled) return;
       // Persist expiry/filtering even when there is nothing left to deliver.
       if (!state.queue?.length) {
-        if (config.telemetry?.queue?.length || storageFailures || Object.keys(refusedDelivery).length) save(config, state);
+        if (hasStoredQueue(config) || storageFailures || Object.keys(refusedDelivery).length) save(config, state);
         return;
       }
       const uuids = new Set<string>();
@@ -281,15 +441,16 @@ export function createTelemetry(options: {
       // changes made while this request was in flight.
       try {
         const latest = options.read();
-        const current = usageState(latest, now());
+        const current = loadState(latest);
         if (!current.enabled) return;
         noteDelivery(current, result === 'event_deferred' ? 'transport_failed' : result, now(), batch.length);
         if (result === 'delivered' || result === 'rejected') current.queue = current.queue?.filter((item) => !uuids.has(item.uuid));
         save(latest, current);
-      } catch {
+      } catch (error) {
         // Collection was confirmed above; an acknowledgement that cannot be
         // checkpointed must keep the events' UUIDs for safe delivery retry.
         storageFailures++;
+        noteStorageError('drain', error);
         schedule();
         return;
       }
@@ -362,7 +523,7 @@ export function createTelemetry(options: {
     let collecting = false;
     try {
       const config = options.read();
-      const state = usageState(config, now());
+      const state = loadState(config);
       if (!state.enabled) return 'disabled';
       collecting = true;
       noteDelivery(state, 'attempted', now());
@@ -495,9 +656,10 @@ export function createTelemetry(options: {
       if (budget) counts[budget]++;
       kick();
       return 'accepted';
-    } catch {
+    } catch (error) {
       if (collecting) {
         storageFailures++;
+        noteStorageError('capture', error);
         // The attempted/accepted counters in the failed atomic write never
         // reached disk. Retain only the attempt, not a fictitious admission.
         refusedDelivery.attempted = (refusedDelivery.attempted ?? 0) + 1;
@@ -509,7 +671,7 @@ export function createTelemetry(options: {
     if (!turnId || !allowed()) return;
     try {
       const config = options.read();
-      const state = usageState(config, now());
+      const state = loadState(config);
       if (!state.enabled || state.finishedTurns?.[turnId] !== undefined) return;
       const turn = state.turns?.find((item) => item.turnId === turnId);
       if (!turn) {
@@ -560,7 +722,7 @@ export function createTelemetry(options: {
     if (!allowed()) return;
     try {
       const config = options.read();
-      const state = usageState(config, now());
+      const state = loadState(config);
       if (!state.enabled || !state.turns?.length) return;
       for (const turn of [...state.turns]) finishTelemetryTurn(state, turn, {
         event: 'agent_turn_finished', runtime: turn.runtime, outcome: 'interrupted', reason,
@@ -602,7 +764,7 @@ export function createTelemetry(options: {
     delivery() {
       if (!allowed()) return null;
       try {
-        const state = usageState(options.read(), now());
+        const state = loadState(options.read());
         if (!state.enabled) return null;
         return deliveryCheckpoint(state) ?? null;
       } catch { return null; }
@@ -614,7 +776,7 @@ export function createTelemetry(options: {
       try {
         const config = options.read();
         synchronizeRenderer(config);
-        const state = usageState(config, now());
+        const state = loadState(config);
         if (!state.enabled) return 'disabled';
         const occurred = Date.parse(request.timestamp);
         const refuse = (status: TelemetryReceiptStatus, reason: Parameters<typeof noteDelivery>[1]) => {
@@ -655,7 +817,7 @@ export function createTelemetry(options: {
       try {
         if (!allowed()) return (_event: TelemetryEvent) => {};
         const config = options.read();
-        const state = usageState(config, now());
+        const state = loadState(config);
         if (!state.enabled) return (_event: TelemetryEvent) => {};
         if (turnCapacity(state) >= QUEUE_LIMIT - 1) {
           // Without room for an identity link, never combine a new account with
@@ -664,16 +826,19 @@ export function createTelemetry(options: {
             if (!allowed() || capturedGeneration !== generation) return;
             try {
               const latest = options.read();
-              const current = usageState(latest, now());
+              const current = loadState(latest);
               if (!current.enabled) return;
               refuseDelivery('queue_full');
               kick();
-            } catch { storageFailures++; }
+            } catch (error) { storageFailures++; noteStorageError('scoped', error); }
           };
         }
         const identity = synchronize(config, state);
-        save(config, state);
-        kick();
+        if (!sameTelemetryConfig(config.telemetry, telemetryConfigFields(state))
+          || storageFailures || Object.keys(refusedDelivery).length) {
+          save(config, state);
+          kick();
+        }
         return (event: TelemetryEvent) => capture(withScope(event, scope), identity, capturedGeneration);
       } catch { return (_event: TelemetryEvent) => {}; }
     },
@@ -683,7 +848,7 @@ export function createTelemetry(options: {
       try {
         if (!allowed()) return;
         const config = options.read();
-        const state = usageState(config, now());
+        const state = loadState(config);
         if (!state.enabled || turnCapacity(state) >= QUEUE_LIMIT - 1) return;
         synchronize(config, state);
         save(config, state);
@@ -702,9 +867,9 @@ export function createTelemetry(options: {
       catch { /* Never replace the original condition. */ }
     },
     update(next: { enabled: boolean }) {
-      if (!next.enabled) { collectionStopped = true; cancel(); options.native?.clear(); options.clearStartup?.(); }
+      if (!next.enabled) { collectionStopped = true; cancel(); clearSpool(); options.native?.clear(); options.clearStartup?.(); }
       const config = options.read();
-      const state = usageState(config, now());
+      const state = loadState(config);
       // Disabling erases the queue and all local analytics identity. No final
       // network request is made after the switch is turned off.
       save(config, next.enabled ? { ...state, enabled: true,
@@ -719,12 +884,33 @@ export function createTelemetry(options: {
       if (reason) retireTurns(reason);
       drainNative();
       try { releaseOccurrences(true); } catch { /* Shutdown never depends on analytics. */ }
-      if (allowed() && (storageFailures || Object.keys(refusedDelivery).length)) {
+      if (spool) {
+        spoolGeneration++;
+        clearTimeout(spoolTimer);
+        spoolTimer = undefined;
+        if (allowed() && (spoolDirty || storageFailures || Object.keys(refusedDelivery).length)) {
+          try {
+            const config = options.read();
+            const state = loadState(config);
+            if (state.enabled) {
+              noteDelivery(state, 'storage_failed', now(), storageFailures);
+              for (const [key, amount] of Object.entries(refusedDelivery))
+                noteDelivery(state, key as Parameters<typeof noteDelivery>[1], now(), amount);
+              const snapshot = telemetrySpoolFields(state);
+              spool.writeSync(snapshot);
+              spoolCache = snapshot;
+              spoolDirty = false;
+              storageFailures = 0;
+              refusedDelivery = {};
+            }
+          } catch (error) { noteStorageError('close', error); /* A failed checkpoint remains an explicit completeness limit. */ }
+        }
+      } else if (allowed() && (storageFailures || Object.keys(refusedDelivery).length)) {
         try {
           const config = options.read();
-          const state = usageState(config, now());
+          const state = loadState(config);
           if (state.enabled) save(config, state);
-        } catch { /* A failed checkpoint remains an explicit completeness limit. */ }
+        } catch (error) { noteStorageError('close', error); /* A failed checkpoint remains an explicit completeness limit. */ }
       }
       clearInterval(nativeTimer);
       stopped = true; cancel();
@@ -740,6 +926,7 @@ export const telemetry = createTelemetry({
   projectToken: destination.projectToken, host: destination.host,
   version: packageInfo.version, os: process.platform,
   read: readAppConfigStrict, write: writeAppConfigStrict,
+  spool: createDiskTelemetrySpool(),
   initialIdentity: initialUsageIdentity, clearStartup: clearServerStartTelemetry,
   // Follow the system proxy like account traffic; Node fetch would bypass it.
   fetch: hostedUsageFetch,

@@ -441,8 +441,11 @@ not measured by desktop events.
 
 ## Delivery and turning collection off
 
-The host atomically saves bounded, validated event envelopes in the owner-only
-application configuration before sending. The queue holds at most 500 events for
+The host keeps privacy preferences and analytics identity in the owner-only
+application configuration, and atomically persists bounded, validated event
+envelopes, pending turns, and delivery checkpoints to a dedicated owner-only
+local spool under application data (debounced asynchronously during normal use
+and flushed on shutdown) before sending. The queue holds at most 500 events for
 30 days, so events left unsent when the app closes are delivered at the next
 launch even after a gap of several weeks. Desktop delivery follows the operating
 system's proxy settings, including automatic proxy configuration, through the same

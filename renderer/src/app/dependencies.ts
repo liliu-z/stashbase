@@ -154,10 +154,13 @@ const AgentSignInPollError = featureErrorClass('AgentSignInPollError');
 
 export function createDependencies(): AppDependencies {
   const bridge = readBridge();
-  const reportError = createErrorReporter(createHttpClient(bridge.runtime.serverOrigin));
+  // Telemetry and error-reporting transports stay uninstrumented so a local
+  // diagnostic timeout cannot feed back into /api/log/client-error.
+  const backgroundHttp = createHttpClient(bridge.runtime.serverOrigin);
+  const reportError = createErrorReporter(backgroundHttp);
   const http = createHttpClient(bridge.runtime.serverOrigin, fetch, reportError);
   const externalNavigation = createExternalNavigation(bridge.externalNavigation);
-  const recordUsage = createUsageRecorder(http);
+  const recordUsage = createUsageRecorder(backgroundHttp);
   const signInBrowser = createAgentSignInBrowser({
     openExternalDetailed: externalNavigation.openDetailed,
     pollCatalog: (signal) =>

@@ -105,6 +105,55 @@ export interface TelemetryState {
   delivery?: HostDelivery;
 }
 
+export type TelemetrySpoolState = Pick<
+  TelemetryState,
+  'sessionId' | 'lastActiveAt' | 'markers' | 'subscription' | 'queue' | 'turns' | 'finishedTurns' | 'delivery'
+>;
+
+export const telemetrySpoolPath = () => path.join(appDataRoot(), 'telemetry-spool.json');
+
+export function telemetryConfigFields(state: TelemetryState): TelemetryState {
+  if (!state.enabled) return { enabled: false };
+  return {
+    enabled: true,
+    ...(state.installationId ? { installationId: state.installationId } : {}),
+    ...(state.anonymousId ? { anonymousId: state.anonymousId } : {}),
+    ...(state.userId ? { userId: state.userId } : {}),
+    ...(state.firstSeenAt ? { firstSeenAt: state.firstSeenAt } : {}),
+    ...(state.installationAttribution ? { installationAttribution: state.installationAttribution } : {}),
+  };
+}
+
+export function telemetrySpoolFields(state: TelemetryState): TelemetrySpoolState {
+  return {
+    ...(state.sessionId ? { sessionId: state.sessionId } : {}),
+    ...(state.lastActiveAt !== undefined ? { lastActiveAt: state.lastActiveAt } : {}),
+    ...(state.markers && Object.keys(state.markers).length ? { markers: state.markers } : {}),
+    ...(state.subscription ? { subscription: state.subscription } : {}),
+    ...(state.queue?.length ? { queue: state.queue } : {}),
+    ...(state.turns?.length ? { turns: state.turns } : {}),
+    ...(state.finishedTurns && Object.keys(state.finishedTurns).length ? { finishedTurns: state.finishedTurns } : {}),
+    ...(state.delivery ? { delivery: state.delivery } : {}),
+  };
+}
+
+export function sameTelemetryConfig(current: TelemetryState | undefined, next: TelemetryState): boolean {
+  if (!current) return false;
+  if (current.enabled !== next.enabled) return false;
+  if (!next.enabled) return true;
+  if (
+    current.installationId !== next.installationId
+    || current.anonymousId !== next.anonymousId
+    || current.userId !== next.userId
+    || current.firstSeenAt !== next.firstSeenAt
+  ) return false;
+  const a = current.installationAttribution;
+  const b = next.installationAttribution;
+  if (!a && !b) return true;
+  if (!a || !b || a.status !== b.status) return false;
+  return ('downloadId' in a ? a.downloadId : undefined) === ('downloadId' in b ? b.downloadId : undefined);
+}
+
 export function noteDelivery(state: TelemetryState, key: keyof HostDelivery['counters'], now: number, amount = 1): void {
   if (!amount) return;
   state.delivery ??= { series_id: randomUUID(), started_at: new Date(now).toISOString(), counters: {} };
@@ -112,18 +161,23 @@ export function noteDelivery(state: TelemetryState, key: keyof HostDelivery['cou
 }
 
 /** Validate the disk queue just like incoming events. Only current, bounded
- * envelopes survive; old formats and arbitrary properties cannot be uploaded. */
-export function usageState(config: AppConfigFile, now: number): TelemetryState {
+ * envelopes survive; old formats and arbitrary properties cannot be uploaded.
+ * When `runtimeSource` is supplied, high-frequency queue/turn/delivery state is
+ * read from the host spool while preferences and identity come from config.json. */
+export function usageState(config: AppConfigFile, now: number, runtimeSource?: unknown): TelemetryState {
   const raw = config.telemetry;
   if (raw === undefined) return { enabled: true };
   if (raw?.enabled !== true) return { enabled: false };
+  const runtime: Partial<TelemetryState> = runtimeSource !== undefined
+    ? (runtimeSource && typeof runtimeSource === 'object' && !Array.isArray(runtimeSource) ? runtimeSource as Partial<TelemetryState> : {})
+    : raw;
   const identity = usageIdentitySchema.safeParse(raw);
-  const delivery = hostDeliverySchema.safeParse(raw.delivery);
+  const delivery = hostDeliverySchema.safeParse(runtime.delivery);
   const attribution = installationAttributionSchema.safeParse(raw.installationAttribution);
   const queue: QueuedUsage[] = [];
   let expired = 0;
   let invalid = 0;
-  for (const item of Array.isArray(raw.queue) ? raw.queue : []) {
+  for (const item of Array.isArray(runtime.queue) ? runtime.queue : []) {
     const parsed = queuedUsageSchema.safeParse(item);
     if (!parsed.success || queue.length >= QUEUE_LIMIT) { invalid++; continue; }
     const age = usageAge(parsed.data.timestamp, now, queuedClockSkewTime(parsed.data));
@@ -139,19 +193,19 @@ export function usageState(config: AppConfigFile, now: number): TelemetryState {
     ...(health.delivery ? { delivery: health.delivery } : {}),
     ...(identity.success ? identity.data : {}),
     ...(attribution.success && (identity.success || attribution.data.status === 'ignored') ? { installationAttribution: attribution.data } : {}),
-    ...(id.safeParse(raw.sessionId).success ? { sessionId: raw.sessionId } : {}),
-    ...(Number.isFinite(raw.lastActiveAt) ? { lastActiveAt: raw.lastActiveAt } : {}),
-    ...(typeof raw.subscription === 'string' && /^(free|plus|pro|other):(true|false):(true|false)$/.test(raw.subscription)
-      ? { subscription: raw.subscription } : {}),
-    markers: Object.fromEntries(Object.entries(raw.markers ?? {}).filter(([key, time]) =>
+    ...(id.safeParse(runtime.sessionId).success ? { sessionId: runtime.sessionId } : {}),
+    ...(Number.isFinite(runtime.lastActiveAt) ? { lastActiveAt: runtime.lastActiveAt } : {}),
+    ...(typeof runtime.subscription === 'string' && /^(free|plus|pro|other):(true|false):(true|false)$/.test(runtime.subscription)
+      ? { subscription: runtime.subscription } : {}),
+    markers: Object.fromEntries(Object.entries(runtime.markers ?? {}).filter(([key, time]) =>
       /^(app_active:(welcome|documents|chat)|document_engaged:(read|edit):(md|txt|json|csv|html|pdf|docx|pptx|image|audio|generic))$/.test(key)
       && Number.isFinite(time) && time > now - 60_000 && time <= now)),
-    turns: (Array.isArray(raw.turns) ? raw.turns.slice(0, TURN_LIMIT) : []).flatMap((entry) => {
+    turns: (Array.isArray(runtime.turns) ? runtime.turns.slice(0, TURN_LIMIT) : []).flatMap((entry) => {
       const parsed = turnSchema.safeParse(entry);
       return parsed.success && parsed.data.installationId === raw.installationId
         && Date.parse(parsed.data.startedAt) > now - QUEUE_TTL ? [parsed.data] : [];
     }),
-    finishedTurns: Object.fromEntries(Object.entries(raw.finishedTurns ?? {}).filter(([key, time]) =>
+    finishedTurns: Object.fromEntries(Object.entries(runtime.finishedTurns ?? {}).filter(([key, time]) =>
       id.safeParse(key).success && Number.isFinite(time) && time > now - QUEUE_TTL).slice(-QUEUE_LIMIT)),
     queue,
   };

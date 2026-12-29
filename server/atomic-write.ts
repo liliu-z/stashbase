@@ -76,6 +76,7 @@ async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<v
  * (the rename replaces the link itself).
  */
 function existingModeSync(file: string): number | undefined {
+  if (process.platform === 'win32') return undefined;
   try {
     const stat = fs.lstatSync(file);
     return stat.isFile() ? stat.mode & 0o777 : undefined;
@@ -85,6 +86,7 @@ function existingModeSync(file: string): number | undefined {
 }
 
 async function existingModeAsync(file: string): Promise<number | undefined> {
+  if (process.platform === 'win32') return undefined;
   try {
     const stat = await fs.promises.lstat(file);
     return stat.isFile() ? stat.mode & 0o777 : undefined;
@@ -94,7 +96,7 @@ async function existingModeAsync(file: string): Promise<number | undefined> {
 }
 
 function applyModeSync(tmp: string, mode: number | undefined): void {
-  if (mode === undefined) return;
+  if (mode === undefined || process.platform === 'win32') return;
   try {
     // Creation applies umask; chmod makes an explicit or preserved mode exact.
     fs.chmodSync(tmp, mode);
@@ -105,7 +107,7 @@ function applyModeSync(tmp: string, mode: number | undefined): void {
 }
 
 async function applyModeAsync(tmp: string, mode: number | undefined): Promise<void> {
-  if (mode === undefined) return;
+  if (mode === undefined || process.platform === 'win32') return;
   try {
     await fs.promises.chmod(tmp, mode);
   } catch (err: unknown) {

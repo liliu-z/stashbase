@@ -1880,3 +1880,133 @@ test('httpDiagnosticRoute maps asset and file routes without falling back to /ot
     f.service.close();
   }
 });
+
+test('host telemetry spool decouples runtime writes from config.json, batches async flushes, and enforces opt-out cleanup', async () => {
+  const { createDiskTelemetrySpool } = await import('./telemetry.ts');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-telemetry-spool-'));
+  const spoolFile = path.join(dir, 'telemetry-spool.json');
+  try {
+    let config: AppConfigFile = {};
+    let configWrites = 0;
+    let asyncWrites = 0;
+    let syncWrites = 0;
+    let failNextAsync = false;
+    let holdAsyncWrite: (() => void) | null = null;
+    let asyncStarted: (() => void) | null = null;
+    const disk = createDiskTelemetrySpool(spoolFile);
+    const sent: Array<Record<string, any>> = [];
+    let allowSend = false;
+
+    const spool = {
+      read: () => disk.read(),
+      async writeAsync(state: any, opts?: { beforeRename?: () => Promise<void> }) {
+        asyncWrites++;
+        if (asyncStarted) { const notify = asyncStarted; asyncStarted = null; notify(); }
+        if (holdAsyncWrite) {
+          await new Promise<void>((resolve) => {
+            const release = holdAsyncWrite;
+            holdAsyncWrite = () => { release?.(); resolve(); };
+          });
+        }
+        if (failNextAsync) {
+          failNextAsync = false;
+          throw Object.assign(new Error('EBUSY'), { code: 'EBUSY', syscall: 'rename' });
+        }
+        await disk.writeAsync(state, opts);
+      },
+      writeSync(state: any) {
+        syncWrites++;
+        disk.writeSync(state);
+      },
+      clear: () => disk.clear(),
+    };
+
+    const service = createTelemetry({
+      available: true,
+      projectToken: 'phc_test',
+      host: 'https://ingest.test',
+      version: '2.22.26',
+      distribution: 'packaged',
+      os: 'win32',
+      read: () => structuredClone(config),
+      write: (next) => { configWrites++; config = structuredClone(next); },
+      spool,
+      spoolFlushDelayMs: 10,
+      fetch: async (_url, init) => {
+        if (!allowSend) throw new Error('offline');
+        sent.push(...JSON.parse(String(init?.body)).batch);
+        return new Response('{}', { status: 200 });
+      },
+    });
+
+    // Initial identity writes config.json once; subsequent bursts and scoped() never touch config.json.
+    service.capture({ event: 'app_opened' });
+    assert.equal(configWrites, 1);
+    assert.equal(config.telemetry?.queue, undefined, 'queue must live in the spool, not config.json');
+    assert.ok(config.telemetry?.installationId);
+
+    const scoped1 = service.scoped();
+    const scoped2 = service.scoped();
+    assert.equal(configWrites, 1, 'scoped() must not rewrite config.json when identity is unchanged');
+
+    scoped1({ event: 'project_entry_result', outcome: 'success' });
+    scoped2({ event: 'document_write_result', outcome: 'success', changed: true });
+    assert.equal(configWrites, 1);
+    assert.equal(syncWrites, 0);
+
+    // Debounced async flush batches the burst into one spool write.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(asyncWrites, 1);
+    const onDisk = JSON.parse(fs.readFileSync(spoolFile, 'utf8'));
+    assert.equal(onDisk.queue.length, 3);
+
+    // A failed async spool write counts storage_failed without losing memory queue.
+    failNextAsync = true;
+    service.capture({ event: 'project_entry_result', outcome: 'failed' });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(service.delivery()?.counters.storage_failed, 1);
+
+    // Graceful close flushes dirty state + storage_failed synchronously so a restart recovers it.
+    service.close('host_shutdown');
+    assert.equal(syncWrites, 1);
+
+    allowSend = true;
+    const restarted = createTelemetry({
+      available: true,
+      projectToken: 'phc_test',
+      host: 'https://ingest.test',
+      version: '2.22.26',
+      distribution: 'packaged',
+      os: 'win32',
+      read: () => structuredClone(config),
+      write: (next) => { configWrites++; config = structuredClone(next); },
+      spool,
+      spoolFlushDelayMs: 10,
+      fetch: async (_url, init) => {
+        sent.push(...JSON.parse(String(init?.body)).batch);
+        return new Response('{}', { status: 200 });
+      },
+    });
+    await restarted.flush();
+    assert.equal(sent.length, 4);
+    assert.equal(restarted.delivery()?.counters.storage_failed, 1);
+
+    // Opt-out while an async spool write is in flight must leave no spool file on disk.
+    const started = new Promise<void>((resolve) => { asyncStarted = resolve; });
+    holdAsyncWrite = () => {};
+    restarted.capture({ event: 'document_write_result', outcome: 'success', changed: false });
+    await started;
+    restarted.update({ enabled: false });
+    holdAsyncWrite?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(fs.existsSync(spoolFile), false, 'opt-out must not leave a resurrected spool file');
+    assert.deepEqual(config.telemetry, { enabled: false });
+    restarted.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
