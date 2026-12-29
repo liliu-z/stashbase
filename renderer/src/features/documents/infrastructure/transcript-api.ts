@@ -58,12 +58,12 @@ function assertProjectSource(source: SourceReference): void {
 }
 
 export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscriptPort {
-  const postForSource = <T>(
+  function postForSource<T>(
     source: SourceReference,
     path: string,
     schema: z.ZodType<T>,
     signal: AbortSignal,
-  ): Promise<T> => {
+  ): Promise<T> {
     assertProjectSource(source);
     const body = mediaTranscribeRequestSchema.parse({
       folder: source.folderPath,
@@ -79,7 +79,7 @@ export function createMediaTranscriptAdapter(client: HttpClient): MediaTranscrip
       schema,
       signal,
     });
-  };
+  }
 
   return {
     async load(source, signal): Promise<MediaTranscriptState> {
