@@ -129,3 +129,32 @@ test('when nothing can be reopened the first window stays on Welcome', async () 
   assert.deepEqual(opened, []);
   assert.equal(first.live, true);
 });
+
+test('missing folders reported by isAvailable are skipped without entering or opening extra windows', async () => {
+  const first = fakeWindow('first');
+  const entered = [];
+  const opened = await reopenFolders({
+    folders: [A, B],
+    firstWindow: first,
+    createWindow: async () => assert.fail('only one surviving folder should reuse firstWindow'),
+    enterFolder: async (win, folder) => { entered.push([win.name, folder]); },
+    isLive: (win) => win.live,
+    isAvailable: async (folder) => folder === B,
+  });
+  assert.deepEqual(entered, [['first', B]]);
+  assert.deepEqual(opened, [first]);
+
+  const welcome = fakeWindow('welcome');
+  const enteredNone = [];
+  const openedNone = await reopenFolders({
+    folders: [A],
+    firstWindow: welcome,
+    createWindow: async () => assert.fail('no window is needed'),
+    enterFolder: async (win, folder) => { enteredNone.push([win.name, folder]); },
+    isLive: (win) => win.live,
+    isAvailable: async () => false,
+  });
+  assert.deepEqual(enteredNone, []);
+  assert.deepEqual(openedNone, []);
+  assert.equal(welcome.live, true);
+});

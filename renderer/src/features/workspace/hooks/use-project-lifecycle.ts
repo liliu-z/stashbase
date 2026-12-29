@@ -139,6 +139,20 @@ export function useProjectLifecycle(
             if (!signal.aborted) queryClient.setQueryData(workspaceQueryKeys.project, snapshot);
             return;
           }
+          if (
+            snapshot.activeFolder?.path === capturedScope.folder.path &&
+            snapshot.activeFolder.unavailable
+          ) {
+            // The host still holds this window's binding and already confirmed
+            // the directory is unavailable on disk. Publish the unavailable
+            // snapshot and stop automatic rebind attempts without firing a
+            // doomed POST /api/projects/open.
+            if (rebindStateRef.current === attempt) {
+              rebindStateRef.current = { ...attempt, status: 'failed' };
+            }
+            queryClient.setQueryData(workspaceQueryKeys.project, snapshot);
+            return;
+          }
 
           try {
             const rebound = await api.openFolder(capturedScope.folder.path, signal);

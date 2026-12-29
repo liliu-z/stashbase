@@ -553,6 +553,27 @@ function rememberOpenProjects(closing = null) {
   }));
 }
 
+async function isRestoreDirectoryAvailable(folderPath, timeoutMs = 1_500) {
+  let timer;
+  try {
+    const result = await Promise.race([
+      fs.promises.stat(folderPath).then(
+        (stat) => ({ ok: true, isDir: stat.isDirectory() }),
+        (error) => ({ ok: false, code: error?.code }),
+      ),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ timeout: true }), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    if (result.timeout) return true;
+    if (result.ok) return result.isDir;
+    return result.code !== 'ENOENT' && result.code !== 'ENOTDIR';
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function openInitialWindows() {
   const folders = windowRestoreRecord().read();
   const firstWindow = await initialWindowFlight.run();
@@ -567,6 +588,7 @@ async function openInitialWindows() {
         windowRegistry.setFolder(windowRegistry.idForWindow(win), folder);
       },
       isLive: (win) => isLiveMainWindow(win),
+      isAvailable: (folder) => isRestoreDirectoryAvailable(folder),
       onFailure: (_folder, error) => {
         console.warn(`[electron] a project from the last session could not be reopened: ${error?.message ?? error}`);
       },

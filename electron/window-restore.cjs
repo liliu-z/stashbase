@@ -72,10 +72,25 @@ function foldersToRestore({ windows, folderFor, focused = null, closing = null }
  * no longer a project) leaves its window for the next one, and a window left
  * over is closed unless it is the only one, which stays on Welcome.
  */
-async function reopenFolders({ folders, firstWindow, createWindow, enterFolder, isLive, onFailure = () => {} }) {
+async function reopenFolders({
+  folders,
+  firstWindow,
+  createWindow,
+  enterFolder,
+  isLive,
+  isAvailable = async () => true,
+  onFailure = () => {},
+}) {
   let vacant = firstWindow ?? null;
   const opened = [];
   for (const folder of folders) {
+    let available = true;
+    try {
+      available = await isAvailable(folder);
+    } catch {
+      available = true;
+    }
+    if (!available) continue;
     const target = vacant ?? await createWindow();
     if (!target || !isLive(target)) break;
     try {

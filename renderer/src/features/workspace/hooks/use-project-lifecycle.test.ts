@@ -161,6 +161,36 @@ describe('project lifecycle recovery', () => {
     expect(runtime.signal.aborted).toBe(false);
   });
 
+  it('skips openFolder when the host already reports the bound folder as unavailable', async () => {
+    const queryClient = createRetainingTestQueryClient();
+    const unavailable = projectRegistrySnapshot({
+      ...active,
+      activeFolder: { ...NOTES, unavailable: true },
+    });
+    const api = projectApi({
+      load: vi.fn(async () => unavailable),
+      openFolder: vi.fn(async () => active),
+    });
+    const native = lifecycleHarness();
+    const runtime = notesRuntime(queryClient, 7);
+    const recovery = renderHook(() => useProjectLifecycle(api, native.lifecycle, runtime), {
+      wrapper: queryWrapper(queryClient),
+    });
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.load).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(workspaceQueryKeys.project)).toEqual(unavailable),
+    );
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await Promise.resolve();
+
+    expect(api.load).toHaveBeenCalledTimes(1);
+    expect(api.openFolder).not.toHaveBeenCalled();
+    expect(runtime.signal.aborted).toBe(false);
+  });
+
   it('still allows recovery after a transient server load failure', async () => {
     const queryClient = createRetainingTestQueryClient();
     const membership = projectRegistrySnapshot({ ...active, activeFolder: null });
