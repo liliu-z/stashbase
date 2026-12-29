@@ -8,6 +8,7 @@
  * routes that only need a key shouldn't import the whole window-context machinery.
  */
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from './log.ts';
@@ -83,6 +84,8 @@ export interface AppConfigFile {
   account?: {
     session?: HostedAccountSession;
   };
+  /** Durable fence for account transitions across cloud upload services. */
+  syncAccountEpoch?: string;
   /** Settings-managed bearer credential and explicit exposure preference for
    *  the Streamable HTTP MCP transport. The token lives beside the existing
    *  API key so config.json remains the only persistent app config file. */
@@ -292,8 +295,14 @@ export function getHostedAccountSession(): HostedAccountSession | undefined {
   };
 }
 
+export function syncAccountEpoch(): string {
+  const epoch = readAppConfigStrict().syncAccountEpoch;
+  return typeof epoch === 'string' && epoch ? epoch : 'uninitialized';
+}
+
 export function setHostedAccountSession(session: HostedAccountSession | undefined): void {
   const cfg = readAppConfigStrict();
+  if (!session || cfg.account?.session?.userId !== session.userId) cfg.syncAccountEpoch = randomUUID();
   if (session) cfg.account = { ...(cfg.account ?? {}), session: { ...session } };
   else {
     delete cfg.account?.session;
