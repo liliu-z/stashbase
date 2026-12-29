@@ -101,6 +101,46 @@ export function agentSupportsInAppUpdate(id: NativeAgentId): boolean {
   return !override || override === resolveNativeExecutable(id);
 }
 
+/** Preserve installer shell, last progress line, and captured output when the
+ * installation deadline aborts an in-flight script so timeout diagnostics show
+ * where the installer stalled instead of dropping stdout/stderr. */
+function installationTimeoutDiagnosticError(
+  timeoutError: Error,
+  abortedError: unknown,
+  lastProgress?: string,
+): Error {
+  const details = abortedError && typeof abortedError === 'object'
+    ? abortedError as {
+      message?: unknown;
+      shellKind?: unknown;
+      lastLine?: unknown;
+      stdout?: unknown;
+      stderr?: unknown;
+      exitCode?: unknown;
+    }
+    : undefined;
+  const shellKind = typeof details?.shellKind === 'string' && details.shellKind ? details.shellKind : undefined;
+  const stdout = typeof details?.stdout === 'string' && details.stdout.trim() ? details.stdout.trim() : undefined;
+  const stderr = typeof details?.stderr === 'string' && details.stderr.trim() ? details.stderr.trim() : undefined;
+  const exitCode = typeof details?.exitCode === 'number' && Number.isSafeInteger(details.exitCode) ? details.exitCode : undefined;
+  const meta: string[] = [];
+  if (shellKind) meta.push(`shell=${shellKind}`);
+  if (lastProgress) meta.push(`last_progress=${lastProgress}`);
+  if (!stdout && !stderr) meta.push('output=(none)');
+  const headline = meta.length > 0
+    ? `${timeoutError.message} (${meta.join('; ')})`
+    : timeoutError.message;
+  const hasDistinctCause = abortedError instanceof Error && abortedError !== timeoutError;
+  return Object.assign(
+    new Error(headline, hasDistinctCause ? { cause: abortedError } : undefined),
+    {
+      ...(stdout ? { stdout } : {}),
+      ...(stderr ? { stderr } : {}),
+      ...(exitCode !== undefined ? { exitCode } : {}),
+    },
+  );
+}
+
 export class AgentBootstrapCoordinator {
   private readonly statuses = new Map<NativeAgentId, AgentBootstrapStatus>();
   private readonly controllers = new Map<NativeAgentId, AbortController>();
@@ -245,6 +285,8 @@ export class AgentBootstrapCoordinator {
     // authentication, installation and login share cancellation and deduplication.
     const run = Promise.resolve().then(async () => {
       let stage: AgentBootstrapFailureStage = 'discovery';
+      let installTimeoutError: Error | undefined;
+      let lastInstallProgress: string | undefined;
       reportStage(stage, 'started');
       try {
         signal.throwIfAborted();
@@ -271,13 +313,19 @@ export class AgentBootstrapCoordinator {
             this.fail(id, action, stage, 'simulated', new Error('Simulated agent installation failure.'));
             return;
           }
-          this.statuses.set(id, { phase: 'installing', progress: 0, message: `${action === 'update' ? 'Updating' : 'Preparing'} ${agentLabel(id)}…` });
-          const timer = setTimeout(() => controller.abort(new Error(
+          const initialMessage = `${action === 'update' ? 'Updating' : 'Preparing'} ${agentLabel(id)}…`;
+          lastInstallProgress = initialMessage;
+          this.statuses.set(id, { phase: 'installing', progress: 0, message: initialMessage });
+          installTimeoutError = new Error(
             `${agentLabel(id)} installation timed out after ${Math.ceil(this.limits.installationTimeoutMs / 60_000)} minutes.`,
-          )), this.limits.installationTimeoutMs);
+          );
+          const timer = setTimeout(() => controller.abort(installTimeoutError), this.limits.installationTimeoutMs);
           try {
             await this.dependencies.installRuntime(id, (next) => {
-              if (!signal.aborted) this.statuses.set(id, { phase: 'installing', ...next });
+              if (!signal.aborted) {
+                if (next.message?.trim()) lastInstallProgress = next.message.trim();
+                this.statuses.set(id, { phase: 'installing', ...next });
+              }
             }, signal, action === 'update' ? 'update' : 'bootstrap');
           } finally {
             clearTimeout(timer);
@@ -341,7 +389,12 @@ export class AgentBootstrapCoordinator {
           : !signal.aborted && error instanceof AgentSignInTimeoutError
             ? 'authentication-timed-out'
             : 'operation-failed';
-        this.fail(id, action, stage, code, signal.aborted ? signal.reason : error, stage === 'installation' ? 'install-command' : undefined);
+        const failureError = signal.aborted
+          ? (stage === 'installation' && installTimeoutError && signal.reason === installTimeoutError
+            ? installationTimeoutDiagnosticError(installTimeoutError, error, lastInstallProgress)
+            : signal.reason)
+          : error;
+        this.fail(id, action, stage, code, failureError, stage === 'installation' ? 'install-command' : undefined);
       }
     }).finally(() => {
       const status = this.status(id);

@@ -2411,3 +2411,104 @@ test('a timed out browser sign-in reports structured authentication-timed-out co
   assert.equal(failed.failure?.code, 'authentication-timed-out');
   assert.equal(failed.failure?.retryAction, 'login');
 });
+
+test('PowerShell bootstrap sets bounded web timeouts, TLS 1.2, and PS 5.1 UseBasicParsing defaults', () => {
+  for (const bootstrap of [CLAUDE_PS1_BOOTSTRAP, CODEX_PS1_BOOTSTRAP]) {
+    const wrapper = agentPowerShellBootstrapWrapper('upstream-install.ps1', bootstrap);
+    assert.ok(wrapper.startsWith('\uFEFF'));
+    assert.match(wrapper.slice(1), /^[\x00-\x7F]+$/, 'bootstrap wrapper body must stay pure ASCII');
+    assert.ok(wrapper.includes('$ProgressPreference = "SilentlyContinue"'));
+    assert.ok(wrapper.includes('SecurityProtocolType]::Tls12'));
+    assert.ok(wrapper.includes('$global:PSDefaultParameterValues["Invoke-RestMethod:TimeoutSec"] = 60'));
+    assert.ok(wrapper.includes('$global:PSDefaultParameterValues["Invoke-WebRequest:TimeoutSec"] = 300'));
+    assert.ok(wrapper.includes('$PSVersionTable.PSVersion.Major -lt 6'));
+    assert.ok(wrapper.includes('$global:PSDefaultParameterValues["Invoke-RestMethod:UseBasicParsing"] = $true'));
+    assert.ok(wrapper.includes('$global:PSDefaultParameterValues["Invoke-WebRequest:UseBasicParsing"] = $true'));
+  }
+});
+
+test('installation timeout retains shell kind, last progress, and captured stdout/stderr in failure and telemetry diagnostics', async (t) => {
+  const { telemetry } = await import('../telemetry.ts');
+  const events: Array<Record<string, unknown>> = [];
+  t.mock.method(telemetry, 'scoped', () => (event: Record<string, unknown>) => events.push(event));
+
+  const previousRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-install-timeout-diag-'));
+  process.env.STASHBASE_LOCAL_DATA_ROOT = root;
+  const hangingWithOutput = path.join(root, 'hang-with-output.cjs');
+  fs.writeFileSync(hangingWithOutput, `
+process.stdout.write('Setting up Claude Code...\\n');
+process.stderr.write('Waiting for corporate proxy handshake\\n');
+setInterval(() => {}, 1000);
+`);
+  const hangingSilent = path.join(root, 'hang-silent.cjs');
+  fs.writeFileSync(hangingSilent, `setInterval(() => {}, 1000);`);
+
+  t.mock.method(globalThis, 'fetch', async () => new Response('# official install.ps1'));
+  try {
+    // Case 1: installer emitted stdout + stderr before stalling (e.g. hung inside claude.exe install).
+    const withOutputCoordinator = new AgentBootstrapCoordinator(fakeDependencies({
+      installRuntime: (_id, update, signal) => installClaude(update, signal, {
+        resolveInstallerShell: () => ({
+          command: process.execPath,
+          args: [hangingWithOutput],
+          kind: 'windows-powershell',
+        }),
+      }),
+    }).dependencies, { installationTimeoutMs: 250 });
+    withOutputCoordinator.begin('claude');
+    const failedWithOutput = await withOutputCoordinator.wait('claude');
+    assert.equal(failedWithOutput.phase, 'failed');
+    assert.equal(failedWithOutput.failure?.stage, 'installation');
+    assert.match(failedWithOutput.failure?.message ?? '', /timed out/);
+    assert.match(failedWithOutput.failure?.message ?? '', /shell=windows-powershell/);
+    assert.match(failedWithOutput.failure?.message ?? '', /last_progress=Setting up Claude Code\.\.\./);
+    assert.match(failedWithOutput.failure?.message ?? '', /Waiting for corporate proxy handshake/);
+
+    const diagWithOutput = events.find((event) => event.event === 'agent_setup_result')?.diagnostic as {
+      message: string;
+      stdout?: string;
+      stderr?: string;
+    } | undefined;
+    assert.ok(diagWithOutput);
+    assert.equal(events.find((event) => event.event === 'agent_setup_result')?.outcome, 'failed');
+    assert.match(diagWithOutput.message, /shell=windows-powershell/);
+    assert.match(diagWithOutput.message, /last_progress=Setting up Claude Code\.\.\./);
+    assert.match(diagWithOutput.stdout ?? '', /Setting up Claude Code\.\.\./);
+    assert.match(diagWithOutput.stderr ?? '', /Waiting for corporate proxy handshake/);
+
+    // Case 2: installer hung silently before emitting any output (e.g. stalled on Invoke-RestMethod/WebRequest).
+    events.length = 0;
+    const silentCoordinator = new AgentBootstrapCoordinator(fakeDependencies({
+      installRuntime: (_id, update, signal) => installClaude(update, signal, {
+        resolveInstallerShell: () => ({
+          command: process.execPath,
+          args: [hangingSilent],
+          kind: 'windows-powershell',
+        }),
+      }),
+    }).dependencies, { installationTimeoutMs: 250 });
+    silentCoordinator.begin('claude');
+    const failedSilent = await silentCoordinator.wait('claude');
+    assert.equal(failedSilent.phase, 'failed');
+    assert.match(failedSilent.failure?.message ?? '', /shell=windows-powershell/);
+    assert.match(failedSilent.failure?.message ?? '', /last_progress=Running the official Claude Code installer/);
+    assert.match(failedSilent.failure?.message ?? '', /output=\(none\)/);
+
+    const diagSilent = events.find((event) => event.event === 'agent_setup_result')?.diagnostic as {
+      message: string;
+      stdout?: string;
+      stderr?: string;
+    } | undefined;
+    assert.ok(diagSilent);
+    assert.match(diagSilent.message, /shell=windows-powershell/);
+    assert.match(diagSilent.message, /last_progress=Running the official Claude Code installer/);
+    assert.match(diagSilent.message, /output=\(none\)/);
+    assert.equal(diagSilent.stdout, undefined);
+    assert.equal(diagSilent.stderr, undefined);
+  } finally {
+    if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

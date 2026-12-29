@@ -18,22 +18,46 @@ import {
   type ProgressUpdate,
 } from './agent-bootstrap-coordinator.ts';
 
+/** Shared Windows PowerShell bootstrap applied before running any official
+ * provider installer script:
+ * - enforces terminating errors and strips Electron's node marker;
+ * - silences progress bars that slow down / block non-interactive downloads;
+ * - ensures TLS 1.2 is enabled on legacy .NET / Windows PowerShell 5.1;
+ * - sets finite default timeouts on Invoke-RestMethod / Invoke-WebRequest
+ *   (whose PowerShell default is 0 = infinite, causing silent 8-minute hangs
+ *   behind corporate proxies/firewalls) while letting explicit script
+ *   `-TimeoutSec` values take precedence;
+ * - enables `-UseBasicParsing` on Windows PowerShell 5.1 so CVE-2025-54100
+ *   MSHTML security prompts / IE first-run checks cannot hang hidden runs.
+ * Keep every line pure ASCII so the UTF-8 wrapper stays code-page safe. */
+const WINDOWS_PS1_COMMON_BOOTSTRAP = [
+  '$ErrorActionPreference = "Stop"',
+  '$ProgressPreference = "SilentlyContinue"',
+  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+  'try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}',
+  'if (-not $global:PSDefaultParameterValues) { $global:PSDefaultParameterValues = @{} }',
+  '$global:PSDefaultParameterValues["Invoke-RestMethod:TimeoutSec"] = 60',
+  '$global:PSDefaultParameterValues["Invoke-WebRequest:TimeoutSec"] = 300',
+  'if ($PSVersionTable.PSVersion.Major -lt 6) {',
+  '  $global:PSDefaultParameterValues["Invoke-RestMethod:UseBasicParsing"] = $true',
+  '  $global:PSDefaultParameterValues["Invoke-WebRequest:UseBasicParsing"] = $true',
+  '}',
+] as const;
+
 /** The official installers own their standard install layout and the user's
  * PATH. The Windows bootstrap only enforces failure propagation, strips
  * environment that could redirect or derail the install (stale managed
  * pinning from older StashBase versions, the Electron node marker), and pins
  * non-interactive mode. */
 export const CODEX_PS1_BOOTSTRAP = [
-  '$ErrorActionPreference = "Stop"',
+  ...WINDOWS_PS1_COMMON_BOOTSTRAP,
   'Remove-Item Env:\\CODEX_INSTALL_DIR -ErrorAction SilentlyContinue',
   'Remove-Item Env:\\CODEX_HOME -ErrorAction SilentlyContinue',
   '$env:CODEX_NON_INTERACTIVE = "true"',
-  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
 ] as const;
 
 export const CLAUDE_PS1_BOOTSTRAP = [
-  '$ErrorActionPreference = "Stop"',
-  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+  ...WINDOWS_PS1_COMMON_BOOTSTRAP,
 ] as const;
 
 export interface CodexInstallerShell {
@@ -141,6 +165,7 @@ async function installOfficialAgent(
     ELECTRON_RUN_AS_NODE: undefined,
   };
   const shell = resolveInstallerShell();
+  update({ message: `Running the official ${spec.label} installer…` });
   try {
     await runScript(shell, script, env, signal, (line) => {
       const message = profile.formatLine ? profile.formatLine(line) : line.trim();
@@ -157,6 +182,7 @@ async function installOfficialAgent(
       + `Check whether security software quarantined ${spec.label}.`,
     );
   }
+  update({ message: `Verifying ${spec.label}…` });
   await verifyExecutable(executable, spec.label, agentCliEnv(), 20_000, signal);
   await profile.afterVerify?.(executable, update, signal);
   update({ progress: 1, message: `${spec.label} installed.` });
@@ -409,7 +435,10 @@ async function runInstallerScript(
       });
       const completion = waitForExtractorTree(child);
       let output = '';
+      let stdoutTail = '';
+      let stderrTail = '';
       let buffered = '';
+      let lastLine = '';
       const append = (chunk: string) => { output = (output + chunk).slice(-4000); };
       const abort = () => terminateInstallerTree(child);
       signal.addEventListener('abort', abort, { once: true });
@@ -417,24 +446,68 @@ async function runInstallerScript(
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
         append(chunk);
+        stdoutTail = (stdoutTail + chunk).slice(-4000);
         buffered += chunk;
         const lines = buffered.split(/\r?\n/);
         buffered = (lines.pop() ?? '').slice(-4000);
-        for (const line of lines) onLine(agentSetupDiagnostic(line));
+        for (const line of lines) {
+          const cleaned = agentSetupDiagnostic(line).trim();
+          if (cleaned) lastLine = cleaned;
+          onLine(agentSetupDiagnostic(line));
+        }
       });
-      child.stderr.on('data', append);
+      child.stderr.on('data', (chunk: string) => {
+        append(chunk);
+        stderrTail = (stderrTail + chunk).slice(-4000);
+      });
       void completion.then((code) => {
         signal.removeEventListener('abort', abort);
-        if (buffered.trim()) onLine(agentSetupDiagnostic(buffered));
-        if (signal.aborted) reject(new Error('Agent installation was cancelled.'));
-        else if (code === 0) resolve();
-        else reject(Object.assign(new Error(`Official agent installer exited with code ${code ?? 'unknown'}.\n${output.trim()}`), { exitCode: code, stderr: output }));
+        const trailing = buffered.trim();
+        if (trailing) {
+          const cleaned = agentSetupDiagnostic(trailing).trim();
+          if (cleaned) lastLine = cleaned;
+          if (!signal.aborted) onLine(agentSetupDiagnostic(buffered));
+        }
+        const trimmedOutput = output.trim();
+        const trimmedStdout = stdoutTail.trim();
+        const trimmedStderr = stderrTail.trim();
+        if (signal.aborted) {
+          const summaryParts = [
+            `shell=${shell.kind}`,
+            ...(lastLine ? [`last_line=${lastLine}`] : []),
+            ...(trimmedOutput ? [] : ['output=(none)']),
+          ];
+          const message = `Official agent installer aborted (${summaryParts.join(', ')})${trimmedOutput ? `:\n${trimmedOutput}` : '.'}`;
+          reject(Object.assign(new Error(message), {
+            code: 'INSTALLER_ABORTED',
+            shellKind: shell.kind,
+            ...(lastLine ? { lastLine } : {}),
+            ...(code !== null ? { exitCode: code } : {}),
+            ...(trimmedStdout ? { stdout: trimmedStdout } : {}),
+            ...(trimmedStderr ? { stderr: trimmedStderr } : {}),
+          }));
+        } else if (code === 0) {
+          resolve();
+        } else {
+          reject(Object.assign(
+            new Error(`Official agent installer exited with code ${code ?? 'unknown'} (${shell.kind}).\n${trimmedOutput}`),
+            {
+              exitCode: code,
+              shellKind: shell.kind,
+              ...(trimmedStdout ? { stdout: trimmedStdout } : {}),
+              stderr: trimmedStderr || trimmedOutput,
+            },
+          ));
+        }
       }, (error) => {
         signal.removeEventListener('abort', abort);
         reject(error);
       });
       child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EPIPE') append(error.message);
+        if (error.code !== 'EPIPE') {
+          append(error.message);
+          stderrTail = (stderrTail + error.message).slice(-4000);
+        }
       });
       if (scriptFile) child.stdin.end();
       else child.stdin.end(script);
