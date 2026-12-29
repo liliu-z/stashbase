@@ -7,7 +7,12 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { extractorAssetName } from '../shared/extractor-runtime.ts';
 import { extractorInstallDirName } from './extractor-runtime.ts';
-import { extractPdfTextInWorker, isNativePdfExtractorFallbackActive, isUnavailablePdfExtractorError } from './pdf.ts';
+import {
+  extractPdfTextInWorker,
+  isNativePdfExtractorFallbackActive,
+  isUnavailablePdfExtractorError,
+  toWindowsLongPath,
+} from './pdf.ts';
 import { formatPdfTextItems } from './pdf-worker.ts';
 import { classifyPreparationFailureKind } from './preparation-diagnostics.ts';
 
@@ -195,4 +200,36 @@ test('WinError 4551 trips the native PDF breaker once and falls back to built-in
 
 test('EXTRACTOR_SPAWN_FAILED trips the native PDF breaker once and falls back to built-in JS extraction', async (t) => {
   await runPackagedFallbackScenario('spawn-unknown', t);
+});
+
+test('toWindowsLongPath adds extended prefix for long Windows drive and UNC paths only', () => {
+  const shortDrive = 'C:\\Users\\amacy\\FLEET OS\\report.pdf';
+  assert.equal(toWindowsLongPath(shortDrive, 'win32'), shortDrive);
+
+  const segment = 'FLEET_OS_Engineering_Maintenance_Documentation';
+  const longDrive = `C:/Users/amacy/SharePoint/${Array(6).fill(segment).join('/')}/../inspection.pdf`;
+  const extendedDrive = toWindowsLongPath(longDrive, 'win32');
+  assert.ok(extendedDrive.length >= 260);
+  assert.ok(extendedDrive.startsWith('\\\\?\\C:\\'));
+  assert.ok(!extendedDrive.includes('/'));
+  assert.ok(!extendedDrive.includes('..'));
+  // Idempotent when already extended.
+  assert.equal(toWindowsLongPath(extendedDrive, 'win32'), extendedDrive);
+
+  const longUnc = `//corp-nas/fleet-os/${Array(6).fill(segment).join('/')}/inspection.pdf`;
+  const extendedUnc = toWindowsLongPath(longUnc, 'win32');
+  assert.ok(extendedUnc.length >= 260);
+  assert.ok(extendedUnc.startsWith('\\\\?\\UNC\\corp-nas\\fleet-os\\'));
+  assert.equal(toWindowsLongPath(extendedUnc, 'win32'), extendedUnc);
+
+  // Custom threshold for derived output paths that append `.batches/w/b0001-...md`.
+  const mediumOut = `C:\\Users\\amacy\\AppData\\Local\\Packages\\StashBase\\${'a'.repeat(170)}.md`;
+  assert.ok(mediumOut.length >= 200 && mediumOut.length < 248);
+  assert.equal(toWindowsLongPath(mediumOut, 'win32'), mediumOut);
+  assert.equal(toWindowsLongPath(mediumOut, 'win32', 200), `\\\\?\\${mediumOut}`);
+
+  // Non-Windows platforms remain unchanged.
+  const posixLong = `/${Array(7).fill(segment).join('/')}/inspection.pdf`;
+  assert.equal(toWindowsLongPath(posixLong, 'darwin'), posixLong);
+  assert.equal(toWindowsLongPath(posixLong, 'linux'), posixLong);
 });

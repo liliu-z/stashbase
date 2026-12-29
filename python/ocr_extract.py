@@ -20,12 +20,31 @@ Exits 0 on success, non-zero on failure with a diagnostic on stderr.
 from __future__ import annotations
 
 import argparse
+import faulthandler
+import ntpath
+import os
 import stat
 import sys
-import faulthandler
 from pathlib import Path
 
 OCR_COMPLETE_MARKER = "<!-- stashbase-ocr-conversion: complete -->"
+WINDOWS_LONG_PATH_THRESHOLD = 248
+
+
+def _windows_long_path(raw: str | Path, *, threshold: int = WINDOWS_LONG_PATH_THRESHOLD) -> str:
+    text = str(raw)
+    if os.name != "nt" or not text or text.startswith("\\\\?\\") or text.startswith("\\\\.\\"):
+        return text
+    if not ntpath.isabs(text):
+        text = os.path.abspath(text)
+    normalized = ntpath.normpath(text)
+    if len(normalized) < threshold:
+        return normalized
+    if normalized.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + normalized[2:]
+    if len(normalized) >= 3 and normalized[0].isalpha() and normalized[1:3] == ":\\":
+        return "\\\\?\\" + normalized
+    return normalized
 
 
 def load_image(path: Path):
@@ -80,7 +99,8 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        image_path = Path(args.image).resolve(strict=True)
+        image_path = Path(_windows_long_path(args.image)).resolve(strict=True)
+        image_path = Path(_windows_long_path(image_path))
         if not stat.S_ISREG(image_path.stat().st_mode):
             print("[ocr_extract] source is not a regular file", file=sys.stderr)
             return 2
@@ -99,7 +119,7 @@ def main() -> int:
 
     content = f"{text}\n\n" if text else ""
     try:
-        Path(args.out_path).write_text(f"{content}{OCR_COMPLETE_MARKER}\n", encoding="utf-8")
+        Path(_windows_long_path(args.out_path)).write_text(f"{content}{OCR_COMPLETE_MARKER}\n", encoding="utf-8")
     except OSError as err:
         print(f"[ocr_extract] output write failed: errno={err.errno} {err.strerror}", file=sys.stderr)
         return 1

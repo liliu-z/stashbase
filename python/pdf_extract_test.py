@@ -329,6 +329,110 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn("resumed text", text)
             self.assertFalse(resume.exists())
 
+    def test_windows_long_path_adds_extended_prefix_only_when_needed(self) -> None:
+        short_drive = r"C:\Users\amacy\FLEET OS\report.pdf"
+        self.assertEqual(
+            pdf_extract._windows_long_path(short_drive, is_windows=True),
+            short_drive,
+        )
+
+        long_segment = "FLEET_OS_Engineering_Maintenance_Documentation"
+        long_drive = (
+            "C:/Users/amacy/Company SharePoint/"
+            + "/".join([long_segment] * 6)
+            + "/../2026_Inspection_Report.pdf"
+        )
+        converted_drive = pdf_extract._windows_long_path(long_drive, is_windows=True)
+        self.assertGreaterEqual(len(converted_drive), 260)
+        self.assertTrue(converted_drive.startswith("\\\\?\\C:\\"))
+        self.assertNotIn("/", converted_drive)
+        self.assertNotIn("..", converted_drive)
+        # Idempotent when already prefixed.
+        self.assertEqual(
+            pdf_extract._windows_long_path(converted_drive, is_windows=True),
+            converted_drive,
+        )
+
+        long_unc = (
+            "//corp-sharepoint/sites/"
+            + "/".join([long_segment] * 6)
+            + "/2026_Inspection_Report.pdf"
+        )
+        converted_unc = pdf_extract._windows_long_path(long_unc, is_windows=True)
+        self.assertGreaterEqual(len(converted_unc), 260)
+        self.assertTrue(converted_unc.startswith("\\\\?\\UNC\\corp-sharepoint\\sites\\"))
+        self.assertEqual(
+            pdf_extract._windows_long_path(converted_unc, is_windows=True),
+            converted_unc,
+        )
+
+        # Non-Windows platforms stay untouched.
+        self.assertEqual(
+            pdf_extract._windows_long_path("/" + "/".join([long_segment] * 7) + "/doc.pdf", is_windows=False),
+            "/" + "/".join([long_segment] * 7) + "/doc.pdf",
+        )
+
+    def test_open_pdf_falls_back_to_stream_when_extended_path_open_fails(self) -> None:
+        calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        plain = types.ModuleType("pymupdf")
+
+        def fake_open(*args, **kwargs):
+            calls.append((args, kwargs))
+            if args and str(args[0]).startswith("\\\\?\\"):
+                raise RuntimeError("Failed to open extended path")
+            return _FakeDoc([_FakePage("stream fallback text")])
+
+        plain.open = fake_open
+        sys.modules["pymupdf"] = plain
+
+        with TemporaryDirectory() as tmp:
+            real_file = Path(tmp) / "real.pdf"
+            real_file.write_bytes(b"%PDF-1.7\nbody")
+            extended = Path(f"\\\\?\\{real_file}")
+            real_stat_result = real_file.stat()
+
+            with (
+                mock.patch.object(pdf_extract, "_windows_long_path", return_value=str(extended)),
+                mock.patch.object(Path, "stat", return_value=real_stat_result),
+                mock.patch.object(Path, "read_bytes", return_value=b"%PDF-1.7\nbody"),
+            ):
+                with pdf_extract._open_pdf(real_file) as doc:
+                    self.assertEqual(doc[0].get_text("text"), "stream fallback text")
+
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][0], (str(extended),))
+            self.assertEqual(calls[1][1], {"stream": b"%PDF-1.7\nbody", "filetype": "pdf"})
+
+    def test_extracts_real_pdf_from_path_exceeding_windows_max_path(self) -> None:
+        self._require_pymupdf()
+        import pymupdf
+
+        with TemporaryDirectory() as tmp:
+            nested = Path(tmp)
+            for idx in range(8):
+                nested = nested / f"fleet_os_maintenance_folder_segment_{idx:02d}"
+            # Keep directory creation compatible with Windows MAX_PATH even when
+            # LongPathsEnabled=0 on the host machine.
+            extended_dir = Path(pdf_extract._windows_long_path(nested))
+            extended_dir.mkdir(parents=True, exist_ok=True)
+            raw_pdf = nested / "fleet_operations_manual_2026_revision_long_filename.pdf"
+            self.assertGreaterEqual(len(str(raw_pdf)), 260)
+
+            local_pdf = Path(tmp) / "seed.pdf"
+            with pymupdf.open() as document:
+                document.new_page().insert_text((72, 72), "Fleet OS hydraulic inspection checklist")
+                document.save(local_pdf)
+            Path(pdf_extract._windows_long_path(raw_pdf)).write_bytes(local_pdf.read_bytes())
+
+            out = Path(tmp) / "out.md"
+            argv = ["pdf_extract", str(raw_pdf), str(out), "--batch-timeout-s", "0"]
+            with mock.patch.object(sys, "argv", argv):
+                rc = pdf_extract.main()
+            self.assertEqual(rc, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("Fleet OS hydraulic inspection checklist", text)
+            self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
+
 
 if __name__ == "__main__":
     unittest.main()

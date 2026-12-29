@@ -28,9 +28,11 @@ import faulthandler
 import gc
 import json
 import multiprocessing
+import ntpath
 import os
 import queue
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -46,6 +48,84 @@ BATCH_WORK_DIR = "w"
 PDF_COMPLETE_MARKER = "<!-- stashbase-pdf-conversion: complete -->"
 # Waits before retrying a refused rename, about 3.5 s in total.
 RENAME_RETRY_DELAYS_S = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0)
+WINDOWS_LONG_PATH_THRESHOLD = 248
+WINDOWS_OUT_PATH_THRESHOLD = 200
+MAX_STREAM_FALLBACK_BYTES = 256 * 1024 * 1024
+
+
+def _is_windows_extended_path(path_str: str) -> bool:
+    return path_str.startswith("\\\\?\\") or path_str.startswith("\\\\.\\")
+
+
+def _strip_windows_extended_prefix(path_str: str) -> str:
+    if path_str.upper().startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path_str[8:]
+    if path_str.startswith("\\\\?\\"):
+        return path_str[4:]
+    return path_str
+
+
+def _windows_long_path(
+    raw: str | Path,
+    *,
+    threshold: int = WINDOWS_LONG_PATH_THRESHOLD,
+    is_windows: bool | None = None,
+) -> str:
+    """Return a Win32 extended-length path (`\\\\?\\...` or `\\\\?\\UNC\\...`)
+    when a Windows path approaches or exceeds MAX_PATH (260).
+
+    Windows ignores `<longPathAware>` in the executable manifest unless the
+    machine also enables `LongPathsEnabled=1` in the registry (off by default
+    on most corporate PCs). Prepending `\\\\?\\` lets Python and MuPDF access
+    user paths >= 260 characters regardless of OS policy.
+    """
+    text = str(raw)
+    windows = (os.name == "nt") if is_windows is None else is_windows
+    if not windows or not text or _is_windows_extended_path(text):
+        return text
+    if os.name == "nt" and not ntpath.isabs(text):
+        text = os.path.abspath(text)
+    normalized = ntpath.normpath(text)
+    if len(normalized) < threshold:
+        return normalized
+    if normalized.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + normalized[2:]
+    if len(normalized) >= 3 and normalized[0].isalpha() and normalized[1:3] == ":\\":
+        return "\\\\?\\" + normalized
+    return normalized
+
+
+def _resolve_path(raw: str | Path, *, threshold: int = WINDOWS_LONG_PATH_THRESHOLD) -> Path:
+    candidate = Path(_windows_long_path(raw, threshold=threshold))
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        resolved = candidate
+    return Path(_windows_long_path(resolved, threshold=threshold))
+
+
+def _open_pdf(pdf_path: Path):
+    """Open a PDF with PyMuPDF, falling back to an in-memory stream if a
+    Win32 extended-length (`\\\\?\\`) path is rejected by MuPDF's C opener."""
+    pymupdf = _pymupdf_module()
+    target = Path(_windows_long_path(pdf_path))
+    target_str = str(target)
+    try:
+        return pymupdf.open(target_str)
+    except Exception as err:
+        if not _is_windows_extended_path(target_str):
+            raise
+        empty_err = getattr(pymupdf, "EmptyFileError", None)
+        if empty_err is not None and isinstance(err, empty_err):
+            raise
+        try:
+            st = target.stat()
+            if not stat.S_ISREG(st.st_mode) or st.st_size == 0 or st.st_size > MAX_STREAM_FALLBACK_BYTES:
+                raise
+            data = target.read_bytes()
+        except OSError:
+            raise err
+        return pymupdf.open(stream=data, filetype="pdf")
 
 
 def _log(message: str) -> None:
@@ -143,8 +223,7 @@ def _page_text(page: object) -> str:
 
 
 def _selected_pages(pdf_path: Path, pages: list[int] | None) -> list[int]:
-    pymupdf = _pymupdf_module()
-    with pymupdf.open(str(pdf_path)) as doc:
+    with _open_pdf(pdf_path) as doc:
         page_count = len(doc)
     selected = list(range(page_count)) if pages is None else pages
     invalid = [p + 1 for p in selected if p < 0 or p >= page_count]
@@ -160,7 +239,7 @@ def _batches(items: list[int], size: int) -> list[list[int]]:
 
 
 def _source_signature(pdf_path: Path) -> dict[str, int]:
-    st = pdf_path.stat()
+    st = Path(_windows_long_path(pdf_path)).stat()
     return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
@@ -185,8 +264,7 @@ def has_text_layer(pdf_path: Path, max_pages: int = 5, min_chars: int = 24) -> b
     has an extractable text layer, so Node can run text PDFs before scanned
     PDFs whose OCR path is much slower.
     """
-    pymupdf = _pymupdf_module()
-    with pymupdf.open(str(pdf_path)) as doc:
+    with _open_pdf(pdf_path) as doc:
         chars = 0
         for page_index in _sample_page_indexes(len(doc), max_pages):
             chars += len(_page_text(doc[page_index]).strip())
@@ -244,7 +322,9 @@ def _resume_batch_paths(resume_dir: Path, batch_index: int) -> tuple[Path, Path]
 
 def _is_relative_to(path: Path, parent: Path) -> bool:
     try:
-        path.resolve().relative_to(parent.resolve())
+        resolved_path = Path(_strip_windows_extended_prefix(str(_resolve_path(path))))
+        resolved_parent = Path(_strip_windows_extended_prefix(str(_resolve_path(parent))))
+        resolved_path.relative_to(resolved_parent)
         return True
     except ValueError:
         return False
@@ -300,10 +380,9 @@ def _ocr_dpi_for_pages(
     base_dpi: int = DEFAULT_OCR_DPI,
     max_mpix: float = DEFAULT_OCR_MAX_MPIX,
 ) -> int:
-    pymupdf = _pymupdf_module()
     max_pixels = max_mpix * 1_000_000
     dpi = base_dpi
-    with pymupdf.open(str(pdf_path)) as doc:
+    with _open_pdf(pdf_path) as doc:
         for page_index in pages:
             rect = doc[page_index].rect
             rendered_pixels = (rect.width / 72 * base_dpi) * (rect.height / 72 * base_dpi)
@@ -321,9 +400,8 @@ def _plain_text_for_pages(
     allow_empty_pages: bool,
     ocr_dpi: int | None = None,
 ) -> tuple[str, bool]:
-    pymupdf = _pymupdf_module()
     try:
-        with pymupdf.open(str(pdf_path)) as doc:
+        with _open_pdf(pdf_path) as doc:
             chunks: list[str] = []
             has_text = False
             for page_index in pages:
@@ -585,6 +663,8 @@ def convert_with_pymupdf(
 
     Native PDF text is read directly with PyMuPDF and local RapidOCR runs only
     on pages without an extractable text layer."""
+    pdf_path = Path(_windows_long_path(pdf_path))
+    out_path = Path(_windows_long_path(out_path, threshold=WINDOWS_OUT_PATH_THRESHOLD))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_fd, tmp_note_name = tempfile.mkstemp(
         prefix=f"{out_path.name}.tmp-",
@@ -696,7 +776,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    pdf_path = Path(args.pdf).resolve()
+    pdf_path = _resolve_path(args.pdf)
     if not pdf_path.is_file():
         _log(f"not a file: {pdf_path}")
         return 2
@@ -715,7 +795,7 @@ def main() -> int:
     if not args.out_path:
         _log("out_path is required")
         return 2
-    out_path = Path(args.out_path).resolve()
+    out_path = _resolve_path(args.out_path, threshold=WINDOWS_OUT_PATH_THRESHOLD)
 
     try:
         convert_with_pymupdf(

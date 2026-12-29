@@ -37,6 +37,29 @@ const PDF_JS_TOTAL_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.pdfJsTotalTimeoutMs;
  *  push them into a deferred cost tier so lightweight/text PDFs finish first. */
 const LARGE_PDF_DEFER_BYTES = RUNTIME_BUDGETS.preparation.largePdfDeferBytes;
 const LARGE_PDF_COST_OFFSET = 1_000_000_000;
+const WINDOWS_LONG_PATH_THRESHOLD = 248;
+const WINDOWS_OUT_PATH_THRESHOLD = 200;
+
+/** Prepend the Win32 extended-length prefix (`\\?\` or `\\?\UNC\`) for long
+ *  Windows paths so child extractors (Python / PyMuPDF) can open user PDFs
+ *  at or above MAX_PATH (260) even when the OS registry `LongPathsEnabled` is 0. */
+export function toWindowsLongPath(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+  threshold = WINDOWS_LONG_PATH_THRESHOLD,
+): string {
+  if (platform !== 'win32') return filePath;
+  if (!filePath || filePath.startsWith('\\\\?\\') || filePath.startsWith('\\\\.\\')) return filePath;
+  const normalized = path.win32.resolve(filePath);
+  if (normalized.length < threshold) return filePath;
+  if (normalized.startsWith('\\\\')) {
+    return `\\\\?\\UNC\\${normalized.slice(2)}`;
+  }
+  if (/^[A-Za-z]:\\/.test(normalized)) {
+    return `\\\\?\\${normalized}`;
+  }
+  return filePath;
+}
 
 interface NativePdfExtractorBreaker {
   reason: string;
@@ -348,7 +371,10 @@ async function convertPdf(
       const { code, signal: exitSignal, cancelled, stderrTail, stderr } = await runExtractor({
         mode: 'pdf',
         script: 'pdf_extract.py',
-        args: [pdfAbsPath, notePath],
+        args: [
+          toWindowsLongPath(pdfAbsPath),
+          toWindowsLongPath(notePath, process.platform, WINDOWS_OUT_PATH_THRESHOLD),
+        ],
         signal,
         onStderrLine: handleStderrLine,
       });
