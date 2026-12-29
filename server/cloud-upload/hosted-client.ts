@@ -6,7 +6,6 @@ export const cloudCounterSchema = z
   .string()
   .regex(/^(0|[1-9][0-9]{0,18})$/)
   .refine((value) => BigInt(value) <= 9223372036854775807n);
-export const cloudVersionSchema = cloudCounterSchema.refine((value) => value !== "0");
 export const cloudUuidSchema = z.string().uuid();
 export const cloudSha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 export const cloudTimestampSchema = z.string().datetime();
@@ -45,7 +44,7 @@ export interface HostedCloudClientOptions {
 
 const loopback = (url: URL) => url.protocol === "http:" && url.hostname === "127.0.0.1";
 
-export async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
+async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array();
   const parts: Buffer[] = [];

@@ -9,7 +9,6 @@ import {
 } from "./policy.ts";
 import {
   directoryId,
-  entryIdentity,
   fileIdentity,
   fileObservationVersion,
   type RootIdentity,
@@ -193,48 +192,4 @@ export async function readStableFile(
   } finally {
     await handle.close();
   }
-}
-
-/** Readdir spelling is presentation authority. Case/Unicode folding only
- * identifies candidates; every chosen directory entry must match the inode
- * reached through the journal spelling. */
-export async function verifiedSpelling(
-  root: RootIdentity,
-  relative: string,
-  identity: string,
-): Promise<string> {
-  const initial = await verifiedEntry(root, relative);
-  if (!initial || entryIdentity(initial.stat) !== identity)
-    throw new Error("Sync path identity changed");
-  let parent = root.root;
-  const actual: string[] = [];
-  for (const part of relative.split("/")) {
-    const wanted = await fs.promises.lstat(path.join(parent, part), {
-      bigint: true,
-    });
-    const wantedId = entryIdentity(wanted);
-    const names = await fs.promises.readdir(parent);
-    // The native filesystem may equate spellings outside JS's case mappings.
-    // Prefer its reported spelling and verify it against the directory entry.
-    const native = path.basename(await fs.promises.realpath(path.join(parent, part)));
-    const candidates = names.includes(part) ? [part] : names.includes(native) ? [native] : names;
-    const matches: string[] = [];
-    for (const candidate of candidates)
-      try {
-        const stat = await fs.promises.lstat(path.join(parent, candidate), {
-          bigint: true,
-        });
-        if (entryIdentity(stat) === wantedId) matches.push(candidate);
-      } catch {
-        /* An alias must actually refer to the same regular entry. */
-      }
-    if (matches.length !== 1) throw new Error("Ambiguous Sync path spelling");
-    actual.push(matches[0]!);
-    parent = path.join(parent, matches[0]!);
-  }
-  const result = actual.join("/"),
-    verified = await verifiedEntry(root, result);
-  if (!verified || entryIdentity(verified.stat) !== identity)
-    throw new Error("Sync path identity changed");
-  return result;
 }
