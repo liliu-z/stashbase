@@ -155,14 +155,25 @@ class FakePublishBackend implements PublishTransport {
   async commitRelease(
     _account: string,
     publicationId: string,
-    payload: { operationId: string; title: string; files: Array<{ path: string; sha256: string; size: number }> },
+    payload: {
+      operationId: string;
+      title: string;
+      expectedReleaseId?: string | null;
+      files: Array<{ path: string; sha256: string; size: number }>;
+    },
   ) {
     const cached = this.releaseOps.get(payload.operationId);
     if (cached) return cached;
     const pub = this.publications.get(publicationId);
     if (!pub) throw new PublishError("not-found");
+    if (
+      payload.expectedReleaseId !== undefined &&
+      pub.activeReleaseId !== payload.expectedReleaseId
+    ) {
+      throw new PublishError("publish_precondition_failed", undefined, undefined, 412);
+    }
     for (const file of payload.files) {
-      if (!this.blobs.has(file.sha256)) throw new PublishError("missing-blob");
+      if (!this.blobs.has(file.sha256)) throw new PublishError("publish_blob_missing", undefined, undefined, 409);
     }
     const now = new Date().toISOString();
     const releaseId = randomUUID();
@@ -429,6 +440,8 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
         return;
       }
       if (req.method === "POST" && url.pathname === `/v1/publications/${pubId}/releases`) {
+        const parsedBody = JSON.parse(raw.toString("utf8")) as { expectedReleaseId?: unknown };
+        assert.equal(parsedBody.expectedReleaseId, null);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -530,6 +543,7 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
     {
       operationId: randomUUID(),
       title: "Demo",
+      expectedReleaseId: null,
       files: [{ path: "index.html", sha256: digest, size: bodyBytes.byteLength }],
     },
     signal,
@@ -548,7 +562,11 @@ test("LocalMockPublishTransport persists blobs, serves live slug over HTTP witho
   const projectDir = path.join(dir, "demo");
   fs.mkdirSync(path.join(projectDir, "notes"), { recursive: true });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(projectDir, "notes", "readme.md"), "# Mock Live");
+  fs.writeFileSync(
+    path.join(projectDir, "notes", "readme.md"),
+    "# Mock Live\n\n## Details\n\nSee [Demo](../demo.html) and <script>alert(1)</script>.",
+  );
+  fs.writeFileSync(path.join(projectDir, "demo.html"), "<h1>Sandboxed Demo</h1>");
 
   const mock = new LocalMockPublishTransport(path.join(dir, "mock-cloud"), "http://127.0.0.1:8090");
   const service = new ProjectPublishService({
@@ -580,22 +598,151 @@ test("LocalMockPublishTransport persists blobs, serves live slug over HTTP witho
   assert.equal(noSlash.status, 302);
   assert.equal(noSlash.headers.get("location"), `/api/publish/mock/${slug}/`);
 
-  // Trailing slash serves 200 HTML index without redirecting
+  // Trailing slash serves 200 HTML shell with published base meta tag
   const indexRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/`, {
     redirect: "manual",
   });
   assert.equal(indexRes.status, 200);
   const html = await indexRes.text();
   assert.match(html, /My Mock Site/);
-  assert.match(html, /notes\/readme\.md/);
+  assert.match(html, /name="stashbase-published-base"/);
+  assert.match(html, /name="robots" content="noindex"/);
+
+  // Manifest lists published files for the StashBase Web Edition viewer
+  const manifestRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/__manifest.json`);
+  assert.equal(manifestRes.status, 200);
+  const manifest = (await manifestRes.json()) as {
+    title: string;
+    files: Array<{ path: string }>;
+  };
+  assert.equal(manifest.title, "My Mock Site");
+  assert.deepEqual(
+    manifest.files.map((file) => file.path).sort(),
+    ["demo.html", "notes/readme.md"],
+  );
+
+  // Read-only mock chat answers using published snapshot files and returns clickable citations
+  const chatRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/__chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question: "Mock Live Details" }),
+  });
+  assert.equal(chatRes.status, 200);
+  const chatReply = (await chatRes.json()) as {
+    answer: string;
+    citations: Array<{ path: string; line: number }>;
+  };
+  assert.match(chatReply.answer, /notes\/readme\.md/);
+  assert.equal(chatReply.citations[0]?.path, "notes/readme.md");
+
+  // Keyword search returns exact file + line match ranges for ProjectSearch
+  const searchRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/__search`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query: "Details", caseSensitive: false, wholeWord: false }),
+  });
+  assert.equal(searchRes.status, 200);
+  const searchBody = (await searchRes.json()) as {
+    totalMatches: number;
+    files: Array<{ path: string; matches: Array<{ line: number }> }>;
+  };
+  assert.equal(searchBody.totalMatches, 1);
+  assert.equal(searchBody.files[0]?.path, "notes/readme.md");
+  assert.equal(searchBody.files[0]?.matches[0]?.line, 3);
+
+  // Download entire project ZIP returns valid PK zip archive
+  const zipRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/__download.zip`);
+  assert.equal(zipRes.status, 200);
+  assert.equal(zipRes.headers.get("content-type"), "application/zip");
+  const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+  assert.equal(zipBuf.subarray(0, 4).toString("hex"), "504b0304");
+
+  // Raw endpoint serves file bytes with CORS header for sandboxed HTML preview
+  const rawRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/__raw/demo.html`);
+  assert.equal(rawRes.status, 200);
+  assert.equal(rawRes.headers.get("access-control-allow-origin"), "*");
+  assert.equal(await rawRes.text(), "<h1>Sandboxed Demo</h1>");
 
   // Nested file serves raw bytes
   const fileRes = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/notes/readme.md`);
   assert.equal(fileRes.status, 200);
-  assert.equal(await fileRes.text(), "# Mock Live");
+  assert.match(await fileRes.text(), /^# Mock Live/);
 
   await service.unpublishProject(projectDir);
   assert.equal(mock.getLiveBySlug(slug), null);
   const afterUnpublish = await fetch(`http://127.0.0.1:${port}/api/publish/mock/${slug}/`);
   assert.equal(afterUnpublish.status, 404);
+});
+
+test("two-device conflict rejects stale preview with 412 and retries once on publish_blob_missing", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-publish-conflict-"));
+  const storeA = path.join(dir, "store-a");
+  const projectA = path.join(dir, "project-a");
+  fs.mkdirSync(projectA);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  fs.writeFileSync(path.join(projectA, "notes.md"), "Version 1 from A");
+
+  const backend = new FakePublishBackend();
+  const serviceA = new ProjectPublishService({
+    enabled: true,
+    directory: storeA,
+    configuredRoots: () => [projectA],
+    transport: backend,
+    session: () => ({ userId: "user-1", email: "writer@example.invalid" }),
+    accountEpoch: () => "epoch-1",
+  });
+
+  // First publish sends expectedReleaseId: null and succeeds as v1
+  const p1 = await serviceA.preview(projectA);
+  const v1 = await serviceA.publish(projectA, p1.previewId, "Notes");
+  assert.equal(v1.release.number, 1);
+
+  // Device A edits and previews against v1
+  fs.writeFileSync(path.join(projectA, "notes.md"), "Version 2 from A (stale)");
+  const stalePreviewA = await serviceA.preview(projectA);
+
+  // Device B concurrently publishes v2 to the same publication
+  const bytesB = Buffer.from("Version 2 from B (winner)");
+  const digestB = contentDigest(bytesB);
+  backend.blobs.set(digestB, bytesB);
+  const v2 = await backend.commitRelease("user-1", v1.publication.id, {
+    operationId: randomUUID(),
+    title: "Notes",
+    expectedReleaseId: v1.release.id,
+    files: [{ path: "notes.md", sha256: digestB, size: bytesB.byteLength }],
+  });
+  assert.equal(v2.release.number, 2);
+
+  // Device A commits its stale preview -> 412 publish_precondition_failed; v2 stays live and A's file stays intact
+  await assert.rejects(
+    serviceA.publish(projectA, stalePreviewA.previewId, "Notes"),
+    (error: unknown) =>
+      error instanceof PublishError &&
+      error.code === "publish_precondition_failed" &&
+      error.httpStatus === 412,
+  );
+  assert.equal(backend.publications.get(v1.publication.id)?.activeReleaseId, v2.release.id);
+  assert.equal(fs.readFileSync(path.join(projectA, "notes.md"), "utf8"), "Version 2 from A (stale)");
+
+  // Stale preview was evicted so A must preview again against v2
+  await assert.rejects(
+    serviceA.publish(projectA, stalePreviewA.previewId, "Notes"),
+    (error: unknown) => error instanceof PublishError && error.code === "preview-expired",
+  );
+
+  // Fresh preview sees v2 as expectedReleaseId; simulate blob eviction before commit -> auto re-upload & succeed as v3
+  const freshPreviewA = await serviceA.preview(projectA);
+  let droppedOnce = false;
+  const origCommit = backend.commitRelease.bind(backend);
+  backend.commitRelease = async (account, pubId, payload) => {
+    if (!droppedOnce) {
+      droppedOnce = true;
+      backend.blobs.clear();
+    }
+    return origCommit(account, pubId, payload);
+  };
+  const v3 = await serviceA.publish(projectA, freshPreviewA.previewId, "Notes");
+  assert.equal(droppedOnce, true);
+  assert.equal(v3.release.number, 3);
 });

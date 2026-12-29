@@ -7,6 +7,11 @@ import {
 import { hostedAccountGeneration } from "../hosted-account.ts";
 import { guardExplicitFolder } from "../http.ts";
 import type { LocalMockPublishTransport } from "../publish/local-mock-transport.ts";
+import {
+  answerMockPublishedQuestion,
+  searchMockPublishedFiles,
+} from "../publish/mock-viewer-chat.ts";
+import { buildZipArchive } from "../publish/mock-viewer-zip.ts";
 import type { ProjectPublishService } from "../publish/service.ts";
 import { PublishError } from "../publish/transport.ts";
 
@@ -14,6 +19,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".md": "text/plain; charset=utf-8",
+  ".markdown": "text/plain; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -25,8 +31,17 @@ const MIME_BY_EXT: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".avif": "image/avif",
   ".pdf": "application/pdf",
   ".csv": "text/csv; charset=utf-8",
+  ".tsv": "text/tab-separated-values; charset=utf-8",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
 };
 
 function escapeHtml(value: string): string {
@@ -35,6 +50,37 @@ function escapeHtml(value: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function injectPublishedMeta(templateHtml: string, baseUrl: string, title: string): string {
+  const tags = [
+    `<meta name="robots" content="noindex" />`,
+    `<meta name="stashbase-published-base" content="${escapeHtml(baseUrl)}" />`,
+  ].join("\n    ");
+  const withTitle = templateHtml.replace(
+    /<title>[\s\S]*?<\/title>/i,
+    `<title>${escapeHtml(title)} · StashBase</title>`,
+  );
+  if (withTitle.includes("</head>")) {
+    return withTitle.replace("</head>", `    ${tags}\n  </head>`);
+  }
+  return `${tags}\n${withTitle}`;
+}
+
+function fallbackViewerHtml(baseUrl: string, title: string): string {
+  return injectPublishedMeta(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>StashBase</title></head><body><div id="root"></div></body></html>`,
+    baseUrl,
+    title,
+  );
+}
+
+function safeDownloadName(title: string, slug: string): string {
+  const cleaned = title
+    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return `${cleaned || slug}.zip`;
 }
 
 function sendPublishError(res: Response, error: unknown): void {
@@ -55,102 +101,160 @@ export function mountPublishRoutes(
   app: Express,
   service: ProjectPublishService,
   mockViewer?: LocalMockPublishTransport,
+  loadRendererIndexHtml?: () => Promise<string | null>,
 ): void {
   if (mockViewer) {
     app.use("/api/publish/mock", (req, res, next) => {
-      if (req.method !== "GET" && req.method !== "HEAD") {
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
         next();
         return;
       }
-      const trimmed = req.path.replace(/^\/+/, "");
-      const slashIndex = trimmed.indexOf("/");
-      const rawSlug = slashIndex < 0 ? trimmed : trimmed.slice(0, slashIndex);
-      if (!rawSlug) {
-        res.status(404).type("text/plain").send("Publication not found or unpublished.");
-        return;
-      }
-      let slug: string;
-      try {
-        slug = decodeURIComponent(rawSlug);
-      } catch {
-        res.status(400).type("text/plain").send("Invalid publication path.");
-        return;
-      }
-      if (slashIndex < 0) {
-        res.redirect(302, `/api/publish/mock/${encodeURIComponent(slug)}/`);
-        return;
-      }
-
-      const pub = mockViewer.getLiveBySlug(slug);
-      if (!pub) {
-        res.status(404).type("text/plain").send("Publication not found or unpublished.");
-        return;
-      }
-
-      const rawFilePath = trimmed.slice(slashIndex + 1);
-      if (!rawFilePath) {
-        const indexFile = pub.files.find((file) => file.path.toLowerCase() === "index.html");
-        if (indexFile) {
-          const bytes = mockViewer.readBlob(indexFile.sha256);
-          if (bytes) {
-            res.type("text/html; charset=utf-8").send(bytes);
+      void (async () => {
+        const trimmed = req.path.replace(/^\/+/, "");
+        const slashIndex = trimmed.indexOf("/");
+        const rawSlug = slashIndex < 0 ? trimmed : trimmed.slice(0, slashIndex);
+        if (!rawSlug) {
+          res.status(404).type("text/plain").send("Publication not found or unpublished.");
+          return;
+        }
+        let slug: string;
+        try {
+          slug = decodeURIComponent(rawSlug);
+        } catch {
+          res.status(400).type("text/plain").send("Invalid publication path.");
+          return;
+        }
+        if (slashIndex < 0) {
+          if (req.method === "POST") {
+            res.status(404).json({ code: "not-found" });
             return;
           }
+          res.redirect(302, `/api/publish/mock/${encodeURIComponent(slug)}/`);
+          return;
         }
-        const rows = pub.files
-          .map((file) => {
-            const href = file.path.split("/").map(encodeURIComponent).join("/");
-            return `<li><a href="${href}">${escapeHtml(file.path)}</a> <span style="color:#666">(${file.size.toLocaleString()} B)</span></li>`;
-          })
-          .join("");
-        const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="robots" content="noindex" />
-  <title>${escapeHtml(pub.title)} · StashBase Local Publish Mock</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; color: #18181b; line-height: 1.6; }
-    .meta { color: #71717a; font-size: 13px; margin-bottom: 24px; }
-    ul { padding-left: 20px; }
-    li { margin: 6px 0; }
-    a { color: #18181b; }
-  </style>
-</head>
-<body>
-  <h1>${escapeHtml(pub.title)}</h1>
-  <div class="meta">Local Publish Mock · v${pub.activeReleaseNumber} · ${pub.files.length} files · Updated ${escapeHtml(pub.updatedAt)}</div>
-  <ul>${rows}</ul>
-</body>
-</html>`;
-        res.type("text/html; charset=utf-8").send(html);
-        return;
-      }
 
-      let requested: string;
-      try {
-        requested = rawFilePath
-          .split("/")
-          .map((segment) => decodeURIComponent(segment))
-          .join("/")
-          .normalize("NFC");
-      } catch {
-        res.status(400).type("text/plain").send("Invalid file path.");
-        return;
-      }
-      const entry = pub.files.find((file) => file.path === requested);
-      if (!entry) {
-        res.status(404).type("text/plain").send("File not found in active release.");
-        return;
-      }
-      const bytes = mockViewer.readBlob(entry.sha256);
-      if (!bytes) {
-        res.status(404).type("text/plain").send("Blob missing.");
-        return;
-      }
-      const mime = MIME_BY_EXT[path.extname(entry.path).toLowerCase()] ?? "application/octet-stream";
-      res.setHeader("Content-Type", mime);
-      res.send(bytes);
+        const pub = mockViewer.getLiveBySlug(slug);
+        if (!pub) {
+          res.status(404).type("text/plain").send("Publication not found or unpublished.");
+          return;
+        }
+
+        const baseUrl = `/api/publish/mock/${encodeURIComponent(slug)}`;
+        const rawTail = trimmed.slice(slashIndex + 1);
+
+        if (req.method === "POST") {
+          if (rawTail === "__search") {
+            const body = (req.body ?? {}) as {
+              query?: unknown;
+              caseSensitive?: unknown;
+              wholeWord?: unknown;
+            };
+            const query = typeof body.query === "string" ? body.query.trim() : "";
+            const search = searchMockPublishedFiles(
+              pub.files,
+              (sha256) => mockViewer.readBlob(sha256),
+              {
+                query,
+                caseSensitive: body.caseSensitive === true,
+                wholeWord: body.wholeWord === true,
+              },
+            );
+            res.json(search);
+            return;
+          }
+          if (rawTail !== "__chat") {
+            res.status(404).json({ code: "not-found" });
+            return;
+          }
+          const body = (req.body ?? {}) as { question?: unknown; activeFile?: unknown };
+          const question = typeof body.question === "string" ? body.question.trim() : "";
+          if (!question) {
+            res.status(422).json({ code: "invalid-request" });
+            return;
+          }
+          const activeFile = typeof body.activeFile === "string" ? body.activeFile : undefined;
+          const reply = answerMockPublishedQuestion(
+            pub.title,
+            pub.files,
+            (sha256) => mockViewer.readBlob(sha256),
+            question,
+            activeFile,
+          );
+          res.json(reply);
+          return;
+        }
+
+        if (rawTail === "__manifest.json") {
+          res.json({
+            title: pub.title,
+            slug: pub.slug,
+            updatedAt: pub.updatedAt,
+            mode: "local-mock",
+            files: pub.files.map((file) => ({
+              path: file.path,
+              size: file.size,
+              sha256: file.sha256,
+            })),
+          });
+          return;
+        }
+
+        if (rawTail === "__download.zip") {
+          const entries = pub.files
+            .map((file) => {
+              const bytes = mockViewer.readBlob(file.sha256);
+              return bytes ? { path: file.path, bytes } : null;
+            })
+            .filter((item): item is { path: string; bytes: Buffer } => item !== null);
+          const archive = buildZipArchive(entries);
+          const filename = safeDownloadName(pub.title, pub.slug);
+          res.setHeader("Content-Type", "application/zip");
+          res.setHeader(
+            "Content-Disposition",
+            `attachment; filename="${filename.replace(/["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          );
+          res.send(archive);
+          return;
+        }
+
+        if (!rawTail) {
+          const template = loadRendererIndexHtml ? await loadRendererIndexHtml() : null;
+          const html = template
+            ? injectPublishedMeta(template, baseUrl, pub.title)
+            : fallbackViewerHtml(baseUrl, pub.title);
+          res.type("text/html; charset=utf-8").send(html);
+          return;
+        }
+
+        const rawFilePath = rawTail.startsWith("__raw/") ? rawTail.slice("__raw/".length) : rawTail;
+        let requested: string;
+        try {
+          requested = rawFilePath
+            .split("/")
+            .map((segment) => decodeURIComponent(segment))
+            .join("/")
+            .normalize("NFC");
+        } catch {
+          res.status(400).type("text/plain").send("Invalid file path.");
+          return;
+        }
+        const entry = pub.files.find((file) => file.path === requested);
+        if (!entry) {
+          res.status(404).type("text/plain").send("File not found in active release.");
+          return;
+        }
+        const bytes = mockViewer.readBlob(entry.sha256);
+        if (!bytes) {
+          res.status(404).type("text/plain").send("Blob missing.");
+          return;
+        }
+        const mime = MIME_BY_EXT[path.extname(entry.path).toLowerCase()] ?? "application/octet-stream";
+        if (rawTail.startsWith("__raw/")) {
+          res.setHeader("Access-Control-Allow-Origin", "*");
+        }
+        res.setHeader("Content-Type", mime);
+        res.send(bytes);
+      })().catch(next);
     });
   }
 
