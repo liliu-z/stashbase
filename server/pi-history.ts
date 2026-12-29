@@ -14,16 +14,32 @@ export { PI_DIFF_ENTRY, piHistoryRoot, piSessionPath, piToolName } from './pi-hi
 
 interface ConversationOwner {
   manager?: SessionManager;
+  readonly windowId?: string;
+  readonly disposed?: boolean;
   retire(): Promise<void>;
   renamed(title: string): void;
 }
 const log = logger('pi-history');
 const active = new Map<string, ConversationOwner>();
+const acquisitions = new Map<string, Promise<void>>();
 const removing = new Set<string>();
+
+function notFoundError(message: string): Error & { status: number } {
+  return Object.assign(new Error(message), { status: 404 });
+}
+
 function projectSession(id: string, folder: string): SessionInfo {
-  const info = readPiSessionMetadata(piSessionPath(id));
+  let info: SessionInfo;
+  try {
+    info = readPiSessionMetadata(piSessionPath(id));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw notFoundError('This StashBase Agent conversation could not be found.');
+    }
+    throw error;
+  }
   if (!info.cwd || !filesystemPath.equal(info.cwd, folder)) {
-    throw new Error('This StashBase Agent conversation does not belong to this project.');
+    throw notFoundError('This StashBase Agent conversation does not belong to this project.');
   }
   return info;
 }
@@ -34,38 +50,73 @@ async function openManager(id: string, folder: string): Promise<SessionManager> 
   const file = path.join(directory, 'session.jsonl');
   const manager = fs.existsSync(file) ? SessionManager.open(file, directory) : SessionManager.open(file, directory, folder);
   if (!filesystemPath.equal(manager.getCwd(), folder)) {
-    throw new Error('This StashBase Agent conversation does not belong to this project.');
+    throw notFoundError('This StashBase Agent conversation does not belong to this project.');
   }
   return manager;
 }
 
+async function serializeAcquisition<T>(directory: string, work: () => Promise<T>): Promise<T> {
+  const previousTail = acquisitions.get(directory) ?? Promise.resolve();
+  let release!: () => void;
+  const tail = new Promise<void>(resolve => { release = resolve; });
+  const queued = previousTail.then(() => tail);
+  acquisitions.set(directory, queued);
+  await previousTail;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (acquisitions.get(directory) === queued) acquisitions.delete(directory);
+  }
+}
+
 export async function openPiConversation(folder: string, resume: string | undefined, owner: ConversationOwner) {
   if (resume) await readyHistory();
+  if (owner.disposed) throw new Error('StashBase Agent session closed.');
   const id = resume ?? randomUUID();
   const directory = piSessionPath(id);
-  if (removing.has(directory) || active.has(directory)) throw new Error('This StashBase Agent conversation is already open in another chat.');
-  active.set(directory, owner);
-  try {
-    const info = resume ? projectSession(id, folder)
-      : { id, title: 'New Chat', lastModified: Date.now(), cwd: folder, hasContent: false };
-    const manager = await openManager(id, folder);
-    if (!resume) writePiSessionMetadata(directory, info);
-    owner.manager = manager;
-    return {
-      info, manager,
-      update(title?: string, hasContent?: boolean): SessionInfo {
-        const previous = readPiSessionMetadata(directory);
-        const current = { ...previous, lastModified: Date.now(), hasContent: hasContent || previous.hasContent,
-          ...(title && previous.title === 'New Chat' ? { title } : {}) };
-        writePiSessionMetadata(directory, current);
-        return current;
-      },
-      close() { if (active.get(directory) === owner) active.delete(directory); },
-    };
-  } catch (error) {
-    active.delete(directory);
-    throw error;
-  }
+  // Validate project ownership before retiring any live owner so a cross-project
+  // or missing-session request can never disrupt another project's active chat.
+  if (resume) projectSession(id, folder);
+
+  return serializeAcquisition(directory, async () => {
+    if (owner.disposed) throw new Error('StashBase Agent session closed.');
+    if (removing.has(directory)) throw new Error('This conversation is being removed.');
+    const previous = active.get(directory);
+    if (previous && previous !== owner) {
+      const canTakeOver = Boolean(previous.disposed)
+        || (Boolean(previous.windowId) && previous.windowId === owner.windowId);
+      if (!canTakeOver) {
+        throw new Error('This StashBase Agent conversation is already open in another chat.');
+      }
+      await previous.retire();
+      if (owner.disposed) throw new Error('StashBase Agent session closed.');
+      if (removing.has(directory)) throw new Error('This conversation is being removed.');
+    }
+    if (active.has(directory)) throw new Error('This StashBase Agent conversation is already open in another chat.');
+    active.set(directory, owner);
+    try {
+      const info = resume ? projectSession(id, folder)
+        : { id, title: 'New Chat', lastModified: Date.now(), cwd: folder, hasContent: false };
+      const manager = await openManager(id, folder);
+      if (!resume) writePiSessionMetadata(directory, info);
+      owner.manager = manager;
+      return {
+        info, manager,
+        update(title?: string, hasContent?: boolean): SessionInfo {
+          const previousInfo = readPiSessionMetadata(directory);
+          const current = { ...previousInfo, lastModified: Date.now(), hasContent: hasContent || previousInfo.hasContent,
+            ...(title && previousInfo.title === 'New Chat' ? { title } : {}) };
+          writePiSessionMetadata(directory, current);
+          return current;
+        },
+        close() { if (active.get(directory) === owner) active.delete(directory); },
+      };
+    } catch (error) {
+      if (active.get(directory) === owner) active.delete(directory);
+      throw error;
+    }
+  });
 }
 
 function piTranscript(manager: SessionManager): SessionBlock[] {
@@ -168,6 +219,7 @@ export function piHistoryActions(): AgentHistoryActions {
       if (removing.has(directory)) throw new Error('This conversation is already being removed.');
       removing.add(directory);
       try {
+        await (acquisitions.get(directory) ?? Promise.resolve());
         await active.get(directory)?.retire();
         const retired = path.join(piHistoryRoot(), `.deleted-${randomUUID()}`);
         fs.renameSync(directory, retired);

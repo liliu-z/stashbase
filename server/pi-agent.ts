@@ -123,6 +123,7 @@ export class PiPanelSession extends AgentSessionBase {
   private unsubscribe?: () => void;
   private closePromise?: Promise<void>;
   private turn?: PiTurn;
+  private conversationResumable = false;
   private profile = DEFAULT_HOSTED_AGENT_PROFILE;
   private access: AgentAccessMode;
   private get disposed(): boolean { return this.closed; }
@@ -191,7 +192,10 @@ export class PiPanelSession extends AgentSessionBase {
     const channel = this.dependencies.channel(this.attributionId);
     if (!channel) throw new Error('The StashBase Agent could not connect to the local model broker.');
     const home = piPrivateHome();
+    const panel = this;
     this.conversation = await openPiConversation(this.cwd, this.options.resume, {
+      windowId: this.windowId,
+      get disposed() { return panel.disposed; },
       retire: async () => { this.dispose(); await this.closePromise; },
       renamed: title => this.send({ t: 'session-title', title }),
     });
@@ -226,7 +230,8 @@ export class PiPanelSession extends AgentSessionBase {
     });
     if (this.disposed) return;
     this.unsubscribe = this.session.subscribe(event => this.handlePiEvent(event));
-    this.send({ t: 'session-id', id: this.conversation.info.id });
+    this.conversationResumable = Boolean(this.options.resume || this.conversation.info.hasContent);
+    this.send({ t: 'session-id', id: this.conversation.info.id, resumable: this.conversationResumable });
     this.send({ t: 'session-title', title: this.conversation.info.title });
     this.send(profile ? { t: 'models', models: hostedAgentCatalogModels([profile]), activeModel: profile.id } : { t: 'models', models: [] });
     this.send({ t: 'skills', skills: [], state: 'empty' });
@@ -293,6 +298,10 @@ export class PiPanelSession extends AgentSessionBase {
     const signal = turn.cancel.signal;
     const turnId = request.telemetryTurnId ?? randomUUID();
     this.send({ t: 'turn-start' });
+    if (!this.conversationResumable) {
+      this.conversationResumable = true;
+      this.send({ t: 'session-id', id: conversation.info.id, resumable: true });
+    }
     try {
       this.beginDiagnosticTurn(request.telemetryTurnId, {
         model: this.profile, native_session_id: conversation.info.id, runtime_version: BUNDLED_PI_VERSION,

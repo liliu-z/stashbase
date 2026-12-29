@@ -38,6 +38,7 @@ import { createAgentUsage } from '@/features/agent/application/session/usage';
 import { createVoiceTyping } from '@/features/agent/application/voice-typing';
 import { addContextItem, removeContextItem } from '@/features/agent/domain/context';
 import {
+  agentResumeSessionId,
   agentScopesEqual,
   agentSessionIsBlank,
   agentTurnIsActive,
@@ -257,7 +258,7 @@ export function createAgentSessionRuntime({
         return;
       }
       started = true;
-      transport.open({ attempt: 0, resume: state().nativeSessionId ?? undefined });
+      transport.open({ attempt: 0, resume: agentResumeSessionId(state()) });
     },
     retry: createSessionRetry({
       state,
@@ -395,7 +396,7 @@ export function createAgentSessionRuntime({
     start() {
       if (disposed || started) return;
       started = true;
-      transport.open({ resume: state().nativeSessionId ?? undefined });
+      transport.open({ resume: agentResumeSessionId(state()) });
     },
     dispose() {
       if (disposed) return;

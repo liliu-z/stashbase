@@ -132,6 +132,8 @@ export interface AgentSessionState {
    *  back to the head of the queue when the turn ends without it. */
   steers: AgentQueuedPrompt[];
   nativeSessionId: string | null;
+  /** Explicit server-reported persistence state when available (`null` = legacy/unknown). */
+  nativeSessionResumable: boolean | null;
   transcript: AgentTranscriptBlock[];
   lastModified: number;
   models: AgentModel[];
@@ -174,6 +176,7 @@ export function createAgentSessionState(options: {
     queuedPrompts: [],
     steers: [],
     nativeSessionId: null,
+    nativeSessionResumable: null,
     transcript: [],
     lastModified: 0,
     models: [],
@@ -197,7 +200,7 @@ export function createAgentSessionState(options: {
 type AgentSessionStateEvent =
   | { kind: 'ready' }
   | { kind: 'access-mode'; mode: AgentAccessMode }
-  | { kind: 'identified'; id: string }
+  | { kind: 'identified'; id: string; resumable?: boolean | undefined }
   | { kind: 'titled'; title: string }
   | {
       kind: 'models';

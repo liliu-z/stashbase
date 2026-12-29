@@ -347,20 +347,58 @@ export class Pushable<T> implements AsyncIterable<T> {
   }
 }
 
-export async function resumeMatchesCwd(sessionId: string, cwd: string): Promise<boolean> {
+export type ResumeCwdCheck = 'match' | 'mismatch' | 'not-found' | 'unverifiable';
+
+export function classifySessionInfoCwd(
+  info: { cwd?: unknown } | null | undefined,
+  cwd: string,
+): ResumeCwdCheck {
+  if (!info) return 'not-found';
+  if (typeof info.cwd !== 'string' || !info.cwd.trim()) return 'unverifiable';
+  return filesystemPath.equal(info.cwd, cwd) ? 'match' : 'mismatch';
+}
+
+export async function checkResumeCwd(sessionId: string, cwd: string): Promise<ResumeCwdCheck> {
   try {
     const info = await getSessionInfo(sessionId);
-    return sessionInfoMatchesCwd(info, cwd);
+    return classifySessionInfoCwd(info, cwd);
   } catch {
-    return false;
+    return 'unverifiable';
   }
 }
 
 export function sessionInfoMatchesCwd(info: { cwd?: unknown } | null | undefined, cwd: string): boolean {
-  return !!(info
-    && typeof info.cwd === 'string'
-    && info.cwd.trim()
-    && filesystemPath.equal(info.cwd, cwd));
+  return classifySessionInfoCwd(info, cwd) === 'match';
+}
+
+const MAX_UNPERSISTED_CLAUDE_SESSIONS = 128;
+
+/** Tracks fresh Claude session IDs emitted by `system/init` before any prompt
+ *  persists a transcript to disk, scoped to their bound folder. */
+export class UnpersistedClaudeSessions {
+  private entries = new Map<string, string>();
+
+  remember(sessionId: string, cwd: string): void {
+    if (this.entries.has(sessionId)) this.entries.delete(sessionId);
+    this.entries.set(sessionId, cwd);
+    while (this.entries.size > MAX_UNPERSISTED_CLAUDE_SESSIONS) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  forget(sessionId: string): void {
+    this.entries.delete(sessionId);
+  }
+
+  claim(sessionId: string, cwd: string): 'match' | 'mismatch' | 'absent' {
+    const recorded = this.entries.get(sessionId);
+    if (recorded === undefined) return 'absent';
+    if (!filesystemPath.equal(recorded, cwd)) return 'mismatch';
+    this.entries.delete(sessionId);
+    return 'match';
+  }
 }
 
 export interface OwnedClaudeSession {

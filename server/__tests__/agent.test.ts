@@ -757,7 +757,7 @@ test('Claude resume validates folder scope before acquiring native ownership', a
     undefined,
     (() => { queryStarted = true; return fakeClaudeQuery(); }) as never,
     () => '/fake/claude',
-    async () => false,
+    async () => 'mismatch',
   );
 
   session.begin(async () => { acquired = true; return true; });
@@ -766,6 +766,122 @@ test('Claude resume validates folder scope before acquiring native ownership', a
   assert.equal(acquired, false);
   assert.equal(queryStarted, false);
   assert.equal(ws.sent.some((item) => JSON.parse(item).message === 'That session belongs to a different folder.'), true);
+});
+
+test('Claude resume reports not-found and unverifiable without claiming another folder', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-resume-missing-'));
+  await runWithWindowId('claude-resume-missing-window', () => openProjectFolder(folder));
+  t.after(() => {
+    runWithWindowId('claude-resume-missing-window', () => clearCurrentFolder());
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  for (const [check, expected] of [
+    ['not-found', 'That session could not be found.'],
+    ['unverifiable', 'Could not verify which folder that session belongs to.'],
+  ] as const) {
+    const ws = new FakeAgentWebSocket();
+    let acquired = false;
+    let queryStarted = false;
+    const session = new AgentSession(
+      ws as unknown as WebSocket,
+      'claude-resume-missing-window',
+      'high',
+      `missing-${check}`,
+      'auto',
+      undefined,
+      undefined,
+      (() => { queryStarted = true; return fakeClaudeQuery(); }) as never,
+      () => '/fake/claude',
+      async () => check,
+    );
+
+    session.begin(async () => { acquired = true; return true; });
+    await settle();
+
+    assert.equal(acquired, false);
+    assert.equal(queryStarted, false);
+    assert.equal(ws.sent.some((item) => JSON.parse(item).message === expected), true);
+    assert.equal(ws.sent.some((item) => JSON.parse(item).message === 'That session belongs to a different folder.'), false);
+  }
+});
+
+test('Claude resume degrades an unpersisted empty init session to a fresh query in the same folder', async (t) => {
+  const folderA = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-empty-a-'));
+  const folderB = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-empty-b-'));
+  await runWithWindowId('claude-empty-a', () => openProjectFolder(folderA));
+  await runWithWindowId('claude-empty-b', () => openProjectFolder(folderB));
+  t.after(() => {
+    runWithWindowId('claude-empty-a', () => clearCurrentFolder());
+    runWithWindowId('claude-empty-b', () => clearCurrentFolder());
+    fs.rmSync(folderA, { recursive: true, force: true });
+    fs.rmSync(folderB, { recursive: true, force: true });
+  });
+
+  // First session emits `system/init` with session_id but receives no prompt.
+  const firstWs = new FakeAgentWebSocket();
+  const firstSession = new AgentSession(
+    firstWs as unknown as WebSocket,
+    'claude-empty-a',
+    'high',
+    undefined,
+    'auto',
+    undefined,
+    undefined,
+    (() => fakeClaudeQuery([{ type: 'system', subtype: 'init', session_id: 'empty-init-sid', model: 'claude-sonnet-4-6' } as never])) as never,
+    () => '/fake/claude',
+  );
+  firstSession.begin();
+  await settle();
+  firstSession.dispose();
+  await firstSession.retirement();
+
+  // Cross-folder attempt against that unpersisted ID is still rejected as a different folder.
+  const crossWs = new FakeAgentWebSocket();
+  let crossStarted = false;
+  const crossSession = new AgentSession(
+    crossWs as unknown as WebSocket,
+    'claude-empty-b',
+    'low',
+    'empty-init-sid',
+    'auto',
+    undefined,
+    undefined,
+    (() => { crossStarted = true; return fakeClaudeQuery(); }) as never,
+    () => '/fake/claude',
+    async () => 'not-found',
+  );
+  crossSession.begin();
+  await settle();
+  assert.equal(crossStarted, false);
+  assert.equal(crossWs.sent.some((item) => JSON.parse(item).message === 'That session belongs to a different folder.'), true);
+
+  // Same-folder reconnect with that unpersisted ID degrades cleanly to a fresh query (no resume).
+  const resumedOptions: Array<{ resume?: string }> = [];
+  const secondWs = new FakeAgentWebSocket();
+  const secondSession = new AgentSession(
+    secondWs as unknown as WebSocket,
+    'claude-empty-a',
+    'low',
+    'empty-init-sid',
+    'auto',
+    undefined,
+    undefined,
+    (({ options }: { options: { resume?: string } }) => {
+      resumedOptions.push(options);
+      return fakeClaudeQuery([{ type: 'system', subtype: 'init', session_id: 'fresh-sid', model: 'claude-haiku-4-5' } as never]);
+    }) as never,
+    () => '/fake/claude',
+    async () => 'not-found',
+  );
+  secondSession.begin();
+  await settle();
+  assert.equal(resumedOptions.length, 1);
+  assert.equal(resumedOptions[0]?.resume, undefined);
+  assert.equal(secondWs.sent.some((item) => JSON.parse(item).t === 'ready'), true);
+  assert.equal(secondWs.sent.some((item) => JSON.parse(item).t === 'error'), false);
+  secondSession.dispose();
+  await secondSession.retirement();
 });
 
 test('Claude native ownership does not retain closed acquisitions', async () => {

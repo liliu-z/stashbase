@@ -4,6 +4,7 @@ import { agentQuestions } from '@/features/agent/domain/question';
 import {
   agentSessionIsBusy,
   agentCanChangeAgent,
+  agentResumeSessionId,
   agentTurnIsActive,
   type AgentSessionState,
   type AgentSessionAction,
@@ -228,7 +229,7 @@ export function createSessionControls({
       // startup also overrides the native thread's old effort. The project
       // preference still clears when the reader chooses Default.
       transition({ effort: modelChoice({ ...current, effort }).effort, kind: 'set-effort' });
-      if (isStarted()) transport.open({ resume: current.nativeSessionId ?? undefined });
+      if (isStarted()) transport.open({ resume: agentResumeSessionId(current) });
       onEffortChange?.(current.scope, current.agent, effort);
     },
     requestComposerFocus(requested = true) {
@@ -255,7 +256,7 @@ export function createSessionControls({
       transition({ model, kind: 'set-model' });
       if (nextEffort !== current.effort) transition({ effort: nextEffort, kind: 'set-effort' });
       if (nextEffort !== current.effort && isStarted()) {
-        transport.open({ resume: current.nativeSessionId ?? undefined });
+        transport.open({ resume: agentResumeSessionId(current) });
       } else transport.applyModel(model);
       onModelChange?.(current.scope, current.agent, model);
       if (resetEffort) onEffortChange?.(current.scope, current.agent, null);

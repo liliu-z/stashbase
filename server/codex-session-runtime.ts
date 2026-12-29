@@ -14,6 +14,7 @@ import {
 } from './agent-approval-memory.ts';
 import { classifyAutoProjectCommand } from './agent-shell-policy.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
+import { filesystemPath } from './filesystem-path.ts';
 /**
  * Live Codex WebSocket session runtime.
  *
@@ -604,6 +605,10 @@ export class CodexSession extends AgentSessionBase {
     const thread = result.thread as JsonObject | undefined;
     const id = stringValue(thread?.id);
     if (!id) throw new Error('Codex app-server did not return a thread id.');
+    const threadCwd = stringValue(thread?.cwd);
+    if (this.resumeThreadId && threadCwd.trim() && !filesystemPath.equal(threadCwd, cwd)) {
+      throw new Error('That session belongs to a different folder.');
+    }
     if (isNewThread) await this.claimThreadWriter(id);
     const shouldSendSessionId = this.threadId !== id;
     this.threadId = id;
@@ -625,7 +630,7 @@ export class CodexSession extends AgentSessionBase {
       this.send({ t: 'models', models: this.models, activeModel, ...(this.effort ? { effort: this.effort } : {}) });
     }
     this.resumeThreadId = null;
-    if (shouldSendSessionId) this.send({ t: 'session-id', id });
+    if (shouldSendSessionId) this.send({ t: 'session-id', id, resumable: true });
     if (isNewThread) {
       const title = nativeSessionTitle(titleHint);
       if (title) {
@@ -1029,7 +1034,7 @@ export class CodexSession extends AgentSessionBase {
         const threadId = stringValue(params.threadId) || stringValue((params.thread as JsonObject | undefined)?.id);
         if (threadId && !this.threadId) {
           this.threadId = threadId;
-          this.send({ t: 'session-id', id: threadId });
+          this.send({ t: 'session-id', id: threadId, resumable: true });
         }
         break;
       }

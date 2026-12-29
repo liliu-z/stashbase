@@ -61,6 +61,7 @@ function applyFailure(
   const state = context.state();
   if (state.connection.kind !== 'live') {
     context.ledger.takeHeld();
+    context.transport.expectClose();
     context.transition({ kind: 'fail', message: event.message, failure: event.failure });
     return;
   }

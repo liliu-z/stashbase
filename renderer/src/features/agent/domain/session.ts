@@ -12,6 +12,7 @@ export {
   agentSkills,
   agentSessionIsUnstarted,
   agentCanChangeAgent,
+  agentResumeSessionId,
   agentSessionIsBlank,
   agentScopesEqual,
   scopeForWindowFolder,
@@ -129,7 +130,12 @@ export function transitionAgentSession(
     case 'reattached':
       return { ...state, connection: { kind: 'live', turn: agentActiveTurn(state.connection) } };
     case 'identified':
-      return { ...state, nativeSessionId: action.id };
+      return {
+        ...state,
+        nativeSessionId: action.id,
+        nativeSessionResumable:
+          action.resumable === undefined ? state.nativeSessionResumable : action.resumable,
+      };
     case 'rename':
       return { ...state, title: action.title.trim() || state.title, titleEdited: true };
     case 'titled':
@@ -168,6 +174,7 @@ export function transitionAgentSession(
         accessMode: state.accessMode,
         accessModes: { ...state.accessModes, [state.agent]: state.accessMode },
         nativeSessionId: null,
+        nativeSessionResumable: null,
         models: [],
         model: null,
         activeModel: null,
@@ -423,6 +430,7 @@ export function transitionAgentSession(
         effort: action.effort,
         lastModified: action.lastModified,
         nativeSessionId: action.nativeSessionId,
+        nativeSessionResumable: true,
         transcript: action.transcript,
       };
     case 'retire':

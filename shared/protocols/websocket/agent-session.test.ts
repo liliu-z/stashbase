@@ -13,6 +13,8 @@ test("agent socket schemas accept lifecycle, transcript, and scope-retirement ev
   for (const event of [
     { t: "ready" },
     { t: "session-id", id: "native-1" },
+    { t: "session-id", id: "native-1", resumable: false },
+    { t: "session-id", id: "native-1", resumable: true },
     { t: "turn-status", state: "retrying", message: "Connection lost.", attempt: 1, nextAt: 4000 },
     { t: "turn-status", state: "active" },
     { t: "text", delta: "hello" },

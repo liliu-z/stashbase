@@ -81,7 +81,9 @@ import { stringifyToolResult } from './claude-history.ts';
 import {
   Pushable,
   ClaudeNativeSessionOwnership,
+  UnpersistedClaudeSessions,
   answeredInput,
+  checkResumeCwd,
   claudeAccessModeFromNative,
   claudeActiveModelEvent,
   claudeModeLabel,
@@ -97,10 +99,10 @@ import {
   nativeDerivedReadRedirect,
   needsPrompt,
   resolveClaudeBinary,
-  resumeMatchesCwd,
   selectClaudeModel,
   spawnClaudeCodeProcess,
   type ClaudePendingApproval as Pending,
+  type ResumeCwdCheck,
 } from './claude-session-helpers.ts';
 
 export {
@@ -110,7 +112,7 @@ export {
   claudePermissionMode,
   claudeSkillCatalogEvent,
   claudeSkillPrompt,
-  resumeMatchesCwd,
+  classifySessionInfoCwd,
   selectClaudeModel,
   sessionInfoMatchesCwd,
 } from './claude-session-helpers.ts';
@@ -149,6 +151,8 @@ export class AgentSession extends AgentSessionBase {
   /** The SDK session_id, captured from the init message. Sent to the
    *  client so the history dropdown can mark this session active. */
   private sessionId: string | null = null;
+  private sessionResumable = false;
+  private promptSent = false;
   private models: AgentModel[] = [];
   /** Whether publishModels has run, so a model picked earlier is held for it
    *  rather than refused against a catalog that is not read yet. */
@@ -167,7 +171,7 @@ export class AgentSession extends AgentSessionBase {
     private onDispose?: (session: AgentSession, retirement: Promise<void>) => void,
     private queryFactory: typeof query = query,
     private resolveBinary: () => string | null = resolveClaudeBinary,
-    private resumeBelongsToFolder: typeof resumeMatchesCwd = resumeMatchesCwd,
+    private resumeBelongsToFolder: (sessionId: string, cwd: string) => Promise<ResumeCwdCheck | boolean> = checkResumeCwd,
     /** Explicit, membership-validated session folder. Undefined with no
      *  follows the window folder before startup. */
     private folder?: string,
@@ -208,10 +212,31 @@ export class AgentSession extends AgentSessionBase {
     catch (error) { this.finish(errorMessage(error), error); return; }
     this.cwd = cwd;
     if (this.closed) return;
-    if (this.resume && !(await this.resumeBelongsToFolder(this.resume, cwd))) {
+    if (this.resume) {
+      const check = await this.resumeBelongsToFolder(this.resume, cwd);
       if (this.closed) return;
-      this.finish('That session belongs to a different folder.');
-      return;
+      if (check === 'mismatch' || check === false) {
+        this.finish('That session belongs to a different folder.');
+        return;
+      }
+      if (check === 'unverifiable') {
+        this.finish('Could not verify which folder that session belongs to.');
+        return;
+      }
+      if (check === 'not-found') {
+        const unpersisted = unpersistedSessions.claim(this.resume, cwd);
+        if (unpersisted === 'match') {
+          // Empty Claude sessions emit `session_id` on `system/init` before any
+          // prompt writes a `.jsonl` transcript; degrade cleanly to a fresh session.
+          this.resume = undefined;
+        } else if (unpersisted === 'mismatch') {
+          this.finish('That session belongs to a different folder.');
+          return;
+        } else {
+          this.finish('That session could not be found.');
+          return;
+        }
+      }
     }
     if (this.closed) return;
     if (beforeNativeStart) {
@@ -399,7 +424,11 @@ export class AgentSession extends AgentSessionBase {
     if (!this.sessionId && typeof sid === 'string' && sid) {
       this.sessionId = sid;
       nativeOwnership.register(sid, this);
-      this.send({ t: 'session-id', id: sid });
+      this.sessionResumable = Boolean(this.resume || this.promptSent);
+      if (!this.sessionResumable && this.cwd) {
+        unpersistedSessions.remember(sid, this.cwd);
+      }
+      this.send({ t: 'session-id', id: sid, resumable: this.sessionResumable });
     }
     if (this.pendingResult) this.schedulePendingResultFallback();
     if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status') && msg.permissionMode) {
@@ -836,6 +865,14 @@ export class AgentSession extends AgentSessionBase {
         // terminal event. Refuse an out-of-contract concurrent prompt rather
         // than letting one SDK result settle the wrong turn.
         if (this.turnActive) return;
+        this.promptSent = true;
+        if (this.sessionId) {
+          unpersistedSessions.forget(this.sessionId);
+          if (!this.sessionResumable) {
+            this.sessionResumable = true;
+            this.send({ t: 'session-id', id: this.sessionId, resumable: true });
+          }
+        }
         this.beginDiagnosticTurn(msg.telemetryTurnId, { ...(this.model ? { model: this.model } : {}), ...(this.sessionId ? { native_session_id: this.sessionId } : {}) });
         {
           const simulated = consumeAgentTurnFailure();
@@ -1131,6 +1168,7 @@ export class AgentSession extends AgentSessionBase {
 const sessions = liveSessionSet<AgentSession>();
 
 const nativeOwnership = new ClaudeNativeSessionOwnership<AgentSession>();
+const unpersistedSessions = new UnpersistedClaudeSessions();
 
 export function attachAgentWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const { windowId, resume } = options;

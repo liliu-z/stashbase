@@ -190,3 +190,16 @@ export function agentCanChangeAgent(
     !agentSessionIsBusy(state)
   );
 }
+
+/** Native session ID to pass when reopening a transport.
+ *  A fresh chat that has no conversation turns yet (empty or notices/errors only)
+ *  may already hold a catalog `nativeSessionId` from `system/init` before any
+ *  transcript is persisted on disk; reopening it starts a fresh connection. */
+export function agentResumeSessionId(
+  state: Pick<AgentSessionState, 'nativeSessionId' | 'nativeSessionResumable' | 'transcript'>,
+): string | undefined {
+  if (!state.nativeSessionId || state.nativeSessionResumable === false) return undefined;
+  return state.transcript.some((block) => block.kind !== 'notice' && block.kind !== 'error')
+    ? state.nativeSessionId
+    : undefined;
+}

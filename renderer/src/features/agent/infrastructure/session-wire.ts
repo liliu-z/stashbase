@@ -77,7 +77,11 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
     case 'access-mode':
       return { kind: 'access-mode', mode: event.mode };
     case 'session-id':
-      return { id: event.id, kind: 'identified' };
+      return {
+        id: event.id,
+        kind: 'identified',
+        ...(event.resumable === undefined ? {} : { resumable: event.resumable }),
+      };
     case 'session-title':
       return { kind: 'titled', title: event.title };
     case 'turn-start':

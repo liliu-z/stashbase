@@ -237,6 +237,8 @@ export interface AntigravityHistoryStore {
   appendTurn(id: string, folder: string, blocks: AntigravityHistoryBlock[], title?: string): Promise<void>;
   /** The title a resumed conversation already carries. */
   title(id: string): string | null;
+  /** Verify recorded folder ownership before resuming a known conversation. */
+  folderCheck?(id: string, folder: string): 'match' | 'mismatch' | 'not-found';
   actions(): AgentHistoryActions;
 }
 
@@ -290,6 +292,12 @@ export function createAntigravityHistoryStore(
     title(id) {
       if (!validId(id)) return null;
       return readRecordTolerant(recordFile(id, dir()), readFile)?.title || null;
+    },
+    folderCheck(id, folder) {
+      if (!validId(id)) return 'not-found';
+      const record = readRecordTolerant(recordFile(id, dir()), readFile);
+      if (!record) return 'not-found';
+      return sameFolder(record.folder, folder) ? 'match' : 'mismatch';
     },
     actions() {
       return {

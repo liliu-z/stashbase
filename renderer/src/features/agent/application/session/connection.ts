@@ -12,6 +12,7 @@ import type {
 import type { AgentAccessMode } from '@/features/agent/domain/access';
 import {
   agentReconnectAttempt,
+  agentResumeSessionId,
   type AgentSessionAction,
   type AgentSessionEvent,
   type AgentSessionState,
@@ -122,7 +123,7 @@ export function createAgentTransport({
     void scheduler.wait(scheduler.jitter(nextDelayMs), signal).then(
       () => {
         if (disposed() || signal.aborted || capturedGeneration !== generation) return;
-        open({ resume: state().nativeSessionId ?? undefined });
+        open({ resume: agentResumeSessionId(state()) });
       },
       () => undefined,
     );

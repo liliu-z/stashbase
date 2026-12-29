@@ -251,6 +251,7 @@ describe('applyAgentSessionEvent', () => {
 
     const idle = harness();
     idle.apply({ kind: 'failed', message: 'Rate limited.' });
+    expect(idle.transport.expectClose).toHaveBeenCalledOnce();
     expect(idle.state().connection).toEqual({ kind: 'failed', message: 'Rate limited.' });
   });
 

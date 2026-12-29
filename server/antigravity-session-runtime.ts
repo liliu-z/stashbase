@@ -222,8 +222,12 @@ export class AntigravitySession extends AgentSessionBase {
       this.finish(errorMessage(error), error);
       return;
     }
+    if (this.conversationId && this.history.folderCheck?.(this.conversationId, this.cwd) === 'mismatch') {
+      this.finish('That session belongs to a different folder.');
+      return;
+    }
     this.publishRememberedModels();
-    if (this.conversationId) this.send({ t: 'session-id', id: this.conversationId });
+    if (this.conversationId) this.send({ t: 'session-id', id: this.conversationId, resumable: true });
     this.ready = true;
     this.send({ t: 'ready' });
     void this.refreshModels();
@@ -539,7 +543,7 @@ export class AntigravitySession extends AgentSessionBase {
   private adoptConversation(id: string): void {
     if (this.conversationId === id) return;
     this.conversationId = id;
-    this.send({ t: 'session-id', id });
+    this.send({ t: 'session-id', id, resumable: true });
     const title = nativeSessionTitle(this.turn?.titleHint || this.turn?.prompt || '');
     if (!this.resumed && title) this.send({ t: 'session-title', title });
   }

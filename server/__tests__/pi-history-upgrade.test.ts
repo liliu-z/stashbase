@@ -17,7 +17,7 @@ import { registerProjectFolderAsync } from '../folder.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { appDataRoot } from '../local-data.ts';
 import { PiPanelSession } from '../pi-agent.ts';
-import { piHistoryActions, piHistoryRoot, piSessionPath } from '../pi-history.ts';
+import { openPiConversation, piHistoryActions, piHistoryRoot, piSessionPath } from '../pi-history.ts';
 import { importOpenCodeHistory } from '../pi-import-history.ts';
 import { attachRoot } from '../transient-attachments.ts';
 import { attachmentPdf } from './attachment-fixtures.ts';
@@ -424,4 +424,125 @@ test('upgrade handles corrupt databases, older schemas, malformed rows, WAL stor
     const replay = await typedHistory().messages('ses_good_wal', folder);
     assert.match(JSON.stringify(replay), /WAL prompt survived/);
   }
+});
+
+test('Pi conversation resume reports clean 404 on missing chats and hands off ownership across overlapping reconnects', async (t) => {
+  const previousRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  const fixture = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-resume-ownership-'));
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousRoot;
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+  process.env.STASHBASE_LOCAL_DATA_ROOT = fixture;
+  const folderA = path.join(fixture, 'project-a');
+  const folderB = path.join(fixture, 'project-b');
+  fs.mkdirSync(folderA);
+  fs.mkdirSync(folderB);
+
+  // Missing session fails with a clean 404 without leaking AppData paths.
+  await assert.rejects(
+    openPiConversation(folderA, 'missing-session-id', { retire: async () => {}, renamed() {} }),
+    (error: unknown) => {
+      assert.equal((error as { status?: number }).status, 404);
+      assert.equal((error as Error).message, 'This StashBase Agent conversation could not be found.');
+      assert.doesNotMatch((error as Error).message, /chat\.json|ENOENT/);
+      return true;
+    },
+  );
+  await assert.rejects(
+    piHistoryActions().messages('missing-session-id', folderA),
+    (error: unknown) => (error as { status?: number }).status === 404
+      && (error as Error).message === 'This StashBase Agent conversation could not be found.',
+  );
+
+  // Open an initial conversation in folderA from window-1.
+  let firstRetired = false;
+  let releaseRetire!: () => void;
+  const retiring = new Promise<void>(resolve => { releaseRetire = resolve; });
+  let firstHandle: Awaited<ReturnType<typeof openPiConversation>> | undefined;
+  firstHandle = await openPiConversation(folderA, undefined, {
+    windowId: 'window-1',
+    retire: async () => {
+      firstRetired = true;
+      await retiring;
+      firstHandle?.close();
+    },
+    renamed() {},
+  });
+  const id = firstHandle.info.id;
+
+  // A cross-folder resume attempt must reject before retiring the live owner.
+  await assert.rejects(
+    openPiConversation(folderB, id, { windowId: 'window-1', retire: async () => {}, renamed() {} }),
+    (error: unknown) => (error as { status?: number }).status === 404
+      && (error as Error).message === 'This StashBase Agent conversation does not belong to this project.',
+  );
+  assert.equal(firstRetired, false);
+
+  // Another live window cannot steal the conversation while window-1 is still active.
+  await assert.rejects(
+    openPiConversation(folderA, id, { windowId: 'window-2', retire: async () => {}, renamed() {} }),
+    /already open in another chat/,
+  );
+  assert.equal(firstRetired, false);
+
+  // An overlapping same-window reconnect retires the old owner and awaits its cleanup.
+  let secondOpened = false;
+  const secondPromise = openPiConversation(folderA, id, {
+    windowId: 'window-1',
+    retire: async () => {},
+    renamed() {},
+  }).then(handle => {
+    secondOpened = true;
+    return handle;
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(firstRetired, true);
+  assert.equal(secondOpened, false);
+  releaseRetire();
+  const secondHandle = await secondPromise;
+  assert.equal(secondOpened, true);
+  assert.equal(secondHandle.info.id, id);
+
+  // Once an owner is already disposing, even another window can cleanly wait for retirement and open it.
+  let secondClosed = false;
+  let releaseSecond!: () => void;
+  const secondClosing = new Promise<void>(resolve => { releaseSecond = resolve; });
+  const thirdOwner = {
+    windowId: 'window-1',
+    disposed: true,
+    retire: async () => { await secondClosing; secondHandle.close(); secondClosed = true; },
+    renamed() {},
+  };
+  secondHandle.close();
+  const disposingHandle = await openPiConversation(folderA, id, {
+    windowId: 'window-1',
+    get disposed() { return true; },
+    retire: thirdOwner.retire,
+    renamed() {},
+  }).catch(() => null);
+  assert.equal(disposingHandle, null);
+
+  let disposedFlag = false;
+  let activeHandle: Awaited<ReturnType<typeof openPiConversation>> | undefined;
+  activeHandle = await openPiConversation(folderA, id, {
+    windowId: 'window-1',
+    get disposed() { return disposedFlag; },
+    retire: async () => { await secondClosing; activeHandle?.close(); secondClosed = true; },
+    renamed() {},
+  });
+  disposedFlag = true;
+  const handoffPromise = openPiConversation(folderA, id, {
+    windowId: 'window-2',
+    retire: async () => {},
+    renamed() {},
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(secondClosed, false);
+  releaseSecond();
+  const handedOff = await handoffPromise;
+  assert.equal(secondClosed, true);
+  assert.equal(handedOff.info.id, id);
+  handedOff.close();
 });

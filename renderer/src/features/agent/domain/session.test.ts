@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+  agentResumeSessionId,
   agentScopesEqual,
   agentSessionIsBlank,
   agentTurnRetry,
@@ -73,6 +74,33 @@ describe('Agent session domain', () => {
         transcript: [{ kind: 'user', id: 'message-1', text: 'Keep this.' }],
       }),
     ).toBe(false);
+  });
+
+  it('omits resume for unpersisted empty or notice-only sessions even when nativeSessionId is set', () => {
+    const session = createAgentSessionState({
+      agent: 'claude',
+      id: 'chat-1',
+      scope: { kind: 'folder', path: '/project/Research' },
+    });
+    expect(agentResumeSessionId(session)).toBeUndefined();
+    expect(agentResumeSessionId({ ...session, nativeSessionId: 'init-only' })).toBeUndefined();
+    expect(
+      agentResumeSessionId({
+        ...session,
+        nativeSessionId: 'init-only',
+        transcript: [
+          { kind: 'notice', id: 'n1', text: 'Mode updated.' },
+          { kind: 'error', id: 'e1', text: 'Transient error.' },
+        ],
+      }),
+    ).toBeUndefined();
+    expect(
+      agentResumeSessionId({
+        ...session,
+        nativeSessionId: 'persisted-1',
+        transcript: [{ kind: 'user', id: 'u1', text: 'Hello' }],
+      }),
+    ).toBe('persisted-1');
   });
 
   it('applies lifecycle actions without mutating the prior state', () => {

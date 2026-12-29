@@ -137,6 +137,9 @@ describe('AgentSessionRuntime', () => {
     });
     test.listeners[0]?.onEvent({ kind: 'identified', id: 'native-astra' });
     test.listeners[0]?.onEvent({ kind: 'ready' });
+    runtime.store.setState({
+      transcript: [{ kind: 'user', id: 'u1', text: 'Existing turn' }],
+    });
     expect(modelChoice(runtime.store.getState()).effort).toBe('high');
     runtime.setEffort(null);
     expect(test.requests().at(-1)).toMatchObject({ effort: 'medium', resume: 'native-astra' });
@@ -164,6 +167,65 @@ describe('AgentSessionRuntime', () => {
       effort: 'low',
       resume: 'native-astra',
     });
+    runtime.dispose();
+  });
+
+  it('opens a fresh connection without resume when changing effort or model on an empty session', () => {
+    const test = harness();
+    const runtime = createAgentSessionRuntime({
+      agent: 'claude',
+      id: 'chat-empty',
+      port: test.port,
+      scheduler: test.scheduler,
+      scope: { kind: 'folder', path: '/project/Research' },
+    });
+    const catalog = [
+      {
+        id: 'claude-sonnet-4-6',
+        label: 'Sonnet',
+        defaultEffort: 'high',
+        supportedEfforts: ['low', 'high'],
+      },
+      {
+        id: 'claude-haiku-4-5',
+        label: 'Haiku',
+        defaultEffort: 'medium',
+        supportedEfforts: ['medium'],
+      },
+    ];
+    test.listeners[0]?.onEvent({
+      kind: 'models',
+      models: catalog,
+      activeModel: 'claude-sonnet-4-6',
+      effort: 'high',
+      fallback: null,
+    });
+    // Claude emits `session-id` on `system/init` before any prompt is persisted.
+    test.listeners[0]?.onEvent({ kind: 'identified', id: 'unpersisted-init-id' });
+    test.listeners[0]?.onEvent({ kind: 'ready' });
+
+    runtime.setEffort('low');
+    expect(test.requests().at(-1)).toMatchObject({ effort: 'low', resume: undefined });
+
+    test.listeners.at(-1)?.onEvent({ kind: 'identified', id: 'unpersisted-init-id-2' });
+    test.listeners.at(-1)?.onEvent({ kind: 'ready' });
+
+    // Switching to a model that resets effort also reopens without resume while empty.
+    runtime.setModel('claude-haiku-4-5');
+    expect(test.requests().at(-1)).toMatchObject({
+      model: 'claude-haiku-4-5',
+      effort: 'medium',
+      resume: undefined,
+    });
+
+    // Dropping before any prompt also retries without resume instead of failing on an unpersisted ID.
+    test.listeners.at(-1)?.onClose();
+    test.waits.at(-1)?.();
+    expect(test.requests().at(-1)?.resume).toBeUndefined();
+
+    // Manual reconnect on an empty session also opens fresh without resume.
+    runtime.reconnect();
+    expect(test.requests().at(-1)?.resume).toBeUndefined();
     runtime.dispose();
   });
 
@@ -212,6 +274,9 @@ describe('AgentSessionRuntime', () => {
     });
     test.listeners[0]?.onEvent({ id: 'native-3', kind: 'identified' });
     test.listeners[0]?.onEvent({ kind: 'ready' });
+    runtime.store.setState({
+      transcript: [{ kind: 'user', id: 'u1', text: 'Keep this conversation' }],
+    });
 
     for (let index = 0; index < 3; index += 1) {
       test.listeners[index]?.onClose();
