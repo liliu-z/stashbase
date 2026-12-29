@@ -1,0 +1,784 @@
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { getHostedAccountSession, syncAccountEpoch } from "../app-config.ts";
+import {
+  CloudFileUnavailableError,
+  discoverFiles,
+  readStableFile,
+} from "../cloud-upload/discovery.ts";
+import { MAX_CLOUD_UPLOAD_FILE_BYTES, wirePath } from "../cloud-upload/policy.ts";
+import {
+  identifyRootAsync,
+  withinIoBudget,
+  type RootIdentity,
+} from "../cloud-upload/root-identity.ts";
+import { filesystemPath } from "../filesystem-path.ts";
+import type {
+  PublishDiffCountsWire,
+  PublishExecuteResponseWire,
+  PublishListResponseWire,
+  PublishPreviewWire,
+  PublishProgressWire,
+  PublishQuotaDimension,
+  PublishStatusWire,
+  PublishUsageWire,
+} from "../../shared/protocols/http/publish.ts";
+import {
+  PublishStore,
+  type PublishTargetRecord,
+  type PublishedManifestEntry,
+} from "./store.ts";
+import {
+  HostedPublishTransport,
+  PublishError,
+  type HostedPublishUsage,
+  type PublishTransport,
+} from "./transport.ts";
+
+const PREVIEW_TTL_MS = 10 * 60_000;
+const MAX_CACHED_PREVIEWS = 8;
+const MAX_PREVIEW_SKIPS = 200;
+const UPLOAD_NEGOTIATE_BATCH = 200;
+const UPLOAD_CONCURRENCY = 4;
+
+interface ScannedPublishFile {
+  path: string;
+  nativePath: string;
+  sha256: string;
+  size: number;
+  mtimeMs: number;
+}
+
+interface ReviewedPreview {
+  previewId: string;
+  account: string;
+  epoch: string;
+  identity: RootIdentity;
+  defaultTitle: string;
+  files: ScannedPublishFile[];
+  existingTarget?: PublishTargetRecord | undefined;
+  createdPublicationId?: string | undefined;
+  createOperationId: string;
+  releaseOperationId: string;
+  exceeded: PublishQuotaDimension[];
+  createdAt: number;
+}
+
+interface ActivePublishJob {
+  jobId: string;
+  account: string;
+  epoch: string;
+  controller: AbortController;
+  progress: PublishProgressWire;
+}
+
+export interface ProjectPublishServiceOptions {
+  enabled: boolean;
+  directory: string;
+  configuredRoots: () => string[];
+  transport?: PublishTransport;
+  session?: () => { userId: string; email?: string } | undefined;
+  accountEpoch?: () => string;
+}
+
+function projectUsage(
+  usage: HostedPublishUsage,
+  newPublication: boolean,
+  fileDelta: number,
+  bytesDelta: number,
+): { projected: PublishUsageWire; exceeded: PublishQuotaDimension[] } {
+  const nextBytes = BigInt(usage.usedBytes) + BigInt(Math.max(0, bytesDelta));
+  const nextPublications =
+    usage.publicationCount !== undefined
+      ? usage.publicationCount + (newPublication ? 1 : 0)
+      : undefined;
+  const nextFiles =
+    usage.fileCount !== undefined ? Math.max(0, usage.fileCount + fileDelta) : undefined;
+  const projected: PublishUsageWire = {
+    usedBytes: nextBytes.toString(),
+    limitBytes: usage.limitBytes,
+    ...(nextPublications !== undefined ? { publicationCount: nextPublications } : {}),
+    ...(usage.publicationLimit !== undefined ? { publicationLimit: usage.publicationLimit } : {}),
+    ...(nextFiles !== undefined ? { fileCount: nextFiles } : {}),
+    ...(usage.fileLimit !== undefined ? { fileLimit: usage.fileLimit } : {}),
+  };
+  const exceeded: PublishQuotaDimension[] = [];
+  if (
+    newPublication &&
+    nextPublications !== undefined &&
+    usage.publicationLimit !== undefined &&
+    nextPublications > usage.publicationLimit
+  )
+    exceeded.push("publications");
+  if (nextFiles !== undefined && usage.fileLimit !== undefined && nextFiles > usage.fileLimit)
+    exceeded.push("files");
+  if (nextBytes > BigInt(usage.limitBytes)) exceeded.push("bytes");
+  return { projected, exceeded };
+}
+
+function computeDiff(
+  current: ReadonlyArray<{ path: string; sha256: string }>,
+  previous: ReadonlyArray<{ path: string; sha256: string }>,
+): PublishDiffCountsWire {
+  const prevMap = new Map(previous.map((item) => [item.path, item.sha256]));
+  let added = 0;
+  let modified = 0;
+  let unchanged = 0;
+  for (const item of current) {
+    const old = prevMap.get(item.path);
+    if (old === undefined) added += 1;
+    else if (old !== item.sha256) modified += 1;
+    else unchanged += 1;
+    prevMap.delete(item.path);
+  }
+  return { added, modified, removed: prevMap.size, unchanged };
+}
+
+async function resolveNestedRoots(
+  identity: RootIdentity,
+  configuredRoots: readonly string[],
+): Promise<string[]> {
+  const nested: string[] = [];
+  for (const candidate of configuredRoots) {
+    const absolute = filesystemPath.absolute(candidate);
+    if (absolute === identity.root) continue;
+    try {
+      const canonical = await filesystemPath.identityAsync(await fs.promises.realpath(absolute));
+      if (
+        canonical !== identity.canonical &&
+        canonical.startsWith(identity.canonical.endsWith("/") ? identity.canonical : `${identity.canonical}/`)
+      ) {
+        nested.push(absolute);
+      }
+    } catch {
+      /* Unavailable sibling/nested root cannot be resolved; ignore. */
+    }
+  }
+  return nested;
+}
+
+function makeNestedFilter(root: string, nestedRoots: readonly string[]): (relative: string) => boolean {
+  if (!nestedRoots.length) return () => true;
+  return (relative: string) => {
+    const absolute = filesystemPath.join(root, relative);
+    return !nestedRoots.some((nested) => filesystemPath.contains(nested, absolute));
+  };
+}
+
+export class ProjectPublishService {
+  private readonly store: PublishStore;
+  private readonly transport: PublishTransport;
+  private readonly previews = new Map<string, ReviewedPreview>();
+  private readonly activeJobs = new Map<string, ActivePublishJob>();
+
+  constructor(private readonly options: ProjectPublishServiceOptions) {
+    this.store = new PublishStore(options.directory);
+    this.transport = options.transport ?? new HostedPublishTransport();
+  }
+
+  private currentSession() {
+    return this.options.session ? this.options.session() : getHostedAccountSession();
+  }
+
+  private currentEpoch(): string {
+    return this.options.accountEpoch ? this.options.accountEpoch() : syncAccountEpoch();
+  }
+
+  private requireAccount(): { userId: string; email: string; epoch: string } {
+    if (!this.options.enabled) throw new PublishError("publish-disabled");
+    const session = this.currentSession();
+    if (!session?.userId) throw new PublishError("auth");
+    return {
+      userId: session.userId,
+      email: session.email ?? session.userId,
+      epoch: this.currentEpoch(),
+    };
+  }
+
+  private prunePreviews(): void {
+    const now = Date.now();
+    for (const [key, preview] of this.previews) {
+      if (now - preview.createdAt > PREVIEW_TTL_MS) this.previews.delete(key);
+    }
+    while (this.previews.size > MAX_CACHED_PREVIEWS) {
+      const oldest = this.previews.keys().next().value;
+      if (oldest) this.previews.delete(oldest);
+      else break;
+    }
+  }
+
+  accountChanged(): void {
+    for (const job of this.activeJobs.values()) job.controller.abort();
+    this.activeJobs.clear();
+    this.previews.clear();
+  }
+
+  close(): void {
+    this.accountChanged();
+  }
+
+  async scope(root: string): Promise<string | undefined> {
+    if (!this.options.enabled) return undefined;
+    const session = this.currentSession();
+    const absolute = filesystemPath.absolute(root);
+    let canonical = absolute;
+    let targetKey = "none";
+    try {
+      const identity = await withinIoBudget(identifyRootAsync(absolute));
+      canonical = identity.canonical;
+      if (session?.userId) {
+        const target = this.store.findByRoot(session.userId, identity);
+        if (target) targetKey = `${target.publicationId}:${target.releaseId}`;
+      }
+    } catch {
+      /* Fall back to absolute path in scope token when directory probe fails. */
+    }
+    return [session?.userId ?? "signed-out", this.currentEpoch(), canonical, targetKey].join("|");
+  }
+
+  private async detectChanges(
+    identity: RootIdentity,
+    manifest: readonly PublishedManifestEntry[],
+  ): Promise<{ hasChanges: boolean; counts: PublishDiffCountsWire }> {
+    const nestedRoots = await resolveNestedRoots(identity, this.options.configuredRoots());
+    const permitted = makeNestedFilter(identity.root, nestedRoots);
+    const prevMap = new Map(manifest.map((entry) => [entry.path, entry]));
+    const seen = new Set<string>();
+    let added = 0;
+    let modified = 0;
+    let unchanged = 0;
+
+    for await (const entry of discoverFiles(identity, { profile: "publish", permitted })) {
+      if (entry.kind !== "file") continue;
+      const key = wirePath(entry.relative, "publish");
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const previous = prevMap.get(key);
+      const absolute = filesystemPath.join(identity.root, entry.relative);
+      let stat: fs.BigIntStats;
+      try {
+        stat = await fs.promises.lstat(absolute, { bigint: true });
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || stat.nlink !== 1n || stat.size > BigInt(MAX_CLOUD_UPLOAD_FILE_BYTES))
+        continue;
+      if (stat.size > 0n && stat.blocks === 0n) continue;
+
+      if (!previous) {
+        added += 1;
+        continue;
+      }
+      prevMap.delete(key);
+      if (Number(stat.size) !== previous.size) {
+        modified += 1;
+        continue;
+      }
+      const mtimeMs = Math.floor(Number(stat.mtimeNs / 1_000_000n));
+      if (mtimeMs === previous.mtimeMs) {
+        unchanged += 1;
+        continue;
+      }
+      try {
+        const stable = await readStableFile(identity, entry.relative, MAX_CLOUD_UPLOAD_FILE_BYTES);
+        if (stable && stable.digest === previous.sha256) unchanged += 1;
+        else modified += 1;
+      } catch {
+        modified += 1;
+      }
+    }
+
+    const removed = prevMap.size;
+    return {
+      hasChanges: added > 0 || modified > 0 || removed > 0,
+      counts: { added, modified, removed, unchanged },
+    };
+  }
+
+  async status(
+    root: string,
+    options: { checkChanges?: boolean } = {},
+  ): Promise<PublishStatusWire> {
+    if (!this.options.enabled) return { available: false };
+    const session = this.currentSession();
+    const absolute = filesystemPath.absolute(root);
+    const currentScope = await this.scope(absolute);
+    if (!session?.userId) {
+      return {
+        available: true,
+        scope: currentScope,
+        root: absolute,
+        target: null,
+        activeJob: null,
+      };
+    }
+
+    let identity: RootIdentity;
+    try {
+      identity = await withinIoBudget(identifyRootAsync(absolute));
+    } catch {
+      return {
+        available: true,
+        scope: currentScope,
+        account: session.email ?? session.userId,
+        root: absolute,
+        target: null,
+        activeJob: null,
+      };
+    }
+
+    const target = this.store.findByRoot(session.userId, identity);
+    const job = this.activeJobs.get(identity.canonical);
+    const activeJob =
+      job && job.account === session.userId && job.epoch === this.currentEpoch()
+        ? { jobId: job.jobId, progress: { ...job.progress } }
+        : null;
+
+    let targetView: PublishStatusWire["target"] = null;
+    if (target) {
+      let hasUnpublishedChanges = false;
+      let changedCounts: PublishDiffCountsWire | undefined;
+      if (options.checkChanges) {
+        const diff = await this.detectChanges(identity, target.manifest);
+        hasUnpublishedChanges = diff.hasChanges;
+        changedCounts = diff.counts;
+      }
+      targetView = {
+        publicationId: target.publicationId,
+        slug: target.slug,
+        url: target.url,
+        title: target.title,
+        releaseId: target.releaseId,
+        releaseNumber: target.releaseNumber,
+        fileCount: target.fileCount,
+        storageBytes: target.storageBytes,
+        publishedAt: target.publishedAt,
+        hasUnpublishedChanges,
+        ...(changedCounts ? { changedCounts } : {}),
+      };
+    }
+
+    return {
+      available: true,
+      scope: currentScope,
+      account: session.email ?? session.userId,
+      root: absolute,
+      target: targetView,
+      activeJob,
+    };
+  }
+
+  async preview(root: string): Promise<PublishPreviewWire> {
+    const { userId, email, epoch } = this.requireAccount();
+    const absolute = filesystemPath.absolute(root);
+    const identity = await withinIoBudget(identifyRootAsync(absolute));
+    if (this.activeJobs.has(identity.canonical)) throw new PublishError("publish-in-progress");
+
+    const signal = AbortSignal.timeout(30_000);
+    const remote = await this.transport.listPublications(userId, signal);
+    if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
+      throw new PublishError("auth");
+
+    const localTarget = this.store.findByRoot(userId, identity);
+    const remoteExisting = localTarget
+      ? remote.publications.find((pub) => pub.id === localTarget.publicationId)
+      : undefined;
+    const existingTarget = remoteExisting ? localTarget : undefined;
+    if (localTarget && !remoteExisting) {
+      this.store.removeByPublication(userId, localTarget.publicationId);
+    }
+
+    const nestedRoots = await resolveNestedRoots(identity, this.options.configuredRoots());
+    const permitted = makeNestedFilter(identity.root, nestedRoots);
+    const files: ScannedPublishFile[] = [];
+    const seenPaths = new Set<string>();
+    const skips: Array<{ path: string; reason: string }> = [];
+    let skippedCount = 0;
+
+    const recordSkip = (skipPath: string, reason: string) => {
+      skippedCount += 1;
+      if (skips.length < MAX_PREVIEW_SKIPS) skips.push({ path: skipPath, reason });
+    };
+
+    for await (const entry of discoverFiles(identity, { profile: "publish", permitted })) {
+      if (entry.kind === "skipped") {
+        recordSkip(entry.relative, entry.reason ?? "excluded");
+        continue;
+      }
+      if (entry.kind === "unavailable") {
+        if (entry.relative) recordSkip(entry.relative, "unavailable");
+        continue;
+      }
+      if (entry.kind !== "file") continue;
+
+      const normalized = wirePath(entry.relative, "publish");
+      if (seenPaths.has(normalized)) {
+        recordSkip(entry.relative, "duplicate-path");
+        continue;
+      }
+      try {
+        const stable = await readStableFile(identity, entry.relative, MAX_CLOUD_UPLOAD_FILE_BYTES);
+        if (!stable) continue;
+        const stat = await fs.promises.lstat(
+          filesystemPath.join(identity.root, entry.relative),
+          { bigint: true },
+        );
+        seenPaths.add(normalized);
+        files.push({
+          path: normalized,
+          nativePath: entry.relative,
+          sha256: stable.digest,
+          size: stable.bytes.byteLength,
+          mtimeMs: Math.floor(Number(stat.mtimeNs / 1_000_000n)),
+        });
+      } catch (error) {
+        if (error instanceof CloudFileUnavailableError) {
+          recordSkip(entry.relative, error.reason);
+        } else {
+          recordSkip(entry.relative, "unavailable");
+        }
+      }
+    }
+
+    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    const previousManifest = existingTarget?.manifest ?? [];
+    const diff = computeDiff(files, previousManifest);
+
+    // Estimate new/changed blobs that will need uploading (deduplicated by sha256).
+    const existingDigests = new Set(previousManifest.map((item) => item.sha256));
+    const uploadBlobs = new Map<string, number>();
+    for (const file of files) {
+      if (!existingDigests.has(file.sha256) && !uploadBlobs.has(file.sha256)) {
+        uploadBlobs.set(file.sha256, file.size);
+      }
+    }
+    const uploadFileCount = uploadBlobs.size;
+    let uploadBytes = 0;
+    for (const bytes of uploadBlobs.values()) uploadBytes += bytes;
+
+    const prevBytes = existingTarget ? existingTarget.storageBytes : 0;
+    const prevFiles = existingTarget ? existingTarget.fileCount : 0;
+    const { projected, exceeded } = projectUsage(
+      remote.usage,
+      !existingTarget,
+      files.length - prevFiles,
+      totalBytes - prevBytes,
+    );
+
+    const previewId = randomUUID();
+    const defaultTitle = path.basename(identity.root) || "Project";
+    this.prunePreviews();
+    this.previews.set(previewId, {
+      previewId,
+      account: userId,
+      epoch,
+      identity,
+      defaultTitle,
+      files,
+      existingTarget,
+      createOperationId: randomUUID(),
+      releaseOperationId: randomUUID(),
+      exceeded,
+      createdAt: Date.now(),
+    });
+
+    return {
+      previewId,
+      account: email,
+      root: absolute,
+      defaultTitle,
+      ...(remoteExisting
+        ? {
+            existingPublication: {
+              id: remoteExisting.id,
+              slug: remoteExisting.slug,
+              url: remoteExisting.url,
+              title: remoteExisting.title,
+              releaseNumber: remoteExisting.activeReleaseNumber,
+            },
+          }
+        : {}),
+      fileCount: files.length,
+      totalBytes,
+      uploadFileCount,
+      uploadBytes,
+      skippedCount,
+      skips,
+      diff,
+      usage: remote.usage,
+      projectedUsage: projected,
+      ...(exceeded.length ? { exceeded } : {}),
+    };
+  }
+
+  async publish(
+    root: string,
+    previewId: string,
+    title?: string,
+  ): Promise<PublishExecuteResponseWire> {
+    const { userId, epoch } = this.requireAccount();
+    const absolute = filesystemPath.absolute(root);
+    const identity = await withinIoBudget(identifyRootAsync(absolute));
+
+    this.prunePreviews();
+    const reviewed = this.previews.get(previewId);
+    if (
+      !reviewed ||
+      reviewed.account !== userId ||
+      reviewed.epoch !== epoch ||
+      reviewed.identity.canonical !== identity.canonical ||
+      reviewed.identity.physical !== identity.physical
+    )
+      throw new PublishError("preview-expired");
+
+    if (reviewed.files.length === 0) throw new PublishError("empty-project");
+    if (reviewed.exceeded.length > 0) {
+      throw new PublishError("publish_quota_exceeded", reviewed.exceeded);
+    }
+    if (this.activeJobs.has(identity.canonical)) throw new PublishError("publish-in-progress");
+
+    const cleanTitle = (title ?? reviewed.defaultTitle).trim() || reviewed.defaultTitle;
+
+    const controller = new AbortController();
+    const job: ActivePublishJob = {
+      jobId: randomUUID(),
+      account: userId,
+      epoch,
+      controller,
+      progress: {
+        phase: "preparing",
+        filesUploaded: 0,
+        totalUploads: 0,
+        bytesUploaded: 0,
+        totalUploadBytes: 0,
+      },
+    };
+    this.activeJobs.set(identity.canonical, job);
+
+    try {
+      const signal = controller.signal;
+      let publicationId = reviewed.existingTarget?.publicationId ?? reviewed.createdPublicationId;
+      if (!publicationId) {
+        const created = await this.transport.createPublication(
+          userId,
+          cleanTitle,
+          reviewed.createOperationId,
+          signal,
+        );
+        publicationId = created.id;
+        reviewed.createdPublicationId = created.id;
+      }
+      signal.throwIfAborted();
+
+      // Deduplicate blobs by content digest before negotiating uploads.
+      const blobToFile = new Map<string, ScannedPublishFile>();
+      for (const file of reviewed.files) {
+        if (!blobToFile.has(file.sha256)) blobToFile.set(file.sha256, file);
+      }
+      const uniqueBlobs = [...blobToFile.values()].map((file) => ({
+        sha256: file.sha256,
+        size: file.size,
+      }));
+
+      const toUpload: Array<{ sha256: string; put: Extract<Awaited<ReturnType<PublishTransport["negotiateUploads"]>>[number], { reused: false }>["put"] }> = [];
+      for (let i = 0; i < uniqueBlobs.length; i += UPLOAD_NEGOTIATE_BATCH) {
+        const batch = uniqueBlobs.slice(i, i + UPLOAD_NEGOTIATE_BATCH);
+        const negotiated = await this.transport.negotiateUploads(
+          userId,
+          publicationId,
+          batch,
+          signal,
+        );
+        for (const item of negotiated) {
+          if (!item.reused) toUpload.push({ sha256: item.sha256, put: item.put });
+        }
+      }
+
+      job.progress = {
+        phase: "uploading",
+        filesUploaded: 0,
+        totalUploads: toUpload.length,
+        bytesUploaded: 0,
+        totalUploadBytes: toUpload.reduce(
+          (sum, item) => sum + (blobToFile.get(item.sha256)?.size ?? 0),
+          0,
+        ),
+      };
+
+      // Upload missing blobs with bounded concurrency; verify local bytes match reviewed digest.
+      let cursor = 0;
+      const uploadOne = async () => {
+        while (cursor < toUpload.length) {
+          const item = toUpload[cursor++]!;
+          signal.throwIfAborted();
+          const sourceFile = blobToFile.get(item.sha256);
+          if (!sourceFile) throw new PublishError("invalid-upload");
+          const stable = await readStableFile(
+            identity,
+            sourceFile.nativePath,
+            MAX_CLOUD_UPLOAD_FILE_BYTES,
+          );
+          if (!stable || stable.digest !== sourceFile.sha256) {
+            throw new PublishError("source-changed");
+          }
+
+          let put = item.put;
+          let uploaded = false;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const outcome = await this.transport.uploadBlob(
+              userId,
+              put,
+              sourceFile.sha256,
+              stable.bytes,
+              signal,
+            );
+            if (outcome === "uploaded") {
+              uploaded = true;
+              break;
+            }
+            const refreshed = await this.transport.negotiateUploads(
+              userId,
+              publicationId!,
+              [{ sha256: sourceFile.sha256, size: sourceFile.size }],
+              signal,
+            );
+            const first = refreshed[0];
+            if (!first) throw new PublishError("invalid-upload");
+            if (first.reused) {
+              uploaded = true;
+              break;
+            }
+            put = first.put;
+          }
+          if (!uploaded) throw new PublishError("link-expired");
+
+          job.progress = {
+            ...job.progress,
+            filesUploaded: job.progress.filesUploaded + 1,
+            bytesUploaded: job.progress.bytesUploaded + sourceFile.size,
+          };
+        }
+      };
+
+      const workers = Array.from(
+        { length: Math.min(UPLOAD_CONCURRENCY, Math.max(1, toUpload.length)) },
+        () => uploadOne(),
+      );
+      await Promise.all(workers);
+
+      signal.throwIfAborted();
+      job.progress = { ...job.progress, phase: "committing" };
+
+      const result = await this.transport.commitRelease(
+        userId,
+        publicationId,
+        {
+          operationId: reviewed.releaseOperationId,
+          title: cleanTitle,
+          files: reviewed.files.map((file) => ({
+            path: file.path,
+            sha256: file.sha256,
+            size: file.size,
+          })),
+        },
+        signal,
+      );
+
+      if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
+        throw new PublishError("auth");
+
+      const record: PublishTargetRecord = {
+        account: userId,
+        root: identity.root,
+        canonical: identity.canonical,
+        physical: identity.physical,
+        publicationId: result.publication.id,
+        slug: result.publication.slug,
+        url: result.publication.url,
+        title: result.publication.title,
+        releaseId: result.release.id,
+        releaseNumber: result.release.number,
+        fileCount: result.release.fileCount,
+        storageBytes: Number(result.release.storageBytes),
+        publishedAt: result.release.publishedAt,
+        manifest: reviewed.files.map((file) => ({
+          path: file.path,
+          sha256: file.sha256,
+          size: file.size,
+          mtimeMs: file.mtimeMs,
+        })),
+      };
+      this.store.upsert(record);
+      this.previews.delete(previewId);
+      return result;
+    } catch (failure) {
+      if (controller.signal.aborted) throw new PublishError("cancelled");
+      throw failure;
+    } finally {
+      if (this.activeJobs.get(identity.canonical) === job) {
+        this.activeJobs.delete(identity.canonical);
+      }
+    }
+  }
+
+  async cancel(root: string): Promise<{ cancelled: boolean }> {
+    const { userId } = this.requireAccount();
+    const absolute = filesystemPath.absolute(root);
+    const identity = await withinIoBudget(identifyRootAsync(absolute));
+    const job = this.activeJobs.get(identity.canonical);
+    if (!job || job.account !== userId) return { cancelled: false };
+    job.controller.abort();
+    return { cancelled: true };
+  }
+
+  async unpublishProject(root: string): Promise<void> {
+    const { userId } = this.requireAccount();
+    const absolute = filesystemPath.absolute(root);
+    const identity = await withinIoBudget(identifyRootAsync(absolute));
+    if (this.activeJobs.has(identity.canonical)) throw new PublishError("publish-in-progress");
+    const target = this.store.findByRoot(userId, identity);
+    if (!target) throw new PublishError("not-published");
+    await this.transport.unpublish(
+      userId,
+      target.publicationId,
+      target.releaseId,
+      AbortSignal.timeout(30_000),
+    );
+    this.store.removeByPublication(userId, target.publicationId);
+  }
+
+  async unpublishById(publicationId: string, expectedReleaseId?: string): Promise<void> {
+    const { userId } = this.requireAccount();
+    const existing = this.store.findByPublication(userId, publicationId);
+    if (existing && this.activeJobs.has(existing.canonical)) {
+      throw new PublishError("publish-in-progress");
+    }
+    await this.transport.unpublish(
+      userId,
+      publicationId,
+      expectedReleaseId,
+      AbortSignal.timeout(30_000),
+    );
+    this.store.removeByPublication(userId, publicationId);
+  }
+
+  async listPublications(): Promise<PublishListResponseWire> {
+    const { userId } = this.requireAccount();
+    const remote = await this.transport.listPublications(userId, AbortSignal.timeout(30_000));
+    const localTargets = this.store.listForAccount(userId);
+    const byPubId = new Map(localTargets.map((record) => [record.publicationId, record]));
+    return {
+      publications: remote.publications.map((pub) => {
+        const local = byPubId.get(pub.id);
+        return {
+          ...pub,
+          ...(local ? { boundRoot: local.root } : {}),
+        };
+      }),
+      usage: remote.usage,
+    };
+  }
+}

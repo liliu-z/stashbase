@@ -46,6 +46,12 @@ import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions } from './conversion.ts';
 import { flushDerivedManifestSync } from './derived-store.ts';
+import { appDataRoot } from './local-data.ts';
+import { readAppConfigStrict } from './app-config.ts';
+import { onCloudAccountChanged } from './cloud-upload/account-events.ts';
+import { LocalMockPublishTransport } from './publish/local-mock-transport.ts';
+import { ProjectPublishService } from './publish/service.ts';
+import { mountPublishRoutes } from './routes/publish.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
@@ -138,6 +144,21 @@ const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
 ensureFolderHome();
+
+const publishMockTransport =
+  process.env.STASHBASE_PUBLISH_MOCK === '1'
+    ? new LocalMockPublishTransport(
+        path.join(appDataRoot(), 'publish', 'mock-cloud'),
+        `http://127.0.0.1:${PORT}`,
+      )
+    : undefined;
+const projectPublish = new ProjectPublishService({
+  enabled: process.env.STASHBASE_PUBLISH_BETA === '1' || Boolean(publishMockTransport),
+  directory: path.join(appDataRoot(), 'publish'),
+  configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
+  ...(publishMockTransport ? { transport: publishMockTransport } : {}),
+});
+onCloudAccountChanged(() => projectPublish.accountChanged());
 
 const app = express();
 const mcpHttpService = createMcpHttpService({ webPort: PORT });
@@ -342,6 +363,7 @@ app.use([
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
+mountPublishRoutes(app, projectPublish, publishMockTransport);
 mountPreferenceRoutes(app);
 mountSpeechRoutes(app);
 mountTelemetryRoutes(app);
@@ -634,6 +656,7 @@ async function shutdown(reason: string): Promise<void> {
   try {
     await runShutdownCleanup({
       closeSpeech,
+      closePublish: () => { projectPublish.close(); },
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopPiRuntime(), closeAgentProcesses()]); },
