@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { notifyCloudAccountChanged } from './cloud-upload/account-events.ts';
 import { logger } from './log.ts';
 import { HttpError } from './http-error.ts';
 import { isWindowsRenameLockError, writeFileAtomic } from './atomic-write.ts';
@@ -309,6 +310,7 @@ export function setHostedAccountSession(session: HostedAccountSession | undefine
     if (cfg.account && Object.keys(cfg.account).length === 0) delete cfg.account;
   }
   writeAppConfigStrict(cfg);
+  notifyCloudAccountChanged(session?.userId, cfg.syncAccountEpoch ?? 'uninitialized');
 }
 
 export { normalizeAppearancePreferences };

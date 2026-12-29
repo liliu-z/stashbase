@@ -19,6 +19,7 @@ detailed boundary sections:
 | **03 Preparation & Retrieval** | `renderer/src/features/preparation/`, `renderer/src/features/retrieval/`, `python/` | [Preparation & Retrieval](#preparation-and-retrieval) | File discovery, encoding/HTML/PDF edge cases, search-to-open line accuracy, staleness |
 | **04 Projects** | `renderer/src/features/workspace/`, `renderer/src/features/templates/`, folder/starter modules | [Project Scope](#project-scope-and-paths), [Import Publication](#import-publication), [Templates](#templates) | Project isolation, switching mid-flight, import rollback, symlink/path confinement, module assembly |
 | **05 Account & Settings** | `renderer/src/features/settings/`, credential/account/telemetry modules | [Credentials & Access](#credentials-and-external-access), [Usage Statistics](#usage-statistics), [Bug Report](#bug-report) | Auth recovery, config scope, secret redaction, offline/failed probes |
+| **Cloud Upload & Publish** | `server/cloud-upload/`, `server/publish/`, `renderer/src/features/publish/` | [Project Publish](#project-publish) | Shared upload policy/discovery/transport, atomic release switch, unpublished-change detection, clean user folders |
 | **06 Desktop & Infrastructure** | `electron/`, `renderer/src/app/`, `renderer/src/features/updates/`, `shared/`, `scripts/` | [Runtime Ownership](#runtime-ownership), [Native Lifecycle](#native-lifecycle-and-updates), [Renderer Boundaries](#renderer-boundaries) | Multi-window races, IPC authorization, shutdown cleanup, update handoff |
 
 ## Runtime Ownership
@@ -92,6 +93,13 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 
 - Durability comes from ordinary versioned autosave and close/project-switch/update save barriers. Merge drafts stay outside autosave until explicitly completed against the reviewed version.
 - Keychain-backed draft journals and Electron `safeStorage` recovery keys are removed by product decision (never read, created, or migrated). Process crashes or full shell remounts can lose unsaved edits not yet written to source.
+
+### Project Publish
+
+`server/publish/` owns the disabled-by-default (`STASHBASE_PUBLISH_BETA=1`) one-way snapshot **Publish** capability for open registered projects. It shares only `server/cloud-upload/` (`policy.ts` with `profile: "publish"`, `digest.ts`, `root-identity.ts`, `discovery.ts`, `hosted-client.ts`) and stays strictly decoupled from two-way sync modules (enforced by `dependency-cruiser.host.config.cjs`).
+
+- **One-way versioned releases with fixed URLs:** each published project maps to one `Publication` with a fixed link (`Anyone with the link`, read-only). Every explicit `Publish` / `Publish update` scans the project under `profile: "publish"` (excluding `AGENTS.md`, `CLAUDE.md`, hidden/credential paths, build directories, nested registered projects, symlinks, placeholders, and files over 50 MB), negotiates SHA-256 deduplicated blob uploads via `/v1/publications/:id/uploads`, uploads only missing blobs after verifying disk bytes still match the reviewed digest, and commits a new immutable `Release` via `/v1/publications/:id/releases` so the public URL switches atomically to the latest version while retiring the prior release and unreferenced blobs.
+- **Zero background sync & clean user folders:** `server/publish/store.ts` persists lightweight `PublishTargetRecord` entries (including the last published manifest) atomically under `<appData>/publish/` scoped by account—never writing hidden metadata into user folders. Unpublished-change detection runs on demand when checking status without background watchers or pull loops.
 
 ## Preparation and Retrieval
 
