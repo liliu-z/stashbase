@@ -112,12 +112,20 @@ function createWireHarness(onConnect: (socket: WireSocketRecord) => void) {
           return readyState;
         },
         addEventListener(type, listener) {
-          if (type === 'message') messageListeners.add(listener as (event: { data: unknown }) => void);
-          else closeListeners.add(listener as (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => void);
+          if (type === 'message')
+            messageListeners.add(listener as (event: { data: unknown }) => void);
+          else
+            closeListeners.add(
+              listener as (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => void,
+            );
         },
         removeEventListener(type, listener) {
-          if (type === 'message') messageListeners.delete(listener as (event: { data: unknown }) => void);
-          else closeListeners.delete(listener as (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => void);
+          if (type === 'message')
+            messageListeners.delete(listener as (event: { data: unknown }) => void);
+          else
+            closeListeners.delete(
+              listener as (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => void,
+            );
         },
         send(raw) {
           const parsed = agentClientEventSchema.parse(JSON.parse(raw));
@@ -126,7 +134,11 @@ function createWireHarness(onConnect: (socket: WireSocketRecord) => void) {
             queueMicrotask(() => {
               if (readyState !== 1) return;
               record.emitServer({ t: 'turn-start' });
-              record.emitServer({ t: 'session-id', id: record.resume ?? 'persisted-chat', resumable: true });
+              record.emitServer({
+                t: 'session-id',
+                id: record.resume ?? 'persisted-chat',
+                resumable: true,
+              });
               record.emitServer({ t: 'text', delta: `Reply to: ${parsed.text}` });
               record.emitServer({ t: 'turn-end', isError: false });
             });
@@ -175,7 +187,12 @@ describe('renderer full-wire agent session conformance', () => {
       sock.emitServer({
         t: 'models',
         models: [
-          { id: 'sonnet', label: 'Sonnet', defaultEffort: 'high', supportedEfforts: ['low', 'high'] },
+          {
+            id: 'sonnet',
+            label: 'Sonnet',
+            defaultEffort: 'high',
+            supportedEfforts: ['low', 'high'],
+          },
           { id: 'haiku', label: 'Haiku', defaultEffort: 'medium', supportedEfforts: ['medium'] },
         ],
         activeModel: sock.model ?? 'sonnet',
@@ -243,7 +260,12 @@ describe('renderer full-wire agent session conformance', () => {
         sock.emitServer({
           t: 'models',
           models: [
-            { id: 'm1', label: 'Model 1', defaultEffort: 'high', supportedEfforts: ['low', 'high'] },
+            {
+              id: 'm1',
+              label: 'Model 1',
+              defaultEffort: 'high',
+              supportedEfforts: ['low', 'high'],
+            },
             { id: 'm2', label: 'Model 2', defaultEffort: 'medium', supportedEfforts: ['medium'] },
           ],
           activeModel: sock.model ?? 'm1',
@@ -282,7 +304,8 @@ describe('renderer full-wire agent session conformance', () => {
           runtime.setAccessMode(rand() < 0.5 ? 'auto' : 'turbo');
         } else if (roll < 0.75) {
           const result = await runtime.sendPrompt(`Turn ${step}`);
-          if (!result.ok) violations.push(`${agent}#${step}: sendPrompt refused (${result.reason})`);
+          if (!result.ok)
+            violations.push(`${agent}#${step}: sendPrompt refused (${result.reason})`);
           if (!sentTurn) {
             sentTurn = true;
             socketsBeforeFirstTurn = h.sockets.length;
@@ -292,7 +315,9 @@ describe('renderer full-wire agent session conformance', () => {
           runtime.reconnect();
           await flushMicrotasks();
         } else {
-          h.sockets.at(-1)?.closeFromServer(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason, true);
+          h.sockets
+            .at(-1)
+            ?.closeFromServer(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason, true);
           await flushMicrotasks();
           runtime.reconnect();
           await flushMicrotasks();
@@ -301,13 +326,19 @@ describe('renderer full-wire agent session conformance', () => {
         const latest = h.sockets.at(-1);
         if (!sentTurn && latest?.resume !== null) {
           violations.push(`${agent}#${step}: pre-turn socket sent resume=${latest?.resume}`);
-        } else if (sentTurn && latest && h.sockets.length > socketsBeforeFirstTurn && latest.resume !== 'persisted-chat') {
+        } else if (
+          sentTurn &&
+          latest &&
+          h.sockets.length > socketsBeforeFirstTurn &&
+          latest.resume !== 'persisted-chat'
+        ) {
           violations.push(`${agent}#${step}: post-turn socket sent resume=${latest.resume}`);
         }
       }
 
       if (runtime.store.getState().draftLocked) violations.push(`${agent}: draftLocked wedged`);
-      if (h.reportError.mock.calls.length > 0) violations.push(`${agent}: unexpected client reportError`);
+      if (h.reportError.mock.calls.length > 0)
+        violations.push(`${agent}: unexpected client reportError`);
       runtime.dispose();
     }
 
