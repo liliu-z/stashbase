@@ -86,6 +86,8 @@ export interface FileTreeProps {
   mutateSources?:
     | ((entry: WorkspaceEntry, operation: () => Promise<string | null>) => Promise<boolean>)
     | undefined;
+  /** Disables mutations, drag-and-drop, and context menus for read-only snapshots. */
+  readOnly?: boolean | undefined;
   revealLabel: string;
   /** Keyed by folder-relative file path. */
   rowMarkers?: Readonly<Record<string, FileTreeRowMarker>> | undefined;
@@ -103,6 +105,7 @@ export function FileTree({
   onScopeLost,
   onSlowLoadingNotice,
   mutateSources,
+  readOnly = false,
   revealLabel,
   rowMarkers,
   runtime,
@@ -205,6 +208,7 @@ export function FileTree({
     focus,
     onOpenSource,
     operations,
+    readOnly,
     renderedRows,
     reveal,
     runtime,
@@ -302,6 +306,7 @@ export function FileTree({
         onKeyDown={rowCallbacks.onKeyDown}
         onOpenMenu={rowCallbacks.onOpenMenu}
         onRename={rowCallbacks.onRename}
+        readOnly={readOnly}
         registerRow={registerRow}
         revealLabel={revealLabel}
         row={row}
@@ -339,6 +344,58 @@ export function FileTree({
       );
     });
 
+  const treeBody = (
+    <>
+      {files.isError && (
+        <FileTreeUnavailable error={files.error} onRetry={() => void files.refetch()} />
+      )}
+      {items.length === 0 ? (
+        <p className="px-2 py-4 text-caption leading-relaxed text-muted-foreground">
+          This folder has no visible files yet.
+        </p>
+      ) : (
+        <div
+          aria-label="Files"
+          className="relative"
+          onMouseEnter={() => {
+            if (!touchPrimary) proximityHandlers.onMouseEnter();
+          }}
+          onMouseLeave={proximityHandlers.onMouseLeave}
+          onMouseMove={(event) => {
+            if (!touchPrimary) proximityHandlers.onMouseMove(event);
+          }}
+          ref={treeElement}
+          role="tree"
+          tabIndex={-1}
+        >
+          <TreeHighlights
+            className={shape.bg}
+            drop={readOnly ? null : dropRect}
+            hover={activeRect}
+            hoverKey={sessionRef.current}
+            reduceMotion={reduceMotion}
+          />
+
+          {renderNodes(nodes)}
+        </div>
+      )}
+
+      {page.more > 0 && (
+        <Button className="mt-1 w-full justify-start" onClick={page.showMore} variant="ghost">
+          Show {page.more} more
+        </Button>
+      )}
+    </>
+  );
+
+  if (readOnly) {
+    return (
+      <section aria-label="Files" className="min-w-0 px-2 pb-2" ref={sectionElement}>
+        {treeBody}
+      </section>
+    );
+  }
+
   return (
     <FileTreeMenu
       actions={{
@@ -365,45 +422,7 @@ export function FileTree({
       resolveTarget={(event) => menuTarget(rowAtTarget(renderedRows, event.target))}
       revealLabel={revealLabel}
     >
-      {files.isError && (
-        <FileTreeUnavailable error={files.error} onRetry={() => void files.refetch()} />
-      )}
-      {items.length === 0 ? (
-        <p className="px-2 py-4 text-caption leading-relaxed text-muted-foreground">
-          This folder has no visible files yet.
-        </p>
-      ) : (
-        <div
-          aria-label="Files"
-          className="relative"
-          onMouseEnter={() => {
-            if (!touchPrimary) proximityHandlers.onMouseEnter();
-          }}
-          onMouseLeave={proximityHandlers.onMouseLeave}
-          onMouseMove={(event) => {
-            if (!touchPrimary) proximityHandlers.onMouseMove(event);
-          }}
-          ref={treeElement}
-          role="tree"
-          tabIndex={-1}
-        >
-          <TreeHighlights
-            className={shape.bg}
-            drop={dropRect}
-            hover={activeRect}
-            hoverKey={sessionRef.current}
-            reduceMotion={reduceMotion}
-          />
-
-          {renderNodes(nodes)}
-        </div>
-      )}
-
-      {page.more > 0 && (
-        <Button className="mt-1 w-full justify-start" onClick={page.showMore} variant="ghost">
-          Show {page.more} more
-        </Button>
-      )}
+      {treeBody}
 
       <FileTreeStatusFooter
         clipboardRefused={clipboard.refused}

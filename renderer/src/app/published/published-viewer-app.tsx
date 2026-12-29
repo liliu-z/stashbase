@@ -6,7 +6,7 @@
  * manifest + raw-blob adapter, paired with a visitor sign-in gated Chat pane.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, Link2, Maximize2, Minimize2 } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentDocumentWorkspace } from '@/app/composition/layout/agent-document-workspace';
@@ -32,6 +32,7 @@ import { AppearanceMenu } from '@/features/settings/public';
 import { AGENT_PANE_WIDTH } from '@/features/workspace/public';
 import { useIcon } from '@/lib/icon-context';
 import { SizeProvider } from '@/lib/size-context';
+import { AGENT_ICONS } from '@/shared/brand/agent-icons';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
@@ -40,71 +41,60 @@ import '@/app/shell.css';
 import { createPublishedAppearanceAdapter } from './published-appearance';
 import { PublishedChatPane } from './published-chat-pane';
 import { PublishedSidebar } from './published-sidebar';
+import { downloadPublishedZipInBrowser } from './published-zip';
 import {
   PUBLISHED_FOLDER_SCOPE,
   PUBLISHED_READONLY_ACTIVE_SCOPE,
   type PublishedManifest,
 } from './types';
 
+const STASHBASE_HOME_URL = 'https://stashbase.ai';
+const StashBaseIcon = AGENT_ICONS.stashbase;
+
+function isHiddenPath(filePath: string): boolean {
+  return filePath.split('/').some((part) => part.startsWith('.'));
+}
+
 function pickDefaultFile(files: readonly PublishedManifestFile[]): PublishedManifestFile | null {
-  if (files.length === 0) return null;
-  const byLower = new Map(files.map((file) => [file.path.toLowerCase(), file]));
-  for (const name of ['readme.md', 'index.md', 'index.html', 'index.htm']) {
+  const visible = files.filter((file) => !isHiddenPath(file.path));
+  if (visible.length === 0) return null;
+  const byLower = new Map(visible.map((file) => [file.path.toLowerCase(), file]));
+  for (const name of ['index.html', 'index.htm', 'readme.md', 'index.md']) {
     const match = byLower.get(name);
     if (match) return match;
   }
-  const mdFiles = files
+  const mdFiles = visible
     .filter((file) => /\.(md|markdown)$/iu.test(file.path))
     .toSorted((a, b) => {
       const depthDiff = a.path.split('/').length - b.path.split('/').length;
       return depthDiff !== 0 ? depthDiff : a.path.localeCompare(b.path, undefined, { numeric: true });
     });
-  return mdFiles[0] ?? files[0] ?? null;
+  return mdFiles[0] ?? visible[0] ?? null;
 }
 
 function sourceFor(filePath: string): SourceReference {
   return { folderPath: PUBLISHED_FOLDER_SCOPE, path: filePath };
 }
 
-function isHtmlPath(filePath: string | null): boolean {
-  return filePath !== null && /\.(html|htm)$/iu.test(filePath);
-}
-
 interface PublishedTitlebarProps {
-  activePath: string | null;
   chatPaneOpen: boolean;
+  downloadingZip: boolean;
   documents: DocumentTabsRuntime;
-  fullscreen: boolean;
+  onDownloadZip(): void;
   onToggleChatPane(): void;
-  onToggleFullscreen(): void;
-  zipUrl: string;
 }
 
 function PublishedTitlebar({
-  activePath,
   chatPaneOpen,
+  downloadingZip,
   documents,
-  fullscreen,
+  onDownloadZip,
   onToggleChatPane,
-  onToggleFullscreen,
-  zipUrl,
 }: PublishedTitlebarProps) {
   const PanelRight = useIcon('panel-right');
   const { isMobile, open } = useSidebar();
   const showsTrigger = isMobile || !open;
-  const [copied, setCopied] = useState(false);
   const chatPaneLabel = chatPaneOpen ? 'Hide chat panel' : 'Show chat panel';
-  const htmlActive = isHtmlPath(activePath);
-
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      /* Clipboard unavailable in restricted contexts. */
-    }
-  };
 
   return (
     <header className="relative flex h-11 shrink-0 items-center border-b border-border px-2">
@@ -124,41 +114,31 @@ function PublishedTitlebar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {htmlActive && (
-          <Tooltip content={fullscreen ? 'Exit fullscreen' : 'Fullscreen preview'} side="bottom">
-            <Button
-              leadingIcon={fullscreen ? Minimize2 : Maximize2}
-              size="compact"
-              variant="ghost"
-              onClick={onToggleFullscreen}
-            >
-              {fullscreen ? 'Exit' : 'Fullscreen'}
-            </Button>
-          </Tooltip>
-        )}
-        <Tooltip content={copied ? 'Copied link' : 'Copy link to current file'} side="bottom">
+        <Tooltip content="Download project (.zip)" side="bottom">
           <Button
-            leadingIcon={copied ? Check : Link2}
-            size="compact"
+            aria-label="Download project (.zip)"
+            disabled={downloadingZip}
+            loading={downloadingZip}
+            size="icon-compact"
             variant="ghost"
-            onClick={() => void copyLink()}
+            onClick={onDownloadZip}
           >
-            {copied ? 'Copied' : 'Copy link'}
+            <Download aria-hidden="true" />
           </Button>
         </Tooltip>
-        <Tooltip content="Download entire project (.zip)" side="bottom">
+        <Tooltip
+          content="StashBase for Desktop — Where your agent can search and work with your files."
+          side="bottom"
+        >
           <Button
-            leadingIcon={Download}
+            leadingIcon={StashBaseIcon}
             size="compact"
-            variant="ghost"
+            variant="tertiary"
             onClick={() => {
-              const link = document.createElement('a');
-              link.href = zipUrl;
-              link.download = '';
-              link.click();
+              window.open(STASHBASE_HOME_URL, '_blank', 'noopener,noreferrer');
             }}
           >
-            Download
+            Download App
           </Button>
         </Tooltip>
         <Tooltip content={chatPaneLabel} side="bottom">
@@ -189,22 +169,23 @@ function PublishedWorkspaceLoaded({
   const [sidebarWidth, setSidebarWidth] = useState(248);
   const [chatPaneOpen, setChatPaneOpen] = useState(true);
   const [chatPaneWidth, setChatPaneWidth] = useState<number>(AGENT_PANE_WIDTH.default);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<{ id: number; text: string } | null>(null);
   const nextQuestionId = useRef(1);
   const nextTabId = useRef(1);
 
   const normalizedBase = baseUrl.replace(/\/+$/, '');
+  const releaseKey = manifest.updatedAt ?? `r${manifest.number ?? 1}`;
   const zipUrl = `${normalizedBase}/__download.zip`;
   const fileSet = useMemo(() => new Set(manifest.files.map((file) => file.path)), [manifest.files]);
   const appearanceApi = useMemo(() => createPublishedAppearanceAdapter(), []);
   const adapters = useMemo(
-    () => createPublishedDocumentAdapters(normalizedBase, manifest.files),
-    [manifest.files, normalizedBase],
+    () => createPublishedDocumentAdapters(normalizedBase, manifest.files, releaseKey),
+    [manifest.files, normalizedBase, releaseKey],
   );
 
   const documents = useScopedRuntime(
-    `${normalizedBase}\u0000${manifest.updatedAt}`,
+    `${normalizedBase}\u0000${releaseKey}`,
     () =>
       createDocumentTabsRuntime({
         api: adapters.source,
@@ -246,16 +227,6 @@ function PublishedWorkspaceLoaded({
       ? `${activePath.split('/').pop() ?? activePath} · ${manifest.title}`
       : `${manifest.title} · StashBase`;
   }, [activePath, documents, manifest.title]);
-
-  // Esc exits HTML fullscreen mode.
-  useEffect(() => {
-    if (!fullscreen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setFullscreen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreen]);
 
   const openFile = useCallback(
     (filePath: string, pin = false) => {
@@ -315,101 +286,94 @@ function PublishedWorkspaceLoaded({
     [appearanceApi],
   );
 
-  const htmlFullscreen = fullscreen && isHtmlPath(activePath);
+  const handleDownloadZip = useCallback(() => {
+    if (manifest.mode === 'local-mock') {
+      const link = document.createElement('a');
+      link.href = zipUrl;
+      link.download = '';
+      link.click();
+      return;
+    }
+    if (downloadingZip) return;
+    setDownloadingZip(true);
+    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files).finally(
+      () => setDownloadingZip(false),
+    );
+  }, [downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
+
   if (!documents) return null;
 
   return (
-    <>
-      <SidebarProvider
-        className="workspace-shell h-svh min-h-0 overflow-hidden bg-surface-1"
-        open={htmlFullscreen ? false : sidebarOpen}
-        persist={false}
-        width={`${sidebarWidth}px`}
-        onOpenChange={setSidebarOpen}
-        onWidthChange={(width) => {
-          const parsed = Number.parseFloat(width);
-          if (Number.isFinite(parsed)) setSidebarWidth(parsed);
-        }}
-      >
-        {!htmlFullscreen && (
-          <PublishedSidebar
-            activePath={activePath}
-            baseUrl={normalizedBase}
-            documents={documents}
-            files={manifest.files}
-            title={manifest.title}
-            updatedAt={manifest.updatedAt}
-            onNavigateSearch={handleNavigateSearch}
-            onOpenFile={openFile}
+    <SidebarProvider
+      className="workspace-shell h-svh min-h-0 overflow-hidden bg-surface-1"
+      open={sidebarOpen}
+      persist={false}
+      width={`${sidebarWidth}px`}
+      onOpenChange={setSidebarOpen}
+      onWidthChange={(width) => {
+        const parsed = Number.parseFloat(width);
+        if (Number.isFinite(parsed)) setSidebarWidth(parsed);
+      }}
+    >
+      <PublishedSidebar
+        activePath={activePath}
+        baseUrl={normalizedBase}
+        documents={documents}
+        files={manifest.files}
+        mode={manifest.mode}
+        title={manifest.title}
+        onNavigateSearch={handleNavigateSearch}
+        onOpenFile={openFile}
+      />
+
+      <SidebarInset className="min-h-0 overflow-hidden">
+        <PublishedTitlebar
+          chatPaneOpen={chatPaneOpen}
+          documents={documents}
+          downloadingZip={downloadingZip}
+          onDownloadZip={handleDownloadZip}
+          onToggleChatPane={() => setChatPaneOpen((open) => !open)}
+        />
+
+        <section aria-label="Published workspace" className="relative min-h-0 flex-1">
+          <AgentDocumentWorkspace
+            agent={
+              <PublishedChatPane
+                activePath={activePath}
+                baseUrl={normalizedBase}
+                chatEnabled={manifest.chatEnabled === true}
+                files={manifest.files}
+                pendingQuestion={pendingQuestion}
+                title={manifest.title}
+                onOpenFile={(filePath) => openFile(filePath, true)}
+              />
+            }
+            chatPaneOpen={chatPaneOpen}
+            document={
+              <DocumentWorkspace
+                assetApi={adapters.asset}
+                docxPreviewApi={adapters.docxPreview}
+                genericPreviewApi={adapters.genericPreview}
+                hideReadOnlyBanner
+                pptxPreviewApi={adapters.pptxPreview}
+                renderReadingControl={renderReadingControl}
+                revealLabel="Published snapshot"
+                runtime={documents}
+                sourceApi={adapters.source}
+                tableApi={adapters.table}
+                onAskAgent={handleAskSelection}
+                onNavigate={handleNavigate}
+                onOpenExternal={handleOpenExternal}
+                onReveal={noopReveal}
+              />
+            }
+            paneWidth={chatPaneWidth}
+            runtime={documents}
+            onPaneWidthChange={setChatPaneWidth}
           />
-        )}
-
-        <SidebarInset className="min-h-0 overflow-hidden">
-          {!htmlFullscreen && (
-            <PublishedTitlebar
-              activePath={activePath}
-              chatPaneOpen={chatPaneOpen}
-              documents={documents}
-              fullscreen={fullscreen}
-              zipUrl={zipUrl}
-              onToggleChatPane={() => setChatPaneOpen((open) => !open)}
-              onToggleFullscreen={() => setFullscreen((value) => !value)}
-            />
-          )}
-
-          <section aria-label="Published workspace" className="relative min-h-0 flex-1">
-            <AgentDocumentWorkspace
-              agent={
-                <PublishedChatPane
-                  activePath={activePath}
-                  baseUrl={normalizedBase}
-                  files={manifest.files}
-                  mode={manifest.mode}
-                  pendingQuestion={pendingQuestion}
-                  title={manifest.title}
-                  onOpenFile={(filePath) => openFile(filePath, true)}
-                />
-              }
-              chatPaneOpen={!htmlFullscreen && chatPaneOpen}
-              document={
-                <DocumentWorkspace
-                  assetApi={adapters.asset}
-                  docxPreviewApi={adapters.docxPreview}
-                  genericPreviewApi={adapters.genericPreview}
-                  hideReadOnlyBanner
-                  pptxPreviewApi={adapters.pptxPreview}
-                  renderReadingControl={renderReadingControl}
-                  revealLabel="Published snapshot"
-                  runtime={documents}
-                  sourceApi={adapters.source}
-                  tableApi={adapters.table}
-                  onAskAgent={handleAskSelection}
-                  onNavigate={handleNavigate}
-                  onOpenExternal={handleOpenExternal}
-                  onReveal={noopReveal}
-                />
-              }
-              paneWidth={chatPaneWidth}
-              runtime={documents}
-              onPaneWidthChange={setChatPaneWidth}
-            />
-          </section>
-        </SidebarInset>
-      </SidebarProvider>
-
-      {htmlFullscreen && (
-        <div className="fixed top-3 right-3 z-50">
-          <Button
-            leadingIcon={Minimize2}
-            size="compact"
-            variant="secondary"
-            onClick={() => setFullscreen(false)}
-          >
-            Exit fullscreen
-          </Button>
-        </div>
-      )}
-    </>
+        </section>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }
 

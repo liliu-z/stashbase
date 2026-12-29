@@ -17,8 +17,12 @@ export {
   type WorkspaceSessionController,
 } from './hooks/use-workspace-session';
 export { useReveal } from './hooks/use-reveal';
-export { folderListingScopeLost, refreshFolderListing } from './application/queries';
-export type { WorkspaceRuntime } from './application/runtime';
+export {
+  createWorkspaceQueryScope,
+  folderListingScopeLost,
+  refreshFolderListing,
+} from './application/queries';
+export { createWorkspaceRuntime, type WorkspaceRuntime } from './application/runtime';
 export { AGENT_PANE_WIDTH } from './domain/session';
 export {
   fileIsRestricted,
@@ -36,6 +40,10 @@ export {
 } from './domain/project';
 export type { WorkspaceScope } from './domain/workspace';
 export { createWorkspaceAdapters, type WorkspaceAdapters } from './infrastructure/adapters';
+export {
+  buildPublishedWorkspaceListing,
+  createPublishedFilesAdapter,
+} from './infrastructure/published-files-adapter';
 export { FileTree, type FileTreeRowMarker } from './ui/file-tree';
 export { ProjectSidebar } from './ui/sidebar';
 export { ProjectWelcome } from './ui/welcome';

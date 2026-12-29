@@ -41,6 +41,8 @@
     "start": "tsx server/index.ts",
     "mcp": "tsx mcp/server.ts",
     "build:web": "vp run @stashbase/renderer#build",
+    "build:published-web": "vp run @stashbase/renderer#build:published",
+    "publish:published-web": "node --import tsx scripts/publish-published-web.ts",
     "build:electron-boundary": "node scripts/electron/boundary.mjs",
     "build:icons": "node scripts/icons/build.mjs",
     "build:storybook": "pnpm --filter @stashbase/renderer build:storybook",

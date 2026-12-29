@@ -23,7 +23,7 @@ import { createDocxPreviewAdapter } from './docx-preview-api';
 export interface PublishedManifestFile {
   path: string;
   size: number;
-  sha256: string;
+  sha256?: string | undefined;
 }
 
 export interface PublishedDocumentAdapters {
@@ -37,27 +37,26 @@ export interface PublishedDocumentAdapters {
 
 const MAX_GENERIC_TEXT_BYTES = 512 * 1024;
 const MAX_TABLE_SOURCE_BYTES = 4 * 1024 * 1024;
-const TEXT_LIKE_EXTENSIONS = new Set([
-  '.txt',
-  '.srt',
-  '.vtt',
-  '.css',
-  '.js',
-  '.mjs',
-  '.ts',
-  '.tsx',
-  '.jsx',
-  '.py',
-  '.sh',
-  '.yaml',
-  '.yml',
-  '.toml',
-  '.xml',
-  '.sql',
-  '.ini',
-  '.log',
-  '.env',
-]);
+
+/** Strict UTF-8 text admission matching `server/generic-file-preview.ts`:
+ *  rejects NUL bytes, invalid UTF-8, and dense non-whitespace C0 controls. */
+function decodeGenericText(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+  if (content.length === 0) return '';
+  let controls = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    const code = content.charCodeAt(i);
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) controls += 1;
+  }
+  if (controls > 0 && controls / content.length > 0.01) return null;
+  return content;
+}
 
 function encodeSegments(filePath: string): string {
   return filePath.split('/').map(encodeURIComponent).join('/');
@@ -113,10 +112,13 @@ function parseDelimitedRows(text: string, delimiter: TableDelimiter): string[][]
 export function createPublishedDocumentAdapters(
   baseUrl: string,
   files: readonly PublishedManifestFile[],
+  releaseVersion = '1',
 ): PublishedDocumentAdapters {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const byPath = new Map(files.map((file) => [file.path, file]));
   const rawUrlFor = (filePath: string) => `${normalizedBase}/__raw/${encodeSegments(filePath)}`;
+  const versionFor = (entry: PublishedManifestFile) =>
+    entry.sha256 ?? `${releaseVersion}:${entry.size}`;
   const tableCache = new Map<string, Promise<{ rows: string[][]; delimiter: TableDelimiter }>>();
 
   const source: DocumentSourcePort = {
@@ -134,7 +136,7 @@ export function createPublishedDocumentAdapters(
       return {
         content,
         format: documentTextFormat(entry.path) ?? 'txt',
-        version: entry.sha256,
+        version: versionFor(entry),
       };
     },
     async save() {
@@ -155,9 +157,10 @@ export function createPublishedDocumentAdapters(
       if (!entry) throw new DocumentAssetError('missing', 'File not found in published snapshot.');
       const cap = fileCapabilitiesForPath(entry.path);
       const url = rawUrlFor(entry.path);
-      if (cap?.id === 'docx') return { kind: 'docx', url, version: entry.sha256 };
-      if (cap?.id === 'audio-video') return { kind: 'media', url, version: entry.sha256 };
-      return { kind: 'source', url, version: entry.sha256 };
+      const version = versionFor(entry);
+      if (cap?.id === 'docx') return { kind: 'docx', url, version };
+      if (cap?.id === 'audio-video') return { kind: 'media', url, version };
+      return { kind: 'source', url, version };
     },
   };
 
@@ -194,7 +197,7 @@ export function createPublishedDocumentAdapters(
         size: entry.size,
         start,
         totalColumns,
-        version: entry.sha256,
+        version: versionFor(entry),
       };
     },
   };
@@ -204,10 +207,6 @@ export function createPublishedDocumentAdapters(
       const entry = byPath.get(ref.path);
       if (!entry) throw new GenericFilePreviewError('missing', 'File not found.');
       const name = basePathName(entry.path);
-      const ext = extensionOf(entry.path);
-      if (!TEXT_LIKE_EXTENSIONS.has(ext)) {
-        return { kind: 'binary', name, size: entry.size };
-      }
       if (entry.size > MAX_GENERIC_TEXT_BYTES) {
         return { kind: 'too-large', name, size: entry.size };
       }
@@ -215,8 +214,11 @@ export function createPublishedDocumentAdapters(
       if (!response.ok) {
         return { kind: 'unreadable', name, size: entry.size };
       }
-      const content = await response.text();
-      return { kind: 'text', content, name, size: entry.size, version: entry.sha256 };
+      const content = decodeGenericText(new Uint8Array(await response.arrayBuffer()));
+      if (content === null) {
+        return { kind: 'binary', name, size: entry.size };
+      }
+      return { kind: 'text', content, name, size: entry.size, version: versionFor(entry) };
     },
   };
 
