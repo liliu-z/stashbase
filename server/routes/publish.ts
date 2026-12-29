@@ -33,6 +33,9 @@ const MIME_BY_EXT: Record<string, string> = {
   ".webp": "image/webp",
   ".avif": "image/avif",
   ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".csv": "text/csv; charset=utf-8",
   ".tsv": "text/tab-separated-values; charset=utf-8",
   ".mp3": "audio/mpeg",
@@ -83,14 +86,30 @@ function safeDownloadName(title: string, slug: string): string {
   return `${cleaned || slug}.zip`;
 }
 
-function sendPublishError(res: Response, error: unknown): void {
+function sendPublishError(res: Response, action: string, error: unknown): void {
   const code = error instanceof PublishError ? error.code : "local-error";
+  const upstreamStatus = error instanceof PublishError ? error.httpStatus : undefined;
+  if (code !== "cancelled") {
+    const detail =
+      error instanceof PublishError
+        ? `code=${code}${upstreamStatus !== undefined ? ` upstream=${upstreamStatus}` : ""}`
+        : error instanceof Error
+          ? `code=${code} message=${error.message}`
+          : `code=${code}`;
+    console.warn(`[publish] ${action} failed: ${detail}`);
+  }
   const status =
     code === "auth"
       ? 401
-      : code === "publish_precondition_failed"
-        ? 412
-        : 409;
+      : code === "publish_access_denied"
+        ? 403
+        : code === "publish_precondition_failed"
+          ? 412
+          : code === "rate_limited"
+            ? 429
+            : code === "service-unavailable" || code === "service_unavailable"
+              ? 503
+              : 409;
   res.status(status).json({
     code,
     ...(error instanceof PublishError && error.exceeded ? { exceeded: error.exceeded } : {}),
@@ -103,7 +122,7 @@ export function mountPublishRoutes(
   mockViewer?: LocalMockPublishTransport,
   loadRendererIndexHtml?: () => Promise<string | null>,
 ): void {
-  if (mockViewer) {
+  if (mockViewer || loadRendererIndexHtml) {
     app.use("/api/publish/mock", (req, res, next) => {
       if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") {
         next();
@@ -133,7 +152,16 @@ export function mountPublishRoutes(
           return;
         }
 
-        const pub = mockViewer.getLiveBySlug(slug);
+        const mockPub = mockViewer?.getLiveBySlug(slug) ?? null;
+        const pub = mockPub
+          ? {
+              title: mockPub.title,
+              slug: mockPub.slug,
+              updatedAt: mockPub.updatedAt,
+              files: mockPub.files,
+              readFile: (file: { path: string; sha256: string }) => mockViewer!.readBlob(file.sha256),
+            }
+          : service.getLocalPreviewBySlug(slug);
         if (!pub) {
           res.status(404).type("text/plain").send("Publication not found or unpublished.");
           return;
@@ -141,6 +169,11 @@ export function mountPublishRoutes(
 
         const baseUrl = `/api/publish/mock/${encodeURIComponent(slug)}`;
         const rawTail = trimmed.slice(slashIndex + 1);
+        const bySha = new Map(pub.files.map((file) => [file.sha256, file]));
+        const readBySha = (sha256: string) => {
+          const entry = bySha.get(sha256);
+          return entry ? pub.readFile(entry) : null;
+        };
 
         if (req.method === "POST") {
           if (rawTail === "__search") {
@@ -150,15 +183,11 @@ export function mountPublishRoutes(
               wholeWord?: unknown;
             };
             const query = typeof body.query === "string" ? body.query.trim() : "";
-            const search = searchMockPublishedFiles(
-              pub.files,
-              (sha256) => mockViewer.readBlob(sha256),
-              {
-                query,
-                caseSensitive: body.caseSensitive === true,
-                wholeWord: body.wholeWord === true,
-              },
-            );
+            const search = searchMockPublishedFiles(pub.files, readBySha, {
+              query,
+              caseSensitive: body.caseSensitive === true,
+              wholeWord: body.wholeWord === true,
+            });
             res.json(search);
             return;
           }
@@ -176,7 +205,7 @@ export function mountPublishRoutes(
           const reply = answerMockPublishedQuestion(
             pub.title,
             pub.files,
-            (sha256) => mockViewer.readBlob(sha256),
+            readBySha,
             question,
             activeFile,
           );
@@ -202,7 +231,7 @@ export function mountPublishRoutes(
         if (rawTail === "__download.zip") {
           const entries = pub.files
             .map((file) => {
-              const bytes = mockViewer.readBlob(file.sha256);
+              const bytes = pub.readFile(file);
               return bytes ? { path: file.path, bytes } : null;
             })
             .filter((item): item is { path: string; bytes: Buffer } => item !== null);
@@ -243,7 +272,7 @@ export function mountPublishRoutes(
           res.status(404).type("text/plain").send("File not found in active release.");
           return;
         }
-        const bytes = mockViewer.readBlob(entry.sha256);
+        const bytes = pub.readFile(entry);
         if (!bytes) {
           res.status(404).type("text/plain").send("Blob missing.");
           return;
@@ -278,7 +307,7 @@ export function mountPublishRoutes(
       await service.unpublishById(input.publicationId, input.expectedReleaseId);
       res.json({ ok: true });
     } catch (error) {
-      sendPublishError(res, error);
+      sendPublishError(res, `account:${parsed.data.action}`, error);
     }
   });
 
@@ -324,7 +353,7 @@ export function mountPublishRoutes(
           return;
       }
     } catch (error) {
-      sendPublishError(res, error);
+      sendPublishError(res, input.action, error);
     }
   });
 }

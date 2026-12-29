@@ -191,6 +191,9 @@ const projectPublish = new ProjectPublishService({
     Boolean(publishDevTransport),
   directory: path.join(appDataRoot(), 'publish'),
   configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
+  ...(!publishMockTransport && !publishDevTransport && process.env.STASHBASE_PUBLISH_BETA === '1'
+    ? { localPreviewOrigin: `http://127.0.0.1:${PORT}` }
+    : {}),
   ...(publishDevTransport
     ? {
         transport: publishDevTransport,
@@ -406,8 +409,9 @@ app.use([
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
-const loadRendererIndexHtml = publishMockTransport
-  ? async (): Promise<string | null> => {
+const loadRendererIndexHtml =
+  publishMockTransport || process.env.STASHBASE_PUBLISH_BETA === '1'
+    ? async (): Promise<string | null> => {
       if (DEV_VITE) {
         try {
           const response = await fetch(`http://localhost:${VITE_PORT}/`, {

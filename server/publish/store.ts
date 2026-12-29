@@ -82,6 +82,10 @@ export class PublishStore {
     );
   }
 
+  findBySlug(slug: string): PublishTargetRecord | undefined {
+    return this.load().find((record) => record.slug === slug);
+  }
+
   listForAccount(account: string): PublishTargetRecord[] {
     return this.load().filter((record) => record.account === account);
   }

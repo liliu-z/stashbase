@@ -27,7 +27,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     res.setHeader('x-stashbase-file-version', 'fixture-version');
     res.json({ ok: true });
   });
-  app.all(['/asset/font.woff2', '/pdfjs-assets/worker.mjs'], (_req, res) => res.send('resource'));
+  app.all(['/asset/font.woff2', '/pdfjs-assets/worker.mjs', '/api/publish/mock/demo-1/__raw/assets/case.json'], (_req, res) => res.send('resource'));
 
   let server: HttpServer | undefined = app.listen(0, '127.0.0.1');
   t.after(async () => {
@@ -82,7 +82,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     error: 'cross-origin request rejected',
   });
 
-  for (const resource of ['/asset/font.woff2', '/pdfjs-assets/worker.mjs']) {
+  for (const resource of ['/asset/font.woff2', '/pdfjs-assets/worker.mjs', '/api/publish/mock/demo-1/__raw/assets/case.json']) {
     for (const method of ['GET', 'HEAD']) {
       const response = await fetch(baseUrl + resource, { method, headers: { Origin: 'null' } });
       assert.equal(response.status, 200);
@@ -97,6 +97,9 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     ['/api/projects', 'GET', 'null'], ['/api/projects', 'POST', 'null'],
     ['/asset/font.woff2', 'PUT', 'null'], ['/asset/font.woff2', 'OPTIONS', 'null'],
     ['/asset/font.woff2', 'GET', 'https://example.com'], ['/asset-extra/font.woff2', 'GET', 'null'],
+    ['/api/publish/mock/demo-1/__chat', 'POST', 'null'],
+    ['/api/publish/mock/demo-1/__raw/assets/case.json', 'POST', 'null'],
+    ['/api/publish/mock/demo-1/__raw/assets/case.json', 'GET', 'https://example.com'],
   ]) {
     const response = await fetch(baseUrl + route, { method, headers: { Origin: origin } });
     assert.equal(response.status, 403, `${method} ${route} from ${origin}`);

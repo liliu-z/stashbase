@@ -24,6 +24,8 @@ import { cn } from '@/lib/utils';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 import {
+  isPlaceholderPublishUrl,
+  isPrivatePreviewUrl,
   publishBytes,
   publishQuotaDimensions,
   publishReason,
@@ -79,6 +81,11 @@ function PublishDialogContent({
   const [copied, setCopied] = useState(false);
 
   const target = status.target ?? null;
+  const targetIsPrivate = target ? isPrivatePreviewUrl(target.url) : false;
+  const targetIsPlaceholder = target ? isPlaceholderPublishUrl(target.url) : false;
+  const reviewIsPrivate = Boolean(
+    preview?.existingPublication && isPrivatePreviewUrl(preview.existingPublication.url),
+  );
   const activeJob = status.activeJob ?? null;
 
   const loadReview = useCallback(
@@ -243,15 +250,25 @@ function PublishDialogContent({
               : mode === 'review' && preview?.existingPublication
                 ? t('Publish update')
                 : mode === 'overview' && target && !activeJob && signedIn
-                  ? t('Published')
+                  ? t(targetIsPrivate ? 'Private preview' : 'Published')
                   : t('Publish')}
           </DialogTitle>
           <DialogDescription>
             {mode === 'confirm-unpublish'
-              ? t('The public link will stop working. Local files stay untouched.')
+              ? t(
+                  targetIsPrivate
+                    ? 'The private preview will be removed. Local files stay untouched.'
+                    : 'The public link will stop working. Local files stay untouched.',
+                )
               : mode === 'overview' && target && !activeJob && signedIn
-                ? `${target.title} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
-                : t('Anyone with the link can view this snapshot.')}
+                ? targetIsPrivate
+                  ? `${t('Only visible to your signed-in account.')} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
+                  : `${target.title} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
+                : t(
+                    reviewIsPrivate
+                      ? 'Only visible to your signed-in account.'
+                      : 'Anyone with the link can view this snapshot.',
+                  )}
           </DialogDescription>
         </DialogHeader>
 
@@ -364,7 +381,7 @@ function PublishDialogContent({
                     </summary>
                     <p className="mt-1">
                       {t(
-                        'Private instructions, hidden files, credentials, and files over 50 MB are excluded.',
+                        'Hidden files, credentials, and files over 50 MB are excluded.',
                       )}
                     </p>
                     <ul className="mt-1 max-h-36 overflow-auto">
@@ -431,36 +448,49 @@ function PublishDialogContent({
             </>
           ) : target ? (
             <>
-              <div
-                className={cn(
-                  'flex h-9 items-center gap-0.5 border border-border bg-surface-1 pr-1 pl-3',
-                  shape.item,
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate text-caption text-foreground select-all">
-                  {target.url}
-                </span>
-                <Tooltip content={t(copied ? 'Copied' : 'Copy link')} side="bottom">
-                  <Button
-                    aria-label={t(copied ? 'Copied' : 'Copy link')}
-                    size="icon-compact"
-                    variant="ghost"
-                    onClick={() => void copyLink(target.url)}
-                  >
-                    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                  </Button>
-                </Tooltip>
-                <Tooltip content={t('Open in browser')} side="bottom">
-                  <Button
-                    aria-label={t('Open in browser')}
-                    size="icon-compact"
-                    variant="ghost"
-                    onClick={() => onOpenExternal(target.url)}
-                  >
-                    <ExternalLink aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              </div>
+              {targetIsPlaceholder ? (
+                <div
+                  className={cn(
+                    'border border-border bg-surface-1 px-3 py-2 text-caption text-muted-foreground',
+                    shape.item,
+                  )}
+                >
+                  <p>{t('Preview link unavailable. Refresh to fetch the updated link.')}</p>
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    'flex h-9 items-center gap-0.5 border border-border bg-surface-1 pr-1 pl-3',
+                    shape.item,
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate text-caption text-foreground select-all">
+                    {target.url}
+                  </span>
+                  {!targetIsPrivate && (
+                    <Tooltip content={t(copied ? 'Copied' : 'Copy link')} side="bottom">
+                      <Button
+                        aria-label={t(copied ? 'Copied' : 'Copy link')}
+                        size="icon-compact"
+                        variant="ghost"
+                        onClick={() => void copyLink(target.url)}
+                      >
+                        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                      </Button>
+                    </Tooltip>
+                  )}
+                  <Tooltip content={t('Open in browser')} side="bottom">
+                    <Button
+                      aria-label={t('Open in browser')}
+                      size="icon-compact"
+                      variant="ghost"
+                      onClick={() => onOpenExternal(target.url)}
+                    >
+                      <ExternalLink aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
+                </div>
+              )}
 
               {target.hasUnpublishedChanges && (
                 <p className="text-caption text-muted-foreground">

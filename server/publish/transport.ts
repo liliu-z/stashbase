@@ -144,6 +144,12 @@ export interface PublishTransport {
 function mapPublishError(failure: unknown): never {
   if (failure instanceof PublishError) throw failure;
   if (failure instanceof CloudApiError) {
+    if (failure.httpStatus === 503 && failure.rawBody !== undefined) {
+      const parsed = publishErrorBodySchema.safeParse(failure.rawBody);
+      if (parsed.success && parsed.data.code === "service_unavailable") {
+        throw new PublishError("service-unavailable", undefined, undefined, failure.httpStatus);
+      }
+    }
     if (
       failure.httpStatus === 404 ||
       failure.httpStatus === 501

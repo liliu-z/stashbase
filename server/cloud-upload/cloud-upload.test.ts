@@ -18,31 +18,41 @@ import {
 import { pathDisposition, placeholderTarget, wirePath } from "./policy.ts";
 import { identifyRootAsync } from "./root-identity.ts";
 
-test("cloud-upload policy distinguishes sync and publish profiles", () => {
-  assert.equal(pathDisposition("AGENTS.md", "sync"), "eligible");
-  assert.equal(pathDisposition("CLAUDE.md", "sync"), "eligible");
-  assert.equal(pathDisposition("module/AGENTS.md", "sync"), "eligible");
-
-  assert.equal(pathDisposition("AGENTS.md", "publish"), "excluded");
-  assert.equal(pathDisposition("CLAUDE.md", "publish"), "excluded");
-  assert.equal(pathDisposition("module/agents.md", "publish"), "excluded");
-  assert.equal(pathDisposition("README.md", "publish"), "eligible");
-  assert.equal(pathDisposition("index.html", "publish"), "eligible");
-
+test("cloud-upload policy allows publish instructions/shortcuts while keeping sync dotfiles excluded", () => {
   for (const profile of ["sync", "publish"] as const) {
+    assert.equal(pathDisposition("AGENTS.md", profile), "eligible");
+    assert.equal(pathDisposition("CLAUDE.md", profile), "eligible");
+    assert.equal(pathDisposition("module/AGENTS.md", profile), "eligible");
+    assert.equal(pathDisposition("module/claude.md", profile), "eligible");
+    assert.equal(pathDisposition("README.md", profile), "eligible");
+    assert.equal(pathDisposition("index.html", profile), "eligible");
+
     assert.equal(pathDisposition(".env", profile), "excluded");
-    assert.equal(pathDisposition(".shortcuts.json", profile), "excluded");
     assert.equal(pathDisposition(".schedules.json", profile), "excluded");
     assert.equal(pathDisposition(".git/config", profile), "excluded");
+    assert.equal(pathDisposition(".hidden/.shortcuts.json", profile), "excluded");
+    assert.equal(pathDisposition("node_modules/.shortcuts.json", profile), "excluded");
+    assert.equal(pathDisposition("a/b/.shortcuts.json", profile), "excluded");
+    assert.equal(pathDisposition(".SHORTCUTS.JSON", profile), "excluded");
     assert.equal(pathDisposition("node_modules/pkg/index.js", profile), "excluded");
     assert.equal(pathDisposition(".note.md.icloud", profile), "placeholder");
     assert.equal(pathDisposition("CON.txt", profile), "nonportable");
   }
 
+  assert.equal(pathDisposition(".shortcuts.json", "sync"), "excluded");
+  assert.equal(pathDisposition("module/.shortcuts.json", "sync"), "excluded");
+  assert.equal(pathDisposition(".shortcuts.json", "publish"), "eligible");
+  assert.equal(pathDisposition("module/.shortcuts.json", "publish"), "eligible");
+
   assert.equal(wirePath("notes/caf\u0065\u0301.md", "publish"), "notes/caf\u00e9.md");
-  assert.throws(() => wirePath("AGENTS.md", "publish"), /Ineligible Publish path/);
+  assert.throws(() => wirePath(".shortcuts.json", "sync"), /Ineligible Sync path/);
+  assert.equal(wirePath(".shortcuts.json", "publish"), ".shortcuts.json");
+  assert.equal(wirePath("AGENTS.md", "publish"), "AGENTS.md");
+  assert.throws(() => wirePath(".env", "publish"), /Ineligible Publish path/);
   assert.equal(placeholderTarget(".AGENTS.md.icloud", "sync"), "AGENTS.md");
-  assert.equal(placeholderTarget(".AGENTS.md.icloud", "publish"), null);
+  assert.equal(placeholderTarget(".AGENTS.md.icloud", "publish"), "AGENTS.md");
+  assert.equal(placeholderTarget("..shortcuts.json.icloud", "sync"), null);
+  assert.equal(placeholderTarget("..shortcuts.json.icloud", "publish"), ".shortcuts.json");
 });
 
 test("discoverFiles and readStableFile work with pure RootIdentity without sync bindings", async (t) => {
@@ -50,7 +60,8 @@ test("discoverFiles and readStableFile work with pure RootIdentity without sync 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   fs.writeFileSync(path.join(dir, "index.html"), "<h1>Hello</h1>");
-  fs.writeFileSync(path.join(dir, "AGENTS.md"), "private instructions");
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "project instructions");
+  fs.writeFileSync(path.join(dir, ".shortcuts.json"), "[]");
   fs.writeFileSync(path.join(dir, ".env"), "SECRET=1");
   fs.mkdirSync(path.join(dir, "docs"));
   fs.writeFileSync(path.join(dir, "docs", "guide.md"), "guide body");
@@ -68,8 +79,7 @@ test("discoverFiles and readStableFile work with pure RootIdentity without sync 
     if (entry.kind === "file") publishFiles.push(entry.relative);
     if (entry.kind === "skipped") publishSkipped.push({ relative: entry.relative, reason: entry.reason });
   }
-  assert.deepEqual(publishFiles.sort(), ["docs/guide.md", "index.html"]);
-  assert.ok(publishSkipped.some((row) => row.relative === "AGENTS.md" && row.reason === "excluded"));
+  assert.deepEqual(publishFiles.sort(), [".shortcuts.json", "AGENTS.md", "docs/guide.md", "index.html"]);
   assert.ok(publishSkipped.some((row) => row.relative === ".env" && row.reason === "excluded"));
 
   const stable = await readStableFile(root, "docs/guide.md");

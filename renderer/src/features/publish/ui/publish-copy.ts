@@ -4,6 +4,7 @@ import type { PublishQuotaDimension } from '@/features/publish/application/ports
 const zh: Record<string, string> = {
   Publish: '发布',
   Published: '已发布',
+  'Private preview': '私有预览',
   'Publish update': '发布更新',
   'Publish now': '立即发布',
   Publishing: '正在发布',
@@ -19,6 +20,11 @@ const zh: Record<string, string> = {
   'Published pages are read-only snapshots accessible to anyone with the link. Updating publishes a new version at the same link.':
     '已发布页面是只读快照，任何持有链接的人都可以查看。发布更新后，原链接将自动展示最新版本。',
   'Anyone with the link can view this snapshot.': '任何持有链接的人都可以查看此快照。',
+  'Only visible to your signed-in account.': '仅当前登录账号可见，不对外公开。',
+  'Preview link unavailable. Refresh to fetch the updated link.':
+    '旧版占位链接不可打开，请刷新以获取最新预览链接。',
+  'The private preview will be removed. Local files stay untouched.':
+    '私有预览将被移除，本地文件不受影响。',
   'Sign in to publish': '登录后即可发布',
   'Sign in to share a read-only link for this project.': '登录账户以发布此项目的只读链接。',
   'Sign in': '去登录',
@@ -27,8 +33,8 @@ const zh: Record<string, string> = {
   'Save and continue': '保存并继续',
   'Review and publish': '发布',
   'Review update': '发布更新',
-  'Private instructions, hidden files, credentials, and files over 50 MB are excluded.':
-    '已默认排除私有指令、隐藏文件、凭据及超过 50 MB 的文件。',
+  'Hidden files, credentials, and files over 50 MB are excluded.':
+    '已默认排除隐藏文件、凭据及超过 50 MB 的文件。',
   'Plan limit reached': '已达到方案限额',
   'Affected limit unknown': '无法确定超出哪项限额',
   Upgrade: '升级',
@@ -86,11 +92,44 @@ const zh: Record<string, string> = {
   'Could not reach the publish service. Check your connection and try again.':
     '无法连接发布服务，请检查网络后重试。',
   'Publish service is not available on the server yet.': '服务端尚未开启发布服务。',
+  'This account does not have Publish preview access yet.': '当前账号尚未开通发布预览权限。',
+  'Please update StashBase before publishing.': '请更新 StashBase 客户端后再发布。',
+  'This project has too many files or metadata to publish in one request.':
+    '项目文件数量过多，超出单次发布请求上限。',
+  'This publication was already removed or is no longer available.':
+    '该发布页面已下线或不再存在。',
+  'Some files in this project could not be accepted by the publish service.':
+    '部分文件路径不符合服务端发布规则，请检查后重试。',
+  'Uploading files to cloud storage failed. Try again.': '文件上传到云存储失败，请重试。',
   'Publish could not finish. Try again.': '发布未能完成，请重试。',
 };
 
 export function publishText(value: string): string {
   return navigator.language.toLowerCase().startsWith('zh') ? (zh[value] ?? value) : value;
+}
+
+/** Owner-only pilot preview URLs (`https://stashbase.ai/account/preview/#pilot-<32hex>`). */
+export function isPrivatePreviewUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'stashbase.ai' &&
+      parsed.pathname === '/account/preview/' &&
+      /^#pilot-[a-f0-9]{32}$/u.test(parsed.hash)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Legacy unopenable placeholder URLs from early pilot builds. */
+export function isPlaceholderPublishUrl(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).hostname === 'publish.invalid';
+  } catch {
+    return false;
+  }
 }
 
 const reasons: Record<string, string> = {
@@ -111,6 +150,15 @@ const reasons: Record<string, string> = {
   'scope-changed': 'The project or account changed. Reopen Publish and try again.',
   offline: 'Could not reach the publish service. Check your connection and try again.',
   'service-unavailable': 'Publish service is not available on the server yet.',
+  service_unavailable: 'Publish service is not available on the server yet.',
+  publish_access_denied: 'This account does not have Publish preview access yet.',
+  client_upgrade_required: 'Please update StashBase before publishing.',
+  upgrade_required: 'Please update StashBase before publishing.',
+  content_too_large: 'This project has too many files or metadata to publish in one request.',
+  publish_not_found: 'This publication was already removed or is no longer available.',
+  invalid_request: 'Some files in this project could not be accepted by the publish service.',
+  'upload-failed': 'Uploading files to cloud storage failed. Try again.',
+  'link-expired': 'Some uploaded files expired before publishing finished. Try again.',
   'local-error': 'Publish could not finish. Try again.',
 };
 
