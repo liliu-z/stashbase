@@ -115,6 +115,11 @@ export class HostedAgentRequestDiagnostic {
     this.finish();
   }
 
+  /** True once upstream finished cleanly with `[DONE]` and no error was recorded. */
+  isCompletedStream(): boolean {
+    return this.ended && this.done && !this.reportedFailure;
+  }
+
   response(response: Response, options?: { signal?: AbortSignal; idleTimeoutMs?: number }): Response {
     const sse = this.beginResponse(response);
     if (!response.body) { this.finishStream(true); return response; }

@@ -634,7 +634,22 @@ export class HostedAgentBroker {
         'content-type': upstream.headers.get('content-type') ?? 'application/json; charset=utf-8',
         'cache-control': 'no-store',
       });
-      await pipeline(stream, response, { signal });
+      try {
+        await pipeline(stream, response, { signal });
+      } catch (error) {
+        // On loopback, Pi can close its SSE socket immediately after consuming
+        // `[DONE]` while `response.end()` has been called (`writableEnded`) but
+        // `finish` has not fired yet, causing `pipeline` to reject with
+        // `ERR_STREAM_PREMATURE_CLOSE` on an already-completed response.
+        if (
+          (error as { code?: unknown })?.code === 'ERR_STREAM_PREMATURE_CLOSE'
+          && response.writableEnded
+          && diagnostic?.isCompletedStream()
+        ) {
+          return;
+        }
+        throw error;
+      }
     } catch (error) {
       // Keep the original socket/decoder cause before the native SDK reduces it
       // to an unknown finish. The request owns this trace across turn changes.

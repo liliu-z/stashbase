@@ -1031,3 +1031,61 @@ test('stream timeouts preserve the selected deadline when the wall clock lags', 
   assert.equal(await idle, 'stalled');
   assert.match(JSON.stringify(idleDiagnostic.snapshot().causes), /timed out.*without data/);
 });
+
+test('broker ignores trailing ERR_STREAM_PREMATURE_CLOSE when client closes right after [DONE]', async (t) => {
+  const http = await import('node:http');
+  const measured: TelemetryEvent[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => measured.push(event));
+
+  // Force the exact race: once `response.end()` is called (`writableEnded === true`),
+  // destroy the server-side socket before `finish` fires so `pipeline` rejects with
+  // `ERR_STREAM_PREMATURE_CLOSE` while `signal.aborted` stays false.
+  const originalEnd = http.ServerResponse.prototype.end;
+  t.mock.method(http.ServerResponse.prototype, 'end', function (this: InstanceType<typeof http.ServerResponse>, ...args: unknown[]) {
+    const result = originalEnd.apply(this, args as Parameters<typeof originalEnd>);
+    if (String(this.getHeader('content-type') ?? '').includes('text/event-stream')) {
+      this.destroy();
+    }
+    return result;
+  });
+
+  const wire = 'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n';
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async () => new Response(wire, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'x-request-id': 'done-premature-close' },
+    }),
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('done-close')!;
+  broker.beginTurn('done-close', '00000000-0000-4000-8000-000000000031');
+
+  await new Promise<void>((resolve) => {
+    const req = http.request(`${runtime.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    }, (res) => {
+      res.resume();
+      res.once('close', () => resolve());
+      res.once('error', () => resolve());
+    });
+    req.once('error', () => resolve());
+    req.end(JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: true }));
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const diagnostic = broker.diagnostic('done-close')!;
+  assert.equal(diagnostic.http_status, 200);
+  assert.match(diagnostic.message, /"stream_ended":true/);
+  assert.match(diagnostic.message, /"done":true/);
+  assert.equal(diagnostic.causes, undefined, 'completed stream must not record a premature-close failure cause');
+  assert.deepEqual(
+    measured.filter((event) => event.event === 'application_error'),
+    [],
+    'completed stream must not emit application_error on trailing premature close',
+  );
+});
