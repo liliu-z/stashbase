@@ -169,6 +169,22 @@ export function ProjectSyncIndicator({
   );
 }
 
+export function ProjectShareIndicator({ row }: { row: ProjectSyncRow }) {
+  if (!row.shareDescription) return null;
+  return (
+    <Tooltip content={row.shareDescription} side="bottom" nonInteractive>
+      <button
+        type="button"
+        aria-label={row.shareDescription}
+        className="focus-visible:ring-ring inline-grid size-6 shrink-0 cursor-pointer place-items-center text-muted-foreground outline-none hover:bg-hover focus-visible:ring-1"
+        onClick={() => row.open('share')}
+      >
+        <Link aria-hidden className="size-3.5" strokeWidth={1.5} />
+      </button>
+    </Tooltip>
+  );
+}
+
 export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
   return (
     <>
@@ -177,6 +193,14 @@ export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
       )}
       {row.connectLabel && (
         <MenuItem icon={Link} label={row.connectLabel} onSelect={() => row.open('connect')} />
+      )}
+      {row.shareLabel && (
+        <MenuItem
+          icon={Link}
+          label={row.shareLabel}
+          {...(row.shareDescription ? { description: row.shareDescription } : {})}
+          onSelect={() => row.open('share')}
+        />
       )}
       {row.refresh && (
         <MenuItem

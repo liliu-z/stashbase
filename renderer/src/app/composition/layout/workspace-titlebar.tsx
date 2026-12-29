@@ -15,6 +15,7 @@ import {
   type NewTab,
   type DocumentTabsRuntime,
 } from '@/features/documents/public';
+import { ProjectShareIndicator, type ProjectSyncRow } from '@/features/workspace/public';
 import { useIcon } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider } from '@/lib/size-context';
@@ -61,6 +62,7 @@ export function WorkspaceTitlebar({
   sidebarNotices,
   tabMenu,
   welcomeActions,
+  projectShare,
   welcomeUpdate,
 }: {
   agent: AgentWorkspaceRuntime;
@@ -80,6 +82,7 @@ export function WorkspaceTitlebar({
   tabMenu?: DocumentTabMenuActions | undefined;
   /** Compact Settings and Account controls shown on Welcome while no sidebar is mounted. */
   welcomeActions?: ReactNode;
+  projectShare?: ProjectSyncRow | undefined;
   /** Compact update action shown beside Settings on Welcome while no sidebar is mounted. */
   welcomeUpdate?: ReactNode;
 }) {
@@ -224,7 +227,8 @@ export function WorkspaceTitlebar({
         </AnimatePresence>
       </div>
       {hasActiveFolder && !chatHasCard ? (
-        <div className="workspace-titlebar-controls shrink-0">
+        <div className="workspace-titlebar-controls flex shrink-0 items-center">
+          {projectShare && <ProjectShareIndicator row={projectShare} />}
           <Tooltip content={chatPaneLabel} side="bottom">
             <Button
               aria-label={chatPaneLabel}

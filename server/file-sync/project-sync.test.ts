@@ -437,3 +437,227 @@ test('transport tolerates unknown optional metadata and reports quota dimensions
   errorResponse = new Response('unavailable', { status: 429, headers: { 'Retry-After': '123' } });
   await assert.rejects(transport.createProject('owner', 'Novel', signal, cloudId), { code: 'rate_limited', retryAfterMs: 123_000 });
 });
+
+test('Share owner decisions are opt-in, pin reviewed originals and persist uncertain cancellation across restart', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-'));
+  const directory = path.join(temporary, 'data');
+  const project = '10000000-0000-4000-8000-000000000001';
+  const syncEpoch = '10000000-0000-4000-8000-000000000002';
+  const at = '2026-12-22T12:00:00.000Z';
+  const bytes = Buffer.from('Committed cloud original');
+  const opaqueLink = 'https://stashbase.ai/share/#fixture.signature';
+  let generation = '0', grant = 'private', scopeVersion = 1, headSeq = '1';
+  let pendingEnable = false, missingRoute = false, offline = false, requests = 0;
+  let releaseCopy: () => void = () => {};
+  let enteredCopy: () => void = () => {};
+  const copyEntered = new Promise<void>((resolve) => { enteredCopy = resolve; });
+  let holdCopy = false, holdStatus = false;
+  let releaseStatus: () => void = () => {};
+  let enteredStatus: () => void = () => {};
+  const statusEntered = new Promise<void>((resolve) => { enteredStatus = resolve; });
+  let owner = 'writer';
+  let roots: string[] = [];
+  const file = { path: 'notes.md', version: '1', kind: 'markdown', size: bytes.length, updatedAt: at };
+  const transport = new HostedSyncTransport({ origin: 'http://127.0.0.1:1', allowLoopback: true,
+    subject: () => owner, epoch: () => 'fixture', token: async () => 'fixture', clientVersion: () => '1.0.0',
+    fetch: async (input, init) => {
+      requests++;
+      const url = new URL(String(input));
+      const json = init?.body ? JSON.parse(String(init.body)) : {};
+      if (offline) throw new Error('synthetic offline');
+      if (url.pathname === '/object') return new Response(bytes);
+      if (url.pathname === '/v1/sync/projects') return Response.json({ projects: [{ id: project, name: 'Cloud name', headSeq, syncEpoch, storageBytes: String(bytes.length), updatedAt: at }] });
+      if (url.pathname === `/v1/sync/projects/${project}/downloads`) {
+        assert.deepEqual(json, { items: [{ path: file.path, version: file.version }] });
+        return Response.json({ items: [{ ...file, sha256: contentDigest(bytes), url: 'http://127.0.0.1:1/object', expiresAt: '2099-01-01T00:00:00.000Z' }] });
+      }
+      const base = `/v1/shares/projects/${project}`;
+      assert.ok(url.pathname.startsWith(base));
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture');
+      if (missingRoute) return new Response('404 Not Found', { status: 404 });
+      if (url.pathname === base) {
+        if (holdStatus) await new Promise<void>((resolve) => { releaseStatus = resolve; enteredStatus(); });
+        return Response.json({ generation, grant, scopeVersion: grant === 'active' ? scopeVersion : null,
+          availability: 'available', actions: { enable: grant === 'private', replace: grant === 'active', copy: grant === 'active', stop: true },
+          usage: { used: '1', reserved: '2', limit: '100', resetAt: at }, changedAt: at, additive: 'tolerated' });
+      }
+      if (url.pathname === base + '/review') return Response.json({ name: 'Cloud name', generation, syncEpoch, headSeq, scopeVersion,
+        includedCount: 1, folderCount: 0, excludedCount: 1, included: [file], excluded: [{ path: 'AGENTS.md', reason: 'instruction' }] });
+      if (url.pathname === base + '/enable' || url.pathname === base + '/replace') {
+        assert.equal(json.syncEpoch, syncEpoch);
+        assert.equal(json.headSeq, headSeq);
+        assert.equal(json.scopeVersion, 1);
+        if (json.generation !== generation) return Response.json({ code: 'share_precondition_failed' }, { status: 412 });
+        if (pendingEnable) throw new Error('lost enable reply');
+        generation = String(BigInt(generation) + 1n); grant = 'active';
+        return Response.json({ generation, url: opaqueLink });
+      }
+      if (url.pathname === base + '/stop') {
+        if (json.generation !== generation) return Response.json({ code: 'share_precondition_failed' }, { status: 412 });
+        generation = String(BigInt(generation) + 1n); grant = 'private';
+        return Response.json({ generation, grant });
+      }
+      if (url.pathname === base + '/copy') {
+        const result = { generation, url: opaqueLink };
+        if (holdCopy) await new Promise<void>((resolve) => { releaseCopy = resolve; enteredCopy(); });
+        return Response.json(result);
+      }
+      throw new Error('Unexpected synthetic endpoint');
+    },
+  });
+  const make = (sharingEnabled: boolean) => new FileSyncService({ enabled: true, sharingEnabled, directory,
+    configuredRoots: () => roots, session: () => ({ userId: owner, email: owner + '@example.invalid' }), transport, automatic: false, listenEvents: false });
+  let service = make(false);
+  t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
+  const selection = { project, accountGeneration: 'fixture' };
+  const execute = (input: import('../../shared/protocols/http/file-sync-share.ts').ShareAction) => service.share(selection, input);
+  await assert.rejects(execute({ action: 'status' }), /share-disabled/);
+  assert.equal(requests, 0);
+  await service.close(); service = make(true);
+  const schemas = await import('../../shared/protocols/http/file-sync-share.ts');
+  const state = async () => schemas.shareOwnerStateSchema.parse(await execute({ action: 'status' }));
+  const review = async () => schemas.shareReviewSchema.parse(await execute({ action: 'review' }));
+  missingRoute = true;
+  assert.equal((await state()).available, false);
+  missingRoute = false;
+  assert.equal((await state()).status?.grant, 'private');
+  const first = await review();
+  assert.equal(first.account, 'writer@example.invalid');
+  assert.equal(first.excluded[0]?.reason, 'instruction');
+  assert.deepEqual(await execute({ action: 'read', reviewId: first.reviewId, path: file.path, version: file.version }), { text: bytes.toString() });
+  await assert.rejects(execute({ action: 'read', reviewId: first.reviewId, path: 'AGENTS.md', version: '1' }), /share_precondition_failed/);
+  headSeq = '2';
+  await assert.rejects(execute({ action: 'read', reviewId: first.reviewId, path: file.path, version: file.version }), /share_precondition_failed/);
+  headSeq = '1';
+  pendingEnable = true;
+  await assert.rejects(execute({ action: 'enable', reviewId: first.reviewId }), /offline/);
+  const journal = path.join(directory, 'share-pending');
+  const [journalName] = fs.readdirSync(journal);
+  assert.ok(journalName);
+  const persisted = JSON.parse(fs.readFileSync(path.join(journal, journalName), 'utf8'));
+  assert.deepEqual(persisted, { action: 'enable', generation: '0' });
+  await service.close(); service = make(true);
+  missingRoute = true;
+  assert.equal((await state()).stale, true);
+  assert.deepEqual((await state()).pending, persisted);
+  missingRoute = false;
+  assert.deepEqual((await state()).pending, persisted);
+  const blocked = await review();
+  await assert.rejects(execute({ action: 'enable', reviewId: blocked.reviewId }), /share-pending/);
+  await execute({ action: 'stop', generation: '0' });
+  assert.equal((await state()).status?.generation, '1');
+  assert.equal((await state()).pending, undefined);
+  scopeVersion = 2;
+  const future = await review();
+  await assert.rejects(execute({ action: 'enable', reviewId: future.reviewId }), /share_scope_unsupported/);
+  scopeVersion = 1;
+  pendingEnable = false;
+  const ready = await review();
+  assert.deepEqual(await execute({ action: 'enable', reviewId: ready.reviewId }), { generation: '2', url: opaqueLink });
+  assert.equal(fs.readFileSync(path.join(journal, journalName), 'utf8'), 'null');
+  offline = true;
+  assert.equal((await state()).status?.grant, 'active');
+  assert.equal((await state()).stale, true);
+  offline = false;
+  holdCopy = true;
+  const inflightCopy = execute({ action: 'copy', generation: '2' });
+  await copyEntered;
+  await execute({ action: 'stop', generation: '2' });
+  releaseCopy();
+  await assert.rejects(inflightCopy, /share_precondition_failed/);
+  const crossAccount = await review();
+  owner = 'other';
+  await assert.rejects(execute({ action: 'enable', reviewId: crossAccount.reviewId }), /share_precondition_failed/);
+  owner = 'writer';
+
+  await service.close();
+  const root = path.join(temporary, 'local-project');
+  fs.mkdirSync(root);
+  roots = [root];
+  const store = new LocalSyncStore(directory);
+  store.reserve({ root, account: owner, project, device: 'fixture' });
+  store.close();
+  service = make(true);
+  const scope = service.scope(root);
+  assert.ok(scope);
+  holdStatus = true;
+  const staleSelection = service.share({ ...selection, root, scope }, { action: 'status' });
+  await statusEntered;
+  roots = [];
+  releaseStatus();
+  await assert.rejects(staleSelection, /scope-changed/);
+});
+
+test('Connect and Resume report bounded potential Share exposure from existing inventory', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-candidates-'));
+  const root = path.join(temporary, 'project');
+  const directory = path.join(temporary, 'data');
+  const project = '10000000-0000-4000-8000-000000000003';
+  const epoch = '10000000-0000-4000-8000-000000000004';
+  const at = '2026-12-22T12:00:00.000Z';
+  const ordinary = Array.from({ length: 10 }, (_, index) => `note-${index}.md`);
+  const excluded = ['AGENTS.md', 'guides/Claude.local.md', 'SKILL.md/file.txt', 'draft (conflict 2026-12-22 Writer 2).md',
+    'Recovered Sync file 0123456789abcdef0123456789abcdef.txt', 'notes (restored 01234567).markdown',
+    'notes (mobile conflict 1234).md', 'notes.pdf', 'large.txt'];
+  const files = [...ordinary, 'nested/notes.md', 'frozen.txt', ...excluded];
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), file === 'large.txt' ? Buffer.alloc(1_000_001) : 'fixture');
+  }
+  fs.writeFileSync(path.join(root, '.env'), 'synthetic credential');
+  let owner = 'writer';
+  let roots = [root];
+  const transport = new HostedSyncTransport({ origin: 'http://127.0.0.1:1', allowLoopback: true,
+    subject: () => owner, epoch: () => 'fixture', token: async () => 'fixture', clientVersion: () => '1.0.0',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v1/sync/usage') return Response.json({ usedBytes: '0', limitBytes: '100000000', projectCount: 1 });
+      assert.equal(url.pathname, '/v1/sync/projects');
+      return Response.json({ projects: [{ id: project, name: 'Existing project', headSeq: '0', syncEpoch: epoch, storageBytes: '0', updatedAt: at }] });
+    },
+  });
+  const make = () => new FileSyncService({ enabled: true, sharingEnabled: true, directory, configuredRoots: () => roots,
+    session: () => ({ userId: owner, email: owner + '@example.invalid' }), transport, automatic: false, listenEvents: false });
+  let service = make();
+  t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
+  const preview = await service.preview(root);
+  assert.equal(preview.shareCandidates?.count, 12);
+  assert.equal(preview.shareCandidates?.paths.length, 8);
+  assert.ok(preview.shareCandidates?.paths.every((file) => [...ordinary, 'nested/notes.md', 'frozen.txt'].includes(file)));
+  await service.close();
+
+  const store = new LocalSyncStore(directory);
+  store.setConfiguredRoots(() => roots);
+  const initial = store.reserve({ root, account: owner, project, device: 'fixture' });
+  const binding = store.beginBootstrap(initial, epoch, '0');
+  store.advancePull(binding, epoch, '0', '0', false);
+  store.advancePull(binding, epoch, '0', '0', false);
+  for (const file of files) {
+    const stable = await readStableSnapshot(binding, file);
+    assert.ok(stable);
+    store.observe(binding, file, stable, 'fixture');
+  }
+  const unchanged = store.entries(binding).find((row) => row.path === ordinary[0]);
+  assert.ok(unchanged);
+  store.recordBaseline(binding, epoch, { path: unchanged.path, nativePath: unchanged.nativePath, version: '1', digest: unchanged.digest, size: unchanged.size });
+  const frozen = store.mutations(binding).find((row) => row.path === 'frozen.txt');
+  assert.ok(frozen);
+  store.stageSubmission(binding, frozen, Buffer.from('fixture'));
+  fs.writeFileSync(path.join(root, 'frozen.txt'), Buffer.alloc(1_000_001));
+  const oversized = await readStableSnapshot(binding, 'frozen.txt');
+  assert.ok(oversized);
+  store.observe(binding, 'frozen.txt', oversized, 'fixture');
+  store.close();
+  roots = [root, path.join(root, 'nested')];
+  service = make();
+  const status = syncStatusSchema.parse(service.status(root));
+  assert.equal(status.binding?.shareCandidates?.count, 10);
+  assert.equal(status.binding?.shareCandidates?.paths.length, 8);
+  assert.ok(status.binding?.shareCandidates?.paths.includes('frozen.txt'));
+  assert.ok(status.binding?.shareCandidates?.paths.every((file) => [...ordinary.slice(1), 'frozen.txt'].includes(file)));
+  assert.equal(JSON.stringify(service.summaries()).includes('shareCandidates'), false);
+  owner = 'other';
+  const foreign = syncStatusSchema.parse(service.status(root));
+  assert.equal(foreign.binding?.foreign, true);
+  assert.equal(foreign.binding?.shareCandidates, undefined);
+});

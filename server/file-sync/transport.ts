@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { shareCloudReviewSchema, shareLinkSchema, shareStatusSchema, shareStoppedSchema, type ShareFile } from "../../shared/protocols/http/file-sync-share.ts";
 import { getHostedAccountSession, syncAccountEpoch } from "../app-config.ts";
 import { hostedAccessToken, stashbaseClientVersion, STASHBASE_API_URL } from "../hosted-account.ts";
 import { wirePath, MAX_SYNC_FILE_BYTES } from "./policy.ts";
@@ -182,8 +183,10 @@ export class HostedSyncTransport implements SyncTransport {
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     signal: AbortSignal,
     body?: unknown,
+    options?: { namespace?: "shares"; check?: () => void },
   ): Promise<T> {
-    const active = this.fence(account);
+    const accountCheck = this.fence(account);
+    const active = () => { accountCheck(); options?.check?.(); };
     for (const refresh of [false, true]) {
       active();
       let token: string;
@@ -196,7 +199,7 @@ export class HostedSyncTransport implements SyncTransport {
       signal.throwIfAborted();
       let response: Response;
       try {
-        response = await this.fetch(new URL("/v1/sync/" + endpoint, this.origin), {
+        response = await this.fetch(new URL("/v1/" + (options?.namespace ?? "sync") + "/" + endpoint, this.origin), {
           method,
           headers: {
             authorization: "Bearer " + token,
@@ -222,7 +225,7 @@ export class HostedSyncTransport implements SyncTransport {
         const delay = header && (/^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now());
         await response.body?.cancel().catch(() => undefined);
         throw new RemoteSyncError("rate_limited", [], undefined,
-          typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : undefined);
+          typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? delay : undefined, response.status);
       }
       if (response.status === 206) {
         await response.body?.cancel().catch(() => undefined);
@@ -413,6 +416,48 @@ export class HostedSyncTransport implements SyncTransport {
     signal: AbortSignal,
   ) {
     return this.fetchDownload(binding, { versionId: row.versionId }, row, signal);
+  }
+  shareStatus(account: string, project: string, signal: AbortSignal, check: () => void) {
+    return this.request(account, "GET", this.endpoint({ project }), shareStatusSchema, signal, undefined, { namespace: "shares", check });
+  }
+  shareReview(account: string, project: string, cursor: string | undefined, signal: AbortSignal, check: () => void) {
+    return this.request(account, "POST", this.endpoint({ project }, "/review"), shareCloudReviewSchema, signal, { cursor }, { namespace: "shares", check });
+  }
+  shareGrant(account: string, project: string, action: "enable" | "replace", review: { generation: string; syncEpoch: string; headSeq: string; scopeVersion: number }, signal: AbortSignal, check: () => void) {
+    return this.request(account, "POST", this.endpoint({ project }, "/" + action), shareLinkSchema, signal, review, { namespace: "shares", check });
+  }
+  shareCopy(account: string, project: string, generation: string, signal: AbortSignal, check: () => void) {
+    return this.request(account, "POST", this.endpoint({ project }, "/copy"), shareLinkSchema, signal, { generation }, { namespace: "shares", check });
+  }
+  shareStop(account: string, project: string, generation: string, signal: AbortSignal, check: () => void) {
+    return this.request(account, "POST", this.endpoint({ project }, "/stop"), shareStoppedSchema, signal, { generation }, { namespace: "shares", check });
+  }
+  async shareOriginal(account: string, project: string, file: ShareFile, signal: AbortSignal, check: () => void) {
+    const active = this.fence(account);
+    const selector = { path: file.path, version: file.version };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { items: [item] } = await this.request(account, "POST", this.endpoint({ project }, "/downloads"),
+        z.object({ items: z.array(download).length(1) }), signal, { items: [selector] }, { check });
+      active();
+      check();
+      if (!item || item.path !== file.path || item.version !== file.version || item.size !== file.size || item.versionId !== undefined)
+        throw new RemoteSyncError("invalid-download");
+      if (Date.parse(item.expiresAt) <= Date.now()) continue;
+      const reply = await this.transfer(account, item.url, signal);
+      if (!reply.ok) {
+        await reply.body?.cancel();
+        if (reply.status === 403 || reply.status === 401) continue;
+        throw new RemoteSyncError(reply.status >= 500 ? "offline" : "download-failed");
+      }
+      const bytes = await readLimited(reply, file.size);
+      active();
+      check();
+      if (bytes.byteLength !== file.size || contentDigest(bytes) !== item.sha256)
+        throw new RemoteSyncError("download-checksum");
+      try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; }
+      catch { return { text: null }; }
+    }
+    throw new RemoteSyncError("link-expired");
   }
   listProjects(account: string, signal: AbortSignal) {
     return this.request(

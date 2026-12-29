@@ -1,3 +1,4 @@
+/** Local HTTP adapters for scoped Sync and owner sharing. */
 import {
   SyncRequestError,
   type SyncQuotaDimension,
@@ -16,6 +17,13 @@ import {
   syncAgentReferenceSchema,
   type SyncAction,
 } from '@/protocols/http/file-sync';
+import {
+  shareOwnerStateSchema,
+  shareReviewSchema,
+  shareOriginalSchema,
+  shareLinkSchema,
+  shareStoppedSchema,
+} from '@/protocols/http/file-sync-share';
 
 function checkResponse(response: { status: number; body: unknown }) {
   if (response.status >= 400) {
@@ -49,7 +57,56 @@ export function createSyncSettingsAdapter(http: HttpClient, registered = false):
     checkResponse(
       await http.request({ path: '/api/file-sync/published', method: 'POST', body, signal }),
     );
+  const share = async (
+    target: import('@/features/settings/application/share-ports').ShareTarget,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => {
+    const response = await http.request({
+      path: '/api/file-sync/share',
+      method: 'POST',
+      body: { ...target, ...body },
+      signal,
+    });
+    // Older local hosts may not expose the owner route at all.
+    if (body.action === 'status' && response.status === 404 && !response.body)
+      return { available: false, account: '' };
+    return checkResponse(response);
+  };
   return {
+    share: {
+      async status(target, signal) {
+        return shareOwnerStateSchema.parse(await share(target, { action: 'status' }, signal));
+      },
+      async review(target, signal, page) {
+        return shareReviewSchema.parse(await share(target, { action: 'review', ...page }, signal));
+      },
+      async read(target, reviewId, file, signal) {
+        return shareOriginalSchema.parse(
+          await share(
+            target,
+            {
+              action: 'read',
+              reviewId,
+              path: file.path,
+              version: file.version,
+            },
+            signal,
+          ),
+        );
+      },
+      async create(target, action, reviewId, signal) {
+        return shareLinkSchema.parse(await share(target, { action, reviewId }, signal));
+      },
+      async copy(target, generation, signal) {
+        return shareLinkSchema.parse(await share(target, { action: 'copy', generation }, signal));
+      },
+      async stop(target, generation, signal) {
+        return shareStoppedSchema.parse(
+          await share(target, { action: 'stop', generation }, signal),
+        );
+      },
+    },
     async publishedProjects(accountGeneration, signal) {
       return syncPublishedProjectsSchema.parse(
         await published({ action: 'published-projects', accountGeneration }, signal),

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import type { SharePort } from '@/features/settings/application/share-ports';
 import type {
   SyncAction,
   SyncPreview,
@@ -9,6 +10,7 @@ import type {
 } from '@/features/settings/application/sync-ports';
 
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
+import { ShareExposureReview } from './share-exposure-review';
 import { syncText as t } from './sync-copy';
 import { quotaDimensions, quotaOverage, syncBytes, SyncUsageProjection } from './sync-usage';
 
@@ -27,6 +29,8 @@ export function SyncPublishReview({
   busy,
   initialProject,
   connectOnly,
+  sharePort,
+  accountGeneration,
   onSubmit,
   onCancel,
   onManage,
@@ -37,6 +41,8 @@ export function SyncPublishReview({
   busy: boolean;
   initialProject?: string | undefined;
   connectOnly?: boolean | undefined;
+  sharePort?: SharePort | undefined;
+  accountGeneration?: string | null | undefined;
   onSubmit(action: SyncAction): void;
   onCancel(): void;
   onManage(): void;
@@ -65,6 +71,44 @@ export function SyncPublishReview({
     project && (!chosen || (chosen.boundRoot && chosen.boundRoot !== root)),
   );
   const mustSelect = connectOnly;
+  const controls = (verify: (confirm: () => void) => void, checking: boolean) => (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="secondary" disabled={busy} onClick={onCancel}>
+        {t('Cancel')}
+      </Button>
+      <Button
+        disabled={
+          busy ||
+          checking ||
+          blocked ||
+          connectUnavailable ||
+          (mustSelect && !project) ||
+          (newPublish && !name.trim()) ||
+          (changedIntent && !newDecision)
+        }
+        onClick={() =>
+          verify(() =>
+            onSubmit({
+              action: 'enable',
+              previewId: preview.previewId,
+              selection: project ? { project } : { name: name.trim() },
+              ...(changedIntent && newDecision ? { discardPending: true } : {}),
+            }),
+          )
+        }
+      >
+        {t(
+          connectOnly
+            ? 'Connect'
+            : retry
+              ? 'Retry publication'
+              : newPublish
+                ? 'Publish'
+                : 'Connect',
+        )}
+      </Button>
+    </div>
+  );
   return (
     <SettingsGroup
       title={t(newPublish && !connectOnly ? 'Review and publish' : 'Review connection')}
@@ -79,7 +123,14 @@ export function SyncPublishReview({
           </p>
           <p className="mt-1 text-caption text-muted-foreground">
             {t(
-              'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. Publishing is private to your account. The service can read published files.',
+              'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. The service can read published files.',
+            )}
+          </p>
+          <p className="mt-1 text-caption text-muted-foreground">
+            {t(
+              project
+                ? 'The existing project may already be shared with readers.'
+                : 'New published projects start private.',
             )}
           </p>
           <details className="mt-1 text-caption text-muted-foreground">
@@ -208,39 +259,22 @@ export function SyncPublishReview({
             'Changes on your phone will update files in this folder. Local changes will also update published files.',
           )}
         >
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" disabled={busy} onClick={onCancel}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              disabled={
-                busy ||
-                blocked ||
-                connectUnavailable ||
-                (mustSelect && !project) ||
-                (newPublish && !name.trim()) ||
-                (changedIntent && !newDecision)
-              }
-              onClick={() =>
-                onSubmit({
-                  action: 'enable',
-                  previewId: preview.previewId,
-                  selection: project ? { project } : { name: name.trim() },
-                  ...(changedIntent && newDecision ? { discardPending: true } : {}),
-                })
-              }
-            >
-              {t(
-                connectOnly
-                  ? 'Connect'
-                  : retry
-                    ? 'Retry publication'
-                    : newPublish
-                      ? 'Publish'
-                      : 'Connect',
+          {sharePort && typeof accountGeneration === 'string' && project ? (
+            <ShareExposureReview
+              key={project}
+              port={sharePort}
+              target={{ accountGeneration, project }}
+              description={t(
+                'Eligible local changes may become visible to anyone with the link when this device syncs.',
               )}
-            </Button>
-          </div>
+              busy={busy}
+              candidates={preview.shareCandidates}
+            >
+              {(verify, checking) => controls(verify, checking)}
+            </ShareExposureReview>
+          ) : (
+            controls((confirm) => confirm(), false)
+          )}
         </SettingsRow>
       </SettingsList>
     </SettingsGroup>

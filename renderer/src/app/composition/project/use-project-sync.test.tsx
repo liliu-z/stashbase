@@ -11,16 +11,43 @@ import { useProjectSync } from './use-project-sync';
 
 afterEach(cleanup);
 
-function mount() {
+function mount(sharing = false) {
   const client = createTestQueryClient();
   const AccountQuery = queryWrapper(client);
   const account = accountPort(SIGNED_IN_ACCOUNT);
   const summaries = vi.fn<NonNullable<SyncSettingsPort['summaries']>>();
   const mutate = vi.fn<SyncSettingsPort['mutate']>().mockResolvedValue(undefined);
+  const status = vi.fn<SyncSettingsPort['status']>();
+  const ownerStatus = vi.fn<NonNullable<SyncSettingsPort['share']>['status']>().mockResolvedValue({
+    available: true,
+    account: 'owner@example.invalid',
+    checkedAt: '2026-12-26T10:00:00Z',
+    status: {
+      generation: '1',
+      grant: 'active',
+      scopeVersion: 1,
+      availability: 'available',
+      actions: { enable: false, replace: true, copy: true, stop: true },
+      usage: { used: '0', reserved: '0', limit: '1000', resetAt: '2026-12-27T00:00:00Z' },
+      changedAt: '2026-12-26T10:00:00Z',
+    },
+  });
   const api: SyncSettingsPort = {
+    ...(sharing
+      ? {
+          share: {
+            status: ownerStatus,
+            review: vi.fn(),
+            read: vi.fn(),
+            create: vi.fn(),
+            copy: vi.fn(),
+            stop: vi.fn(),
+          },
+        }
+      : {}),
     summaries,
     mutate,
-    status: vi.fn(),
+    status,
     preview: vi.fn(),
     history: vi.fn(),
     usage: vi.fn(),
@@ -38,10 +65,15 @@ function mount() {
     other = '/project/two';
   const state = {
     available: true,
+    sharingAvailable: sharing,
     accountGeneration: TEST_GENERATION,
     projects: [
       { root, scope: 'one', binding: null },
-      { root: other, scope: 'two', binding: { status: 'paused' as const } },
+      {
+        root: other,
+        scope: 'two',
+        binding: { status: 'paused' as const, ...(sharing ? { project: 'cloud-two' } : {}) },
+      },
       {
         root: '/foreign',
         scope: 'foreign',
@@ -59,8 +91,21 @@ function mount() {
       </AccountQuery>
     );
   }
-  const view = renderHook(() => useProjectSync(api, settings), { wrapper: Wrapper });
-  return { ...view, client, summaries, mutate, openProjectSync, state, root, other };
+  const view = renderHook(() => useProjectSync(api, settings, sharing ? other : undefined), {
+    wrapper: Wrapper,
+  });
+  return {
+    ...view,
+    client,
+    summaries,
+    status,
+    ownerStatus,
+    mutate,
+    openProjectSync,
+    state,
+    root,
+    other,
+  };
 }
 
 it('projects summaries and executes scoped commands without any detail or cloud read', async () => {
@@ -148,4 +193,33 @@ it('provides truthful local status, offline guidance, and known reason and check
     'Review the skipped or unavailable files.',
   );
   expect(result.current.rows?.get(other)?.description).toContain('Last checked');
+});
+
+it('shows a scoped link indicator and routes resume through the reviewed device controls', async () => {
+  const { result, ownerStatus, mutate, openProjectSync, other } = mount(true);
+  await waitFor(() =>
+    expect(result.current.rows?.get(other)?.shareDescription).toContain('Anyone with the link'),
+  );
+  expect(ownerStatus).toHaveBeenCalledWith(
+    {
+      accountGeneration: TEST_GENERATION,
+      project: 'cloud-two',
+      root: other,
+      scope: 'two',
+    },
+    expect.any(AbortSignal),
+  );
+  act(() => result.current.rows?.get(other)?.open('share'));
+  expect(openProjectSync).toHaveBeenLastCalledWith({
+    root: other,
+    accountGeneration: TEST_GENERATION,
+    mode: 'share',
+  });
+  act(() => result.current.rows?.get(other)?.toggle?.run());
+  expect(openProjectSync).toHaveBeenLastCalledWith({
+    root: other,
+    accountGeneration: TEST_GENERATION,
+    mode: 'resume',
+  });
+  expect(mutate).not.toHaveBeenCalled();
 });

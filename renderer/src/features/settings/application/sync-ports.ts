@@ -1,6 +1,8 @@
 /** Scoped project and account publication contracts for Settings and project chrome. */
 import { FeatureError } from '@/shared/domain/feature-error';
 
+import type { ShareOwnerState, SharePort } from './share-ports';
+
 export type SyncQuotaDimension = 'projects' | 'files' | 'bytes';
 export interface SyncUsage {
   usedBytes: string;
@@ -19,6 +21,7 @@ export interface SyncPublishedProject {
   bindingPaused?: boolean | undefined;
 }
 interface SyncPublishedProjects {
+  sharingAvailable?: boolean | undefined;
   projects: SyncPublishedProject[];
   usage: SyncUsage;
 }
@@ -44,6 +47,8 @@ export class SyncRequestError extends FeatureError {
   }
 }
 export interface SyncPreview {
+  shareCandidates?: { count: number; paths: string[] } | undefined;
+  sharingAvailable?: boolean | undefined;
   previewId: string;
   account: string;
   count: number;
@@ -67,6 +72,7 @@ export interface SyncPreview {
 type DeleteReview = { paths: { path: string; expectedVersion: string }[]; baselineCount: number };
 type RecoveryReview = { path: string; digest: string }[];
 export interface SyncStatusView {
+  sharingAvailable?: boolean | undefined;
   available: boolean;
   accountGeneration?: string | null | undefined;
   scope?: string | undefined;
@@ -78,6 +84,8 @@ export interface SyncStatusView {
   binding?:
     | {
         project?: string | undefined;
+        share?: ShareOwnerState | undefined;
+        shareCandidates?: { count: number; paths: string[] } | undefined;
         status: 'synced' | 'syncing' | 'offline' | 'paused' | 'needs-attention';
         reason?: string | undefined;
         foreign?: boolean | undefined;
@@ -94,6 +102,7 @@ export interface SyncStatusView {
     | undefined;
 }
 interface SyncSummaries {
+  sharingAvailable?: boolean | undefined;
   available: boolean;
   accountGeneration: string | null;
   projects: {
@@ -102,7 +111,15 @@ interface SyncSummaries {
     pendingPublication?: SyncStatusView['pendingPublication'];
     binding: Pick<
       NonNullable<SyncStatusView['binding']>,
-      'status' | 'reason' | 'foreign' | 'checkedAt' | 'progress' | 'exceeded' | 'retryAt'
+      | 'project'
+      | 'share'
+      | 'status'
+      | 'reason'
+      | 'foreign'
+      | 'checkedAt'
+      | 'progress'
+      | 'exceeded'
+      | 'retryAt'
     > | null;
   }[];
 }
@@ -146,6 +163,7 @@ export type SyncAction =
       copy: boolean;
     };
 export interface SyncSettingsPort {
+  share?: SharePort;
   publishedProjects?(
     accountGeneration: string | null,
     signal: AbortSignal,

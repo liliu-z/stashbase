@@ -5,6 +5,8 @@ export interface ProjectSyncRow {
   description: string;
   settingsLabel: string;
   manageLabel?: string;
+  shareLabel?: string;
+  shareDescription?: string;
   actionsLabel: string;
   backLabel: string;
   enableLabel?: string;
@@ -12,6 +14,6 @@ export interface ProjectSyncRow {
   refresh?: { label: string; run(): void };
   toggle?: { label: string; run(): void };
   pending?: boolean;
-  open(mode?: 'publish' | 'connect'): void;
+  open(mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh'): void;
 }
 export type ProjectSyncRows = ReadonlyMap<string, ProjectSyncRow>;

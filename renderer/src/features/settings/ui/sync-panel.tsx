@@ -1,7 +1,9 @@
 /** Project-scoped Sync preview, recovery, history and device controls. */
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import type { ShareTarget } from '@/features/settings/application/share-ports';
 import type {
   SyncAction,
   SyncQuotaDimension,
@@ -14,10 +16,13 @@ import { SyncRequestError } from '@/features/settings/application/sync-ports';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 import { SettingsGroup, SettingsList, SettingsPane, SettingsRow } from './rows';
+import { ShareOwnerPanel } from './share-owner-panel';
 import { SyncAgentPanel } from './sync-agent-panel';
+import { requiresReviewedTransfer, localShareWarning, SyncBatchReview } from './sync-batch-review';
 import { syncText as t, syncReason, syncStatusLabel } from './sync-copy';
 import { SyncHistoryPanel } from './sync-history-panel';
 import { SyncPublishReview } from './sync-publish-review';
+import { SyncRecoveryReview } from './sync-recovery-review';
 import { quotaDimensions, quotaOverage, syncBytes as bytes, SyncUsageRows } from './sync-usage';
 
 export function SyncPanel({
@@ -37,7 +42,7 @@ export function SyncPanel({
   refresh: () => void;
   onAgentReference?: ((root: string, reference: string, path: string) => boolean) | undefined;
   initialProject?: string | undefined;
-  initialMode?: 'publish' | 'connect' | undefined;
+  initialMode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
   onManage: () => void;
   onUpgrade: () => void;
 }) {
@@ -52,6 +57,37 @@ export function SyncPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const binding = status.binding;
+  const sharePort = status.sharingAvailable ? api.share : undefined;
+  const shareTarget: ShareTarget | undefined =
+    sharePort &&
+    typeof status.accountGeneration === 'string' &&
+    status.scope &&
+    binding?.project &&
+    !binding.foreign
+      ? {
+          accountGeneration: status.accountGeneration,
+          project: binding.project,
+          root,
+          scope: status.scope,
+        }
+      : undefined;
+  const publication = useQuery({
+    queryKey: ['settings', 'published-projects', status.accountGeneration],
+    queryFn: ({ signal }) => {
+      if (!api.publishedProjects || !shareTarget) throw new Error('scope-changed');
+      return api.publishedProjects(shareTarget.accountGeneration, signal);
+    },
+    enabled: Boolean(shareTarget && api.publishedProjects),
+    retry: false,
+  });
+  const cloudName = publication.data?.projects.find(
+    (project) => project.id === shareTarget?.project,
+  )?.name;
+  const [batchAction, setBatchAction] = useState<'resume' | 'refresh' | undefined>(
+    initialMode === 'resume' || initialMode === 'refresh' ? initialMode : undefined,
+  );
+  const localWarning = localShareWarning(binding);
+
   const fetchUsage = useCallback(
     (signal: AbortSignal) =>
       api.usage(root, status.scope ?? '', AbortSignal.any([signal, AbortSignal.timeout(30_000)])),
@@ -106,6 +142,28 @@ export function SyncPanel({
     void perform(async (signal) => {
       await mutate(action, signal);
     });
+  const reviewBatch = (action: 'resume' | 'refresh') => {
+    if (
+      !shareTarget ||
+      binding?.share?.available === false ||
+      !requiresReviewedTransfer(binding, action)
+    )
+      return false;
+    setBatchAction(action);
+    return true;
+  };
+  const transfer = (action: 'resume' | 'refresh') => {
+    if (!reviewBatch(action)) command({ action });
+  };
+  const updateForShareReview = async () => {
+    if (reviewBatch('refresh')) return false;
+    let completed = false;
+    await perform(async (signal) => {
+      await mutate({ action: 'refresh' }, signal);
+      completed = !signal.aborted;
+    });
+    return completed;
+  };
   const loadPreview = (connect: boolean) => {
     setConnectOnly(connect);
     setPreview(null);
@@ -120,7 +178,12 @@ export function SyncPanel({
   };
   // A project-specific menu or explicit connection opens the reviewed preview once for this scope.
   const openInitialReview = useEffectEvent(() => {
-    if (!status.binding && status.account && !status.detached && (initialMode || initialProject)) {
+    if (
+      !status.binding &&
+      status.account &&
+      !status.detached &&
+      (initialMode === 'publish' || initialMode === 'connect' || initialProject)
+    ) {
       loadPreview(initialMode === 'connect' || Boolean(initialProject));
     }
   });
@@ -162,9 +225,7 @@ export function SyncPanel({
   return (
     <SettingsPane
       title={t('Access on Mobile') + ' · ' + (root.split(/[\\/]/).at(-1) ?? root)}
-      lede={t(
-        'Publish this project privately to your StashBase account and work on its files from your phone.',
-      )}
+      lede={t('Access published project files on your phone and manage synchronization.')}
     >
       <p className="text-caption break-all text-muted-foreground select-text" title={root}>
         {root}
@@ -179,6 +240,42 @@ export function SyncPanel({
           {t('Manage published projects')}
         </Button>
       </div>
+      {binding && batchAction && sharePort && shareTarget && (
+        <SyncBatchReview
+          action={batchAction}
+          port={sharePort}
+          target={shareTarget}
+          candidates={binding.shareCandidates}
+          busy={busy}
+          detail={localWarning}
+          cancel={() => setBatchAction(undefined)}
+          confirm={() => {
+            command({ action: batchAction });
+            setBatchAction(undefined);
+          }}
+        />
+      )}
+      {sharePort &&
+        shareTarget &&
+        (binding?.share?.available !== false || initialMode === 'share') && (
+          <ShareOwnerPanel
+            key={
+              shareTarget.accountGeneration +
+              ':' +
+              shareTarget.project +
+              ':' +
+              shareTarget.scope +
+              ':' +
+              Boolean(batchAction)
+            }
+            port={sharePort}
+            target={shareTarget}
+            name={cloudName ?? t('Cloud project')}
+            localWarning={localWarning}
+            reviewBlocked={busy || Boolean(batchAction)}
+            updateNow={binding?.status !== 'paused' ? updateForShareReview : undefined}
+          />
+        )}
       {quota && (
         <SettingsGroup>
           <SettingsList>
@@ -244,7 +341,7 @@ export function SyncPanel({
                   <Button
                     disabled={busy || binding.foreign}
                     variant="secondary"
-                    onClick={() => command({ action: 'refresh' })}
+                    onClick={() => transfer('refresh')}
                   >
                     {t('Update now')}
                   </Button>
@@ -293,7 +390,9 @@ export function SyncPanel({
                   <Button
                     disabled={busy || binding.foreign}
                     onClick={() =>
-                      command({ action: binding.status === 'paused' ? 'resume' : 'pause' })
+                      binding.status === 'paused'
+                        ? transfer('resume')
+                        : command({ action: 'pause' })
                     }
                     variant="secondary"
                   >
@@ -362,6 +461,8 @@ export function SyncPanel({
           busy={busy}
           initialProject={initialProject}
           connectOnly={connectOnly}
+          sharePort={preview.sharingAvailable ? sharePort : undefined}
+          accountGeneration={status.accountGeneration}
           onSubmit={submitPreview}
           onCancel={() => setPreview(null)}
           onManage={onManage}
@@ -449,29 +550,15 @@ export function SyncPanel({
             </SettingsGroup>
           )}
           {binding.recovery && (
-            <SettingsGroup title={t('Review local-only files')}>
-              <SettingsList>
-                <SettingsRow
-                  title={t('Recovery upload')}
-                  detail={t('These files do not have a cloud baseline.')}
-                >
-                  <ul className="max-h-56 overflow-auto text-caption">
-                    {binding.recovery.map((row) => (
-                      <li key={row.path}>{row.path}</li>
-                    ))}
-                  </ul>
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      if (binding.recovery)
-                        command({ action: 'recover', reviewed: binding.recovery });
-                    }}
-                  >
-                    {t('Accept reviewed files')}
-                  </Button>
-                </SettingsRow>
-              </SettingsList>
-            </SettingsGroup>
+            <SyncRecoveryReview
+              recovery={binding.recovery}
+              busy={busy}
+              sharePort={sharePort}
+              shareTarget={shareTarget}
+              confirm={() => {
+                if (binding.recovery) command({ action: 'recover', reviewed: binding.recovery });
+              }}
+            />
           )}
           {onAgentReference && (
             <SyncAgentPanel
@@ -492,6 +579,8 @@ export function SyncPanel({
             paused={binding.status === 'paused'}
             perform={perform}
             mutate={mutate}
+            sharePort={sharePort}
+            shareTarget={shareTarget}
           />
         </>
       )}

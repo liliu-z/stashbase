@@ -1,5 +1,107 @@
 /** Localized Sync controls, statuses and user-facing recovery reasons. */
 const zh: Record<string, string> = {
+  'Update requested. Review the current cloud files again after synchronization.':
+    '已请求更新。同步完成后请重新审核当前云端文件。',
+  'Review the current cloud files again after synchronization.':
+    '同步完成后请重新审核当前云端文件。',
+
+  'Access published project files on your phone and manage synchronization.':
+    '在手机上访问已发布的项目文件，并管理同步。',
+  'Review the current cloud files again before sharing.': '分享前请重新审核当前云端文件。',
+
+  'potentially visible local files': '个可能公开的本地文件',
+  'Sample of eligible local files. Other changes may sync later.':
+    '符合条件的本地文件示例。其他修改可能稍后同步。',
+  'The existing project may already be shared with readers.': '现有项目可能已经向读者分享。',
+  'New published projects start private.': '新发布的项目默认为私密。',
+  'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. The service can read published files.':
+    '包含 AGENTS.md 和 CLAUDE.md。隐藏路径、凭据、构建目录、嵌套项目、链接、占位文件以及超过 50 MB 的文件会被排除或跳过。服务端可以读取已发布的文件。',
+
+  'Review from first page': '从第一页重新审核',
+  Page: '页码',
+  'Eligible Markdown and text files up to 1 MB are shared. Review confidential content and use a dedicated project for public files.':
+    '分享范围包括符合条件且不超过 1 MB 的 Markdown 和文本文件。请审核机密内容，并将公开文件放入专用项目。',
+
+  Share: '分享',
+  'Share knowledge base': '分享知识库',
+  'Manage link': '管理链接',
+  'Anyone with the link · View only': '任何获得链接的人 · 仅查看',
+  Private: '私密',
+  'Sharing controls unavailable': '分享管理暂不可用',
+  'Sharing status unknown': '分享状态未知',
+  'Checking sharing…': '正在检查分享状态…',
+  'Last known state': '上次已知状态',
+  'Public reader service paused': '公开阅读服务已暂停',
+  'Public access suspended for this project': '此项目的公开访问已暂停',
+  'Public requests temporarily limited': '公开访问暂时受到限流',
+  'Daily public transfer limit reached': '已达每日公开传输限额',
+  'Your plan does not allow a new link.': '当前订阅方案不允许创建新链接。',
+  'Link creation is currently disabled.': '目前无法创建链接。',
+  'Link creation is suspended for this project.': '此项目已暂停创建链接。',
+  'Anyone with the link can read this knowledge base. New files and edits from every connected device will be visible once they sync, including files saved by tools.':
+    '任何获得链接的人都可以阅读这个知识库。所有连接设备中的新文件和修改（包括工具保存的文件）同步后都将公开。',
+  'Review files and create link': '审核文件并创建链接',
+  'Create link': '创建链接',
+  'Copy library link': '复制知识库链接',
+  'Library link copied.': '已复制知识库链接。',
+  'Replace link': '替换链接',
+  'Confirm replacement': '确认替换',
+  'Replacing this link breaks all previous links.': '替换链接后，所有旧链接都会失效。',
+  'Stop sharing': '停止分享',
+  'Confirm Stop sharing': '确认停止分享',
+  'Cancel pending sharing': '取消待处理的分享',
+  'Stop sharing first': '先停止分享',
+  'Confirm Stop': '确认停止',
+  'Existing links will stop working. Content already copied by readers cannot be recalled.':
+    '已有链接将失效，但无法收回读者已复制的内容。',
+  'Recheck sharing': '重新检查分享状态',
+  'Sharing result uncertain. Recheck before trying again.': '分享结果不确定，请重新检查后再试。',
+  'Sharing may still be active.': '分享可能仍处于启用状态。',
+  'Sharing changed. Review the current status and confirm again.':
+    '分享状态已改变，请审核当前状态并重新确认。',
+  'Sharing changed. Review the current status before copying.':
+    '分享状态已改变，请审核当前状态后再复制。',
+  'The reviewed files or sharing changed. Review again.':
+    '已审核的文件或分享状态发生改变，请重新审核。',
+  'Unable to manage sharing. Check the current status and try again.':
+    '无法管理分享，请检查当前状态后重试。',
+  'Unable to copy the link. Recheck the status and try again.':
+    '无法复制链接，请重新检查状态后重试。',
+  'Unable to open the reviewed cloud original. Review again.':
+    '无法打开已审核的云端原件，请重新审核。',
+  'Link ready. Copy it to share your knowledge base.': '链接已准备好，复制即可分享知识库。',
+  'Current committed cloud files. Other devices may have unsynced changes.':
+    '当前已同步至云端的文件。其他设备可能存在未同步的修改。',
+  'Other devices may have unsynced changes.': '其他设备可能存在未同步的修改。',
+  'Check the connected folder for pending local edits.': '请检查已连接文件夹中的待同步修改。',
+  'This device may have unsynced or conflicting changes.': '此设备可能存在未同步或冲突的修改。',
+  'Review files': '审核文件',
+  'Review exclusions': '审核排除项',
+  folders: '个文件夹',
+  'Open cloud original': '打开云端原件',
+  'Cloud original text unavailable': '云端原件的文本无法读取',
+  'Close preview': '关闭预览',
+  'No eligible cloud files to share.': '没有符合分享条件的云端文件。',
+  'Update now and review again': '立即更新并重新审核',
+  'Account public transfer': '账户公开传输用量',
+  Reserved: '已预留',
+  'Resets (UTC)': '重置时间 (UTC)',
+  'share exclusion sync_path': '不符合同步路径规则',
+  'share exclusion instruction': '指令文件',
+  'share exclusion recovery': '恢复副本',
+  'share exclusion format': '不支持的格式',
+  'share exclusion size': '超过大小限制',
+  'Pending local changes': '本地待同步修改',
+  'pending changes': '项待同步修改',
+  'Review sharing exposure': '审核公开范围',
+  'Eligible local changes may become visible to anyone with the link when this device syncs.':
+    '此设备同步时，符合条件的本地修改可能向任何获得链接的人公开。',
+  'Eligible reviewed files may become visible to anyone with the link when uploaded.':
+    '符合条件的已审核文件上传后可能向任何获得链接的人公开。',
+  'Restoring an eligible original may make that version visible to anyone with the link. Generated recovery copies are excluded.':
+    '恢复符合条件的原件时，该版本可能向任何获得链接的人公开。自动生成的恢复副本将被排除。',
+  'Unpublishing revokes any active sharing link.': '取消发布会撤销所有当前有效的分享链接。',
+  'This sharing format scope requires an updated app.': '此分享文件格式范围要求升级应用。',
   'Confirm version restore': '确认恢复版本',
   'Reviewed cloud version': '已审核云端版本',
   'Confirm restore': '确认恢复',

@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { syncActionSchema, syncPublishedActionSchema } from "../../shared/protocols/http/file-sync.ts";
+import { shareActionSchema, shareSelectionSchema } from "../../shared/protocols/http/file-sync-share.ts";
 import { hostedAccountGeneration } from "../hosted-account.ts";
 import { guardExplicitFolder } from "../http.ts";
 import type { FileSyncService } from "../file-sync/service.ts";
@@ -11,10 +12,25 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
   });
   const sendSyncError = (res: Response, error: unknown) => {
     const code = error instanceof RemoteSyncError ? error.code : "local-error";
-    res.status(code === "sync_precondition_failed" ? 412 : 409).json({ code,
+    res.status(code === "sync_precondition_failed" || code === "share_precondition_failed" ? 412 : 409).json({ code,
       ...(error instanceof RemoteSyncError && error.exceeded ? { exceeded: error.exceeded } : {}),
     });
   };
+  app.post("/api/file-sync/share", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const action = shareActionSchema.safeParse(req.body);
+    const selection = shareSelectionSchema.safeParse(req.body);
+    if (!action.success || !selection.success) { res.status(422).json({ code: "invalid-request" }); return; }
+    const assertAccount = () => {
+      if (selection.data.accountGeneration !== hostedAccountGeneration()) throw new RemoteSyncError("scope-changed");
+    };
+    try {
+      assertAccount();
+      const result = await service.share(selection.data, action.data, assertAccount);
+      assertAccount();
+      res.json(result);
+    } catch (error) { sendSyncError(res, error); }
+  });
   app.post("/api/file-sync/published", async (req, res) => {
     const parsed = syncPublishedActionSchema.safeParse(req.body);
     if (!parsed.success) { res.status(422).json({ code: "invalid-request" }); return; }

@@ -56,6 +56,7 @@ import { FailureLine } from '@/shared/ui/failure-notice';
 import {
   hasSyncAttention,
   ProjectSyncActions,
+  ProjectShareIndicator,
   ProjectSyncIndicator,
   ProjectSyncTooltip,
 } from './project-sync';
@@ -451,6 +452,7 @@ export function ProjectSidebar({
             )}
           </DropdownContent>
         </DropdownMenu>
+        {activeSync && <ProjectShareIndicator row={activeSync} />}
         {activeSync && hasSyncAttention(activeSync) && (
           <ProjectSyncIndicator
             row={activeSync}

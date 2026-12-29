@@ -86,10 +86,10 @@ export default function ManagedSettings({
             id: 'sync',
             label: syncText('Access on Mobile'),
             render: () =>
-              accountMatches &&
-              sync.accountGeneration !== undefined &&
-              (sync.available || currentSync?.available) &&
-              (manage || !sync.root) ? (
+              !open ? null : accountMatches &&
+                sync.accountGeneration !== undefined &&
+                (sync.available || currentSync?.available) &&
+                (manage || !sync.root) ? (
                 <SyncPublishedPanel
                   key={syncTarget}
                   api={sync.registeredApi ?? sync.api}

@@ -266,6 +266,15 @@ function checkOfflineContracts(pkg) {
   const syncContract = sync.includes('STASHBASE_API_URL') && requiredSyncRoutes.every(route=>sync.includes(route));
   results.push(checkResult('sync-transport',syncContract?'pass':'fail',
     syncContract?'Fixed hosted origin and v1 route family present; authenticated acceptance is local':'Sync hosted transport route inventory drifted'));
+  // Owner Share is opt-in and lives under the authenticated origin. The
+  // share token stays in a fragment and the original preview uses the ordinary
+  // version-pinned owner download transport. Verify locally without a grant.
+  const share = fs.readFileSync(path.resolve('shared/protocols/http/file-sync-share.ts'), 'utf8');
+  const requiredShareCalls = ['shareStatus(', 'shareReview(', 'shareGrant(', 'shareCopy(', 'shareStop(', 'shareOriginal('];
+  const shareContract = sync.includes('namespace: "shares"') && requiredShareCalls.every(call => sync.includes(call)) &&
+    share.includes('stashbase\\.ai') && share.includes('shareLinkSchema');
+  results.push(checkResult('share-owner-transport', shareContract ? 'pass' : 'fail',
+    shareContract ? 'Authenticated owner route family and fragment link validation present' : 'Share owner transport or link validation drifted'));
   // 1. Telemetry destination format
   try {
     const dest = JSON.parse(fs.readFileSync(path.resolve('shared/telemetry-destination.json'), 'utf8'));

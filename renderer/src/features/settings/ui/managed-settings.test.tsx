@@ -412,15 +412,13 @@ it('reopens the review after a lost Publish reply and retries only the reviewed 
     projects: [],
   };
   const port = {
-    status: vi
-      .fn()
-      .mockResolvedValue({
-        available: true,
-        accountGeneration: 'owner-a',
-        account: 'owner@example.invalid',
-        scope: 'scope',
-        binding: null,
-      }),
+    status: vi.fn().mockResolvedValue({
+      available: true,
+      accountGeneration: 'owner-a',
+      account: 'owner@example.invalid',
+      scope: 'scope',
+      binding: null,
+    }),
     preview: vi
       .fn()
       .mockResolvedValueOnce(preview)
@@ -480,20 +478,16 @@ it('pauses a bound project before reviewing Unpublish and lets the user resume a
     usage: vi.fn(),
     preview: vi.fn(),
     mutate: vi.fn().mockResolvedValue(undefined),
-    publishedProjects: vi
-      .fn()
-      .mockResolvedValue({
-        projects: [project],
-        usage: { usedBytes: '0', limitBytes: '100', projectCount: 1 },
-      }),
-    unpublishReview: vi
-      .fn()
-      .mockResolvedValue({
-        reviewId: 'review',
-        account: 'owner@example.invalid',
-        project: { ...project, bindingPaused: true },
-        unverifiedCount: 1,
-      }),
+    publishedProjects: vi.fn().mockResolvedValue({
+      projects: [project],
+      usage: { usedBytes: '0', limitBytes: '100', projectCount: 1 },
+    }),
+    unpublishReview: vi.fn().mockResolvedValue({
+      reviewId: 'review',
+      account: 'owner@example.invalid',
+      project: { ...project, bindingPaused: true },
+      unverifiedCount: 1,
+    }),
     unpublish: vi.fn(),
   };
   withQueryClient(

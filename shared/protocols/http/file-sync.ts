@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { shareCandidatesSchema, shareOwnerStateSchema } from "./file-sync-share.js";
 
 const relative = z.string().min(1).max(4096);
 const counter = z
@@ -58,12 +59,15 @@ const firstTransferProgress = z.object({
 const quotaDimensions = z.array(z.enum(["projects", "files", "bytes"]));
 export const syncSummariesSchema = z.object({
   available: z.boolean(),
+  sharingAvailable: z.boolean().optional(),
   accountGeneration: z.string().nullable(),
   projects: z.array(z.object({
     root: z.string(),
     scope: z.string(),
     pendingPublication: z.object({ name: z.string(), createdAt: z.string(), project: id.optional() }).optional(),
     binding: z.object({
+      project: id.optional(),
+      share: shareOwnerStateSchema.optional(),
       status: syncStatus,
       reason: z.string().optional(),
       foreign: z.boolean().optional(),
@@ -76,6 +80,7 @@ export const syncSummariesSchema = z.object({
 });
 export const syncStatusSchema = z.object({
   available: z.boolean(),
+  sharingAvailable: z.boolean().optional(),
   accountGeneration: z.string().nullable().optional(),
   scope: z.string().optional(),
   account: z.string().optional(),
@@ -84,6 +89,8 @@ export const syncStatusSchema = z.object({
   binding: z
     .object({
       project: id.optional(),
+      share: shareOwnerStateSchema.optional(),
+      shareCandidates: shareCandidatesSchema.optional(),
       status: syncStatus,
       reason: z.string().optional(),
       foreign: z.boolean().optional(),
@@ -111,12 +118,14 @@ const publishedProject = z.object({
   id, name: z.string(), createdAt: z.string().optional(), fileCount: z.number().int().optional(),
   boundRoot: z.string().optional(), bindingPaused: z.boolean().optional(),
 });
-export const syncPublishedProjectsSchema = z.object({ projects: z.array(publishedProject), usage: syncUsageSchema });
+export const syncPublishedProjectsSchema = z.object({ sharingAvailable: z.boolean().optional(), projects: z.array(publishedProject), usage: syncUsageSchema });
 export const syncUnpublishReviewSchema = z.object({
   reviewId: id, account: z.string(), project: publishedProject,
   unverifiedCount: z.number().int().nonnegative().nullable(), sampleUnverifiedPaths: z.array(z.string()).optional(),
 });
 export const syncPreviewSchema = z.object({
+  sharingAvailable: z.boolean().optional(),
+  shareCandidates: shareCandidatesSchema.optional(),
   previewId: id,
   account: z.string(),
   count: z.number(),

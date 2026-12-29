@@ -2,6 +2,7 @@
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import type { SharePort, ShareTarget } from '@/features/settings/application/share-ports';
 import type {
   SyncAction,
   SyncHistory,
@@ -9,6 +10,7 @@ import type {
 } from '@/features/settings/application/sync-ports';
 
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
+import { ShareExposureReview } from './share-exposure-review';
 import { syncText as t } from './sync-copy';
 import { RestoreConfirmation } from './sync-restore-confirmation';
 import { syncBytes as bytes } from './sync-usage';
@@ -22,6 +24,8 @@ export function SyncHistoryPanel({
   paused,
   perform,
   mutate,
+  sharePort,
+  shareTarget,
 }: {
   api: SyncSettingsPort;
   root: string;
@@ -30,6 +34,8 @@ export function SyncHistoryPanel({
   paused: boolean;
   perform: (work: (signal: AbortSignal) => Promise<void>) => Promise<void>;
   mutate: (action: SyncAction, signal: AbortSignal) => Promise<void>;
+  sharePort?: SharePort | undefined;
+  shareTarget?: ShareTarget | undefined;
 }) {
   const [history, setHistory] = useState<SyncHistory | null>(null);
   const [historyPath, setHistoryPath] = useState('');
@@ -179,14 +185,36 @@ export function SyncHistoryPanel({
             }
           />
         )}
-        {reviewRestore && (
-          <RestoreConfirmation
-            selection={reviewRestore}
-            busy={busy}
-            onCancel={() => setReviewRestore(null)}
-            onRestore={(copy) => restoreVersion(reviewRestore, copy)}
-          />
-        )}
+        {reviewRestore &&
+          (sharePort && shareTarget ? (
+            <SettingsRow title={t('Review sharing exposure')}>
+              <ShareExposureReview
+                key={reviewRestore.versionId}
+                port={sharePort}
+                target={shareTarget}
+                description={t(
+                  'Restoring an eligible original may make that version visible to anyone with the link. Generated recovery copies are excluded.',
+                )}
+                busy={busy}
+              >
+                {(verify, checking) => (
+                  <RestoreConfirmation
+                    selection={reviewRestore}
+                    busy={busy || checking}
+                    onCancel={() => setReviewRestore(null)}
+                    onRestore={(copy) => verify(() => restoreVersion(reviewRestore, copy))}
+                  />
+                )}
+              </ShareExposureReview>
+            </SettingsRow>
+          ) : (
+            <RestoreConfirmation
+              selection={reviewRestore}
+              busy={busy}
+              onCancel={() => setReviewRestore(null)}
+              onRestore={(copy) => restoreVersion(reviewRestore, copy)}
+            />
+          ))}
         {restore && (
           <SettingsRow
             title={t('A newer version exists')}

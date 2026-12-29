@@ -32,7 +32,8 @@ import {
   relativeContains,
   type ProjectScope,
 } from "./scope.ts";
-import { MAX_SYNC_FILE_BYTES, wirePath, placeholderTarget } from "./policy.ts";
+import { MAX_SYNC_FILE_BYTES, wirePath, placeholderTarget, addPotentialShareCandidate } from "./policy.ts";
+import type { ShareCandidates } from "../../shared/protocols/http/file-sync-share.ts";
 import type { RemoteChange } from "./protocol.ts";
 
 /** A remote tombstone waiting for a completed pull frontier. */
@@ -961,6 +962,31 @@ export class LocalSyncStore {
         "SELECT path,nativePath,version,digest,size FROM sync_baseline WHERE binding=? ORDER BY path",
       )
       .all(scope.id) as unknown as Baseline[];
+  }
+  /** Metadata-only estimate for a reviewed Resume or recovery. Frozen uploads
+   * may hold an older eligible version even when the observed file changed. */
+  shareCandidates(scope: BindingScope): ShareCandidates {
+    const binding = this.binding(scope);
+    const excluded = [...binding.policy, ...this.holds(scope)];
+    for (const root of [...this.roots(binding), ...this.bindings().map((row) => row.root)]) {
+      const nested = filesystemPath.relative(binding.root, root);
+      if (nested) excluded.push(nested);
+    }
+    const rows = this.db.prepare(`
+      SELECT f.path, f.nativePath, f.size FROM local_files f
+      LEFT JOIN sync_baseline b ON b.binding=f.binding AND b.path=f.path
+      WHERE f.binding=? AND f.state='live' AND (b.digest IS NULL OR f.digest!=b.digest)
+      UNION ALL
+      SELECT path,nativePath,size FROM submission WHERE binding=? AND digest IS NOT NULL
+      ORDER BY path
+    `).iterate(scope.id, scope.id) as Iterable<{path: string; nativePath: string; size: number}>;
+    const result: ShareCandidates = { count: 0, paths: [] };
+    let includedPath: string | undefined;
+    for (const row of rows) {
+      if (row.path === includedPath || excluded.some((prefix) => relativeContains(binding, prefix, row.nativePath, false))) continue;
+      if (addPotentialShareCandidate(result, row.path, row.size)) includedPath = row.path;
+    }
+    return result;
   }
   baseline(scope: BindingScope, path: string): Baseline | undefined {
     this.binding(scope);

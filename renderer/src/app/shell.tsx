@@ -205,7 +205,8 @@ function WorkspaceWindow() {
     workspace,
   });
 
-  const projectSync = useProjectSync(dependencies.settings.registeredSyncApi, chrome.settings);
+  const syncApi = dependencies.settings.registeredSyncApi;
+  const projectSync = useProjectSync(syncApi, chrome.settings, folderPath);
 
   useAgentNotifications(runtime, dependencies.notifications, () => {
     chrome.settings.close();
@@ -566,6 +567,7 @@ function WorkspaceWindow() {
             onToggleChatPane={() => setChatPaneOpen((open) => !open)}
             sidebarNotices={notices.cornerShown}
             tabMenu={tabMenu.actions}
+            projectShare={folderPath ? projectSync.rows?.get(folderPath) : undefined}
             documents={documents}
             hasActiveFolder={activeFolder !== null}
             mode={chrome.navigator.mode}

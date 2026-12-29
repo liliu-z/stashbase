@@ -145,6 +145,7 @@ const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 
 ensureFolderHome();
 const localSync = new FileSyncService({
   enabled: process.env.STASHBASE_SYNC_BETA === '1',
+  sharingEnabled: process.env.STASHBASE_SHARE_BETA === '1',
   directory: path.join(appDataRoot(), 'file-sync', 'path-v1'),
   openRoots: () => getActiveFolders().map((folder) => folder.path),
   configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),

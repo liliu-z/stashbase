@@ -67,7 +67,7 @@ interface ProjectSyncTarget {
   root: string;
   accountGeneration: string | null;
   project?: string | undefined;
-  mode?: 'publish' | 'connect' | undefined;
+  mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
 }
 export interface SettingsCommand {
   projectSync?: ProjectSyncTarget | undefined;

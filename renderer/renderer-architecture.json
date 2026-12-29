@@ -69,6 +69,7 @@
     "shared/protocols/http/external-files.ts",
     "shared/protocols/http/files.ts",
     "shared/protocols/http/file-sync.ts",
+    "shared/protocols/http/file-sync-share.ts",
     "shared/protocols/http/templates.ts",
     "shared/protocols/http/index-status.ts",
     "shared/protocols/http/project.ts",

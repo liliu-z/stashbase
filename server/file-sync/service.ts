@@ -20,12 +20,14 @@ import {
 } from "./root.ts";
 import { inspectProjectScopeAsync, scopeInputs } from "./scope.ts";
 import { discover, readStableSnapshot } from "./discovery.ts";
-import { wirePath, copyPath } from "./policy.ts";
+import { wirePath, copyPath, addPotentialShareCandidate } from "./policy.ts";
 import { RemoteSyncError, type QuotaDimension } from "./protocol.ts";
 import { createCloudAgentReference } from "./agent-reference.ts";
 import { withProjectPathLock } from "../project-path-lock.ts";
 import { writeFileAtomicAsync } from "../atomic-write.ts";
 import { noteTreeChanged } from "../watcher.ts";
+import { ProjectShareService } from "./share.ts";
+import type { ShareAction, ShareSelection, ShareCandidates } from "../../shared/protocols/http/file-sync-share.ts";
 
 const REVIEW_TTL = 10 * 60_000;
 const PUBLICATION_REPLAY_TTL = 24 * 60 * 60_000;
@@ -75,6 +77,7 @@ type FirstTransfer = {
 };
 type Options = {
   enabled: boolean;
+  sharingEnabled?: boolean;
   directory: string;
   configuredRoots: () => readonly string[];
   openRoots?: () => readonly string[];
@@ -90,6 +93,7 @@ export class FileSyncService {
   private loop?: SyncLoop;
   private readonly session: () => Session | undefined;
   private readonly transport: HostedSyncTransport;
+  private readonly sharing: ProjectShareService;
   private readonly native: (input: unknown, signal?: AbortSignal) => Promise<boolean>;
   private readonly states = new Map<
     string,
@@ -136,6 +140,7 @@ export class FileSyncService {
   constructor(private readonly options: Options) {
     this.session = options.session ?? getHostedAccountSession;
     this.transport = options.transport ?? new HostedSyncTransport();
+    this.sharing = new ProjectShareService(path.join(options.directory, "share-pending"), this.transport);
     this.native = options.native ?? syncNativeRequest;
     if (
       options.enabled &&
@@ -148,6 +153,31 @@ export class FileSyncService {
         this.unavailable = true;
       }
     }
+  }
+  private get sharingAvailable() { return this.options.enabled && this.options.sharingEnabled === true; }
+  private shareCache(owner: string, epoch: string, project: string) {
+    return this.sharingAvailable ? this.sharing.cached(owner, epoch, project) : undefined;
+  }
+  async share(selection: ShareSelection, input: ShareAction, assertAccount: () => void = () => {}) {
+    if (!this.sharingAvailable) throw new RemoteSyncError("share-disabled");
+    const session = this.session(), epoch = syncAccountEpoch();
+    if (!session) throw new RemoteSyncError("auth");
+    const check = () => {
+      assertAccount();
+      if (this.closing || this.session()?.userId !== session.userId || syncAccountEpoch() !== epoch || this.retiring.has(selection.project))
+        throw new RemoteSyncError("scope-changed");
+      if (selection.root) {
+        const root = this.registeredRoot(selection.root);
+        const binding = root && this.binding(root);
+        if (!root || !binding || binding.account !== session.userId || binding.project !== selection.project ||
+          this.scopeFor(root, epoch, binding) !== selection.scope || !verifyRoot(binding)) throw new RemoteSyncError("scope-changed");
+      }
+    };
+    check();
+    const result = await this.sharing.execute({ account: session.userId, email: session.email, epoch, project: selection.project,
+      selection: JSON.stringify([selection.root, selection.scope]), check }, input);
+    check();
+    return result;
   }
   private requireEnabled() {
     if (!this.options.enabled || this.unavailable) throw new Error("Sync unavailable");
@@ -337,7 +367,7 @@ export class FileSyncService {
   }
   /** Project chrome reads the existing registry and outcomes without scans. */
   summaries() {
-    if (!this.options.enabled || this.unavailable) return { available: false, projects: [] };
+    if (!this.options.enabled || this.unavailable) return { available: false, projects: [], sharingAvailable: this.sharingAvailable };
     const account = this.session();
     const epoch = syncAccountEpoch();
     const rows = this.store?.bindings() ?? [];
@@ -354,6 +384,7 @@ export class FileSyncService {
     }
     return {
       available: true,
+      sharingAvailable: this.sharingAvailable,
       projects: this.options.configuredRoots().map((root) => {
         const local = bindings.get(filesystemPath.absolute(root)) ??
           aliases.get(aliasKey(root))?.find((row) =>
@@ -369,6 +400,7 @@ export class FileSyncService {
         }
         const state = this.bindingState(local);
         return { root, scope, binding: {
+          ...(this.sharingAvailable ? { project: local.project, share: this.shareCache(local.account, epoch, local.project) } : {}),
           status: state.status, reason: state.reason, checkedAt: state.checkedAt,
           exceeded: state.exceeded, retryAt: state.retryAt, progress: this.transferProgress(local),
         } };
@@ -376,15 +408,17 @@ export class FileSyncService {
     };
   }
   status(root: string) {
-    if (!this.options.enabled || this.unavailable) return { available: false };
+    if (!this.options.enabled || this.unavailable) return { available: false, sharingAvailable: this.sharingAvailable };
     const account = this.session();
     root = this.root(root);
     const local = this.binding(root);
-    const scope = this.scopeFor(root, syncAccountEpoch(), local);
+    const epoch = syncAccountEpoch();
+    const scope = this.scopeFor(root, epoch, local);
     if (!local) {
       const pending = account && this.store?.publication(account.userId, root);
       return {
         available: true,
+        sharingAvailable: this.sharingAvailable,
         scope,
         account: account?.email,
         binding: null,
@@ -395,6 +429,7 @@ export class FileSyncService {
     if (local.account !== account?.userId)
       return {
         available: true,
+        sharingAvailable: this.sharingAvailable,
         scope,
         account: account?.email,
         binding: { status: "paused", reason: "account-changed", foreign: true },
@@ -415,10 +450,14 @@ export class FileSyncService {
 
     return {
       available: true,
+      sharingAvailable: this.sharingAvailable,
       scope,
       account: account?.email,
       binding: {
         project: local.project,
+        share: this.shareCache(local.account, epoch, local.project),
+        ...(this.sharingAvailable ? { shareCandidates: state.status === "synced" && pending === 0
+          ? { count: 0, paths: [] } : this.store!.shareCandidates(local) } : {}),
         ...state,
         progress: this.transferProgress(local),
         skips: this.store!.skips(local),
@@ -475,6 +514,7 @@ export class FileSyncService {
     check();
     if (!scope.available || !scope.registered) throw new RemoteSyncError("scope-changed");
     let count = 0, bytes = 0, skippedCount = 0;
+    const shareCandidates: ShareCandidates | undefined = this.sharingAvailable ? { count: 0, paths: [] } : undefined;
     const skips: { path: string; reason: string }[] = [];
     const evidence: string[] = [];
     const candidates = new Map<string, { relative: string; digest: string; size: number }[]>();
@@ -511,7 +551,10 @@ export class FileSyncService {
     for (const [key, group] of candidates) {
       for (const file of group) {
         if (collisions.has(key)) skip(file.relative, "path-conflict");
-        else { count++; bytes += file.size; evidence.push(JSON.stringify([file.relative, file.digest, file.size])); }
+        else {
+          count++; bytes += file.size; evidence.push(JSON.stringify([file.relative, file.digest, file.size]));
+          if (shareCandidates) addPotentialShareCandidate(shareCandidates, key, file.size);
+        }
       }
     }
     check();
@@ -522,7 +565,7 @@ export class FileSyncService {
     };
     await verifyScope();
     const review = createHash("sha256").update(JSON.stringify([identity, scope.nested, removed, evidence.sort()])).digest("hex");
-    return { identity, review, count, bytes, skips, skippedCount, check, verifyScope };
+    return { identity, review, count, bytes, skips, skippedCount, shareCandidates, check, verifyScope };
   }
   private publishedRows(owner: string, projects: HostedProject[]) {
     const rows = this.store?.bindings().filter((binding) => binding.account === owner) ?? [];
@@ -536,7 +579,7 @@ export class FileSyncService {
     const signal = AbortSignal.timeout(30_000);
     const [usage, projects] = await Promise.all([this.transport.usage(owner, signal), this.transport.listProjects(owner, signal)]);
     this.accountCheck(owner, epoch);
-    return { usage, projects: this.publishedRows(owner, projects.projects) };
+    return { usage, projects: this.publishedRows(owner, projects.projects), sharingAvailable: this.sharingAvailable };
   }
   private publicationAt(owner: string, identity: RootIdentity) {
     return this.store?.publication(owner, identity.root) ??
@@ -554,7 +597,7 @@ export class FileSyncService {
     if (this.activePreviews.has(root)) throw new Error("Preview already in progress");
     this.activePreviews.add(root);
     try {
-      const { identity, review, count, bytes, skippedCount, skips, verifyScope } = await this.scanPublication(owner, epoch, root);
+      const { identity, review, count, bytes, skippedCount, skips, shareCandidates, verifyScope } = await this.scanPublication(owner, epoch, root);
       const signal = AbortSignal.timeout(30_000);
       const [usage, projects] = await Promise.all([this.transport.usage(owner, signal), this.transport.listProjects(owner, signal)]);
       await verifyScope();
@@ -570,7 +613,7 @@ export class FileSyncService {
         projects: projects.projects.map((row) => row.id), ...(pending ? { pendingId: pending.operationId } : {}), expires: Date.now() + REVIEW_TTL });
       const connectProjectedUsage = Object.fromEntries(projects.projects.filter((project) => count === 0 || project.fileCount === 0)
         .map((project) => [project.id, projectUsage(usage, 0, count, bytes)]));
-      return { previewId, account: this.session()?.email, count, bytes, skips, skippedCount, usage,
+      return { previewId, account: this.session()?.email, count, bytes, skips, skippedCount, usage, sharingAvailable: this.sharingAvailable, shareCandidates,
         projects: this.publishedRows(owner, projects.projects), projectedUsage: projectUsage(usage, 1, count, bytes),
         exceeded: quotaExceeded(usage, count, bytes), connectProjectedUsage, pendingPublication };
     } finally { this.activePreviews.delete(root); }
@@ -1039,6 +1082,7 @@ export class FileSyncService {
     if (review.coverage.unverifiedCount !== 0 && !acknowledgeLoss) throw new RemoteSyncError("acknowledgement-required");
     this.retirementReviews.delete(reviewId);
     this.retiring.add(project);
+    this.sharing.invalidate(owner, epoch, project);
     try {
       const signal = AbortSignal.timeout(120_000);
       const check = () => {
@@ -1072,6 +1116,7 @@ export class FileSyncService {
         this.approvals.delete(review.binding.id);
       }
       this.store?.clearRetiredPublication(owner, project);
+      await this.sharing.retired(owner, epoch, project).catch(() => undefined);
       return { ok: true };
     } finally { this.retiring.delete(project); }
   }

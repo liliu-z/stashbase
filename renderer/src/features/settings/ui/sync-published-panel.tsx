@@ -11,6 +11,8 @@ import type {
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 import { SettingsGroup, SettingsList, SettingsPane, SettingsRow } from './rows';
+import { ShareExposureReview, ShareUnpublishWarning } from './share-exposure-review';
+import { ShareOwnerPanel } from './share-owner-panel';
 import { syncReason, syncText as t } from './sync-copy';
 import { publishedProjectDetail } from './sync-publish-review';
 import { SyncUsageRows } from './sync-usage';
@@ -32,6 +34,13 @@ export function SyncPublishedPanel({
   onUpgrade: () => void;
   refresh: () => void;
 }) {
+  const [shareProject, setShareProject] = useState<string>();
+  const [resumeProject, setResumeProject] = useState<string>();
+  const [resumeCandidates, setResumeCandidates] = useState<{ count: number; paths: string[] }>();
+  const [unpublishCandidates, setUnpublishCandidates] = useState<{
+    count: number;
+    paths: string[];
+  }>();
   const [review, setReview] = useState<SyncUnpublishReview | null>(null);
   const [acknowledge, setAcknowledge] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -57,6 +66,9 @@ export function SyncPublishedPanel({
     enabled: Boolean(api.summaries),
     retry: false,
   });
+  const sharePort =
+    published.data?.sharingAvailable && typeof generation === 'string' ? api.share : undefined;
+  const selectedShare = published.data?.projects.find((project) => project.id === shareProject);
   const roots =
     summaries.data?.available && summaries.data.accountGeneration === generation
       ? summaries.data.projects.filter((project) => !project.binding)
@@ -97,10 +109,13 @@ export function SyncPublishedPanel({
     void perform(async (signal) => {
       setReview(null);
       setConnecting(null);
+      setResumeProject(undefined);
+      setUnpublishCandidates(undefined);
       setAcknowledge(false);
       if (!api.unpublishReview) throw new Error('local-error');
       if (project.boundRoot) {
         const status = await checkedBinding(project, signal);
+        setUnpublishCandidates(status.binding?.shareCandidates);
         if (status.binding?.status !== 'paused') {
           await api.mutate(project.boundRoot, status.scope ?? '', { action: 'pause' }, signal);
           signal.throwIfAborted();
@@ -166,13 +181,15 @@ export function SyncPublishedPanel({
       lede={t('Published projects use account capacity even when paused or disconnected.')}
     >
       <div className="flex flex-wrap gap-2">
-        {review || connecting ? (
+        {review || connecting || shareProject ? (
           <Button
             variant="secondary"
             disabled={busy}
             onClick={() => {
               setReview(null);
               setConnecting(null);
+              setShareProject(undefined);
+              setResumeProject(undefined);
               setAcknowledge(false);
             }}
           >
@@ -211,7 +228,25 @@ export function SyncPublishedPanel({
           {t('Checking published projects…')}
         </p>
       )}
-      {published.data && !review && (
+      {shareProject && sharePort && selectedShare && !published.isError && (
+        <ShareOwnerPanel
+          key={generation + ':' + selectedShare.id}
+          port={sharePort}
+          target={{ accountGeneration: generation ?? '', project: selectedShare.id }}
+          name={selectedShare.name}
+          localWarning={
+            selectedShare.boundRoot
+              ? t('Check the connected folder for pending local edits.')
+              : t('Other devices may have unsynced changes.')
+          }
+        />
+      )}
+      {shareProject && (!selectedShare || published.isError) && (
+        <p role="status" className="text-caption">
+          {t('Sharing status unknown')}
+        </p>
+      )}
+      {published.data && !review && !shareProject && (
         <>
           {!connecting && (
             <SettingsGroup title={t('Account usage')}>
@@ -269,11 +304,32 @@ export function SyncPublishedPanel({
                               {t('Connect folder')}
                             </Button>
                           )}
+                          {sharePort && (
+                            <Button
+                              variant="secondary"
+                              disabled={busy || published.isError}
+                              onClick={() => setShareProject(project.id)}
+                            >
+                              {t('Manage link')}
+                            </Button>
+                          )}
                           {project.boundRoot && paused && (
                             <Button
                               variant="secondary"
                               disabled={busy}
-                              onClick={() => void perform((signal) => resume(project, signal))}
+                              onClick={() =>
+                                sharePort
+                                  ? void perform(async (signal) => {
+                                      const status = await checkedBinding(project, signal);
+                                      if (status.binding?.share?.available === false) {
+                                        await resume(project, signal);
+                                        return;
+                                      }
+                                      setResumeCandidates(status.binding?.shareCandidates);
+                                      setResumeProject(project.id);
+                                    })
+                                  : void perform((signal) => resume(project, signal))
+                              }
                             >
                               {t('Resume on this device')}
                             </Button>
@@ -290,6 +346,41 @@ export function SyncPublishedPanel({
                             )}
                           </Button>
                         </div>
+                      )}
+                      {sharePort && resumeProject === project.id && (
+                        <ShareExposureReview
+                          key={project.id}
+                          port={sharePort}
+                          target={{ accountGeneration: generation ?? '', project: project.id }}
+                          description={t(
+                            'Eligible local changes may become visible to anyone with the link when this device syncs.',
+                          )}
+                          busy={busy}
+                          candidates={resumeCandidates}
+                        >
+                          {(verify, checking) => (
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() => setResumeProject(undefined)}
+                              >
+                                {t('Cancel')}
+                              </Button>
+                              <Button
+                                disabled={busy || checking}
+                                onClick={() =>
+                                  verify(() => {
+                                    setResumeProject(undefined);
+                                    void perform((signal) => resume(project, signal));
+                                  })
+                                }
+                              >
+                                {t('Resume')}
+                              </Button>
+                            </div>
+                          )}
+                        </ShareExposureReview>
                       )}
                       {project.boundRoot && !paused && (
                         <p className="mt-1 text-caption text-muted-foreground">
@@ -355,6 +446,12 @@ export function SyncPublishedPanel({
                   'Unpublish ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued file links may last up to 15 minutes.',
                 )}
               </p>
+              {sharePort && (
+                <ShareUnpublishWarning
+                  port={sharePort}
+                  target={{ accountGeneration: generation ?? '', project: review.project.id }}
+                />
+              )}
             </SettingsRow>
             <SettingsRow
               title={t('Local originals')}
@@ -375,14 +472,36 @@ export function SyncPublishedPanel({
               )}
               {lossPossible && (
                 <>
-                  <Button
-                    className="mt-2"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => syncFirst(review.project)}
-                  >
-                    {t(review.project.boundRoot ? 'Sync first' : 'Connect folder')}
-                  </Button>
+                  {sharePort && review.project.boundRoot ? (
+                    <ShareExposureReview
+                      port={sharePort}
+                      target={{ accountGeneration: generation ?? '', project: review.project.id }}
+                      description={t(
+                        'Eligible local changes may become visible to anyone with the link when this device syncs.',
+                      )}
+                      busy={busy}
+                      candidates={unpublishCandidates}
+                    >
+                      {(verify, checking) => (
+                        <Button
+                          variant="secondary"
+                          disabled={busy || checking}
+                          onClick={() => verify(() => syncFirst(review.project))}
+                        >
+                          {t('Sync first')}
+                        </Button>
+                      )}
+                    </ShareExposureReview>
+                  ) : (
+                    <Button
+                      className="mt-2"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => syncFirst(review.project)}
+                    >
+                      {t(review.project.boundRoot ? 'Sync first' : 'Connect folder')}
+                    </Button>
+                  )}
                   <label className="mt-2 flex items-start gap-2 text-caption">
                     <input
                       type="checkbox"
