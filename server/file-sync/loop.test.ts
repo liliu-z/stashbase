@@ -20,7 +20,7 @@ import {
   type SyncTransport,
 } from "./protocol.ts";
 import { readStableSnapshot } from "./discovery.ts";
-import { directoryId } from "./root.ts";
+import { directoryId } from "../cloud-upload/root-identity.ts";
 
 const now = new Date("2026-12-23T00:00:00.000Z");
 class Peer implements SyncTransport {

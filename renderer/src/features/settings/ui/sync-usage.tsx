@@ -18,7 +18,7 @@ const count = (value: number | undefined) =>
   value === undefined ? t('Unknown') : value.toLocaleString();
 
 const dimensions: Record<SyncQuotaDimension, string> = {
-  projects: 'Published projects',
+  projects: 'Synced projects',
   files: 'Live files',
   bytes: 'Storage',
 };
@@ -54,7 +54,7 @@ export function SyncUsageProjection({
 }) {
   const rows = [
     {
-      title: t('Published projects'),
+      title: t('Synced projects'),
       current: count(current.projectCount),
       projected: count(projected?.projectCount),
       limit: count(current.projectLimit),
@@ -103,7 +103,7 @@ export function SyncUsageRows({ usage, checkedAt }: { usage: SyncUsage; checkedA
   return (
     <>
       <SettingsRow
-        title={t('Published projects')}
+        title={t('Synced projects')}
         detail={`${count(usage.projectCount)} / ${count(usage.projectLimit)}`}
       />
       <SettingsRow

@@ -177,8 +177,8 @@ export function SyncPublishedPanel({
   const lossPossible = review?.unverifiedCount !== 0;
   return (
     <SettingsPane
-      title={t('Manage published projects')}
-      lede={t('Published projects use account capacity even when paused or disconnected.')}
+      title={t('Manage synced projects')}
+      lede={t('Synced projects use account capacity even when paused or disconnected.')}
     >
       <div className="flex flex-wrap gap-2">
         {review || connecting || shareProject ? (
@@ -193,7 +193,7 @@ export function SyncPublishedPanel({
               setAcknowledge(false);
             }}
           >
-            {t('Back to published projects')}
+            {t('Back to synced projects')}
           </Button>
         ) : (
           onBack && (
@@ -220,12 +220,12 @@ export function SyncPublishedPanel({
       )}
       {published.isError && (
         <p role="alert" className="text-caption text-muted-foreground">
-          {t('Unable to check published projects. Try again online.')}
+          {t('Unable to check synced projects. Try again online.')}
         </p>
       )}
       {!published.data && !published.isError && (
         <p role="status" className="text-caption text-muted-foreground">
-          {t('Checking published projects…')}
+          {t('Checking synced projects…')}
         </p>
       )}
       {shareProject && sharePort && selectedShare && !published.isError && (
@@ -258,13 +258,13 @@ export function SyncPublishedPanel({
               </SettingsList>
             </SettingsGroup>
           )}
-          <SettingsGroup title={t(connecting ? 'Review connection' : 'Published projects')}>
+          <SettingsGroup title={t(connecting ? 'Review connection' : 'Synced projects')}>
             <SettingsList>
               {!published.data.projects.some(
                 (project) => !connecting || project.id === connecting,
               ) && (
                 <SettingsRow
-                  title={t(connecting ? 'Selected project unavailable' : 'No published projects')}
+                  title={t(connecting ? 'Selected project unavailable' : 'No synced projects')}
                 />
               )}
               {published.data.projects
@@ -341,8 +341,8 @@ export function SyncPublishedPanel({
                           >
                             {t(
                               project.boundRoot && !paused
-                                ? 'Pause and review Unpublish'
-                                : 'Review Unpublish',
+                                ? 'Pause and review removal'
+                                : 'Review cloud removal',
                             )}
                           </Button>
                         </div>
@@ -435,7 +435,7 @@ export function SyncPublishedPanel({
         </>
       )}
       {review && (
-        <SettingsGroup title={t('Review Unpublish')}>
+        <SettingsGroup title={t('Review cloud removal')}>
           <SettingsList>
             <SettingsRow title={review.project.name} detail={review.account}>
               <p className="text-caption break-all text-muted-foreground select-text">
@@ -443,7 +443,7 @@ export function SyncPublishedPanel({
               </p>
               <p className="text-caption text-muted-foreground">
                 {t(
-                  'Unpublish ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued file links may last up to 15 minutes.',
+                  'Removing from Cloud ends access on all devices and through linked Chat projects. Local files, pending edits and Chat history remain. Previously issued file links may last up to 15 minutes.',
                 )}
               </p>
               {sharePort && (
@@ -516,7 +516,7 @@ export function SyncPublishedPanel({
               )}
             </SettingsRow>
             <SettingsRow
-              title={t('Confirm Unpublish')}
+              title={t('Confirm removal')}
               detail={t(
                 'The project must be reviewed again if local coverage or cloud contents change.',
               )}
@@ -536,7 +536,7 @@ export function SyncPublishedPanel({
                   disabled={busy || (lossPossible && !acknowledge)}
                   onClick={() => confirm(review)}
                 >
-                  {t('Unpublish')}
+                  {t('Remove from Cloud')}
                 </Button>
               </div>
             </SettingsRow>

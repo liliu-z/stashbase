@@ -84,7 +84,7 @@ export default function ManagedSettings({
             available: true,
             icon: Cloud,
             id: 'sync',
-            label: syncText('Access on Mobile'),
+            label: syncText('Cloud Sync'),
             render: () =>
               !open ? null : accountMatches &&
                 sync.accountGeneration !== undefined &&
@@ -118,13 +118,13 @@ export default function ManagedSettings({
                 />
               ) : (
                 <SettingsPane
-                  title={syncText('Access on Mobile')}
+                  title={syncText('Cloud Sync')}
                   {...(sync.root ? { lede: sync.root } : {})}
                 >
                   <p role="status" className="text-caption text-muted-foreground">
                     {syncText(
                       !accountMatches || syncStatus.isError
-                        ? 'Project or account changed. Reopen Access on Mobile.'
+                        ? 'Project or account changed. Reopen Cloud Sync.'
                         : syncStatus.isPending || syncStatus.isFetching
                           ? 'Loading project settings…'
                           : 'Project settings unavailable',

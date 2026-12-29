@@ -10,7 +10,7 @@ import {
   hasNativeSpelling,
   fileObservationVersion,
   withinIoBudget,
-} from "./root.ts";
+} from "../cloud-upload/root-identity.ts";
 import {
   contentDigest,
   InactiveSyncBindingError,

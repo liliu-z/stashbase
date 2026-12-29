@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { isSensitiveAgentReadPath } from "../sensitive-path.ts";
 import {
@@ -10,6 +10,7 @@ import {
   type SyncProjectRemoval,
 } from "../app-config.ts";
 import { filesystemPath } from "../filesystem-path.ts";
+import { contentDigest } from "../cloud-upload/digest.ts";
 import {
   identifyRoot,
   overlaps,
@@ -22,7 +23,7 @@ import {
   comparisonKey,
   type PathRules,
   type RootIdentity,
-} from "./root.ts";
+} from "../cloud-upload/root-identity.ts";
 import {
   eligiblePath,
   inspectProjectScope,
@@ -143,9 +144,7 @@ export interface ApplyRecord {
   stagedSnapshot: string | null;
 }
 
-export function contentDigest(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
+export { contentDigest };
 function validateRelative(relative: string): void {
   if (
     !relative ||

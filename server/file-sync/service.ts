@@ -17,7 +17,7 @@ import {
   overlaps,
   type RootIdentity,
   probeEntryIdentity,
-} from "./root.ts";
+} from "../cloud-upload/root-identity.ts";
 import { inspectProjectScopeAsync, scopeInputs } from "./scope.ts";
 import { discover, readStableSnapshot } from "./discovery.ts";
 import { wirePath, copyPath, addPotentialShareCandidate } from "./policy.ts";

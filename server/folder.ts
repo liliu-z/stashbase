@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { identifyRootAsync, withinIoBudget } from './file-sync/root.ts';
+import { identifyRootAsync, withinIoBudget } from './cloud-upload/root-identity.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';

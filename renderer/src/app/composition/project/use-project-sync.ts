@@ -194,7 +194,7 @@ export function useProjectSync(
       const status = binding?.status ?? (project.pendingPublication ? 'needs-attention' : null);
       const reason =
         project.pendingPublication && !binding
-          ? t('Previous publication needs review')
+          ? t('Previous setup needs review')
           : syncReason(binding?.reason);
       const quota = quotaDimensions(binding?.exceeded);
       const retryAt = binding?.retryAt
@@ -202,7 +202,7 @@ export function useProjectSync(
         : undefined;
       const description = [
         binding?.progress
-          ? t('Publishing') +
+          ? t('Syncing') +
             ` · ${binding.progress.filesTransferred.toLocaleString()} / ${binding.progress.totalFiles.toLocaleString()} ${t('files')}`
           : status
             ? syncStatusLabel(status)
@@ -224,19 +224,19 @@ export function useProjectSync(
         {
           status,
           description,
-          settingsLabel: t('Access on Mobile'),
+          settingsLabel: t('Cloud Sync'),
           ...(binding
             ? { manageLabel: t(status === 'needs-attention' ? 'Review pending work' : 'Manage') }
             : {}),
           ...(canManageShare
             ? { shareLabel: t('Share'), ...(shareDescription ? { shareDescription } : {}) }
             : {}),
-          actionsLabel: t('Access on Mobile'),
+          actionsLabel: t('Cloud Sync'),
           backLabel: t('Back to projects'),
           ...(binding
             ? {}
             : {
-                enableLabel: t('Review and publish'),
+                enableLabel: t('Review and enable Sync'),
                 connectLabel: t('Connect existing project'),
               }),
           ...(canChange && binding?.status !== 'paused'

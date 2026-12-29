@@ -112,6 +112,13 @@ module.exports = {
       },
     },
     {
+      name: 'cloud-upload-stays-feature-agnostic',
+      severity: 'error',
+      comment: 'Shared server/cloud-upload/ primitives serve both Cloud Sync and Publish and must never import feature-specific file-sync/ or publish/ modules.',
+      from: { path: '^server/cloud-upload/', pathNot: '[.]test[.]ts$' },
+      to: { path: '^server/(?:file-sync|publish)/' },
+    },
+    {
       name: 'no-circular-host',
       severity: 'error',
       comment: 'All L0 shared/, L1 electron/, and L2 server/mcp modules must form an acyclic dependency graph.',

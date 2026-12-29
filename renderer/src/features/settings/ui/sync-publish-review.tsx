@@ -98,20 +98,14 @@ export function SyncPublishReview({
         }
       >
         {t(
-          connectOnly
-            ? 'Connect'
-            : retry
-              ? 'Retry publication'
-              : newPublish
-                ? 'Publish'
-                : 'Connect',
+          connectOnly ? 'Connect' : retry ? 'Retry setup' : newPublish ? 'Enable Sync' : 'Connect',
         )}
       </Button>
     </div>
   );
   return (
     <SettingsGroup
-      title={t(newPublish && !connectOnly ? 'Review and publish' : 'Review connection')}
+      title={t(newPublish && !connectOnly ? 'Review and enable Sync' : 'Review connection')}
     >
       <SettingsList>
         <SettingsRow
@@ -123,14 +117,14 @@ export function SyncPublishReview({
           </p>
           <p className="mt-1 text-caption text-muted-foreground">
             {t(
-              'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. The service can read published files.',
+              'AGENTS.md and CLAUDE.md are included. Hidden paths, credentials, build folders, nested projects, links, placeholders and files over 50 MB are excluded or skipped. The service can read synced files.',
             )}
           </p>
           <p className="mt-1 text-caption text-muted-foreground">
             {t(
               project
                 ? 'The existing project may already be shared with readers.'
-                : 'New published projects start private.',
+                : 'New cloud projects start private.',
             )}
           </p>
           <details className="mt-1 text-caption text-muted-foreground">
@@ -148,7 +142,7 @@ export function SyncPublishReview({
         </SettingsRow>
         {pending && (
           <SettingsRow
-            title={t('Previous publication needs review')}
+            title={t('Previous setup needs review')}
             detail={`${pending.name} · ${new Date(pending.createdAt).toLocaleString()}`}
           >
             <p className="text-caption text-muted-foreground">
@@ -156,15 +150,15 @@ export function SyncPublishReview({
                 pending.project
                   ? 'A cloud project was identified. Connect to that exact project.'
                   : pending.canRetry
-                    ? 'Retry the same reviewed publication to recover its result.'
-                    : 'The previous result could not be verified. Inspect published projects before choosing a new action.',
+                    ? 'Retry the same reviewed cloud setup to recover its result.'
+                    : 'The previous result could not be verified. Inspect synced projects before choosing a new action.',
               )}
             </p>
             {pending.project && (
               <p className="text-caption break-all select-text">{pending.project}</p>
             )}
             <Button className="mt-2" variant="secondary" disabled={busy} onClick={onManage}>
-              {t('Manage published projects')}
+              {t('Manage synced projects')}
             </Button>
             {changedIntent && (
               <label className="mt-2 flex items-start gap-2 text-caption">
@@ -174,7 +168,7 @@ export function SyncPublishReview({
                   onChange={(event) => setNewDecision(event.target.checked)}
                 />
                 {t(
-                  'I reviewed the account projects and am choosing a new publication or connection.',
+                  'I reviewed the account projects and am choosing a new cloud project or connection.',
                 )}
               </label>
             )}
@@ -225,7 +219,7 @@ export function SyncPublishReview({
           )}
         </SettingsRow>
         <SettingsRow
-          title={t(newPublish && !connectOnly ? 'After publishing' : 'After connecting')}
+          title={t(newPublish && !connectOnly ? 'After enabling Sync' : 'After connecting')}
           detail={
             !newPublish || connectOnly
               ? t(
@@ -245,7 +239,7 @@ export function SyncPublishReview({
           <SettingsRow title={t('Plan limit reached')} detail={quotaDimensions(exceeded)}>
             <div className="mt-2 flex flex-wrap gap-2">
               <Button variant="secondary" onClick={onManage}>
-                {t('Manage published projects')}
+                {t('Manage synced projects')}
               </Button>
               <Button variant="secondary" onClick={onUpgrade}>
                 {t('Upgrade')}
@@ -256,7 +250,7 @@ export function SyncPublishReview({
         <SettingsRow
           title={t('Two-way changes')}
           detail={t(
-            'Changes on your phone will update files in this folder. Local changes will also update published files.',
+            'Changes on your phone will update files in this folder. Local changes will also update synced files.',
           )}
         >
           {sharePort && typeof accountGeneration === 'string' && project ? (
