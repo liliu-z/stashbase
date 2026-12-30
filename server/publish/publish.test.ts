@@ -8,6 +8,7 @@ import test from "node:test";
 import express from "express";
 import { contentDigest } from "../cloud-upload/digest.ts";
 import type { PresignedBlobPut } from "../cloud-upload/hosted-client.ts";
+import { filesystemPath } from "../filesystem-path.ts";
 import { mountPublishRoutes } from "../routes/publish.ts";
 import { ProjectPublishService } from "./service.ts";
 import { LocalMockPublishTransport } from "./local-mock-transport.ts";
@@ -320,7 +321,7 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
   // Account list annotates boundRoot
   const listed = await service.listPublications();
   assert.equal(listed.publications.length, 1);
-  assert.equal(listed.publications[0]?.boundRoot, projectDir);
+  assert.equal(listed.publications[0]?.boundRoot, filesystemPath.absolute(projectDir));
 
   // Unpublish removes online publication and local target, preserves local source files
   await service.unpublishProject(projectDir);
