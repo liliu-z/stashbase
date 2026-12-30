@@ -355,6 +355,7 @@ function PublishedWorkspaceLoaded({
                 docxPreviewApi={adapters.docxPreview}
                 genericPreviewApi={adapters.genericPreview}
                 hideReadOnlyBanner
+                mediaTranscriptApi={adapters.mediaTranscript}
                 pptxPreviewApi={adapters.pptxPreview}
                 renderReadingControl={renderReadingControl}
                 revealLabel="Published snapshot"

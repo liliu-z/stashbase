@@ -1,5 +1,5 @@
 /** Read-only document adapters backed by a published static snapshot (`/__raw/*`). */
-import { fileCapabilitiesForPath } from '@/contracts/file-formats';
+import { fileCapabilitiesForPath, isSpreadsheetPath } from '@/contracts/file-formats';
 import {
   DelimitedTableError,
   DocumentAssetError,
@@ -11,6 +11,7 @@ import {
   type DocumentSourcePort,
   type DocxPreviewPort,
   type GenericFilePreviewPort,
+  type MediaTranscriptPort,
   type PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import { documentTextFormat } from '@/features/documents/domain/document-format';
@@ -19,6 +20,12 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 import { basePathName } from '@/shared/utils/file-path';
 
 import { createDocxPreviewAdapter } from './docx-preview-api';
+import {
+  MAX_PUBLISHED_SPREADSHEET_BYTES,
+  parsePublishedWorkbook,
+  renderPublishedWorkbookView,
+  type ParsedPublishedWorkbook,
+} from './published-spreadsheet';
 
 export interface PublishedManifestFile {
   path: string;
@@ -30,6 +37,7 @@ export interface PublishedDocumentAdapters {
   asset: DocumentAssetPort;
   docxPreview: DocxPreviewPort;
   genericPreview: GenericFilePreviewPort;
+  mediaTranscript: MediaTranscriptPort;
   pptxPreview: PptxPreviewPort;
   source: DocumentSourcePort;
   table: DelimitedTablePort;
@@ -37,6 +45,8 @@ export interface PublishedDocumentAdapters {
 
 const MAX_GENERIC_TEXT_BYTES = 512 * 1024;
 const MAX_TABLE_SOURCE_BYTES = 4 * 1024 * 1024;
+const PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE =
+  'Transcription is only available in the StashBase desktop app. Download the desktop app to transcribe this file.';
 
 /** Strict UTF-8 text admission matching `server/generic-file-preview.ts`:
  *  rejects NUL bytes, invalid UTF-8, and dense non-whitespace C0 controls. */
@@ -120,6 +130,7 @@ export function createPublishedDocumentAdapters(
   const versionFor = (entry: PublishedManifestFile) =>
     entry.sha256 ?? `${releaseVersion}:${entry.size}`;
   const tableCache = new Map<string, Promise<{ rows: string[][]; delimiter: TableDelimiter }>>();
+  const workbookCache = new Map<string, Promise<ParsedPublishedWorkbook>>();
 
   const source: DocumentSourcePort = {
     async load(ref: SourceReference, signal: AbortSignal) {
@@ -203,10 +214,51 @@ export function createPublishedDocumentAdapters(
   };
 
   const genericPreview: GenericFilePreviewPort = {
-    async load(ref, signal) {
+    async load(ref, signal, view) {
       const entry = byPath.get(ref.path);
       if (!entry) throw new GenericFilePreviewError('missing', 'File not found.');
       const name = basePathName(entry.path);
+      if (isSpreadsheetPath(entry.path)) {
+        if (entry.size > MAX_PUBLISHED_SPREADSHEET_BYTES) {
+          return { kind: 'too-large', name, size: entry.size };
+        }
+        let cached = workbookCache.get(entry.path);
+        if (!cached) {
+          cached = fetch(rawUrlFor(entry.path), { signal }).then(async (response) => {
+            if (!response.ok) {
+              throw new GenericFilePreviewError(
+                response.status === 404 ? 'missing' : 'unavailable',
+                'Could not load spreadsheet file.',
+              );
+            }
+            return parsePublishedWorkbook(new Uint8Array(await response.arrayBuffer()));
+          });
+          workbookCache.set(entry.path, cached);
+        }
+        try {
+          const parsed = await cached;
+          return {
+            kind: 'spreadsheet',
+            workbook: renderPublishedWorkbookView(parsed, view),
+            name,
+            size: entry.size,
+            version: versionFor(entry),
+          };
+        } catch (error) {
+          workbookCache.delete(entry.path);
+          if (signal.aborted) throw error;
+          if (error instanceof GenericFilePreviewError) throw error;
+          return {
+            kind: 'invalid-spreadsheet',
+            message:
+              error instanceof Error
+                ? error.message
+                : 'This spreadsheet could not be previewed in the browser.',
+            name,
+            size: entry.size,
+          };
+        }
+      }
       if (entry.size > MAX_GENERIC_TEXT_BYTES) {
         return { kind: 'too-large', name, size: entry.size };
       }
@@ -219,6 +271,27 @@ export function createPublishedDocumentAdapters(
         return { kind: 'binary', name, size: entry.size };
       }
       return { kind: 'text', content, name, size: entry.size, version: versionFor(entry) };
+    },
+  };
+
+  const mediaTranscript: MediaTranscriptPort = {
+    load: async () => ({
+      status: 'unsupported',
+      error: PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE,
+    }),
+    start: async () => ({
+      status: 'unsupported',
+      error: PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE,
+    }),
+    cancel: async () => undefined,
+    downloadModel: async () => ({
+      phase: 'unsupported',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      error: PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE,
+    }),
+    saveAsMarkdown: async () => {
+      throw new Error(PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE);
     },
   };
 
@@ -237,6 +310,7 @@ export function createPublishedDocumentAdapters(
     asset,
     docxPreview: createDocxPreviewAdapter({}),
     genericPreview,
+    mediaTranscript,
     pptxPreview,
     source,
     table,
