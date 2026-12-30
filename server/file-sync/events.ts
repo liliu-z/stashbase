@@ -22,11 +22,10 @@ let setupEpoch = 0;
 export function localSyncSetupEpoch(): number {
   return setupEpoch;
 }
-// Private Sync is available by default. Existing beta-only capabilities
-// still require an explicit opt-in, even if SHARE_BETA is set on its own.
+// Private Sync stays opt-in behind STASHBASE_SYNC_BETA=1 while Publish runs
+// independently by default. Sharing additionally requires STASHBASE_SHARE_BETA=1.
 export function localSyncEnabled(): boolean {
-  const flag = process.env.STASHBASE_SYNC_BETA;
-  return flag === undefined || flag === "1";
+  return process.env.STASHBASE_SYNC_BETA === "1";
 }
 export function localSyncBetaEnabled(): boolean {
   return process.env.STASHBASE_SYNC_BETA === "1";

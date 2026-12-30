@@ -16,7 +16,7 @@ import { LocalSyncStore, contentDigest } from './store.ts';
 import { HostedSyncTransport } from './transport.ts';
 import { readStableSnapshot } from './discovery.ts';
 
-test('default private Sync exposes local project controls without background transfers or enrollment', async (t) => {
+test('private Sync stays hidden by default until STASHBASE_SYNC_BETA=1 is enabled', async (t) => {
   const original = process.env.STASHBASE_SYNC_BETA;
   const sharing = process.env.STASHBASE_SHARE_BETA;
   t.after(() => {
@@ -27,7 +27,7 @@ test('default private Sync exposes local project controls without background tra
   });
   delete process.env.STASHBASE_SYNC_BETA;
   delete process.env.STASHBASE_SHARE_BETA;
-  assert.equal(localSyncEnabled(), true);
+  assert.equal(localSyncEnabled(), false);
   assert.equal(localSharingEnabled(), false);
   let requests = 0;
   const { directory, root, roots, transport } = serviceFixture(t, async () => {
@@ -41,12 +41,12 @@ test('default private Sync exposes local project controls without background tra
   });
   try {
     const summary = service.summaries();
-    assert.equal(summary.available, true);
+    assert.equal(summary.available, false);
     assert.equal(summary.sharingAvailable, false);
-    assert.equal(summary.projects[0]?.binding, null);
+    assert.deepEqual(summary.projects, []);
     beginLocalSyncChange(root)({ kind: 'saved' });
     wakeLocalSync(root);
-    assert.equal(syncStatusSchema.parse(service.status(root)).binding, null);
+    assert.equal(syncStatusSchema.parse(service.status(root)).available, false);
     await assert.rejects(service.share({ project: cloudId, accountGeneration: 'fixture' }, { action: 'status' }), /share-disabled/);
   } finally {
     await service.close();
