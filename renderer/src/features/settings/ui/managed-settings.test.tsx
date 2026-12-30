@@ -229,7 +229,8 @@ it('requires explicit Cloud Agent permission and prepares a scoped reference ins
   );
 });
 
-it('identifies the selected project and never falls back to a different account or project', async () => {
+it('keeps Cloud Sync navigation and review in English on zh-CN and rejects account changes', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
   const root = '/writing/team/Novel';
   const first = {
     available: true,
@@ -274,6 +275,9 @@ it('identifies the selected project and never falls back to a different account 
     </AccountProvider>
   );
   const mounted = withQueryClient(view('owner-a'));
+  const nav = screen.getByLabelText('Settings sections');
+  expect(within(nav).getByRole('button', { name: 'Cloud Sync' })).toBeDefined();
+  await screen.findByText('Cloud Sync · Novel');
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Review and enable Sync' }));
   await screen.findByRole('region', { name: 'Review and enable Sync' });

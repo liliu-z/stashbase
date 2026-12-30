@@ -68,8 +68,10 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # Reviewed paused transfers, exact binding fences, unknown exposure, owner grant compatibility,
 # out-of-order owner status responses, recovered setup, and delayed original-restore/recovery
 # confirmations, optional usage fields, quota changes and independent Share transfer accounting
-# are in server/file-sync/project-sync.test.ts. Check localized usage, retrieval mode and explicit
-# redacted diagnostics with pnpm test:renderer src/features/settings/ui/share-owner-panel.test.tsx.
+# are in server/file-sync/project-sync.test.ts. In a zh-CN environment, confirm Settings,
+# project actions, Sync review, usage and recovery stay in English. Also check retrieval mode,
+# sharing consent and redacted diagnostics.
+pnpm test:renderer src/features/settings/ui/managed-settings.test.tsx src/features/settings/ui/share-owner-panel.test.tsx src/app/composition/project/use-project-sync.test.tsx
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
 pnpm test:sync-local
 

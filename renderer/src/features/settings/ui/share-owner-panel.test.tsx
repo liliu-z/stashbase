@@ -462,7 +462,8 @@ it('clears a rejected pending outcome at the same generation when the owner chec
   ).toBe(false);
 });
 
-it('forwards the reviewed sharing state for both local recovery and original history restore', async () => {
+it('keeps recovery and restore in English on zh-CN and forwards the reviewed sharing state', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
   const fixture = sharingFixture(true);
   const root = '/local/cloud-library';
   const scope = 'scope';
@@ -473,7 +474,12 @@ it('forwards the reviewed sharing state for both local recovery and original his
     accountGeneration: fixture.target.accountGeneration,
     scope,
     account: 'writer@example.test',
-    binding: { project: fixture.target.project, status: 'needs-attention', recovery },
+    binding: {
+      project: fixture.target.project,
+      status: 'needs-attention',
+      recovery,
+      skips: [{ nativePath: 'draft.md', reason: 'moved-skipped' }],
+    },
   };
   const api: SyncSettingsPort = {
     share: fixture.port,
@@ -507,6 +513,10 @@ it('forwards the reviewed sharing state for both local recovery and original his
     />,
   );
   const user = userEvent.setup();
+  expect(screen.getByRole('region', { name: 'Review local-only files' })).toBeDefined();
+  expect(
+    screen.getByText('Moved to a skipped path. Move the file back to a syncable location.'),
+  ).toBeDefined();
   await user.click(await screen.findByRole('button', { name: 'Accept reviewed files' }));
   await waitFor(() =>
     expect(api.mutate).toHaveBeenCalledWith(
@@ -578,7 +588,7 @@ it.each([
   },
 );
 
-it('keeps older account totals readable in a compact Chinese panel without claiming an unknown split', () => {
+it('keeps older account totals in English on zh-CN without claiming an unknown split', () => {
   const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
   try {
     const { container } = withQueryClient(
@@ -586,9 +596,9 @@ it('keeps older account totals readable in a compact Chinese panel without claim
         <SyncUsageRows usage={{ projectCount: 1, usedBytes: '122', limitBytes: '1000' }} />
       </div>,
     );
-    expect(container.textContent).toContain('同步用量 · 未知');
-    expect(container.textContent).toContain('发布用量 · 未知');
-    expect(container.textContent).toContain('剩余 878');
+    expect(container.textContent).toContain('Sync storage · Unknown');
+    expect(container.textContent).toContain('Publish storage · Unknown');
+    expect(container.textContent).toContain('Remaining 878');
   } finally {
     language.mockRestore();
   }

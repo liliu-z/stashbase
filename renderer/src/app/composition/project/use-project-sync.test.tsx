@@ -113,10 +113,20 @@ function mount(sharing = false) {
   };
 }
 
-it('projects summaries and executes scoped commands without any detail or cloud read', async () => {
+it('keeps project actions in English on zh-CN and executes commands without a cloud read', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
   const { result, summaries, mutate, openProjectSync, root, other } = mount();
   await waitFor(() => expect(result.current.rows?.size).toBe(3));
-  expect(result.current.rows?.get(root)?.status).toBeNull();
+  expect(result.current.rows?.get(root)).toMatchObject({
+    status: null,
+    settingsLabel: 'Cloud Sync',
+    description: 'Local only',
+    enableLabel: 'Review and enable Sync',
+  });
+  expect(result.current.rows?.get(other)?.toggle?.label).toBe('Resume on this device');
+  expect(result.current.rows?.get('/foreign')?.description).toContain(
+    'Sign in to the original account or disconnect this project.',
+  );
   expect(result.current.rows?.get('/foreign')?.toggle).toBeUndefined();
   act(() => result.current.rows?.get(root)?.open());
   expect(openProjectSync).toHaveBeenCalledWith({ root, accountGeneration: TEST_GENERATION });
