@@ -452,22 +452,28 @@ function addScrollBootstrap(html: string): string {
 })();
 document.addEventListener('click', function(e) {
   var node = e.target;
-  while (node && node.tagName !== 'A' && node.tagName !== 'IMG') node = node.parentElement;
-  if (!node) return;
-  if (node.tagName === 'IMG') {
-    var src = node.currentSrc || node.getAttribute('src');
+  var linkNode = null;
+  var imgNode = null;
+  while (node) {
+    if (!imgNode && node.tagName === 'IMG') imgNode = node;
+    if (node.tagName === 'A' && node.getAttribute('href')) { linkNode = node; break; }
+    node = node.parentElement;
+  }
+  if (!linkNode && imgNode) {
+    var src = imgNode.currentSrc || imgNode.getAttribute('src');
     if (!src) return;
     try {
       e.preventDefault();
       window.parent.postMessage({
         type: 'stashbase-preview-image',
         src: new URL(src, document.baseURI).href,
-        alt: node.getAttribute('alt') || ''
+        alt: imgNode.getAttribute('alt') || ''
       }, '*');
     } catch (_) {}
     return;
   }
-  var raw = node.getAttribute('href');
+  if (!linkNode) return;
+  var raw = linkNode.getAttribute('href');
   if (!raw) return;
   if (raw.charAt(0) === '#') {
     var hashOnly = raw.slice(1);

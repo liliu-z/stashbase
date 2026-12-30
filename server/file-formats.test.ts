@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   DIRECT_TEXT_EXTENSIONS,
   FILE_FORMAT_REGISTRY,
+  IMAGE_SOURCE_EXTENSIONS,
   NOTE_EXTENSIONS,
   PLAIN_TEXT_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
@@ -98,6 +99,12 @@ test('FILE_FORMAT_REGISTRY is the single source of truth across server and rende
   assert.equal(fileCapabilitiesForPath('tables/model.xlsx')?.searchCategory, 'data');
   assert.equal(fileCapabilitiesForPath('tables/model.ods')?.searchKind, 'spreadsheet');
   assert.equal(isSpreadsheetFile('tables/model.xlsx'), true);
+  for (const ext of IMAGE_SOURCE_EXTENSIONS) {
+    assert.ok(
+      VIEWABLE_FILE_EXTENSIONS.includes(ext),
+      `VIEWABLE_FILE_EXTENSIONS should include image extension ${ext}`,
+    );
+  }
   assert.equal(isSpreadsheetFile('tables/~$model.xlsx'), false);
   assert.equal(isDocxFile('docs/~$report.docx'), false);
   assert.equal(isPptxFile('decks/q4.pptx'), true);
