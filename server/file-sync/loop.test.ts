@@ -1019,6 +1019,69 @@ test("move from synced to skipped oversized does not lose source", async (t) => 
   assert.equal(peer.texts()["story.md"], "draft");
 });
 
+for (const first of ["doc", "private.nosync"]) {
+  test("a recreated directory does not inherit moved-file holds when scanned first: " + first, async (t) => {
+    const { profile, peer } = workspace(t);
+    const a = profile("desktop");
+    a.put("doc/old.txt", "old");
+    a.put("doc/same.txt", "before");
+    a.put("source.txt", "pending");
+    await settle(a);
+    fs.renameSync(path.join(a.root, "source.txt"), path.join(a.root, "doc/pending.txt"));
+    const staged = await readStableSnapshot(a.scope, "doc/pending.txt");
+    assert.ok(staged);
+    a.store.observe(a.scope, "doc/pending.txt", staged, "prior scan");
+    const mutation = a.store.mutations(a.scope).find((row) => row.path === "doc/pending.txt")!;
+    const pending = a.store.stageSubmission(a.scope, mutation, staged.bytes);
+    a.store.markAttempted(a.scope, [pending]);
+    fs.renameSync(path.join(a.root, "doc"), path.join(a.root, "private.nosync"));
+    a.put("doc/new.txt", "new");
+    a.put("doc/same.txt", "after");
+    a.put("doc/pending.txt", "replacement");
+    await a.restart();
+
+    // The root has only these two directories. Exercise both orders without
+    // depending on how the test volume enumerates directory entries.
+    const opendir = fs.promises.opendir;
+    let ordered = false;
+    t.mock.method(fs.promises, "opendir", async (dir: string) => {
+      if (path.resolve(dir) !== path.resolve(a.root)) return opendir(dir);
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      ordered = true;
+      return entries.sort((left, right) => Number(right.name === first) - Number(left.name === first));
+    });
+    assert.equal((await a.sync()).status, "needs-attention");
+    assert.equal(ordered, true);
+    assert.equal(a.store.deferredPath(a.scope, "doc/old.txt"), true);
+    assert.equal(a.store.deferredPath(a.scope, "doc/new.txt"), false);
+    assert.equal(a.store.deferredPath(a.scope, "doc/same.txt"), false);
+    assert.equal(peer.texts()["doc/old.txt"], "old");
+    assert.equal(peer.texts()["doc/new.txt"], "new");
+    assert.equal(peer.texts()["doc/same.txt"], "after");
+    assert.equal(peer.texts()["doc/pending.txt"], undefined);
+    assert.equal(peer.texts()["source.txt"], "pending");
+    await a.restart();
+    assert.equal(a.store.deferredPath(a.scope, "doc/old.txt"), true);
+    assert.equal(a.store.deferredPath(a.scope, "doc/new.txt"), false);
+    assert.equal(a.store.deferredPath(a.scope, "doc/same.txt"), false);
+    assert.equal(a.store.deferredPath(a.scope, "doc/pending.txt"), true);
+    assert.equal((await a.sync()).status, "needs-attention");
+    assert.equal(peer.texts()["doc/pending.txt"], undefined);
+    assert.equal(peer.texts()["source.txt"], "pending");
+    assert.equal(a.read("doc/pending.txt"), "replacement");
+    assert.equal(a.store.submissions(a.scope)[0]?.id, pending.id);
+    assert.equal(Buffer.from(a.store.snapshot(a.scope, pending.digest!)!).toString(), "pending");
+    a.put("doc/pending.txt", "pending");
+    await a.sync();
+    assert.equal(peer.texts()["doc/pending.txt"], "pending");
+    assert.equal(peer.texts()["source.txt"], undefined);
+    assert.deepEqual(peer.commits.at(-1)?.mutations.map((row) => [row.kind, row.path]), [
+      ["upsert", "doc/pending.txt"], ["delete", "source.txt"],
+    ]);
+    assert.equal(a.store.submissions(a.scope).length, 0);
+  });
+}
+
 for (const destination of ["private.nosync", ".hidden", "dist", "doc.icloud"]) {
   test(
     "moving a tracked directory to " + destination + " defers its entire tree across restart",

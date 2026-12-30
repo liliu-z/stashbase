@@ -1108,6 +1108,13 @@ export class LocalSyncStore {
       if (!referenced.has(String(digest)))
         this.db.prepare("DELETE FROM snapshot WHERE binding=? AND digest=?").run(scope.id, digest!);
   }
+  /** A replacement cannot authorize sending older bytes that moved into
+   * an excluded tree while their commit was uncertain. */
+  private differentFrozenUpload(scope: BindingScope, relative: string, digest: string): boolean {
+    return !!this.db.prepare(
+      "SELECT 1 FROM submission WHERE binding=? AND path=? AND digest<>?",
+    ).get(scope.id, wirePath(relative), digest);
+  }
   /** Discovery stores observed metadata. Only submitted or recovery bytes use the snapshot budget. */
   observe(
     scope: BindingScope,
@@ -1157,10 +1164,13 @@ export class LocalSyncStore {
                 .isDirectory();
             } catch {}
           }
-          if (same || moved || revivedDirectory)
+          if (same || moved || revivedDirectory) {
+            if (hold.reason === "moved-skipped" && this.differentFrozenUpload(scope, hold.path, file.digest))
+              continue;
             this.db
               .prepare("DELETE FROM deferred_hold WHERE binding=? AND path=?")
               .run(scope.id, hold.path);
+          }
         }
       }
       this.db
@@ -1219,9 +1229,20 @@ export class LocalSyncStore {
             .all(scope.id, identity)) {
             const prior = String(directory.nativePath);
             if (prior !== nativePath) {
-              for (const row of [...this.entries(scope), ...this.bases(scope)]) {
-                if (this.placeholderContains(prior, row.nativePath))
-                  this.defer(scope, row.nativePath, "moved-skipped");
+              // The replacement directory may be enumerated before the
+              // excluded one. Apply the same release rule as observe() would
+              // in the reverse order, without losing absent historical paths.
+              const entries = this.entries(scope);
+              const live = new Map(entries
+                .filter((row) => row.seen === seen && row.state === "live")
+                .map((row) => [row.nativePath, row.digest]));
+              const history = new Set([...entries, ...this.bases(scope), ...this.submissions(scope)]
+                .map((row) => row.nativePath));
+              for (const relative of history) {
+                if (!this.placeholderContains(prior, relative)) continue;
+                const digest = live.get(relative);
+                if (!digest || this.differentFrozenUpload(scope, relative, digest))
+                  this.defer(scope, relative, "moved-skipped");
               }
             }
           }

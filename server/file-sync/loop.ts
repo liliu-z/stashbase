@@ -674,6 +674,10 @@ export class SyncLoop {
         return { size, seen };
       };
       for (const group of groups) {
+        // Preserve frozen bytes and their paired source deletion together.
+        // They still count as pending work, but cannot block unrelated uploads.
+        if (group.some((row) => row.submission?.digest && this.store.deferredPath(scope, row.nativePath)))
+          continue;
         let addition = extra(group);
         if (
           batch.length &&
