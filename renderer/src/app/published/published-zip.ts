@@ -91,19 +91,28 @@ export async function downloadPublishedZipInBrowser(
   normalizedBase: string,
   title: string,
   files: readonly PublishedManifestFile[],
-  signal?: AbortSignal,
+  options?: {
+    readBytes?: ((filePath: string, signal?: AbortSignal) => Promise<Uint8Array>) | undefined;
+    signal?: AbortSignal | undefined;
+  },
 ): Promise<void> {
+  const signal = options?.signal;
   const entries: Array<{ path: string; bytes: Uint8Array }> = [];
   for (const file of files) {
     signal?.throwIfAborted();
-    const response = await fetch(
-      `${normalizedBase}/__raw/${encodeSegments(file.path)}`,
-      signal ? { signal } : undefined,
-    );
-    if (!response.ok) {
-      throw new Error(`File unavailable: ${file.path} (${response.status})`);
+    let bytes: Uint8Array;
+    if (options?.readBytes) {
+      bytes = await options.readBytes(file.path, signal);
+    } else {
+      const response = await fetch(
+        `${normalizedBase}/__raw/${encodeSegments(file.path)}`,
+        signal ? { signal } : undefined,
+      );
+      if (!response.ok) {
+        throw new Error(`File unavailable: ${file.path} (${response.status})`);
+      }
+      bytes = new Uint8Array(await response.arrayBuffer());
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength !== file.size) {
       throw new Error(`Incomplete file: ${file.path}`);
     }

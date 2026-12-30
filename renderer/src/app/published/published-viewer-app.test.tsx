@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
 import { Providers } from '@/app/providers';
+import { createPublishedDocumentAdapters } from '@/features/documents/public';
 
 import { createPublishedSearchAdapters } from './published-search';
 import { PublishedViewerApp } from './published-viewer-app';
@@ -238,4 +239,52 @@ it('supports raw stashbase-api manifests ({ title, number, files }), in-browser 
   const zip = buildBrowserZip([{ path: 'notes.md', bytes: new TextEncoder().encode('# Title\n') }]);
   const header = new Uint8Array(await zip.arrayBuffer()).slice(0, 4);
   expect(Array.from(header)).toEqual([0x50, 0x4b, 0x03, 0x04]);
+});
+
+it('caches published file bytes in memory and retries transient HTTP 429 responses', async () => {
+  const files = [{ path: 'chapter.md', size: 14 }];
+  let rawHits = 0;
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/__raw/chapter.md')) {
+        rawHits += 1;
+        if (rawHits === 1) {
+          return new Response('Reader busy.', {
+            status: 429,
+            headers: { 'retry-after': '0' },
+          });
+        }
+        return new Response('# Chapter One\n', { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    }),
+  );
+
+  const adapters = createPublishedDocumentAdapters('/p/slug/v/1', files, 'r1');
+  const first = await adapters.source.load(
+    { folderPath: 'published', path: 'chapter.md' },
+    new AbortController().signal,
+  );
+  expect(first.content).toBe('# Chapter One\n');
+  expect(rawHits).toBe(2);
+
+  // Re-opening the same file serves from in-memory cache with zero network requests
+  const second = await adapters.source.load(
+    { folderPath: 'published', path: 'chapter.md' },
+    new AbortController().signal,
+  );
+  expect(second.content).toBe('# Chapter One\n');
+  expect(rawHits).toBe(2);
+
+  // In-browser search reusing adapters.readBytes also hits cache with zero extra requests
+  const { exactApi } = createPublishedSearchAdapters('/p/slug/v/1', files, true, adapters.readBytes);
+  const search = await exactApi.search(
+    { folderPath: 'published', query: 'Chapter', caseSensitive: false, wholeWord: false },
+    new AbortController().signal,
+  );
+  expect(search.totalMatches).toBe(1);
+  expect(rawHits).toBe(2);
 });

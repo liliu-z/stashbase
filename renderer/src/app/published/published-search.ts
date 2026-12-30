@@ -50,6 +50,7 @@ export function createPublishedSearchAdapters(
   baseUrl: string,
   files: readonly PublishedManifestFile[] = [],
   preferClientSearch = false,
+  readBytes?: (filePath: string, signal?: AbortSignal) => Promise<Uint8Array>,
 ): {
   decisionApi: IndexDecisionPort;
   exactApi: ExactSearchPort;
@@ -67,11 +68,22 @@ export function createPublishedSearchAdapters(
       textCache.set(file.path, null);
       return null;
     }
-    const response = await fetch(`${normalizedBase}/__raw/${encodeSegments(file.path)}`, {
-      signal,
-    });
-    if (!response.ok) return null;
-    const decoded = decodeTextIfUtf8(new Uint8Array(await response.arrayBuffer()));
+    let bytes: Uint8Array;
+    if (readBytes) {
+      try {
+        bytes = await readBytes(file.path, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return null;
+      }
+    } else {
+      const response = await fetch(`${normalizedBase}/__raw/${encodeSegments(file.path)}`, {
+        signal,
+      });
+      if (!response.ok) return null;
+      bytes = new Uint8Array(await response.arrayBuffer());
+    }
+    const decoded = decodeTextIfUtf8(bytes);
     textCache.set(file.path, decoded);
     return decoded;
   }

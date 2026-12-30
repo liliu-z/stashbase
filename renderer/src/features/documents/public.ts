@@ -19,6 +19,7 @@ export { openTurnChangeReview } from './application/open-revision';
 export { createDocumentAdapters, type DocumentAdapters } from './infrastructure/adapters';
 export {
   createPublishedDocumentAdapters,
+  fetchPublishedWithRetry,
   type PublishedManifestFile,
 } from './infrastructure/published-adapters';
 export { useDocumentCommands } from './hooks/use-document-commands';

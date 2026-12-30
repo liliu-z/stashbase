@@ -71,6 +71,7 @@ export interface PublishedSidebarProps {
   mode?: 'local-mock' | 'hosted' | undefined;
   onNavigateSearch(intent: SearchNavigationIntent): Promise<boolean>;
   onOpenFile(filePath: string, pin?: boolean): void;
+  readBytes?: ((filePath: string, signal?: AbortSignal) => Promise<Uint8Array>) | undefined;
   title: string;
 }
 
@@ -82,6 +83,7 @@ export function PublishedSidebar({
   mode,
   onNavigateSearch,
   onOpenFile,
+  readBytes,
   title,
 }: PublishedSidebarProps) {
   const queryClient = useQueryClient();
@@ -126,8 +128,8 @@ export function PublishedSidebar({
   }, [activePath, workspace]);
 
   const searchAdapters = useMemo(
-    () => createPublishedSearchAdapters(baseUrl, files, mode !== 'local-mock'),
-    [baseUrl, files, mode],
+    () => createPublishedSearchAdapters(baseUrl, files, mode !== 'local-mock', readBytes),
+    [baseUrl, files, mode, readBytes],
   );
   const searchableFiles = useMemo<readonly SourceReference[]>(
     () => listing.files.map((file) => ({ folderPath: PUBLISHED_FOLDER_SCOPE, path: file.path })),

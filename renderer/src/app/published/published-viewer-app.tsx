@@ -20,6 +20,7 @@ import {
   DocumentHistoryButtons,
   DocumentTabs,
   DocumentWorkspace,
+  fetchPublishedWithRetry,
   prepareDocument,
   useActiveDocumentSource,
   type DocumentNavigationTarget,
@@ -298,12 +299,14 @@ function PublishedWorkspaceLoaded({
     }
     if (downloadingZip) return;
     setDownloadingZip(true);
-    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files)
+    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files, {
+      readBytes: adapters.readBytes,
+    })
       .catch(() => {
         window.alert('Download incomplete. Reload the page and try again.');
       })
       .finally(() => setDownloadingZip(false));
-  }, [downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
+  }, [adapters.readBytes, downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
 
   if (!documents) return null;
 
@@ -325,6 +328,7 @@ function PublishedWorkspaceLoaded({
         documents={documents}
         files={manifest.files}
         mode={manifest.mode}
+        readBytes={adapters.readBytes}
         title={manifest.title}
         onNavigateSearch={handleNavigateSearch}
         onOpenFile={openFile}
@@ -348,6 +352,7 @@ function PublishedWorkspaceLoaded({
                 chatEnabled={manifest.chatEnabled === true}
                 files={manifest.files}
                 pendingQuestion={pendingQuestion}
+                readBytes={adapters.readBytes}
                 title={manifest.title}
                 onOpenFile={(filePath) => openFile(filePath, true)}
               />
@@ -387,7 +392,9 @@ export function PublishedViewerApp({ baseUrl }: { baseUrl: string }) {
   const manifest = useQuery<PublishedManifest>({
     queryKey: ['published', 'manifest', normalizedBase],
     queryFn: async ({ signal }) => {
-      const response = await fetch(`${normalizedBase}/__manifest.json`, { signal });
+      const response = await fetchPublishedWithRetry(`${normalizedBase}/__manifest.json`, {
+        signal,
+      });
       if (!response.ok) throw new Error('manifest-failed');
       return (await response.json()) as PublishedManifest;
     },

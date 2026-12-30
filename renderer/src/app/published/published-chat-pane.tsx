@@ -53,6 +53,7 @@ export interface PublishedChatPaneProps {
   files: readonly PublishedManifestFile[];
   onOpenFile(filePath: string): void;
   pendingQuestion: { id: number; text: string } | null;
+  readBytes?: ((filePath: string, signal?: AbortSignal) => Promise<Uint8Array>) | undefined;
   title: string;
 }
 
@@ -63,15 +64,22 @@ const rejectDrag = () => false;
 function createPublishedShortcutsAdapter(
   normalizedBase: string,
   hasShortcutsFile: boolean,
+  readBytes?: (filePath: string, signal?: AbortSignal) => Promise<Uint8Array>,
 ): ShortcutsPort {
   const empty = { shortcuts: [], problem: null, version: null };
   return {
     async read(_folder, signal) {
       if (!hasShortcutsFile) return empty;
       try {
-        const response = await fetch(`${normalizedBase}/__raw/.shortcuts.json`, { signal });
-        if (!response.ok) return empty;
-        const raw = (await response.json()) as { shortcuts?: unknown };
+        let raw: { shortcuts?: unknown };
+        if (readBytes) {
+          const bytes = await readBytes('.shortcuts.json', signal);
+          raw = JSON.parse(new TextDecoder().decode(bytes)) as { shortcuts?: unknown };
+        } else {
+          const response = await fetch(`${normalizedBase}/__raw/.shortcuts.json`, { signal });
+          if (!response.ok) return empty;
+          raw = (await response.json()) as { shortcuts?: unknown };
+        }
         if (!Array.isArray(raw?.shortcuts)) return empty;
         const shortcuts = raw.shortcuts.slice(0, 30).flatMap((entry, index) => {
           if (!entry || typeof entry !== 'object') return [];
@@ -134,6 +142,7 @@ export function PublishedChatPane({
   files,
   onOpenFile,
   pendingQuestion,
+  readBytes,
   title,
 }: PublishedChatPaneProps) {
   const request = useRequestSignals();
@@ -151,8 +160,8 @@ export function PublishedChatPane({
   const fileSet = useMemo(() => new Set(files.map((file) => file.path)), [files]);
   const hasShortcutsFile = fileSet.has('.shortcuts.json');
   const shortcutsPort = useMemo(
-    () => createPublishedShortcutsAdapter(normalizedBase, hasShortcutsFile),
-    [hasShortcutsFile, normalizedBase],
+    () => createPublishedShortcutsAdapter(normalizedBase, hasShortcutsFile, readBytes),
+    [hasShortcutsFile, normalizedBase, readBytes],
   );
 
   if (pendingQuestion && pendingQuestion.id !== lastPendingId) {

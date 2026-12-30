@@ -17,6 +17,7 @@ import {
 import { documentTextFormat } from '@/features/documents/domain/document-format';
 import type { TableDelimiter } from '@/features/documents/domain/table';
 import type { SourceReference } from '@/shared/domain/source-reference';
+import { FeatureError } from '@/shared/domain/feature-error';
 import { basePathName } from '@/shared/utils/file-path';
 
 import { createDocxPreviewAdapter } from './docx-preview-api';
@@ -39,14 +40,80 @@ export interface PublishedDocumentAdapters {
   genericPreview: GenericFilePreviewPort;
   mediaTranscript: MediaTranscriptPort;
   pptxPreview: PptxPreviewPort;
+  readBytes(filePath: string, signal?: AbortSignal): Promise<Uint8Array>;
   source: DocumentSourcePort;
   table: DelimitedTablePort;
 }
 
 const MAX_GENERIC_TEXT_BYTES = 512 * 1024;
 const MAX_TABLE_SOURCE_BYTES = 4 * 1024 * 1024;
+const MAX_CACHED_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_CACHE_TOTAL_BYTES = 48 * 1024 * 1024;
+const MAX_CONCURRENT_RAW_FETCHES = 2;
+const MAX_RATE_LIMIT_RETRIES = 3;
+const MAX_RETRY_DELAY_MS = 2_000;
 const PUBLISHED_TRANSCRIPT_UNSUPPORTED_MESSAGE =
   'Transcription is only available in the StashBase desktop app. Download the desktop app to transcribe this file.';
+
+class PublishedRawFetchError extends FeatureError<'missing'> {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super('PublishedRawFetchError', status === 404 ? 'missing' : 'unavailable', message);
+    this.status = status;
+  }
+}
+
+function retryDelayMs(response: Response, attempt: number): number {
+  const header = response.headers.get('retry-after')?.trim();
+  if (header && /^\d+(?:\.\d+)?$/u.test(header)) {
+    const seconds = Number.parseFloat(header);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(MAX_RETRY_DELAY_MS, Math.round(seconds * 1000));
+    }
+  }
+  return Math.min(MAX_RETRY_DELAY_MS, 400 * 2 ** attempt);
+}
+
+function waitAbortable(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (ms <= 0) {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    }
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Fetches a published snapshot endpoint with automatic Retry-After backoff on HTTP 429. */
+export async function fetchPublishedWithRetry(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(input, init);
+    if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) {
+      return response;
+    }
+    const delay = retryDelayMs(response, attempt);
+    void response.body?.cancel();
+    await waitAbortable(delay, init?.signal);
+  }
+}
 
 /** Strict UTF-8 text admission matching `server/generic-file-preview.ts`:
  *  rejects NUL bytes, invalid UTF-8, and dense non-whitespace C0 controls. */
@@ -127,28 +194,123 @@ export function createPublishedDocumentAdapters(
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const byPath = new Map(files.map((file) => [file.path, file]));
   const rawUrlFor = (filePath: string) => `${normalizedBase}/__raw/${encodeSegments(filePath)}`;
+  const pathByRawUrl = new Map(files.map((file) => [rawUrlFor(file.path), file.path]));
   const versionFor = (entry: PublishedManifestFile) =>
     entry.sha256 ?? `${releaseVersion}:${entry.size}`;
   const tableCache = new Map<string, Promise<{ rows: string[][]; delimiter: TableDelimiter }>>();
   const workbookCache = new Map<string, Promise<ParsedPublishedWorkbook>>();
+  const byteCache = new Map<string, Uint8Array>();
+  let cachedTotalBytes = 0;
+
+  let activeFetches = 0;
+  const waiters: Array<() => void> = [];
+
+  function acquireSlot(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    }
+    if (activeFetches < MAX_CONCURRENT_RAW_FETCHES) {
+      activeFetches += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const wake = () => {
+        signal?.removeEventListener('abort', onAbort);
+        activeFetches += 1;
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = waiters.indexOf(wake);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+      };
+      waiters.push(wake);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  function releaseSlot(): void {
+    activeFetches = Math.max(0, activeFetches - 1);
+    const next = waiters.shift();
+    if (next) next();
+  }
+
+  function getCachedBytes(filePath: string): Uint8Array | null {
+    const existing = byteCache.get(filePath);
+    if (!existing) return null;
+    byteCache.delete(filePath);
+    byteCache.set(filePath, existing);
+    return existing;
+  }
+
+  function setCachedBytes(filePath: string, bytes: Uint8Array): void {
+    if (bytes.byteLength > MAX_CACHED_FILE_BYTES) return;
+    const previous = byteCache.get(filePath);
+    if (previous) {
+      cachedTotalBytes -= previous.byteLength;
+      byteCache.delete(filePath);
+    }
+    while (cachedTotalBytes + bytes.byteLength > MAX_CACHE_TOTAL_BYTES && byteCache.size > 0) {
+      const oldestKey = byteCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = byteCache.get(oldestKey);
+      byteCache.delete(oldestKey);
+      if (oldest) cachedTotalBytes -= oldest.byteLength;
+    }
+    byteCache.set(filePath, bytes);
+    cachedTotalBytes += bytes.byteLength;
+  }
+
+  async function readBytes(filePath: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const entry = byPath.get(filePath);
+    if (!entry) {
+      throw new PublishedRawFetchError(404, 'File not found in published snapshot.');
+    }
+    const cached = getCachedBytes(entry.path);
+    if (cached) return cached;
+
+    await acquireSlot(signal);
+    try {
+      const cachedAfterWait = getCachedBytes(entry.path);
+      if (cachedAfterWait) return cachedAfterWait;
+      const response = await fetchPublishedWithRetry(
+        rawUrlFor(entry.path),
+        signal ? { signal } : undefined,
+      );
+      if (!response.ok) {
+        throw new PublishedRawFetchError(
+          response.status,
+          `Could not load published file (HTTP ${response.status}).`,
+        );
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      setCachedBytes(entry.path, bytes);
+      return bytes;
+    } finally {
+      releaseSlot();
+    }
+  }
 
   const source: DocumentSourcePort = {
     async load(ref: SourceReference, signal: AbortSignal) {
       const entry = byPath.get(ref.path);
       if (!entry) throw new DocumentSourceError('missing', 'File not found in published snapshot.');
-      const response = await fetch(rawUrlFor(entry.path), { signal });
-      if (!response.ok) {
+      try {
+        const bytes = await readBytes(entry.path, signal);
+        const content = new TextDecoder().decode(bytes);
+        return {
+          content,
+          format: documentTextFormat(entry.path) ?? 'txt',
+          version: versionFor(entry),
+        };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const status = error instanceof PublishedRawFetchError ? error.status : 0;
         throw new DocumentSourceError(
-          response.status === 404 ? 'missing' : 'unavailable',
+          status === 404 ? 'missing' : 'unavailable',
           'Could not load published file.',
         );
       }
-      const content = await response.text();
-      return {
-        content,
-        format: documentTextFormat(entry.path) ?? 'txt',
-        version: versionFor(entry),
-      };
     },
     async save() {
       throw new DocumentSourceError('unavailable', 'Published snapshots are read-only.');
@@ -186,11 +348,17 @@ export function createPublishedDocumentAdapters(
       let cached = tableCache.get(entry.path);
       if (!cached) {
         const delimiter: TableDelimiter = extensionOf(entry.path) === '.tsv' ? '\t' : ',';
-        cached = fetch(rawUrlFor(entry.path), { signal }).then(async (response) => {
-          if (!response.ok) throw new DelimitedTableError('unavailable', 'Could not load table.');
-          const text = await response.text();
-          return { rows: parseDelimitedRows(text, delimiter), delimiter };
-        });
+        cached = readBytes(entry.path, signal).then(
+          (bytes) => ({
+            rows: parseDelimitedRows(new TextDecoder().decode(bytes), delimiter),
+            delimiter,
+          }),
+          (error) => {
+            tableCache.delete(entry.path);
+            if (signal.aborted) throw error;
+            throw new DelimitedTableError('unavailable', 'Could not load table.');
+          },
+        );
         tableCache.set(entry.path, cached);
       }
       const { rows, delimiter } = await cached;
@@ -224,15 +392,17 @@ export function createPublishedDocumentAdapters(
         }
         let cached = workbookCache.get(entry.path);
         if (!cached) {
-          cached = fetch(rawUrlFor(entry.path), { signal }).then(async (response) => {
-            if (!response.ok) {
+          cached = readBytes(entry.path, signal).then(
+            (bytes) => parsePublishedWorkbook(bytes),
+            (error) => {
+              if (signal.aborted) throw error;
+              const status = error instanceof PublishedRawFetchError ? error.status : 0;
               throw new GenericFilePreviewError(
-                response.status === 404 ? 'missing' : 'unavailable',
+                status === 404 ? 'missing' : 'unavailable',
                 'Could not load spreadsheet file.',
               );
-            }
-            return parsePublishedWorkbook(new Uint8Array(await response.arrayBuffer()));
-          });
+            },
+          );
           workbookCache.set(entry.path, cached);
         }
         try {
@@ -262,15 +432,17 @@ export function createPublishedDocumentAdapters(
       if (entry.size > MAX_GENERIC_TEXT_BYTES) {
         return { kind: 'too-large', name, size: entry.size };
       }
-      const response = await fetch(rawUrlFor(entry.path), { signal });
-      if (!response.ok) {
+      try {
+        const bytes = await readBytes(entry.path, signal);
+        const content = decodeGenericText(bytes);
+        if (content === null) {
+          return { kind: 'binary', name, size: entry.size };
+        }
+        return { kind: 'text', content, name, size: entry.size, version: versionFor(entry) };
+      } catch (error) {
+        if (signal.aborted) throw error;
         return { kind: 'unreadable', name, size: entry.size };
       }
-      const content = decodeGenericText(new Uint8Array(await response.arrayBuffer()));
-      if (content === null) {
-        return { kind: 'binary', name, size: entry.size };
-      }
-      return { kind: 'text', content, name, size: entry.size, version: versionFor(entry) };
     },
   };
 
@@ -307,12 +479,31 @@ export function createPublishedDocumentAdapters(
     mediaUrl: () => '',
   };
 
+  const docxFetchRequest = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const mappedPath = pathByRawUrl.get(key);
+    if (!mappedPath) {
+      return fetchPublishedWithRetry(input, init);
+    }
+    try {
+      const bytes = await readBytes(mappedPath, init?.signal ?? undefined);
+      // Copy into a fresh ArrayBuffer so transferring it into the DOCX worker never detaches the cache.
+      return new Response(new Uint8Array(bytes), { status: 200 });
+    } catch (error) {
+      if (error instanceof PublishedRawFetchError) {
+        return new Response(null, { status: error.status });
+      }
+      throw error;
+    }
+  };
+
   return {
     asset,
-    docxPreview: createDocxPreviewAdapter({}),
+    docxPreview: createDocxPreviewAdapter({ fetchRequest: docxFetchRequest }),
     genericPreview,
     mediaTranscript,
     pptxPreview,
+    readBytes,
     source,
     table,
   };
