@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import express from 'express';
 import { syncSummariesSchema, syncStatusSchema } from '../../shared/protocols/http/file-sync.ts';
+import { filesystemPath } from '../filesystem-path.ts';
 import { mountFileSyncRoutes } from '../routes/file-sync.ts';
 import { beginLocalSyncChange, localSharingEnabled, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './events.ts';
 import { FileSyncService } from './service.ts';
@@ -102,9 +103,10 @@ test('issued Cloud Agent references still require the issuing project without a 
 test('registered project summaries and actions remain scoped; removed previews cannot complete', { timeout: 10_000 }, async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-sync-'));
   const directory = path.join(temporary, 'data');
-  const a = path.join(temporary, 'a', 'Novel');
-  const b = path.join(temporary, 'b', 'Novel');
-  const c = path.join(temporary, 'c', 'Novel');
+  // Folder registration stores absolute slash-separated roots, including on Windows.
+  const a = filesystemPath.join(temporary, 'a/Novel');
+  const b = filesystemPath.join(temporary, 'b/Novel');
+  const c = filesystemPath.join(temporary, 'c/Novel');
   const roots = [a, b, c];
   for (const root of roots) fs.mkdirSync(root, { recursive: true });
   const store = new LocalSyncStore(directory);
@@ -164,6 +166,8 @@ test('registered project summaries and actions remain scoped; removed previews c
   assert.equal(itemA.binding?.status, 'syncing');
   assert.equal(itemB.binding, null);
   assert.notEqual(itemB.scope, itemC.scope);
+  assert.equal(itemB.root, b);
+  assert.equal((await status(b + '/.', { action: 'status' })).status, 409);
   assert.equal(requests, 0);
   assert.equal((await status(b, { action: 'pause', scope: itemA.scope })).status, 409);
   assert.equal((await status(c, { action: 'preview', scope: itemB.scope })).status, 409);
@@ -186,7 +190,8 @@ test('registered project summaries and actions remain scoped; removed previews c
   assert.equal(JSON.stringify(foreign).includes('private-cloud-id'), false);
   owner = 'owner';
   const preview = status(b, { action: 'preview', scope: itemB.scope });
-  await usageStarted;
+  const earlyResponse = await Promise.race([usageStarted, preview]);
+  if (earlyResponse) assert.fail('Preview finished before its usage check: ' + earlyResponse.status);
   roots.splice(roots.indexOf(b), 1);
   releaseUsage(Response.json({ usedBytes: '0', limitBytes: '100', projectCount: 1 }));
   assert.equal((await preview).status, 409);
@@ -209,7 +214,7 @@ const usageResponse = (projectCount: number, fileCount = 0, limit = 1) => ({
 function serviceFixture(t: import('node:test').TestContext, handler: typeof fetch) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-publication-'));
   const directory = path.join(temporary, 'data');
-  const root = path.join(temporary, 'Novel');
+  const root = filesystemPath.join(temporary, 'Novel');
   fs.mkdirSync(root);
   const roots = [root];
   const transport = new HostedSyncTransport({
@@ -871,7 +876,7 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   owner = 'writer';
 
   await service.close();
-  const root = path.join(temporary, 'local-project');
+  const root = filesystemPath.join(temporary, 'local-project');
   fs.mkdirSync(root);
   roots = [root];
   const store = new LocalSyncStore(directory);
@@ -944,7 +949,7 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
 
 test('Connect and Resume report bounded potential Share exposure from existing inventory', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-candidates-'));
-  const root = path.join(temporary, 'project');
+  const root = filesystemPath.join(temporary, 'project');
   const directory = path.join(temporary, 'data');
   const project = '10000000-0000-4000-8000-000000000003';
   const epoch = '10000000-0000-4000-8000-000000000004';
@@ -1021,7 +1026,7 @@ test('Connect and Resume report bounded potential Share exposure from existing i
   assert.ok(oversized);
   store.observe(binding, 'frozen.txt', oversized, 'fixture');
   store.close();
-  roots = [root, path.join(root, 'nested')];
+  roots = [root, filesystemPath.join(root, 'nested')];
   service = make();
   const status = syncStatusSchema.parse(service.status(root));
   assert.equal(status.binding?.shareCandidates?.count, 11);
@@ -1144,7 +1149,7 @@ test('Connect and Resume report bounded potential Share exposure from existing i
 
 test('original history restore rechecks sharing and cancellation after the upload and before commit', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-restore-'));
-  const root = path.join(temporary, 'project');
+  const root = filesystemPath.join(temporary, 'project');
   const directory = path.join(temporary, 'data');
   const project = '10000000-0000-4000-8000-000000000005';
   const epoch = '10000000-0000-4000-8000-000000000006';
@@ -1257,7 +1262,7 @@ test('original history restore rechecks sharing and cancellation after the uploa
 
 test('reviewed local recovery rechecks owner access before releasing the existing store recovery gate', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-recovery-share-'));
-  const root = path.join(temporary, 'project');
+  const root = filesystemPath.join(temporary, 'project');
   const directory = path.join(temporary, 'data');
   const project = '10000000-0000-4000-8000-000000000009';
   const epoch = '10000000-0000-4000-8000-000000000010';
