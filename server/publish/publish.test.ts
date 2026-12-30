@@ -8,6 +8,7 @@ import test from "node:test";
 import express from "express";
 import { contentDigest } from "../cloud-upload/digest.ts";
 import type { PresignedBlobPut } from "../cloud-upload/hosted-client.ts";
+import { filesystemPath } from "../filesystem-path.ts";
 import { mountPublishRoutes } from "../routes/publish.ts";
 import { ProjectPublishService, publishMode, localPublishPreviewEnabled } from "./service.ts";
 import { LocalMockPublishTransport } from "./local-mock-transport.ts";
@@ -324,7 +325,7 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
   // Account list annotates boundRoot
   const listed = await service.listPublications();
   assert.equal(listed.publications.length, 1);
-  assert.equal(listed.publications[0]?.boundRoot, projectDir);
+  assert.equal(listed.publications[0]?.boundRoot, filesystemPath.absolute(projectDir));
 
   // A confirmation for v1 cannot revoke a newer release published in another window.
   await assert.rejects(
@@ -1096,7 +1097,7 @@ test("a replacement directory never inherits an old link, which remains independ
   assert.notEqual(second.publication.id, first.publication.id);
   const list = await service.listPublications();
   assert.equal(list.publications.find((p) => p.id === first.publication.id)?.boundRoot, undefined);
-  assert.equal(list.publications.find((p) => p.id === second.publication.id)?.boundRoot, root);
+  assert.equal(list.publications.find((p) => p.id === second.publication.id)?.boundRoot, filesystemPath.absolute(root));
   assert.equal(backend.publications.get(first.publication.id)?.activeReleaseId, first.release.id);
   fs.renameSync(root, path.join(dir, "replacement"));
   fs.renameSync(moved, root);
