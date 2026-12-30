@@ -75,7 +75,7 @@ function StepText({ text }: { text: string }) {
     parts.push(
       <span
         className={cn(
-          'inline-block border border-border bg-surface-3 px-2.5 py-1 align-baseline text-caption leading-none font-medium whitespace-nowrap text-foreground/90',
+          'mx-0.5 inline-block border border-border bg-foreground/5 px-2 py-0.5 align-baseline text-caption leading-none font-medium whitespace-nowrap text-foreground/90',
           shape.circle,
         )}
         key={match.index}
