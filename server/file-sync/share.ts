@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  sharePendingSchema, type ShareAction, type ShareCloudReview, type ShareFile,
+  sharePendingSchema, shareScopeAllowed, type ShareAction, type ShareCloudReview, type ShareFile,
   type ShareOwnerState, type SharePending, type ShareStatus,
 } from "../../shared/protocols/http/file-sync-share.ts";
 import { writeFileAtomicAsync } from "../atomic-write.ts";
@@ -25,11 +25,11 @@ interface Review {
   pin: ShareCloudReview;
   files: Map<string, ShareFile>;
   nextCursor?: string;
+  requestedScope?: number;
   expires: number;
 }
 const reviewTtl = 10 * 60_000;
 const maxReviews = 64;
-const approvedScopeVersion = 1;
 const changed = () => new RemoteSyncError("share_precondition_failed");
 const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
 function sameReview(a: ShareCloudReview, b: ShareCloudReview) {
@@ -175,10 +175,18 @@ export class ProjectShareService {
     const revision = this.revision(context);
     const check = () => this.checkRevision(context, revision);
     const prior = input.reviewId ? this.requireReview(context, input.reviewId) : undefined;
-    if (prior && prior.nextCursor !== input.cursor) throw changed();
-    const page = await this.transport.shareReview(context.account, context.project, input.cursor, AbortSignal.timeout(30_000), check);
+    if (prior && (prior.nextCursor !== input.cursor || (input.scopeVersion !== undefined && input.scopeVersion !== prior.requestedScope))) throw changed();
+    const requestedScope = prior?.requestedScope ?? input.scopeVersion;
+    if (requestedScope !== undefined) {
+      const latest = await this.status(context);
+      check();
+      if (latest.stale || latest.pending || !latest.status?.allowedScopes || !shareScopeAllowed(latest.status, requestedScope))
+        throw new RemoteSyncError("share_scope_unsupported");
+    }
+    const page = await this.transport.shareReview(context.account, context.project, input.cursor, AbortSignal.timeout(30_000), check, requestedScope);
     check();
-    if (prior && !sameReview(prior.pin, page)) throw changed();
+    if ((prior && !sameReview(prior.pin, page)) || (requestedScope !== undefined && page.scopeVersion !== requestedScope)) throw changed();
+    if (page.included.some((file) => (file.kind === "image" && page.scopeVersion < 2) || (file.kind === "pdf" && page.scopeVersion < 3))) throw new RemoteSyncError("invalid-response");
     if (page.included.length + page.excluded.length > 200 || page.included.some((file) => wirePath(file.path) !== file.path))
       throw new RemoteSyncError("invalid-response");
     const reviewId = input.reviewId ?? randomUUID();
@@ -186,7 +194,7 @@ export class ProjectShareService {
       for (const [id, review] of this.reviews)
         if (review.expires < Date.now()) this.reviews.delete(id);
       while (this.reviews.size >= maxReviews) this.reviews.delete(this.reviews.keys().next().value!);
-      this.reviews.set(reviewId, { key: this.key(context), selection: context.selection, pin: page, files: new Map(), expires: Date.now() + reviewTtl });
+      this.reviews.set(reviewId, { key: this.key(context), selection: context.selection, pin: page, files: new Map(), requestedScope, expires: Date.now() + reviewTtl });
     }
     const owned = this.requireReview(context, reviewId);
     if (prior && owned.nextCursor !== input.cursor) throw changed();
@@ -199,6 +207,7 @@ export class ProjectShareService {
     const review = this.requireReview(context, input.reviewId);
     const file = review.files.get(input.path);
     if (!file || file.version !== input.version) throw changed();
+    if (file.kind === "image" || file.kind === "pdf") throw new RemoteSyncError("share_media_preview_unavailable");
     const revision = this.revision(context);
     const check = () => { this.checkRevision(context, revision); this.requireReview(context, input.reviewId); };
     const signal = AbortSignal.timeout(30_000);
@@ -218,13 +227,16 @@ export class ProjectShareService {
     const review = "reviewId" in input ? this.requireReview(context, input.reviewId) : undefined;
     const generation = input.action === "stop" ? input.generation : review!.pin.generation;
     const action = input.action;
-    if (review && review.pin.scopeVersion !== approvedScopeVersion) throw new RemoteSyncError("share_scope_unsupported");
     if (action !== "stop") {
       const latest = await this.status(context);
       context.check();
       if (latest.pending) throw new RemoteSyncError("share-pending");
       if (latest.stale || latest.status?.generation !== generation) throw changed();
-      if (action === "replace" && latest.status.scopeVersion !== approvedScopeVersion)
+      const reviewedScope = review!.pin.scopeVersion;
+      const defaultScope = latest.status.scopeVersion ?? 1;
+      if (!shareScopeAllowed(latest.status, reviewedScope) ||
+        (review!.requestedScope === undefined && reviewedScope !== defaultScope) ||
+        (action === "replace" && !shareScopeAllowed(latest.status, latest.status.scopeVersion)))
         throw new RemoteSyncError("share_scope_unsupported");
       if (!latest.status.actions[action]) throw new RemoteSyncError("share-disabled");
       this.requireReview(context, input.reviewId);
@@ -265,7 +277,7 @@ export class ProjectShareService {
       check();
       if (confirmed.stale || confirmed.pending || confirmed.status?.generation !== result.generation ||
         confirmed.status.grant !== (action === "stop" ? "private" : "active") ||
-        (action !== "stop" && confirmed.status.scopeVersion !== approvedScopeVersion)) throw changed();
+        (action !== "stop" && confirmed.status.scopeVersion !== review!.pin.scopeVersion)) throw changed();
       if ("reviewId" in input) this.reviews.delete(input.reviewId);
       return result;
     } catch (error) {
@@ -296,7 +308,7 @@ export class ProjectShareService {
         const check = () => this.checkRevision(context, revision);
         const signal = AbortSignal.timeout(30_000);
         const before = await this.transport.shareStatus(context.account, context.project, signal, check);
-        if (before.scopeVersion !== approvedScopeVersion || before.generation !== input.generation || before.grant !== "active")
+        if (!shareScopeAllowed(before, before.scopeVersion) || before.generation !== input.generation || before.grant !== "active")
           throw new RemoteSyncError("share_scope_unsupported");
         if (!this.ownerActions(before).actions.copy) throw new RemoteSyncError("share-disabled");
         const result = await this.transport.shareCopy(context.account, context.project, input.generation, signal, check);
@@ -305,7 +317,7 @@ export class ProjectShareService {
         check();
         if (state.stale || state.pending || result.generation !== input.generation ||
           state.status?.generation !== input.generation || state.status.grant !== "active" ||
-          state.status.scopeVersion !== approvedScopeVersion || !state.status.actions.copy) throw changed();
+          state.status.scopeVersion !== before.scopeVersion || !shareScopeAllowed(state.status, state.status.scopeVersion) || !state.status.actions.copy) throw changed();
         return result;
       }
     }

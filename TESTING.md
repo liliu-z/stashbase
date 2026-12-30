@@ -70,8 +70,10 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # confirmations, optional usage fields, quota changes and independent Share transfer accounting
 # are in server/file-sync/project-sync.test.ts. In a zh-CN environment, confirm Settings,
 # project actions, Sync review, usage and recovery stay in English. Also check retrieval mode,
-# sharing consent and redacted diagnostics.
-pnpm test:renderer src/features/settings/ui/managed-settings.test.tsx src/features/settings/ui/share-owner-panel.test.tsx src/app/composition/project/use-project-sync.test.tsx
+# sharing consent and redacted diagnostics. In the isolated media-enabled API, also check
+# default v1, explicit scope expansion/narrowing, pinned review pages, media type/size/version,
+# no raw image/PDF text previews, changed admission and surviving Stop after rollback.
+pnpm test:renderer src/features/settings/ui/managed-settings.test.tsx src/features/settings/ui/share-owner-panel.test.tsx src/features/settings/ui/share-owner-media.test.tsx src/features/settings/ui/sync-usage.test.tsx src/app/composition/project/use-project-sync.test.tsx
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
 pnpm test:sync-local
 
@@ -80,7 +82,7 @@ pnpm test:sync-local
 # STASHBASE_SYNC_BETA=0 or STASHBASE_PUBLISH_BETA=0. Confirm Cloud Agent stays off.
 # With reader admission paused, no link actions are offered. Verify existing grants and Stop
 # remain usable, including with STASHBASE_SHARE_BETA=0. Confirm newer scopes disclose unknown
-# local exposure and require a supported app for create, replace or copy.
+# local exposure and require negotiated capability for create, replace or copy.
 # Check public snapshot review, private pilot updates and cross-device replacement.
 # A packaged launch must not serve mock pages or use fixture transports.
 # Private recovery copies must not enter a public snapshot. Test only synthetic projects.

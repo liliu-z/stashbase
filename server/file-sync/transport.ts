@@ -298,11 +298,19 @@ export class HostedSyncTransport implements SyncTransport {
   ) {
     return this.fetchDownload(binding, { versionId: row.versionId }, row, signal);
   }
-  shareStatus(account: string, project: string, signal: AbortSignal, check: () => void) {
-    return this.request(account, "GET", this.endpoint({ project }), shareStatusSchema, signal, undefined, { namespace: "shares", check });
+  async shareStatus(account: string, project: string, signal: AbortSignal, check: () => void) {
+    try {
+      return await this.request(account, "GET", this.endpoint({ project }, "?capabilities=media"), shareStatusSchema, signal, undefined, { namespace: "shares", check });
+    } catch (error) {
+      // Some older deployments validate unknown query fields strictly.
+      // Retrying a read without the optional capability is safe.
+      if (!(error instanceof RemoteSyncError) || (error.httpStatus !== 400 && error.httpStatus !== 422)) throw error;
+      check();
+      return this.request(account, "GET", this.endpoint({ project }), shareStatusSchema, signal, undefined, { namespace: "shares", check });
+    }
   }
-  shareReview(account: string, project: string, cursor: string | undefined, signal: AbortSignal, check: () => void) {
-    return this.request(account, "POST", this.endpoint({ project }, "/review"), shareCloudReviewSchema, signal, { cursor }, { namespace: "shares", check });
+  shareReview(account: string, project: string, cursor: string | undefined, signal: AbortSignal, check: () => void, scopeVersion?: number) {
+    return this.request(account, "POST", this.endpoint({ project }, "/review"), shareCloudReviewSchema, signal, { cursor, scopeVersion }, { namespace: "shares", check });
   }
   shareGrant(account: string, project: string, action: "enable" | "replace", review: { generation: string; syncEpoch: string; headSeq: string; scopeVersion: number }, signal: AbortSignal, check: () => void) {
     return this.request(account, "POST", this.endpoint({ project }, "/" + action), shareLinkSchema, signal, review, { namespace: "shares", check });

@@ -6,11 +6,14 @@ export interface ShareTarget {
   scope?: string | undefined;
 }
 
+export type ShareScope = 1 | 2 | 3;
+
 export type ShareTransfer = { used: string; reserved: string; limit: string; resetAt: string };
 interface ShareStatus {
   generation: string;
   grant: 'private' | 'active';
   scopeVersion: number | null;
+  allowedScopes?: number[] | undefined;
   availability: 'available' | 'paused' | 'suspended' | 'rate_limited' | 'budget_limited';
   actions: { enable: boolean; replace: boolean; copy: boolean; stop: boolean };
   usage: ShareTransfer;
@@ -32,7 +35,7 @@ export interface ShareOwnerState {
 export interface ShareFile {
   path: string;
   version: string;
-  kind: 'markdown' | 'text';
+  kind: 'markdown' | 'text' | 'image' | 'pdf';
   size: number;
   updatedAt: string;
 }
@@ -61,7 +64,9 @@ export interface SharePort {
   review(
     target: ShareTarget,
     signal: AbortSignal,
-    page?: { reviewId: string; cursor: string },
+    page?:
+      | { reviewId: string; cursor: string; scopeVersion?: ShareScope | undefined }
+      | { scopeVersion: ShareScope },
   ): Promise<ShareReview>;
   read(
     target: ShareTarget,

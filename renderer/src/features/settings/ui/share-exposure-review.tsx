@@ -10,7 +10,12 @@ import {
   useShareState,
 } from '@/features/settings/hooks/use-share-state';
 
-import { shareCheckedLabel, shareStateLabel } from './share-copy';
+import {
+  shareCheckedLabel,
+  shareScopeAllowed,
+  shareScopeName,
+  shareStateLabel,
+} from './share-copy';
 import { syncText as t } from './sync-copy';
 
 /** Recheck immediately before the existing reviewed Sync action. Unknown sharing never
@@ -38,7 +43,9 @@ export function ShareExposureReview({
   const [stopGeneration, setStopGeneration] = useState<string>();
   const [notice, setNotice] = useState('');
   const active = state?.status?.grant === 'active';
-  const unsupportedScope = active && state?.status?.scopeVersion !== 1;
+  const widerScope = active && state?.status?.scopeVersion !== 1;
+  const knownMediaScope =
+    widerScope && shareScopeAllowed(state?.status, state?.status?.scopeVersion);
   const generation = expectedSharingGeneration(state);
   const verify = (confirm: (fingerprint: string) => void) => {
     if (checking || busy || loading) return;
@@ -119,7 +126,12 @@ export function ShareExposureReview({
           {(active || !state || state.stale || state.pending) && candidates && (
             <div>
               <p className="font-medium">
-                {candidates.count.toLocaleString()} {t('potentially visible local files')}
+                {candidates.count.toLocaleString()}{' '}
+                {t(
+                  widerScope
+                    ? 'potentially visible local text files'
+                    : 'potentially visible local files',
+                )}
               </p>
               <ul className="mt-1 max-h-32 overflow-auto">
                 {candidates.paths.map((path) => (
@@ -135,7 +147,15 @@ export function ShareExposureReview({
               )}
             </div>
           )}
-          {unsupportedScope && (
+          {knownMediaScope && (
+            <p className="font-medium">
+              {t('Approved file types')} · {shareScopeName(state?.status?.scopeVersion)}.{' '}
+              {t(
+                'Local review counts cover text only. Additional media may become visible when synced.',
+              )}
+            </p>
+          )}
+          {widerScope && !knownMediaScope && (
             <p className="font-medium">
               {t(
                 'This link uses a newer sharing format scope. Additional cloud files may be visible.',
@@ -143,7 +163,7 @@ export function ShareExposureReview({
             </p>
           )}
           {(active || !state || state.stale || state.pending) &&
-            (candidateCoverageUnknown || unsupportedScope) && (
+            (candidateCoverageUnknown || widerScope) && (
               <p className="font-medium">
                 {t(
                   'Local sharing scope is unknown. More files may become visible when this device syncs.',

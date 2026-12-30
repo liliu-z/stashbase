@@ -1373,3 +1373,107 @@ test('reviewed local recovery rechecks owner access before releasing the existin
   await service.finishRecovery(root, latest, 'active:2:1');
   assert.equal(recovery(), undefined);
 });
+
+test('negotiated media reviews bind each page and replacement to one approved scope while legacy status and Stop survive', async (t) => {
+  let generation = '0';
+  let approved: number | null = null;
+  let media = false;
+  let rejectCapabilityQuery = true;
+  let fallbackReads = 0;
+  const link = 'https://stashbase.ai/share/#scope-fixture';
+  const requested: Array<{ cursor?: string; scopeVersion?: number }> = [];
+  const fixture = serviceFixture(t, async (input, init) => {
+    const url = new URL(String(input));
+    const base = '/v1/shares/projects/' + cloudId;
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url.pathname === base) {
+      if (rejectCapabilityQuery && url.searchParams.has('capabilities'))
+        return Response.json({ code: 'invalid_request' }, { status: 422 });
+      if (!url.searchParams.has('capabilities')) fallbackReads++;
+      return Response.json({
+        generation, grant: approved === null ? 'private' : 'active', scopeVersion: approved,
+        ...(media && url.searchParams.get('capabilities') === 'media' ? { allowedScopes: [1, 2, 3] } : {}),
+        availability: 'available',
+        actions: { enable: approved === null, replace: approved !== null, copy: approved !== null, stop: true },
+        usage: { used: '0', reserved: '0', limit: '100', resetAt: instant }, changedAt: instant,
+      });
+    }
+    if (url.pathname === base + '/review') {
+      requested.push(body);
+      const scopeVersion = body.scopeVersion ?? approved ?? 1;
+      const text = { path: 'notes.md', version: '1', kind: 'markdown', size: 12, updatedAt: instant };
+      const image = { path: 'photo.jpg', version: '2', kind: 'image', size: 5_000_000, updatedAt: instant };
+      const pdf = { path: 'document.pdf', version: '3', kind: 'pdf', size: 10_000_000, updatedAt: instant };
+      return Response.json({
+        name: 'Novel', generation, syncEpoch: cloudEpoch, headSeq: '3', scopeVersion,
+        includedCount: scopeVersion, folderCount: 0, excludedCount: 0,
+        included: body.cursor ? (scopeVersion === 3 ? [image, pdf] : [image]) : [text], excluded: [],
+        ...(!body.cursor && scopeVersion > 1 ? { nextCursor: 'next' } : {}),
+      });
+    }
+    if (url.pathname === base + '/enable' || url.pathname === base + '/replace') {
+      assert.equal(body.generation, generation);
+      assert.equal(body.syncEpoch, cloudEpoch);
+      assert.equal(body.headSeq, '3');
+      approved = body.scopeVersion;
+      generation = String(BigInt(generation) + 1n);
+      return Response.json({ generation, url: link });
+    }
+    if (url.pathname === base + '/copy') return Response.json({ generation, url: link });
+    if (url.pathname === base + '/stop') {
+      approved = null;
+      generation = String(BigInt(generation) + 1n);
+      return Response.json({ generation, grant: 'private' });
+    }
+    throw new Error('Unexpected synthetic endpoint ' + url.pathname);
+  });
+  const service = fixture.create(true);
+  const selection = { project: cloudId, accountGeneration: 'fixture' };
+  const execute = (input: import('../../shared/protocols/http/file-sync-share.ts').ShareAction) => service.share(selection, input);
+  const schemas = await import('../../shared/protocols/http/file-sync-share.ts');
+  const state = async () => schemas.shareOwnerStateSchema.parse(await execute({ action: 'status' }));
+  const review = async (scopeVersion?: 1 | 2 | 3) => schemas.shareReviewSchema.parse(await execute({ action: 'review', scopeVersion }));
+  assert.equal((await state()).status?.allowedScopes, undefined);
+  assert.equal(fallbackReads, 1);
+  await assert.rejects(review(2), /share_scope_unsupported/);
+  const text = await review();
+  assert.deepEqual(requested.at(-1), {});
+  assert.equal(text.scopeVersion, 1);
+  await execute({ action: 'enable', reviewId: text.reviewId });
+  assert.equal(approved, 1);
+
+  rejectCapabilityQuery = false;
+  media = true;
+  assert.deepEqual((await state()).status?.allowedScopes, [1, 2, 3]);
+  assert.equal((await review()).scopeVersion, 1);
+  const images = await review(2);
+  assert.equal(approved, 1);
+  await assert.rejects(execute({ action: 'review', reviewId: images.reviewId, cursor: 'next', scopeVersion: 3 }), /share_precondition_failed/);
+  const second = schemas.shareReviewSchema.parse(await execute({ action: 'review', reviewId: images.reviewId, cursor: 'next', scopeVersion: 2 }));
+  assert.equal(second.scopeVersion, 2);
+  assert.deepEqual(requested.at(-1), { cursor: 'next', scopeVersion: 2 });
+  assert.equal(second.included[0]?.kind, 'image');
+  await assert.rejects(execute({ action: 'read', reviewId: images.reviewId, path: 'photo.jpg', version: '2' }), /share_media_preview_unavailable/);
+  await execute({ action: 'replace', reviewId: images.reviewId });
+  assert.equal(approved, 2);
+  assert.equal((await review()).scopeVersion, 2);
+  assert.deepEqual(await execute({ action: 'copy', generation }), { generation, url: link });
+
+  const pdfs = await review(3);
+  const third = schemas.shareReviewSchema.parse(await execute({ action: 'review', reviewId: pdfs.reviewId, cursor: 'next' }));
+  assert.equal(third.included[1]?.size, 10_000_000);
+  assert.equal(third.included[1]?.kind, 'pdf');
+  await execute({ action: 'replace', reviewId: pdfs.reviewId });
+  assert.equal(approved, 3);
+  const narrower = await review(1);
+  await execute({ action: 'replace', reviewId: narrower.reviewId });
+  assert.equal(approved, 1);
+  const expanded = await review(3);
+  await execute({ action: 'replace', reviewId: expanded.reviewId });
+  assert.equal(approved, 3);
+  media = false;
+  assert.equal((await state()).status?.grant, 'active');
+  await assert.rejects(execute({ action: 'copy', generation }), /share_scope_unsupported/);
+  await execute({ action: 'stop', generation });
+  assert.equal((await state()).status?.grant, 'private');
+});

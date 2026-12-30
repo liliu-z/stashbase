@@ -1,4 +1,4 @@
-import type { ShareOwnerState } from '@/features/settings/application/share-ports';
+import type { ShareOwnerState, ShareScope } from '@/features/settings/application/share-ports';
 
 import { syncText as t } from './sync-copy';
 
@@ -43,4 +43,32 @@ export function shareCheckedLabel(state: ShareOwnerState | undefined) {
   return state?.checkedAt
     ? t('Last checked') + ' ' + new Date(state.checkedAt).toLocaleString()
     : '';
+}
+
+export type { ShareScope };
+
+export function allowedShareScopes(status: ShareOwnerState['status']): ShareScope[] {
+  return ([1, 2, 3] as const).filter((scope) =>
+    status?.allowedScopes ? status.allowedScopes.includes(scope) : scope === 1,
+  );
+}
+
+export function shareScopeAllowed(
+  status: ShareOwnerState['status'],
+  scope: number | null | undefined,
+): boolean {
+  return Boolean(status && allowedShareScopes(status).some((candidate) => candidate === scope));
+}
+
+export function shareScopeName(scope: number | null | undefined) {
+  switch (scope) {
+    case 1:
+      return t('Markdown and text');
+    case 2:
+      return t('Markdown, text and images');
+    case 3:
+      return t('Markdown, text, images and PDFs');
+    default:
+      return t('Unknown file types');
+  }
 }

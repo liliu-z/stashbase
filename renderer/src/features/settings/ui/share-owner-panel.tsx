@@ -18,8 +18,16 @@ import {
 import { writeToClipboard } from '@/shared/ui/clipboard';
 
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
-import { SHARE_CONSENT, shareAvailability, shareCheckedLabel, shareStateLabel } from './share-copy';
-import { ReviewFileTree } from './share-review-file-tree';
+import {
+  allowedShareScopes,
+  shareScopeAllowed,
+  shareScopeName,
+  type ShareScope,
+  shareAvailability,
+  shareCheckedLabel,
+  shareStateLabel,
+} from './share-copy';
+import { ShareLinkReview } from './share-link-review';
 import { syncText as t } from './sync-copy';
 import { TransferUsage } from './sync-usage';
 
@@ -46,6 +54,8 @@ export function ShareOwnerPanel({
   const [reviewedName, setReviewedName] = useState<string>();
   const [pageNumber, setPageNumber] = useState(1);
   const [mode, setMode] = useState<'enable' | 'replace'>();
+  const [chosenScope, setChosenScope] = useState<ShareScope>();
+  const [requestedScope, setRequestedScope] = useState<ShareScope>();
   const [stopReview, setStopReview] = useState<string>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -56,7 +66,14 @@ export function ShareOwnerPanel({
   const status = state?.status;
   const known = status && !state?.stale;
   const active = status?.grant === 'active';
-  const unsupportedScope = active && status?.scopeVersion !== 1;
+  const unsupportedScope = active && !shareScopeAllowed(status, status?.scopeVersion);
+  const scopeOptions = allowedShareScopes(status);
+  const selectedScope =
+    chosenScope ?? scopeOptions.find((scope) => scope === (status?.scopeVersion ?? 1));
+  const selectedScopeAllowed = shareScopeAllowed(status, selectedScope);
+  const canSelectScope =
+    (status?.allowedScopes !== undefined && scopeOptions.length > 1) ||
+    (chosenScope !== undefined && !selectedScopeAllowed && scopeOptions.length > 0);
   const linksAvailable = status?.availability !== 'paused' && status?.availability !== 'suspended';
   const pending = state?.pending;
   const run = async (
@@ -81,19 +98,30 @@ export function ShareOwnerPanel({
     setReview(undefined);
     setPageNumber(1);
     setMode(undefined);
+    setRequestedScope(undefined);
     setOriginal(undefined);
   };
-  const loadReview = async (decision: 'enable' | 'replace', guard: ReturnType<typeof lifetime>) => {
+  const loadReview = async (
+    decision: 'enable' | 'replace',
+    guard: ReturnType<typeof lifetime>,
+    scope?: ShareScope,
+  ) => {
     clearReview();
-    const next = await port.review(target, guard.signal);
+    const next =
+      scope === undefined
+        ? await port.review(target, guard.signal)
+        : await port.review(target, guard.signal, { scopeVersion: scope });
     guard.check();
+    if (scope !== undefined && next.scopeVersion !== scope)
+      throw new Error('share_precondition_failed');
     setMode(decision);
+    setRequestedScope(scope);
     setReviewedName(next.name);
     setReview(next);
   };
   const startReview = (decision: 'enable' | 'replace') =>
     void run(async (guard) => {
-      await loadReview(decision, guard);
+      await loadReview(decision, guard, status?.allowedScopes ? selectedScope : undefined);
     });
   const nextPage = () =>
     void run(async (guard) => {
@@ -103,10 +131,11 @@ export function ShareOwnerPanel({
         next = await port.review(target, guard.signal, {
           reviewId: review.reviewId,
           cursor: review.nextCursor,
+          ...(requestedScope !== undefined ? { scopeVersion: requestedScope } : {}),
         });
       } catch {
         guard.check();
-        if (mode) await loadReview(mode, guard);
+        if (mode) await loadReview(mode, guard, requestedScope);
         setError(t('The reviewed files or sharing changed. Review again.'));
         return;
       }
@@ -118,7 +147,7 @@ export function ShareOwnerPanel({
         next.headSeq !== review.headSeq ||
         next.scopeVersion !== review.scopeVersion
       ) {
-        if (mode) await loadReview(mode, guard);
+        if (mode) await loadReview(mode, guard, requestedScope);
         setError(t('The reviewed files or sharing changed. Review again.'));
         return;
       }
@@ -128,7 +157,7 @@ export function ShareOwnerPanel({
     }, 'The reviewed files or sharing changed. Review again.');
   const readOriginal = (file: ShareFile) =>
     void run(async (guard) => {
-      if (!review) return;
+      if (!review || file.kind === 'image' || file.kind === 'pdf') return;
       setOriginal(undefined);
       try {
         const result = await port.read(target, review.reviewId, file, guard.signal);
@@ -136,7 +165,7 @@ export function ShareOwnerPanel({
         setOriginal({ path: file.path, text: result.text });
       } catch {
         guard.check();
-        if (mode) await loadReview(mode, guard);
+        if (mode) await loadReview(mode, guard, requestedScope);
         setError(t('Unable to open the reviewed cloud original. Review again.'));
       }
     }, 'Unable to open the reviewed cloud original. Review again.');
@@ -147,7 +176,7 @@ export function ShareOwnerPanel({
         !linksAvailable ||
         !mode ||
         !review ||
-        review.scopeVersion !== 1 ||
+        !shareScopeAllowed(status, review.scopeVersion) ||
         review.includedCount === 0
       )
         return;
@@ -159,11 +188,17 @@ export function ShareOwnerPanel({
         latest.status?.availability === 'paused' ||
         latest.status?.availability === 'suspended' ||
         !latest.status?.actions[mode] ||
+        !shareScopeAllowed(latest.status, review.scopeVersion) ||
         latest.status.generation !== review.generation
       ) {
         clearReview();
-        if (latest.status?.actions[mode] && !latest.stale && !latest.pending)
-          await loadReview(mode, guard);
+        if (
+          latest.status?.actions[mode] &&
+          !latest.stale &&
+          !latest.pending &&
+          shareScopeAllowed(latest.status, review.scopeVersion)
+        )
+          await loadReview(mode, guard, requestedScope);
         setError(t('The reviewed files or sharing changed. Review again.'));
         return;
       }
@@ -181,10 +216,26 @@ export function ShareOwnerPanel({
       guard.check();
       if (current.stale || current.pending || committed === undefined) {
         setError(t('Sharing result uncertain. Recheck before trying again.'));
-      } else if (current.status?.generation !== committed || current.status.grant !== 'active') {
+      } else if (
+        current.status?.generation !== committed ||
+        current.status.grant !== 'active' ||
+        current.status.scopeVersion !== review.scopeVersion
+      ) {
         setError(t('Sharing changed. Review the current status and confirm again.'));
       } else {
-        setMessage(t('Link ready. Copy it to share your knowledge base.'));
+        setChosenScope(undefined);
+        const copyAvailable =
+          current.status.actions.copy &&
+          shareScopeAllowed(current.status, current.status.scopeVersion) &&
+          current.status.availability !== 'paused' &&
+          current.status.availability !== 'suspended';
+        setMessage(
+          t(
+            copyAvailable
+              ? 'Link ready. Copy it to share your knowledge base.'
+              : 'Sharing is active. Link copying is currently unavailable.',
+          ),
+        );
       }
     });
   const copy = () =>
@@ -197,7 +248,7 @@ export function ShareOwnerPanel({
         before.status?.availability === 'paused' ||
         before.status?.availability === 'suspended' ||
         !before.status?.actions.copy ||
-        before.status.scopeVersion !== 1 ||
+        !shareScopeAllowed(before.status, before.status.scopeVersion) ||
         shareFingerprint(before) !== shareFingerprint(state)
       ) {
         setError(t('Sharing changed. Review the current status before copying.'));
@@ -213,7 +264,7 @@ export function ShareOwnerPanel({
         after.status?.availability === 'paused' ||
         after.status?.availability === 'suspended' ||
         !after.status?.actions.copy ||
-        after.status.scopeVersion !== 1 ||
+        !shareScopeAllowed(after.status, after.status.scopeVersion) ||
         result.generation !== after.status.generation ||
         shareFingerprint(before) !== shareFingerprint(after)
       ) {
@@ -283,6 +334,11 @@ export function ShareOwnerPanel({
               {t('Last known state')} · {t(active ? 'Anyone with the link · View only' : 'Private')}
             </p>
           )}
+          {active && (
+            <p className="text-caption text-muted-foreground">
+              {t('Approved file types')} · {shareScopeName(status.scopeVersion)}
+            </p>
+          )}
           {unsupportedScope && (
             <p role="status" className="text-caption text-muted-foreground">
               {t(
@@ -302,6 +358,11 @@ export function ShareOwnerPanel({
             )}
           {localWarning && (
             <p className="mt-1 text-caption text-muted-foreground">{localWarning}</p>
+          )}
+          {localCandidates && active && status.scopeVersion !== 1 && (
+            <p className="text-caption text-muted-foreground">
+              {t('This sample covers text only. Additional media may become visible when synced.')}
+            </p>
           )}
           {localCandidates && localCandidates.count > 0 && (
             <div className="mt-1 text-caption text-muted-foreground">
@@ -332,6 +393,37 @@ export function ShareOwnerPanel({
           {known && showTransfer && (active || !status.actions.enable) && (
             <TransferUsage usage={status.usage} />
           )}
+          {known &&
+            canSelectScope &&
+            linksAvailable &&
+            !pending &&
+            !review &&
+            (status.actions.enable || (status.actions.replace && !unsupportedScope)) && (
+              <label className="mt-2 flex flex-col gap-1 text-caption text-muted-foreground">
+                {t(active ? 'File types for replacement link' : 'File types for new link')}
+                <select
+                  className="h-8 border border-border bg-background px-2 text-body text-foreground"
+                  value={selectedScopeAllowed ? selectedScope : ''}
+                  disabled={busy || loading || reviewBlocked}
+                  onChange={(event) =>
+                    setChosenScope(
+                      scopeOptions.find((scope) => String(scope) === event.target.value),
+                    )
+                  }
+                >
+                  {!selectedScopeAllowed && (
+                    <option value="" disabled>
+                      {t('Select file types')}
+                    </option>
+                  )}
+                  {scopeOptions.map((scope) => (
+                    <option key={scope} value={scope}>
+                      {shareScopeName(scope)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               disabled={busy || loading}
@@ -346,29 +438,25 @@ export function ShareOwnerPanel({
             </Button>
             {known && linksAvailable && status.actions.enable && !pending && !review && (
               <Button
-                disabled={busy || loading || reviewBlocked}
+                disabled={busy || loading || reviewBlocked || !selectedScopeAllowed}
                 onClick={() => startReview('enable')}
               >
                 {t('Review files and create link')}
               </Button>
             )}
+            {known && linksAvailable && !unsupportedScope && status.actions.copy && !pending && (
+              <Button disabled={busy || loading} variant="secondary" onClick={copy}>
+                {t('Copy library link')}
+              </Button>
+            )}
             {known &&
               linksAvailable &&
-              status.scopeVersion === 1 &&
-              status.actions.copy &&
-              !pending && (
-                <Button disabled={busy || loading} variant="secondary" onClick={copy}>
-                  {t('Copy library link')}
-                </Button>
-              )}
-            {known &&
-              linksAvailable &&
-              status.scopeVersion === 1 &&
+              !unsupportedScope &&
               status.actions.replace &&
               !pending &&
               !review && (
                 <Button
-                  disabled={busy || loading || reviewBlocked}
+                  disabled={busy || loading || reviewBlocked || !selectedScopeAllowed}
                   variant="secondary"
                   onClick={() => startReview('replace')}
                 >
@@ -419,128 +507,52 @@ export function ShareOwnerPanel({
           </SettingsRow>
         )}
         {review && mode && (
-          <SettingsRow
-            title={<span className="wrap-anywhere">{review.name}</span>}
-            detail={review.account}
-          >
-            <p className="text-body">
-              {review.includedCount.toLocaleString()} {t('files')} ·{' '}
-              {review.folderCount.toLocaleString()} {t('folders')} ·{' '}
-              {review.excludedCount.toLocaleString()} {t('excluded')}
-            </p>
-            <p className="mt-2 text-caption text-muted-foreground">
-              {t('Current committed cloud files. Other devices may have unsynced changes.')}
-            </p>
-            {updateNow && (
-              <Button
-                className="mt-2"
-                disabled={busy || reviewBlocked}
-                variant="secondary"
-                onClick={() =>
-                  void run(async (guard) => {
-                    clearReview();
-                    const updated = await updateNow();
-                    guard.check();
-                    setMessage(
-                      t(
-                        updated
-                          ? 'Update requested. Review the current cloud files again after synchronization.'
-                          : 'Review the current cloud files again before sharing.',
-                      ),
-                    );
-                  })
-                }
-              >
-                {t('Update now and review again')}
-              </Button>
-            )}
-            <details className="mt-2 text-caption">
-              <summary className="cursor-pointer">
-                {t('Review files')} ({review.included.length})
-              </summary>
-              <ReviewFileTree files={review.included} busy={busy} onRead={readOriginal} />
-            </details>
-            {original && (
-              <section aria-label={original.path} className="mt-2 min-w-0 border border-border p-2">
-                <p className="text-caption font-medium wrap-anywhere">{original.path}</p>
-                <pre className="mt-2 max-h-72 overflow-auto text-caption wrap-anywhere whitespace-pre-wrap select-text">
-                  {original.text ?? t('Cloud original text unavailable')}
-                </pre>
-                <Button size="compact" variant="secondary" onClick={() => setOriginal(undefined)}>
-                  {t('Close preview')}
-                </Button>
-              </section>
-            )}
-            <details className="mt-2 text-caption">
-              <summary className="cursor-pointer">
-                {t('Review exclusions')} ({review.excluded.length})
-              </summary>
-              <ul className="mt-1 max-h-44 space-y-1 overflow-auto">
-                {review.excluded.map((file) => (
-                  <li key={file.path} className="wrap-anywhere">
-                    {file.path} · {t('share exclusion ' + file.reason)}
-                  </li>
-                ))}
-              </ul>
-            </details>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {pageNumber > 1 && (
-                <Button disabled={busy} variant="secondary" onClick={() => startReview(mode)}>
-                  {t('Review from first page')}
-                </Button>
-              )}
-              {review.nextCursor && (
-                <Button disabled={busy} variant="secondary" onClick={nextPage}>
-                  {t('Next page')}
-                </Button>
-              )}
-            </div>
-            <p className="mt-2 text-caption text-muted-foreground">
-              {t('Page')} {pageNumber.toLocaleString()}
-            </p>
-            <p className="mt-2 text-caption text-muted-foreground">
-              {t(
-                'Eligible Markdown and text files up to 1 MB are shared. Agent instructions and generated Sync conflict and recovery copies are excluded. Review confidential content and use a dedicated project for public files.',
-              )}
-            </p>
-            <p className="mt-3 text-body">{t(SHARE_CONSENT)}</p>
-            {mode === 'replace' && (
-              <p className="mt-1 text-caption text-muted-foreground">
-                {t('Replacing this link breaks all previous links.')}
-              </p>
-            )}
-            {review.scopeVersion !== 1 && (
-              <p role="status" className="mt-1 text-caption text-muted-foreground">
-                {t('This sharing format scope requires an updated app.')}
-              </p>
-            )}
-            {review.includedCount === 0 && (
-              <p role="status" className="mt-1 text-caption text-muted-foreground">
-                {t('No eligible cloud files to share.')}
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button disabled={busy} variant="secondary" onClick={clearReview}>
-                {t('Cancel')}
-              </Button>
-              <Button
-                disabled={
-                  busy ||
-                  reviewBlocked ||
-                  loading ||
-                  !known ||
-                  !linksAvailable ||
-                  !status.actions[mode] ||
-                  Boolean(pending) ||
-                  review.includedCount === 0 ||
-                  review.scopeVersion !== 1
-                }
-                onClick={create}
-              >
-                {t(mode === 'enable' ? 'Create link' : 'Confirm replacement')}
-              </Button>
-            </div>
-          </SettingsRow>
+          <ShareLinkReview
+            review={review}
+            mode={mode}
+            currentScope={
+              status?.generation === review.generation ? status.scopeVersion : undefined
+            }
+            pageNumber={pageNumber}
+            original={original}
+            busy={busy}
+            reviewBlocked={reviewBlocked}
+            scopeUnavailable={!shareScopeAllowed(status, review.scopeVersion)}
+            confirmDisabled={
+              busy ||
+              reviewBlocked ||
+              loading ||
+              !known ||
+              !linksAvailable ||
+              !status.actions[mode] ||
+              Boolean(pending) ||
+              review.includedCount === 0 ||
+              !shareScopeAllowed(status, review.scopeVersion)
+            }
+            onUpdateNow={
+              updateNow
+                ? () =>
+                    void run(async (guard) => {
+                      clearReview();
+                      const updated = await updateNow();
+                      guard.check();
+                      setMessage(
+                        t(
+                          updated
+                            ? 'Update requested. Review the current cloud files again after synchronization.'
+                            : 'Review the current cloud files again before sharing.',
+                        ),
+                      );
+                    })
+                : undefined
+            }
+            onRead={readOriginal}
+            onCloseOriginal={() => setOriginal(undefined)}
+            onFirstPage={() => void run((guard) => loadReview(mode, guard, requestedScope))}
+            onNextPage={nextPage}
+            onCancel={clearReview}
+            onConfirm={create}
+          />
         )}
       </SettingsList>
     </SettingsGroup>

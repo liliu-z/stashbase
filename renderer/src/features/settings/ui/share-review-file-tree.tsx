@@ -41,16 +41,25 @@ export function ReviewFileTree({
               >
                 <span className="min-w-0 wrap-anywhere">
                   {file.path.split('/').at(-1)} · {syncBytes(file.size)}
+                  {(file.kind === 'image' || file.kind === 'pdf') && (
+                    <>
+                      {' '}
+                      · {t(file.kind === 'image' ? 'Image' : 'PDF')} · {t('Cloud version')}{' '}
+                      {file.version}
+                    </>
+                  )}
                 </span>
-                <Button
-                  size="compact"
-                  disabled={busy}
-                  variant="secondary"
-                  aria-label={t('Open cloud original') + ' · ' + file.path}
-                  onClick={() => onRead(file)}
-                >
-                  {t('Open cloud original')}
-                </Button>
+                {(file.kind === 'markdown' || file.kind === 'text') && (
+                  <Button
+                    size="compact"
+                    disabled={busy}
+                    variant="secondary"
+                    aria-label={t('Open cloud original') + ' · ' + file.path}
+                    onClick={() => onRead(file)}
+                  >
+                    {t('Open cloud original')}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

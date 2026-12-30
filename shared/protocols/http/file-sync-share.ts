@@ -10,6 +10,19 @@ const scopeVersion = z.number().int().positive();
 const count = z.number().int().nonnegative();
 const timestamp = z.string().datetime({ offset: true });
 export const SHARE_MAX_TEXT_BYTES = 1_000_000;
+const SHARE_MAX_IMAGE_BYTES = 5_000_000;
+const SHARE_MAX_PDF_BYTES = 10_000_000;
+const supportedScope = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+type ShareScope = z.infer<typeof supportedScope>;
+
+/** Unknown or absent capability fields never authorize newer scopes. */
+function allowedShareScopes(status: { allowedScopes?: number[] | undefined } | undefined): ShareScope[] {
+  return ([1, 2, 3] as const).filter((scope) =>
+    status?.allowedScopes ? status.allowedScopes.includes(scope) : scope === 1);
+}
+export function shareScopeAllowed(status: { allowedScopes?: number[] | undefined } | undefined, scope: number | null | undefined): boolean {
+  return Boolean(status && allowedShareScopes(status).some((candidate) => candidate === scope));
+}
 export const SHARE_CANDIDATE_SAMPLE_SIZE = 8;
 export const shareCandidatesSchema = z.object({ count, paths: z.array(relative).max(SHARE_CANDIDATE_SAMPLE_SIZE) });
 export type ShareCandidates = z.infer<typeof shareCandidatesSchema>;
@@ -18,6 +31,7 @@ export const shareStatusSchema = z.object({
   generation: counter,
   grant: z.enum(["private", "active"]),
   scopeVersion: scopeVersion.nullable(),
+  allowedScopes: z.array(scopeVersion).max(32).optional().catch(undefined),
   availability: z.enum(["available", "paused", "suspended", "rate_limited", "budget_limited"]),
   actions: z.object({ enable: z.boolean(), replace: z.boolean(), copy: z.boolean(), stop: z.boolean() }),
   usage: z.object({ used: counter, reserved: counter, limit: counter, resetAt: timestamp }),
@@ -33,9 +47,9 @@ export const shareOwnerStateSchema = z.object({
   status: shareStatusSchema.optional(), checkedAt: timestamp.optional(), observedAt: timestamp.optional(), pending: sharePendingSchema.optional(),
 });
 const shareFileSchema = z.object({
-  path: relative, version, kind: z.enum(["markdown", "text"]),
-  size: z.number().int().min(0).max(SHARE_MAX_TEXT_BYTES), updatedAt: timestamp,
-});
+  path: relative, version, kind: z.enum(["markdown", "text", "image", "pdf"]),
+  size: z.number().int().min(0).max(SHARE_MAX_PDF_BYTES), updatedAt: timestamp,
+}).refine(({ kind, size }) => size <= (kind === "image" ? SHARE_MAX_IMAGE_BYTES : kind === "pdf" ? SHARE_MAX_PDF_BYTES : SHARE_MAX_TEXT_BYTES));
 export const shareCloudReviewSchema = z.object({
   name: z.string().min(1).max(200), generation: counter, syncEpoch: id, headSeq: counter, scopeVersion,
   includedCount: count, folderCount: count, excludedCount: count,
@@ -51,7 +65,7 @@ export const shareStoppedSchema = z.object({ generation: counter, grant: z.liter
 export const shareOriginalSchema = z.object({ text: z.string().nullable() });
 export const shareActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status") }),
-  z.object({ action: z.literal("review"), cursor: cursor.optional(), reviewId: id.optional() }),
+  z.object({ action: z.literal("review"), cursor: cursor.optional(), reviewId: id.optional(), scopeVersion: supportedScope.optional() }),
   z.object({ action: z.literal("read"), reviewId: id, path: relative, version }),
   z.object({ action: z.literal("enable"), reviewId: id }),
   z.object({ action: z.literal("replace"), reviewId: id }),
