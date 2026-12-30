@@ -1,5 +1,5 @@
 /** Reviewed creation, replacement, clipboard copy, and revocation of an owner link. */
-import { Folder, Link } from 'lucide-react';
+import { Link } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -19,8 +19,9 @@ import { writeToClipboard } from '@/shared/ui/clipboard';
 
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
 import { SHARE_CONSENT, shareAvailability, shareCheckedLabel, shareStateLabel } from './share-copy';
+import { ReviewFileTree } from './share-review-file-tree';
 import { syncText as t } from './sync-copy';
-import { TransferUsage, syncBytes } from './sync-usage';
+import { TransferUsage } from './sync-usage';
 
 export function ShareOwnerPanel({
   port,
@@ -543,59 +544,5 @@ export function ShareOwnerPanel({
         )}
       </SettingsList>
     </SettingsGroup>
-  );
-}
-
-/** Folder-relative inventory for the current pinned page. */
-function ReviewFileTree({
-  files,
-  busy,
-  onRead,
-}: {
-  files: ShareFile[];
-  busy: boolean;
-  onRead(file: ShareFile): void;
-}) {
-  const folders = new Map<string, ShareFile[]>();
-  for (const file of files) {
-    const parent = file.path.slice(0, Math.max(0, file.path.lastIndexOf('/')));
-    const siblings = folders.get(parent) ?? [];
-    siblings.push(file);
-    folders.set(parent, siblings);
-  }
-  return (
-    <ul className="mt-1 max-h-56 space-y-2 overflow-auto">
-      {Array.from(folders, ([path, items]) => (
-        <li key={path}>
-          {path && (
-            <span className="flex items-center gap-1.5 font-medium wrap-anywhere">
-              <Folder aria-hidden className="size-3.5 shrink-0" />
-              {path}
-            </span>
-          )}
-          <ul className={path ? 'ml-3 border-l border-border pl-2' : ''}>
-            {items.map((file) => (
-              <li
-                key={file.path}
-                className="flex flex-wrap items-center justify-between gap-1 border-b border-border py-1"
-              >
-                <span className="min-w-0 wrap-anywhere">
-                  {file.path.split('/').at(-1)} · {syncBytes(file.size)}
-                </span>
-                <Button
-                  size="compact"
-                  disabled={busy}
-                  variant="secondary"
-                  aria-label={t('Open cloud original') + ' · ' + file.path}
-                  onClick={() => onRead(file)}
-                >
-                  {t('Open cloud original')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
   );
 }
