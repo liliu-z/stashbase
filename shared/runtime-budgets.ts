@@ -97,6 +97,8 @@ export const RUNTIME_BUDGETS = {
     maxOnDemandConcurrent: 20,
     pdfJsInactivityTimeoutMs: 60_000,
     pdfJsTotalTimeoutMs: 180_000,
+    /** Bounded on-demand JS text-layer extraction timeout for transient PDF attachments. */
+    transientPdfTimeoutMs: 15_000,
     /** PDFs at or above this size sort into a deferred cost tier. */
     largePdfDeferBytes: 5 * MIB,
     docxTimeoutMs: 60_000,

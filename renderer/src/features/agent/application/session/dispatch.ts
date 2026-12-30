@@ -172,6 +172,7 @@ export function createPromptDispatcher({
     }
     const wire = renderPromptContext(prompt, lines, {
       hintTransientExtraction: current.agent !== 'stashbase',
+      hintTransientPdfExtraction: current.agent === 'codex',
     });
     if (startsTurn(current)) held.set(steerId, wire);
     else if (!takesFollowUp(current) || !sendSteer(steerId, wire)) {
@@ -278,6 +279,7 @@ export function createPromptDispatcher({
           skill,
           wire: renderPromptContext(prompt, lines, {
             hintTransientExtraction: current.agent !== 'stashbase',
+            hintTransientPdfExtraction: current.agent === 'codex',
           }),
           ...(queued ? { queuedId: queued.id } : {}),
         };

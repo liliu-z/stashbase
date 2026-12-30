@@ -106,13 +106,14 @@ export function extractPdfTextInWorker(
   pdfAbsPath: string,
   onProgress?: (progress: ConversionProgress) => void,
   signal?: AbortSignal,
-  options: { inactivityTimeoutMs?: number; totalTimeoutMs?: number } = {},
+  options: { bytes?: Uint8Array; inactivityTimeoutMs?: number; totalTimeoutMs?: number } = {},
 ): Promise<{ markdown: string; hasText: boolean; pageCount: number }> {
   const inactivityTimeoutMs = options.inactivityTimeoutMs ?? PDF_JS_INACTIVITY_TIMEOUT_MS;
   const totalTimeoutMs = options.totalTimeoutMs ?? PDF_JS_TOTAL_TIMEOUT_MS;
   const built = import.meta.url.endsWith('.mjs');
   const workerData: PdfWorkerInput = {
     pdfPath: pdfAbsPath,
+    ...(options.bytes ? { pdfBytes: options.bytes } : {}),
     cMapUrl: resolvePdfjsAssetUrl('cmaps'),
     standardFontDataUrl: resolvePdfjsAssetUrl('standard_fonts'),
   };

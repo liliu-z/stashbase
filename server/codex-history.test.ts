@@ -407,12 +407,13 @@ test('restores folder-relative document attachments, dropping available and unav
   }
 });
 
-test('restores transient Office attachments with read_file extraction hints cleanly', () => {
+test('restores transient Office and PDF attachments with read_file extraction hints cleanly', () => {
   for (const [name, format] of [
     ['Presentation (1).pptx', 'pptx'],
     ['Notes (draft).docx', 'docx'],
     ['Budget (Q4).xlsx', 'xlsx'],
     ['Forecast.ods', 'ods'],
+    ['CV (2026).pdf', 'pdf'],
   ] as const) {
     const attachedPath = path.join(os.tmpdir(), 'stashbase-attachments', 'batch-office', name);
     const blocks = codexThreadToBlocks({
