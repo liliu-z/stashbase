@@ -517,3 +517,55 @@ test('on-demand audio transcripts require ready complete output and redirect nat
   fs.utimesSync(wav, 300, 300);
   await assert.rejects(readProjectFile(wav), { status: 409, code: 'CONVERSION_NOT_READY' });
 });
+
+test('read_file falls back to fast JS text extraction for pending text PDFs and keeps 409 for scanned PDFs', { timeout: 30_000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-pdf-fast-fallback-'));
+  t.after(async () => {
+    await cancelConversionsUnderAndWait(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await registerProjectFolderAsync(root);
+  const textPdf = path.join(root, 'report.pdf');
+  const scannedPdf = path.join(root, 'scanned.pdf');
+  fs.copyFileSync('scripts/fixtures/manual-test/template/project-a/sources/report.pdf', textPdf);
+  fs.copyFileSync('scripts/fixtures/manual-test/template/project-a/sources/scanned.pdf', scannedPdf);
+
+  let releaseJobs!: () => void;
+  const paused = new Promise<void>((resolve) => { releaseJobs = resolve; });
+  const pendingSpec = (source: string) => maybeConvert(source, {
+    kind: 'pdf-fast-fallback-fixture',
+    lane: 'heavy',
+    cost: 0,
+    matches: () => true,
+    derivedNote: () => derivedNoteFor(source),
+    convert: () => paused,
+  });
+  const textJob = pendingSpec(textPdf);
+  const scannedJob = pendingSpec(scannedPdf);
+  assert.ok(textJob && scannedJob);
+  try {
+    // Text-layer PDF blocked behind the busy heavy lane succeeds via bounded JS fallback without writing derived files.
+    const read = await readProjectFile(textPdf);
+    assert.equal(read.format, 'pdf-derived-md');
+    assert.equal(read.sourceFormat, 'pdf');
+    assert.equal(read.derived, true);
+    assert.equal(read.readOnly, true);
+    assert.ok(read.content.trim().length > 0);
+    assert.equal(fs.existsSync(derivedNoteFor(textPdf)), false);
+
+    // Line-window slicing works on top of the fast fallback result.
+    const window = await readProjectFile(textPdf, { offset: 1, limit: 1 });
+    assert.equal(window.partial, true);
+    assert.equal(window.version, undefined);
+
+    // Scanned PDF (no embedded text layer) still returns 409 with anti-bulk-native-read guidance.
+    await assert.rejects(readProjectFile(scannedPdf), {
+      status: 409,
+      code: 'CONVERSION_NOT_READY',
+      message: /still being prepared; read the original file directly.*do not bulk-read multiple pending files/i,
+    });
+  } finally {
+    releaseJobs();
+    await Promise.all([textJob, scannedJob]);
+  }
+});

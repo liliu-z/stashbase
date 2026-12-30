@@ -9,9 +9,9 @@ import { prepareAgentAttachments } from './agent-attachments.ts';
 import { classifyToolFailure } from './agent-tool-failure.ts';
 import { diagnosticOperation } from './error-diagnostics.ts';
 import { countPdfPages } from './pdf-page-count.ts';
-import { piTurnErrorEvent } from './pi-agent.ts';
-import { readPiPdf } from './pi-attachments.ts';
-import { assertPiNativeReadable } from './pi-tools.ts';
+import { classifyPiLengthStop, piTurnErrorEvent } from './pi-agent.ts';
+import { PiNativeMediaBudget, piContextHasUnreadMedia, readPiPdf } from './pi-attachments.ts';
+import { assertPiNativeReadable, piShellTimeoutSeconds, truncatePiMcpOutput } from './pi-tools.ts';
 import { attachRoot, recordUploadedAttachments } from './transient-attachments.ts';
 
 function fakePdf(body: string): Buffer {
@@ -241,4 +241,132 @@ test('Pi history scopes and native PDF/binary tool failures classify into teleme
     classifyToolFailure('Cannot read binary file "legacy.doc" with the raw read tool. Use stashbase_read_file for supported project documents.').kind,
     'unsupported_file',
   );
+  assert.equal(
+    classifyToolFailure('The image is larger than the Agent’s 8 MiB attachment limit. Resize or export a smaller image before reading it.').kind,
+    'unsupported_file',
+  );
+  assert.equal(
+    classifyToolFailure('Cannot load tender.pdf (60 pages) directly: the active conversation already holds 60 pages of raw PDFs (limit 100 pages). Use stashbase_read_file to read extracted text from project PDFs in sections, or finish working with the loaded PDFs first.').kind,
+    'unsupported_file',
+  );
+});
+
+test('classifyPiLengthStop and piTurnErrorEvent distinguish context exhaustion from genuine output truncation', () => {
+  // Exact incident shape: huge input, 1 output token -> context-too-large even if 1 char was emitted.
+  const exhausted = classifyPiLengthStop(
+    {
+      usage: { input: 4, output: 1, cacheRead: 666_692, cacheWrite: 270_002 },
+      content: [{ type: 'text', text: ' ' }],
+    },
+    { contextWindow: 200_000, outputTokenLimit: 16_000 },
+  );
+  assert.equal(exhausted.failureKind, 'context-too-large');
+  assert.match(exhausted.message, /context limit/i);
+
+  // Genuine long answer hitting outputTokenLimit keeps output-limit wording without context-too-large.
+  const genuine = classifyPiLengthStop(
+    {
+      usage: { input: 12_000, output: 16_000, cacheRead: 0, cacheWrite: 0 },
+      content: [{ type: 'text', text: 'A long drafted chapter...' }],
+    },
+    { contextWindow: 200_000, outputTokenLimit: 16_000 },
+  );
+  assert.equal(genuine.failureKind, undefined);
+  assert.match(genuine.message, /output limit/i);
+
+  // Pi overflow recovery exhaustion prose also classifies as context-too-large.
+  assert.deepEqual(
+    piTurnErrorEvent('Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.'),
+    {
+      t: 'error',
+      message: 'Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.',
+      failure: { kind: 'context-too-large' },
+    },
+  );
+});
+
+test('Pi tool guardrails truncate oversized read_file output, bound shell timeouts, and cap oversized images', async () => {
+  const bigLines = Array.from({ length: 2_000 }, (_, i) => `Line ${i + 1}: ${'x'.repeat(60)}\n`).join('');
+  const rawRead = JSON.stringify({
+    path: '/project/long.md',
+    format: 'md',
+    content: bigLines,
+    version: 'sha256:abc',
+  }, null, 2);
+  const truncated = JSON.parse(truncatePiMcpOutput('read_file', rawRead, 1)) as Record<string, unknown>;
+  assert.equal(truncated.partial, true);
+  assert.equal(truncated.truncated, true);
+  assert.equal(truncated.version, undefined, 'truncated read must not expose a full-file overwrite version');
+  assert.equal(truncated.totalLines, 2_000);
+  assert.ok(typeof truncated.nextOffset === 'number' && truncated.nextOffset > 1 && truncated.nextOffset < 2_000);
+  assert.match(String(truncated.truncationNotice), /stashbase_read_file with offset=/);
+
+  const hugeOther = 'a'.repeat(200_000);
+  const cappedOther = truncatePiMcpOutput('search_project', hugeOther);
+  assert.ok(cappedOther.length < hugeOther.length);
+  assert.match(cappedOther, /\[output truncated\]$/);
+
+  assert.equal(piShellTimeoutSeconds(undefined), 120);
+  assert.equal(piShellTimeoutSeconds(45), 45);
+  assert.equal(piShellTimeoutSeconds(9_999), 600);
+  assert.equal(piShellTimeoutSeconds(-1), undefined);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-pi-img-guard-'));
+  try {
+    const hugePng = path.join(root, 'huge.png');
+    fs.writeFileSync(hugePng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    fs.truncateSync(hugePng, 8 * 1024 * 1024 + 1);
+    await assert.rejects(
+      assertPiNativeReadable(await fs.promises.realpath(hugePng), AbortSignal.timeout(5000)),
+      /image is larger than the Agent[’']s 8 MiB attachment limit/i,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('PiNativeMediaBudget caps cumulative PDF pages/bytes, releases after context_edit, and toolResult media never blocks piContextHasUnreadMedia', async () => {
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-pi-budget-'));
+  try {
+    const manager = SessionManager.inMemory(root);
+    const budget = new PiNativeMediaBudget(manager);
+    const pdfA = path.join(root, 'part-a.pdf');
+    const pdfB = path.join(root, 'part-b.pdf');
+    fs.writeFileSync(pdfA, pdfWithPages(60));
+    fs.writeFileSync(pdfB, pdfWithPages(50));
+    const realA = await fs.promises.realpath(pdfA);
+    const realB = await fs.promises.realpath(pdfB);
+
+    // Concurrent reads cannot race past the 100-page cumulative ceiling.
+    const [first, second] = await Promise.allSettled([
+      readPiPdf(realA, AbortSignal.timeout(5000), { budget, toolCallId: 'call_a' }),
+      readPiPdf(realB, AbortSignal.timeout(5000), { budget, toolCallId: 'call_b' }),
+    ]);
+    const fulfilled = [first, second].filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof readPiPdf>>> => r.status === 'fulfilled');
+    const rejected = [first, second].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.match(String(rejected[0]!.reason), /limit 100 pages/i);
+
+    // Persist the accepted toolResult and verify piContextHasUnreadMedia ignores toolResult media.
+    const entryId = manager.appendMessage({
+      role: 'toolResult',
+      toolCallId: first.status === 'fulfilled' ? 'call_a' : 'call_b',
+      toolName: 'read',
+      content: fulfilled[0]!.value.content,
+      details: fulfilled[0]!.value.details,
+      isError: false,
+      timestamp: Date.now(),
+    });
+    budget.clearPending();
+    assert.equal(piContextHasUnreadMedia(manager), false, 'toolResult PDFs must never lock out compaction');
+
+    // Pruning the committed toolResult via context_edit immediately releases the cumulative PDF budget.
+    manager.appendContextEdit(entryId, { content: [{ type: 'text', text: '[Earlier media omitted]' }] });
+    const afterPrune = await readPiPdf(realB, AbortSignal.timeout(5000), { budget, toolCallId: 'call_c' });
+    assert.equal(afterPrune.content[1]?.type, 'image');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

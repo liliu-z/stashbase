@@ -7,7 +7,12 @@ import { getHostedAccountSession } from './app-config.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE, type HostedAgentProfile } from './hosted-agent-models.ts';
 import { appDataRoot } from './local-data.ts';
 import { isPathWithinWorkspace } from './agent-file-permissions.ts';
-import { withPiPdfParts } from './pi-attachments.ts';
+import {
+  piAnsweredPdfPromptIds,
+  planPiTurnEndContextEdits,
+  withPiPdfParts,
+  type PiNativeMediaBudget,
+} from './pi-attachments.ts';
 
 export const BUNDLED_PI_VERSION = '1.9.1';
 const SKILL_DIRS = ['.agents/skills', '.claude/skills', '.opencode/skills', '.opencode/skill'];
@@ -41,6 +46,7 @@ export async function createBundledPiSession(options: {
   manager: SessionManager;
   broker: { apiKey: string; baseUrl: string };
   profile?: HostedAgentProfile;
+  mediaBudget?: PiNativeMediaBudget;
   extensions: ExtensionFactory[];
   tools: ToolDefinition[];
   instructions(): string;
@@ -49,9 +55,11 @@ export async function createBundledPiSession(options: {
   const [sdk, { InMemoryCredentialStore }, { Type }] = await Promise.all([
     import('@earendil-works/pi-coding-agent'), import('@earendil-works/pi-ai'), import('typebox'),
   ]);
-  const { broker, profile, cwd, manager } = options;
+  const { broker, profile, cwd, manager, mediaBudget } = options;
   const home = piPrivateHome();
   const modelId = profile?.id ?? DEFAULT_HOSTED_AGENT_PROFILE;
+  const contextWindow = Math.min(profile?.contextTokenLimit ?? 128_000, 200_000);
+  const retiredPdfIds = new Set<string>();
   const settingsManager = sdk.SettingsManager.inMemory({
     retry: { enabled: false, provider: { maxRetries: 0 } },
     cacheWarming: 'off',
@@ -67,7 +75,7 @@ export async function createBundledPiSession(options: {
     models: [{
       id: modelId, name: profile?.displayName ?? 'StashBase Agent',
       reasoning: true, input: ['text', 'image'],
-      contextWindow: Math.min(profile?.contextTokenLimit ?? 128_000, 200_000), maxTokens: profile?.outputTokenLimit ?? 16_000,
+      contextWindow, maxTokens: profile?.outputTokenLimit ?? 16_000,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false,
         supportsStrictMode: false, maxTokensField: 'max_tokens' },
@@ -117,8 +125,29 @@ export async function createBundledPiSession(options: {
           return { content: [{ type: 'text', text: `Skill directory: ${skill.baseDir}\n\n${body}` }], details: undefined };
         },
       });
-      pi.on('before_provider_request', event => withPiPdfParts(event.payload, manager));
-      pi.on('session_before_compact', event => options.allowCompaction(event) ? undefined : { cancel: true });
+      pi.on('before_provider_request', event => withPiPdfParts(event.payload, manager, retiredPdfIds));
+      pi.on('session_before_compact', event => {
+        if (!options.allowCompaction(event)) return { cancel: true };
+        if (event.reason === 'overflow') {
+          for (const id of piAnsweredPdfPromptIds(manager)) retiredPdfIds.add(id);
+        }
+        return undefined;
+      });
+      pi.on('turn_end', event => {
+        mediaBudget?.clearPending();
+        if (event.message.role !== 'assistant') return;
+        const isOverflowFailure = event.message.stopReason === 'length'
+          || (event.message.stopReason === 'error'
+            && typeof event.message.errorMessage === 'string'
+            && /context|too large|too long|token limit|413|exceeds/i.test(event.message.errorMessage));
+        const edits = planPiTurnEndContextEdits(manager, {
+          message: event.message,
+          messageEntryId: event.messageEntryId,
+          contextWindow,
+          isOverflowFailure,
+        });
+        return edits.length ? { entries: edits } : undefined;
+      });
     }],
   });
   await resourceLoader.reload();

@@ -549,6 +549,12 @@ function observePreparedTextUnavailable(input: {
   return { enqueued };
 }
 
+/** Pure read-only check for whether a project source already has current
+ *  prepared Markdown on disk, without queueing background preparation. */
+export async function hasReadyPreparedTextForNativeRead(sourceAbs: string): Promise<boolean> {
+  return Boolean(await currentPreparedTextPathAsync(sourceAbs));
+}
+
 /** Check whether a prepared Markdown file is currently ready for a native Read
  *  redirect; when not ready, records structured telemetry and queues on-demand
  *  preparation without leaking preparation internals into Chat runtimes. */
@@ -581,7 +587,7 @@ function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'
   const stopped = stoppedConversion(sourceAbs);
   if (stopped?.status !== 'cancelled' && (enqueuedNow || isConversionPending(sourceAbs))) {
     return routeError(
-      `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported.`,
+      `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported, only when immediate inspection of this single file is essential—do not bulk-read multiple pending files with native tools (wait for background preparation or inform the user).`,
       409,
       'CONVERSION_NOT_READY',
     );
@@ -629,7 +635,56 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
  *  while keeping background preparation queued. */
 const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = RUNTIME_BUDGETS.preparation.readFileWaitMaxBytes;
 const READ_FILE_WAIT_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.readFileWaitTimeoutMs;
+const READ_FILE_JS_FALLBACK_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.readFileJsFallbackTimeoutMs;
 const TRANSIENT_PDF_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.transientPdfTimeoutMs;
+
+/** Read-only bounded JS text-layer extraction for a project PDF whose background
+ *  preparation is still queued behind the single heavy lane. Never writes to
+ *  `derived.nosync` or mutates scheduler state; returns `null` for scanned,
+ *  corrupt, oversized, or timed-out PDFs so callers fall back to 409 cleanly. */
+async function tryFastPdfTextLayerRead(
+  sourceAbs: string,
+  folderRel: string,
+  expectedVersion: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<ProjectFileRead | null> {
+  signal?.throwIfAborted();
+  let bytes: Buffer;
+  try {
+    bytes = await readFileBytesBoundedAsync(sourceAbs, maxBytes);
+    signal?.throwIfAborted();
+  } catch (error: unknown) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') return null;
+  let result: { markdown: string; hasText: boolean; pageCount: number };
+  try {
+    result = await extractPdfTextInWorker(sourceAbs, undefined, signal, {
+      bytes,
+      inactivityTimeoutMs: READ_FILE_JS_FALLBACK_TIMEOUT_MS,
+      totalTimeoutMs: READ_FILE_JS_FALLBACK_TIMEOUT_MS,
+    });
+    signal?.throwIfAborted();
+  } catch (error: unknown) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  if (!result.hasText || !result.markdown.trim()) return null;
+  const currentVersion = await fileStatVersionAsync(folderRel);
+  if (!currentVersion) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  if (currentVersion !== expectedVersion) return null;
+  return {
+    path: sourceAbs,
+    format: 'pdf-derived-md',
+    sourceFormat: 'pdf',
+    derived: true,
+    readOnly: true,
+    content: result.markdown,
+    version: currentVersion,
+  };
+}
 
 async function waitForPreparationBounded(
   completion: Promise<void>,
@@ -780,6 +835,9 @@ async function readSourceDerivedFile(
         const retry = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, refreshedVersion);
         if ('read' in retry) return retry.read;
         derivedExists = retry.derivedExists;
+      } else if (sourceFormat === 'pdf') {
+        const fastRead = await tryFastPdfTextLayerRead(sourceAbs, folderRel, version, maxBytes, signal);
+        if (fastRead) return fastRead;
       }
     } else {
       // Background preparation may have finished right between the initial read
