@@ -296,9 +296,11 @@ function PublishedWorkspaceLoaded({
     }
     if (downloadingZip) return;
     setDownloadingZip(true);
-    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files).finally(
-      () => setDownloadingZip(false),
-    );
+    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files)
+      .catch(() => {
+        window.alert('Download incomplete. Reload the page and try again.');
+      })
+      .finally(() => setDownloadingZip(false));
   }, [downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
 
   if (!documents) return null;
