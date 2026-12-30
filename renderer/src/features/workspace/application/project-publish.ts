@@ -4,5 +4,5 @@ export interface ProjectPublishAction {
   readonly description?: string | undefined;
   readonly tooltip: string;
   readonly state: 'idle' | 'published' | 'changes' | 'publishing';
-  open(): void;
+  open(surface?: 'titlebar' | 'sidebar'): void;
 }

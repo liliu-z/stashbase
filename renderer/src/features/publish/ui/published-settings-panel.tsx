@@ -24,6 +24,7 @@ import {
 export interface PublishedSettingsPanelProps {
   api: PublishPort;
   generation: string | null;
+  onCopyLink?: (() => void) | undefined;
   onOpenExternal(href: string): void;
   onRefresh(): void;
 }
@@ -31,6 +32,7 @@ export interface PublishedSettingsPanelProps {
 export function PublishedSettingsPanel({
   api,
   generation,
+  onCopyLink,
   onOpenExternal,
   onRefresh,
 }: PublishedSettingsPanelProps) {
@@ -50,6 +52,7 @@ export function PublishedSettingsPanel({
   const handleCopy = async (pub: PublicationSummary) => {
     try {
       await navigator.clipboard.writeText(pub.url);
+      onCopyLink?.();
       setCopiedId(pub.id);
       setTimeout(() => setCopiedId((current) => (current === pub.id ? null : current)), 1800);
     } catch {

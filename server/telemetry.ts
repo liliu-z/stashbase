@@ -512,7 +512,7 @@ export function createTelemetry(options: {
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
     const scopedHostEvent =
-      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'agent_turn_friction', 'scheduled_task_run_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'project_publish_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'agent_turn_friction', 'scheduled_task_run_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
       || (input.event === 'project_folder_scope' && input.stage === 'inspect');
     if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;

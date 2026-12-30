@@ -440,7 +440,7 @@ export function ProjectSidebar({
                       {...(projectPublish.description
                         ? { description: projectPublish.description }
                         : {})}
-                      onSelect={projectPublish.open}
+                      onSelect={() => projectPublish.open('sidebar')}
                     />
                     <DropdownSeparator />
                   </>

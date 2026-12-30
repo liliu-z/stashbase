@@ -53,6 +53,14 @@ export function publishMode(env: NodeJS.ProcessEnv = process.env): "disabled" | 
   return "mock";
 }
 
+export function localPublishPreviewEnabled(
+  mode: ReturnType<typeof publishMode>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return mode === "hosted" && env.STASHBASE_PACKAGED !== "1" &&
+    isDevelopmentRuntime(env) && env.STASHBASE_PUBLISH_LOCAL_PREVIEW === "1";
+}
+
 const PREVIEW_TTL_MS = 10 * 60_000;
 const MAX_CACHED_PREVIEWS = 8;
 const MAX_PREVIEW_SKIPS = 200;

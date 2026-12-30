@@ -4,11 +4,23 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import express from 'express';
+import { telemetryEventSchema } from '../shared/protocols/http/telemetry.ts';
 import type { AppConfigFile } from './app-config.ts';
 import { createTelemetry } from './telemetry.ts';
 import { mount } from './routes/telemetry.ts';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('Publish telemetry retains known codes but never records arbitrary upstream text', () => {
+  const event = { event: 'project_publish_result', action: 'publish', outcome: 'failed' };
+  for (const code of ['private-project-slug', 'path/to/file', 'https://example.invalid/p/abc', '']) {
+    assert.deepEqual(telemetryEventSchema.parse({ ...event, error_code: code }), { ...event, error_code: 'unknown' });
+  }
+  const known = { ...event, error_code: 'publish_quota_exceeded' };
+  assert.deepEqual(telemetryEventSchema.parse(known), known);
+  assert.deepEqual(telemetryEventSchema.parse(event), event);
+  assert.equal(telemetryEventSchema.safeParse({ ...event, slug: 'private' }).success, false);
+});
 
 test('process shutdown evidence survives delivery without recounting its caught timeout', async () => {
   const { markDiagnosticReported } = await import('./error-diagnostics.ts');
@@ -298,6 +310,24 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
       { event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'cancelled', template_id: undefined },
       { event: 'template_interaction', surface: 'sidebar', action: 'browse_opened', outcome: undefined, template_id: undefined },
       { event: 'template_interaction', surface: 'welcome', action: 'template_opened', outcome: undefined, template_id: 'paper-wiki' },
+    ]);
+
+    // Publish UI interactions are renderer-allowlisted without paths/URLs; host publish outcomes stay host-only.
+    assert.equal((await post('/events', envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', url: 'https://publish.stashbase.ai/p/abc' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_publish_result', action: 'publish', outcome: 'success' }))).status, 400);
+    const publishDialogOpen = envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened' });
+    assert.deepEqual(await (await post('/events', publishDialogOpen)).json(), { status: 'accepted' });
+    f.service.capture({ event: 'project_publish_result', action: 'publish', outcome: 'success', elapsed_ms: 420, file_count: 5, total_bytes: 12000, release_number: 1 });
+    await f.service.flush();
+    assert.deepEqual(f.sent.slice(-2).map((item) => ({
+      event: item.body.event,
+      surface: item.body.properties.surface,
+      action: item.body.properties.action,
+      outcome: item.body.properties.outcome,
+      release_number: item.body.properties.release_number,
+    })), [
+      { event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', outcome: undefined, release_number: undefined },
+      { event: 'project_publish_result', surface: undefined, action: 'publish', outcome: 'success', release_number: 1 },
     ]);
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);

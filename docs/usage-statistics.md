@@ -52,6 +52,8 @@ in provider history; absence is not evidence of source use.
 | `document_engaged` | Interaction inside the active document surface, or an actual editor change | `activity`: read / edit; allowlisted `format` |
 | `project_entry_action` | Reader initiates or cancels Open existing folder or New project from Welcome or the sidebar | `surface`: welcome / sidebar; `action`: `open_folder` / `new_project`; `outcome`: `started` / `cancelled`; no folder paths or project names |
 | `template_interaction` | Reader browses Templates, opens a template card, starts creating/adding a template, or cancels template project creation | `surface`: welcome / sidebar; `action`: `browse_opened` / `template_opened` / `create_project_started` / `create_project_cancelled` / `add_to_project_started`; allowlisted public catalog `template_id` on all actions except `browse_opened`; no local paths or project names |
+| `project_publish_action` | Reader opens the Publish dialog or triggers a Publish link/navigation control from the titlebar, sidebar, dialog, or Settings | `surface`: `titlebar` / `sidebar` / `dialog` / `settings`; `action`: `dialog_opened` / `copy_link` / `open_browser` / `open_manage` / `sign_in_clicked`; no folder paths, titles, slugs, or URLs |
+| `project_publish_result` | Host Publish operation (`preview`, `publish`, `update`, `unpublish`, or `cancel`) settles | `action`, `outcome` (`success` / `failed` / `cancelled` / `blocked`), optional allowlisted `error_code` (unrecognized codes map to `unknown`), `elapsed_ms`, `file_count`, `upload_file_count`, `total_bytes`, and `release_number`; no folder paths, titles, slugs, or URLs |
 | `project_entry_result` | Host project-open operation settles | `outcome` |
 | `project_folder_scope` | Pre-entry folder scope inspection settles on the host, or the renderer presents/resolves a folder-scope warning or slow-loading switch prompt | `stage`: inspect / dialog / loading; bounded `outcome`; optional `warning_kind` (`broad_root` / `large_folder` / `slow_folder`) and host `elapsed_ms`; no folder paths |
 | `project_setup` | First-chat project setup offer is injected for a project without root `AGENTS.md`, or an interactive Agent turn creates root `AGENTS.md` | `stage`: offered / completed; `runtime`, optional `turn_id`; `offered` includes `had_claude_md`; `completed` includes `trigger` (`first_chat` / `later_chat`); no folder paths or prompts |
@@ -106,7 +108,10 @@ or project names. `template_interaction` records catalog browsing, template
 detail opens, template use starts, and template create-dialog cancellations in
 PostHog using only the public catalog `template_id`, separate from the
 identity-free public download counter `template_download_completed`. Neither
-`project_entry_action` nor `template_interaction` creates active days.
+`project_entry_action`, `template_interaction`, nor `project_publish_action` creates active days.
+`project_publish_result` measures host-settled Publish previews, first publishes,
+updates, unpublishes, and cancellations without recording folder paths, titles,
+slugs, or public URLs.
 
 In Electron, genuine keyboard, pointer and wheel input inside focused embedded HTML also
 contributes to foreground activity and the active document's read engagement.

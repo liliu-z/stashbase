@@ -53,7 +53,7 @@ import { mountFileSyncRoutes } from './routes/file-sync.ts';
 import { localSharingEnabled, localSyncEnabled, wakeLocalSync } from './file-sync/events.ts';
 import { onCloudAccountChanged } from './cloud-upload/account-events.ts';
 import { LocalMockPublishTransport } from './publish/local-mock-transport.ts';
-import { ProjectPublishService, publishMode } from './publish/service.ts';
+import { ProjectPublishService, publishMode, localPublishPreviewEnabled } from './publish/service.ts';
 import { HostedPublishTransport } from './publish/transport.ts';
 import { mountPublishRoutes } from './routes/publish.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
@@ -178,8 +178,7 @@ function parsePublishDevFixture(): { origin: string; subject: string; token: str
 
 const publishRuntime = publishMode();
 const publishDevFixture = publishRuntime === 'fixture' ? parsePublishDevFixture() : null;
-const publishLocalPreview = publishRuntime === 'hosted' && process.env.STASHBASE_PACKAGED !== '1' &&
-  process.env.STASHBASE_DEV_RUNTIME === '1' && process.env.STASHBASE_PUBLISH_BETA === '1';
+const publishLocalPreview = localPublishPreviewEnabled(publishRuntime);
 const publishMockTransport =
   publishRuntime === 'mock'
     ? new LocalMockPublishTransport(

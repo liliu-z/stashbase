@@ -9,7 +9,7 @@ import express from "express";
 import { contentDigest } from "../cloud-upload/digest.ts";
 import type { PresignedBlobPut } from "../cloud-upload/hosted-client.ts";
 import { mountPublishRoutes } from "../routes/publish.ts";
-import { ProjectPublishService, publishMode } from "./service.ts";
+import { ProjectPublishService, publishMode, localPublishPreviewEnabled } from "./service.ts";
 import { LocalMockPublishTransport } from "./local-mock-transport.ts";
 import {
   HostedPublishTransport,
@@ -989,6 +989,15 @@ test("Publish is opt-in per release, independent from Sync and isolated from dev
     assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_MOCK: "invalid" }), "disabled");
     assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_DEV_FIXTURE: "{}" }), "disabled");
   }
+  const preview = (env: NodeJS.ProcessEnv) => localPublishPreviewEnabled(publishMode(env), env);
+  const local = { STASHBASE_DEV_RUNTIME: "1", STASHBASE_PUBLISH_LOCAL_PREVIEW: "1" };
+  assert.equal(preview({ STASHBASE_DEV_RUNTIME: "1", STASHBASE_PUBLISH_BETA: "1" }), false);
+  assert.equal(preview({ STASHBASE_PUBLISH_LOCAL_PREVIEW: "1" }), false);
+  assert.equal(preview(local), true);
+  assert.equal(preview({ ...local, STASHBASE_PACKAGED: "1" }), false);
+  assert.equal(preview({ ...local, STASHBASE_PUBLISH_BETA: "0" }), false);
+  assert.equal(preview({ ...local, STASHBASE_PUBLISH_DEV_FIXTURE: "{}" }), false);
+  assert.equal(preview({ ...local, STASHBASE_PUBLISH_MOCK: "1" }), false);
   const dev = { STASHBASE_DEV_RUNTIME: "1", STASHBASE_PUBLISH_MOCK: "1" };
   assert.equal(publishMode(dev), "mock");
   assert.equal(publishMode({ ...dev, STASHBASE_PUBLISH_BETA: "0" }), "disabled");

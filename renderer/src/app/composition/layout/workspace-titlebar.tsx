@@ -242,7 +242,7 @@ export function WorkspaceTitlebar({
               <Button
                 leadingIcon={Globe}
                 loading={projectPublish.state === 'publishing'}
-                onClick={projectPublish.open}
+                onClick={() => projectPublish.open('titlebar')}
                 size="compact"
                 variant={projectPublish.state === 'changes' ? 'tertiary' : 'ghost'}
               >
