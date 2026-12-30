@@ -633,3 +633,90 @@ test('Pi native Read sends bounded PDFs through the hosted gateway and retains t
   assert.equal((await resumed.wait('turn-end')).isError, false);
   assert.deepEqual(pdfUrls(requests.at(-1)!), [projectUrl, externalUrl]);
 });
+
+test('Pi resumes cleanly after a mid-turn interruption without sending consecutive user messages', async (t) => {
+  const project = fs.mkdtempSync(path.join(appDataRoot(), 'pi-interrupt-resume-'));
+  await registerProjectFolderAsync(project);
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+
+  const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+  let releaseBlockedRequest!: () => void;
+  let markBlockedStarted!: () => void;
+  const blockedStarted = new Promise<void>((resolve) => { markBlockedStarted = resolve; });
+  let blockNext = false;
+
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    upstreamUrl: 'https://gateway.invalid/v1/agent/chat/completions',
+    clientVersion: () => 'fixture',
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> };
+      requests.push(body);
+      // Enforce strict alternating user/assistant roles just like the hosted gateway.
+      for (let i = 1; i < body.messages.length; i++) {
+        if (body.messages[i]?.role === 'user' && body.messages[i - 1]?.role === 'user') {
+          return Response.json(
+            { error: { code: 'agent_provider_rejected', message: 'The Agent model provider rejected the request.' } },
+            { status: 422 },
+          );
+        }
+      }
+      if (blockNext) {
+        blockNext = false;
+        markBlockedStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          releaseBlockedRequest = () => reject(new Error('interrupted'));
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return response({ content: `Reply #${requests.length}` }, 'stop');
+    },
+  });
+  const dependencies = {
+    start: broker.start.bind(broker), channel: broker.runtime.bind(broker), begin: broker.beginTurn.bind(broker),
+    end: broker.endTurn.bind(broker), diagnostic: broker.diagnostic.bind(broker), release: broker.releaseChannel.bind(broker),
+    profiles: async () => [{ id: 'stashbase-agent-default', displayName: 'Fixture', version: 1,
+      isDefault: true, contextTokenLimit: 128_000, outputTokenLimit: 8000 }],
+  };
+  const first = new Panel();
+  const resumed = new Panel();
+  t.after(async () => {
+    releaseBlockedRequest?.();
+    first.close();
+    resumed.close();
+    await stopPiRuntime();
+    await broker.close();
+  });
+
+  new PiPanelSession(first as unknown as AgentRuntimeSocket, { folder: project, windowId: 'interrupt-1', access: 'auto' }, dependencies);
+  await first.wait('ready');
+  const { id } = await first.wait('session-id');
+
+  // Turn 1 succeeds normally.
+  first.command({ t: 'prompt', text: 'First question' });
+  assert.equal((await first.wait('turn-end')).isError, false);
+
+  // Turn 2 is interrupted mid-flight by app/server shutdown (leaves an aborted assistant entry).
+  blockNext = true;
+  first.command({ t: 'prompt', text: 'Interrupted question' });
+  await blockedStarted;
+  await stopPiRuntime();
+  first.close();
+
+  // Resuming the same session and sending a follow-up must coalesce the consecutive user turns and succeed.
+  new PiPanelSession(resumed as unknown as AgentRuntimeSocket, { folder: project, windowId: 'interrupt-2', access: 'auto', resume: id }, dependencies);
+  await resumed.wait('ready');
+  const offset = resumed.events.length;
+  resumed.command({ t: 'prompt', text: 'Follow-up after restart' });
+  const ended = await resumed.wait('turn-end', offset);
+  assert.equal(ended.isError, false);
+
+  const lastRequest = requests.at(-1)!;
+  const roles = lastRequest.messages.map(message => message.role);
+  for (let i = 1; i < roles.length; i++) {
+    assert.notEqual(roles[i] === 'user' && roles[i - 1] === 'user', true, `unexpected consecutive user roles: ${roles.join(',')}`);
+  }
+  const lastUser = lastRequest.messages.at(-1)!;
+  assert.match(JSON.stringify(lastUser.content), /Interrupted question/);
+  assert.match(JSON.stringify(lastUser.content), /Follow-up after restart/);
+});

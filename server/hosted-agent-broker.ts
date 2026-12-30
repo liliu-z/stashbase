@@ -165,6 +165,60 @@ function guideProjectTools(functions: ModelFunction[]): boolean {
   return changed;
 }
 
+type ChatMessage = { role?: string; content?: unknown; [key: string]: unknown };
+
+function userContentParts(content: unknown): unknown[] {
+  if (typeof content === 'string') return content.length > 0 ? [{ type: 'text', text: content }] : [];
+  if (Array.isArray(content)) return content;
+  return [];
+}
+
+function sameUserContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === 'string' && typeof b === 'string') return a === b;
+  try {
+    return JSON.stringify(userContentParts(a)) === JSON.stringify(userContentParts(b));
+  } catch {
+    return false;
+  }
+}
+
+/** Merge consecutive `role: "user"` messages left behind when Pi skips an
+ *  interrupted (`aborted`) or failed (`error`) assistant entry. Strict
+ *  alternating-role gateways reject consecutive user turns with 422.
+ *  Exact duplicate retries are deduplicated; distinct user turns keep all
+ *  text, image, and PDF parts in chronological order. */
+function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
+  let changed = false;
+  const merged: ChatMessage[] = [];
+  let lastUserContent: unknown;
+  for (const message of messages) {
+    const previous = merged.at(-1);
+    if (message?.role !== 'user' || previous?.role !== 'user') {
+      merged.push(message);
+      lastUserContent = message?.role === 'user' ? message.content : undefined;
+      continue;
+    }
+    changed = true;
+    if (sameUserContent(lastUserContent, message.content)) {
+      continue;
+    }
+    if (typeof previous.content === 'string' && typeof message.content === 'string') {
+      previous.content = previous.content && message.content
+        ? `${previous.content}\n\n${message.content}`
+        : previous.content || message.content;
+    } else {
+      previous.content = [...userContentParts(previous.content), ...userContentParts(message.content)];
+    }
+    lastUserContent = message.content;
+  }
+  if (changed) {
+    messages.length = 0;
+    messages.push(...merged);
+  }
+  return changed;
+}
+
 async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -186,7 +240,7 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   // The bundled SDK emits OpenAI file parts. The current Gemini-compatible
   // gateway accepts inline PDFs through image_url instead (verified against
   // the hosted provider). Preserve the original bytes; no URL fetch or upload.
-  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }>; tools?: ModelTool[]; tool_choice?: unknown };
+  const payload = parsed as { messages?: ChatMessage[]; tools?: ModelTool[]; tool_choice?: unknown };
   const functions = Array.isArray(payload.tools)
     ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
   let changed = guideProjectTools(functions);
@@ -195,6 +249,7 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   let unreadMedia = false;
   let hasPriorReply = false;
   if (Array.isArray(payload.messages)) {
+    if (coalesceConsecutiveUserMessages(payload.messages)) changed = true;
     for (const message of payload.messages) {
       if (message?.role === 'assistant') {
         hasPriorReply = true;

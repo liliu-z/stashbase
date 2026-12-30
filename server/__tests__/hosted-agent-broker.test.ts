@@ -666,6 +666,60 @@ test('hosted broker adapts inline PDFs without changing image bytes, text, tools
   assert.deepEqual(forwarded, { messages: [{ role: 'user', content: [text, image, file, { type: 'image_url', image_url: { url: pdf } }] }, tool], stream: true });
 });
 
+test('hosted broker coalesces consecutive user messages and deduplicates repeated retries', async (t) => {
+  const forwarded: Array<Record<string, unknown>> = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async (_url, init) => {
+      forwarded.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'test',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('consecutive-user-test')!;
+  broker.beginTurn('consecutive-user-test', '00000000-0000-4000-8000-000000000099');
+
+  const pdf = 'data:application/pdf;base64,JVBERi0xLjQ=';
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: [{ type: 'text', text: 'First question' }] },
+        { role: 'assistant', content: 'First answer' },
+        // Simulates an aborted turn followed by a follow-up retried 3 times.
+        { role: 'user', content: [{ type: 'text', text: 'Interrupted question' }, { type: 'file', file: { file_data: pdf } }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+      ],
+      stream: true,
+    }),
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.deepEqual(forwarded[0], {
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: [{ type: 'text', text: 'First question' }] },
+      { role: 'assistant', content: 'First answer' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Interrupted question' },
+          { type: 'image_url', image_url: { url: pdf } },
+          { type: 'text', text: 'Follow-up question' },
+        ],
+      },
+    ],
+    stream: true,
+  });
+});
+
 for (const [label, suffix, expected] of [
   ['unknown finish', 'data: {"choices":[{"delta":{},"finish_reason":"unknown"}]}\n\ndata: [DONE]\n\n', /"finish_reasons":\["unknown"\]/],
   ['stream error', 'data: {"error":{"code":"provider_overloaded","message":"Upstream overloaded token=fixture-secret"}}\n\n', /provider_overloaded/],
