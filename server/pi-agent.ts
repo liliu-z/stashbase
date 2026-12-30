@@ -231,7 +231,7 @@ export class PiPanelSession extends AgentSessionBase {
     const catalog = this.dependencies.profiles().catch(() => []);
     await this.dependencies.start();
     if (this.disposed) return;
-    const channel = this.dependencies.channel(this.attributionId);
+    const channel = this.dependencies.channel(this.attributionId, this.cwd);
     if (!channel) throw new Error('The StashBase Agent could not connect to the local model broker.');
     const home = piPrivateHome();
     const panel = this;

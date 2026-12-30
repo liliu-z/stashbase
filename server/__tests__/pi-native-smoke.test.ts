@@ -10,6 +10,7 @@ import type { WebSocket } from 'ws';
 import type { AgentServerEvent, AgentClientEvent } from '../../shared/agent-protocol.ts';
 import { agentContinuityFrameSchema } from '../../shared/protocols/websocket/agent-session.ts';
 import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '../agent-socket-continuity.ts';
+import { createCloudAgentReference } from '../file-sync/agent-reference.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { appDataRoot } from '../local-data.ts';
 import { derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
@@ -853,4 +854,67 @@ test('Pi redirects ready project PDFs, recovers from length-stop after toolResul
     panel.events.slice(turn5Offset).some(e => e.t === 'notice' && /Compacting conversation history/i.test(e.message)),
     'threshold compaction should emit user-visible notice',
   );
+});
+
+test('Pi binds its broker channel to the session project so Cloud Agent references resolve only for that project', { timeout: 30_000 }, async (t) => {
+  const project = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-cloud-ref-'));
+  const otherProject = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-cloud-other-'));
+  await registerProjectFolderAsync(project);
+  await registerProjectFolderAsync(otherProject);
+
+  const requests: Record<string, unknown>[] = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'test-hosted-token',
+    upstreamUrl: 'https://fixture.invalid/chat',
+    clientVersion: () => 'test',
+    fetch: async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return response({ content: 'Cloud reference read.' }, 'stop');
+    },
+  });
+  const panel = new Panel();
+  t.after(async () => { panel.close(); await stopPiRuntime(); await broker.close(); });
+  new PiPanelSession(panel as unknown as AgentRuntimeSocket, { folder: project, windowId: 'cloud-ref-fixture', access: 'auto' }, {
+    start: broker.start.bind(broker),
+    channel: broker.runtime.bind(broker),
+    begin: broker.beginTurn.bind(broker),
+    end: broker.endTurn.bind(broker),
+    diagnostic: broker.diagnostic.bind(broker),
+    release: broker.releaseChannel.bind(broker),
+    profiles: async () => [{ id: 'stashbase-agent-default', displayName: 'Fixture', version: 1, isDefault: true,
+      contextTokenLimit: 128_000, outputTokenLimit: 8_000 }],
+  });
+  await panel.wait('ready');
+
+  // 1. A Cloud Agent reference issued for this session's project resolves in the broker.
+  let ownReads = 0;
+  const ownRef = createCloudAgentReference(project, async () => {
+    ownReads++;
+    return { path: 'notes/cloud.md', text: 'CLOUD_PROJECT_SECRET_CONTENT' };
+  });
+  const ownOffset = panel.events.length;
+  panel.command({ t: 'prompt', text: `Summarize this cloud file:\n${ownRef}` });
+  const ownEnd = await panel.wait('turn-end', ownOffset);
+  assert.equal(ownEnd.isError, false, JSON.stringify(panel.events.slice(ownOffset)));
+  assert.equal(ownReads, 1);
+  assert.equal(requests.length, 1);
+  const sentJson = JSON.stringify(requests[0]);
+  assert.match(sentJson, /CLOUD_PROJECT_SECRET_CONTENT/);
+  assert.doesNotMatch(sentJson, /stashbase-sync-context/);
+
+  // 2. A Cloud Agent reference from another project is refused before reaching upstream.
+  let foreignReads = 0;
+  const foreignRef = createCloudAgentReference(otherProject, async () => {
+    foreignReads++;
+    return { path: 'notes/other.md', text: 'FOREIGN_PROJECT_CONTENT' };
+  });
+  const foreignOffset = panel.events.length;
+  panel.command({ t: 'prompt', text: `Read foreign cloud file:\n${foreignRef}` });
+  const foreignEnd = await panel.wait('turn-end', foreignOffset);
+  assert.equal(foreignEnd.isError, true, JSON.stringify(panel.events.slice(foreignOffset)));
+  assert.equal(foreignReads, 0);
+  assert.equal(requests.length, 1);
+  assert.ok(panel.events.slice(foreignOffset).some(
+    e => e.t === 'error' && /Cloud Agent file reference is unavailable/i.test(e.message),
+  ));
 });
