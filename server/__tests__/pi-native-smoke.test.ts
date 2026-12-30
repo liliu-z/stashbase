@@ -15,6 +15,7 @@ import { appDataRoot } from '../local-data.ts';
 import { registerProjectFolderAsync } from '../folder.ts';
 import { killPiSessionsForFolder, PiPanelSession, stopPiRuntime } from '../pi-agent.ts';
 import { piHistoryActions } from '../pi-history.ts';
+import { piShellEnvironmentHint } from '../pi-tools.ts';
 import { MAX_AGENT_ATTACHMENT_BYTES } from '../agent-attachments.ts';
 import { attachmentPdf } from './attachment-fixtures.ts';
 import { mount as attachUploads } from '../routes/attach.ts';
@@ -171,6 +172,19 @@ test('bundled Pi completes turns through StashBase tools, approvals, attachments
   assert.doesNotMatch(JSON.stringify(requests[0]), /SKILL_FIXTURE_BODY/);
   assert.match(JSON.stringify(requests[0]), /stashbase_read_file/);
   assert.doesNotMatch(JSON.stringify(requests[0]), /"name":"stashbase_write_file"/);
+  const requestTools = (requests[0].tools as Array<{ function?: { name?: string; description?: string } }> | undefined) ?? [];
+  const toolDesc = (name: string) => requestTools.find(tool => tool.function?.name === name)?.function?.description ?? '';
+  const bashTool = toolDesc('bash');
+  assert.match(bashTool, /stashbase_move_file/);
+  assert.match(bashTool, /stashbase_delete_file/);
+  assert.ok(bashTool.includes(piShellEnvironmentHint()));
+  assert.match(toolDesc('write'), /stashbase_create_interactive_note/);
+  assert.match(toolDesc('stashbase_search_project'), /stashbase_read_file/);
+  assert.doesNotMatch(toolDesc('stashbase_search_project'), /list_projects/);
+  assert.doesNotMatch(toolDesc('stashbase_read_file'), /list_directory|baseVersion/);
+  assert.match(piShellEnvironmentHint('darwin'), /macOS.*BSD.*sed -i ''/u);
+  assert.match(piShellEnvironmentHint('linux'), /Linux.*edit/u);
+  assert.match(piShellEnvironmentHint('win32'), /Windows.*PowerShell/u);
   assert.match(JSON.stringify(panel.events), /Fixture reply/);
   assert.equal(requests[0].tool_choice, undefined);
 

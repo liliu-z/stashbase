@@ -128,29 +128,33 @@ class RequestSizeLimitError extends Error {
 type ModelFunction = { name?: string; description?: string };
 type ModelTool = { type?: string; function?: ModelFunction };
 
-const PROJECT_READ_ROUTES = [
+const PROJECT_TOOL_ROUTES = [
   ['stashbase_read_file', 'to read a known project file', ['bash', 'read']],
   ['stashbase_list_directory', 'to list project documents', ['bash', 'read', 'list', 'glob']],
   ['stashbase_search_project', 'to search project files by keyword', ['bash', 'grep']],
+  ['stashbase_move_file', 'to move or rename a project file while keeping links and prepared files in sync', ['bash']],
+  ['stashbase_delete_file', 'to delete an authorized project file', ['bash']],
+  ['stashbase_create_interactive_note', 'to create a new interactive HTML note', ['write']],
 ] as const;
 
-const PROJECT_READ_FALLBACKS = new Map([
-  ['bash', 'Use Bash when the task requires a shell command or the exact on-disk directory listing. '],
+const PROJECT_TOOL_FALLBACKS = new Map([
+  ['bash', 'Use this shell tool when the task requires a shell command, directory moves, or the exact on-disk directory listing. '],
   ['glob', 'Use Glob for on-disk filename matching when the project listing lacks the requested files. '],
   ['grep', 'Use Grep when the task requires on-disk matches, a regular expression, or sources outside the project index. '],
+  ['write', 'Use Write for ordinary Markdown, plain text, code, or config files, and to customize an interactive note after creating it. '],
 ]);
 
 /** Put project routing on the competing tools where the model makes its choice.
  * Only name project tools the harness actually supplied for this request. */
-function guideProjectReads(functions: ModelFunction[]): boolean {
+function guideProjectTools(functions: ModelFunction[]): boolean {
   const names = new Set(functions.map((definition) => definition.name));
-  const available = PROJECT_READ_ROUTES.filter(([name]) => names.has(name));
+  const available = PROJECT_TOOL_ROUTES.filter(([name]) => names.has(name));
   let changed = false;
   for (const definition of functions) {
     const alternatives = available.filter(([, , nativeTools]) => nativeTools.some((name) => name === definition.name))
       .map(([name, purpose]) => `${name} ${purpose}`);
     if (alternatives.length === 0) continue;
-    const fallback = PROJECT_READ_FALLBACKS.get(definition.name ?? '')
+    const fallback = PROJECT_TOOL_FALLBACKS.get(definition.name ?? '')
       ?? 'Use this native tool for explicitly requested external paths or when the project tools lack the required capability. ';
     definition.description = `For ordinary project access, call ${alternatives.join(', ')} first. `
       + fallback + 'Respect the existing permissions, including any approval requirement or refusal for the same access.\n\n'
@@ -184,7 +188,7 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }>; tools?: ModelTool[]; tool_choice?: unknown };
   const functions = Array.isArray(payload.tools)
     ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
-  let changed = guideProjectReads(functions);
+  let changed = guideProjectTools(functions);
   let mediaParts = 0;
   let mediaEncodedBytes = 0;
   let unreadMedia = false;

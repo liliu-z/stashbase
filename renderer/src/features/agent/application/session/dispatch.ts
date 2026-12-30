@@ -171,6 +171,7 @@ export function createPromptDispatcher({
       return false;
     }
     const wire = renderPromptContext(prompt, lines, {
+      agent: current.agent,
       hintTransientExtraction: current.agent !== 'stashbase',
       hintTransientPdfExtraction: current.agent === 'codex',
     });
@@ -278,6 +279,7 @@ export function createPromptDispatcher({
           display: prompt,
           skill,
           wire: renderPromptContext(prompt, lines, {
+            agent: current.agent,
             hintTransientExtraction: current.agent !== 'stashbase',
             hintTransientPdfExtraction: current.agent === 'codex',
           }),

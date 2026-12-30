@@ -112,6 +112,7 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
       return composeAgentRuntimeInstructions(cwd, {
         setupMode: mode === 'first-chat' ? 'on-demand' : mode,
         includeRootAgentsMd,
+        runtime: this.agentId,
       });
     }
     if (cwd && this.latchedSetupMode === null) {
@@ -120,6 +121,7 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
     return composeAgentRuntimeInstructions(cwd, {
       setupMode: this.latchedSetupMode ?? 'none',
       includeRootAgentsMd,
+      runtime: this.agentId,
     });
   }
 
