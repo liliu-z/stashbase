@@ -62,7 +62,7 @@ it('requires flushing dirty drafts before previewing and publishes with the revi
       publication: {
         id: '22222222-2222-4222-8222-222222222222',
         slug: 'q4-report',
-        url: 'https://stashbase.pub/p/q4-report',
+        url: 'https://publish.stashbase.ai/p/q4-report',
         title: 'Q4 Final',
         activeReleaseId: '33333333-3333-4333-8333-333333333333',
         activeReleaseNumber: 1,
@@ -173,7 +173,7 @@ it('shows unpublished changes on a live publication and requires confirmation be
     target: {
       publicationId: '22222222-2222-4222-8222-222222222222',
       slug: 'q4-report',
-      url: 'https://stashbase.pub/p/q4-report',
+      url: 'https://publish.stashbase.ai/p/q4-report',
       title: 'Q4 Report',
       releaseId: '33333333-3333-4333-8333-333333333333',
       releaseNumber: 2,
@@ -203,9 +203,9 @@ it('shows unpublished changes on a live publication and requires confirmation be
     />,
   );
 
-  expect(await screen.findByText('https://stashbase.pub/p/q4-report')).toBeDefined();
+  expect(await screen.findByText('https://publish.stashbase.ai/p/q4-report')).toBeDefined();
   await user.click(screen.getByRole('button', { name: 'Open in browser' }));
-  expect(onOpenExternal).toHaveBeenCalledWith('https://stashbase.pub/p/q4-report');
+  expect(onOpenExternal).toHaveBeenCalledWith('https://publish.stashbase.ai/p/q4-report');
 
   await user.click(screen.getByRole('button', { name: 'Unpublish' }));
   expect(port.unpublishProject).not.toHaveBeenCalled();
@@ -273,7 +273,7 @@ it('lists account publications in Settings and unpublishes only after inline con
         {
           id: '22222222-2222-4222-8222-222222222222',
           slug: 'q4-report',
-          url: 'https://stashbase.pub/p/q4-report',
+          url: 'https://publish.stashbase.ai/p/q4-report',
           title: 'Q4 Report',
           activeReleaseId: '33333333-3333-4333-8333-333333333333',
           activeReleaseNumber: 2,
@@ -326,9 +326,22 @@ it('labels owner-only pilot preview links as Private preview, hides Copy link, a
     hasUnpublishedChanges: false,
   };
 
+  const port = createPort({
+    preview: vi.fn().mockResolvedValue({
+      ...PREVIEW,
+      remoteChanged: true,
+      existingPublication: {
+        id: baseTarget.publicationId,
+        slug: baseTarget.slug,
+        url: pilotUrl,
+        title: baseTarget.title,
+        releaseNumber: 2,
+      },
+    }),
+  });
   const { rerender } = render(
     <PublishDialog
-      api={createPort()}
+      api={port}
       hasDirtyDrafts={() => false}
       onFlushDrafts={vi.fn()}
       onOpenAccount={vi.fn()}
@@ -351,6 +364,23 @@ it('labels owner-only pilot preview links as Private preview, hides Copy link, a
   expect(await screen.findByText('Private preview')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Open in browser' })).toBeDefined();
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Publish update' }));
+  await screen.findByText('Only visible to your signed-in account.');
+  expect(screen.getByText(/A newer snapshot was published elsewhere/)).toBeDefined();
+  expect(screen.queryByText(/Anyone with the link/)).toBeNull();
+  expect(screen.queryByText(/\+3 \/ ~0 \/ -0/)).toBeNull();
+  expect(port.publish).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  // The pilot was withdrawn on a second device. A new link requires public consent.
+  vi.mocked(port.preview).mockResolvedValueOnce(PREVIEW);
+  await user.click(screen.getByRole('button', { name: 'Publish update' }));
+  await screen.findByText('Anyone with the link can view and download this snapshot.');
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeDefined();
+  expect(port.publish).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
   rerender(
     <PublishDialog

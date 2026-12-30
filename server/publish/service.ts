@@ -17,6 +17,7 @@ import {
   withinIoBudget,
   type RootIdentity,
 } from "../cloud-upload/root-identity.ts";
+import { isDevelopmentRuntime } from "../development-runtime.ts";
 import { filesystemPath } from "../filesystem-path.ts";
 import type {
   PublishDiffCountsWire,
@@ -39,6 +40,18 @@ import {
   type HostedPublishUsage,
   type PublishTransport,
 } from "./transport.ts";
+
+/** Development transports never fall through to a real publication. */
+export function publishMode(env: NodeJS.ProcessEnv = process.env): "disabled" | "hosted" | "mock" | "fixture" {
+  if (env.STASHBASE_PUBLISH_BETA !== undefined && env.STASHBASE_PUBLISH_BETA !== "1") return "disabled";
+  const fixture = env.STASHBASE_PUBLISH_DEV_FIXTURE !== undefined;
+  const mock = env.STASHBASE_PUBLISH_MOCK;
+  if (mock !== undefined && mock !== "0" && mock !== "1") return "disabled";
+  if (!fixture && mock !== "1") return "hosted";
+  if (env.STASHBASE_PACKAGED === "1" || !isDevelopmentRuntime(env)) return "disabled";
+  if (fixture) return env.STASHBASE_PUBLISH_DEV_FIXTURE?.trim() ? "fixture" : "disabled";
+  return "mock";
+}
 
 const PREVIEW_TTL_MS = 10 * 60_000;
 const MAX_CACHED_PREVIEWS = 8;
@@ -102,9 +115,9 @@ function projectUsage(
   usage: HostedPublishUsage,
   newPublication: boolean,
   fileDelta: number,
-  bytesDelta: number,
+  bytesDelta: bigint,
 ): { projected: PublishUsageWire; exceeded: PublishQuotaDimension[] } {
-  const nextBytes = BigInt(usage.usedBytes) + BigInt(Math.max(0, bytesDelta));
+  const nextBytes = BigInt(usage.usedBytes) + bytesDelta;
   const nextPublications =
     usage.publicationCount !== undefined
       ? usage.publicationCount + (newPublication ? 1 : 0)
@@ -127,9 +140,9 @@ function projectUsage(
     nextPublications > usage.publicationLimit
   )
     exceeded.push("publications");
-  if (nextFiles !== undefined && usage.fileLimit !== undefined && nextFiles > usage.fileLimit)
+  if (fileDelta > 0 && nextFiles !== undefined && usage.fileLimit !== undefined && nextFiles > usage.fileLimit)
     exceeded.push("files");
-  if (nextBytes > BigInt(usage.limitBytes)) exceeded.push("bytes");
+  if (bytesDelta > 0n && nextBytes > BigInt(usage.limitBytes)) exceeded.push("bytes");
   return { projected, exceeded };
 }
 
@@ -433,8 +446,11 @@ export class ProjectPublishService {
           AbortSignal.timeout(10_000),
         );
         const match = remote.publications.find((pub) => pub.id === target!.publicationId);
-        if (match) {
-          target = this.syncLocalTargetMetadata(target, match);
+        const current = this.store.findByRoot(session.userId, identity);
+        if (match && current?.releaseId === target.releaseId && session.userId === this.currentSession()?.userId) {
+          target = this.syncLocalTargetMetadata(current, match);
+        } else {
+          target = current;
         }
       } catch {
         /* Best-effort refresh: keep local target when offline or API is unreachable. */
@@ -481,12 +497,15 @@ export class ProjectPublishService {
     const identity = await withinIoBudget(identifyRootAsync(absolute));
     if (this.activeJobs.has(identity.canonical)) throw new PublishError("publish-in-progress");
 
+    const localTarget = this.store.findByRoot(userId, identity);
     const signal = AbortSignal.timeout(30_000);
     const remote = await this.transport.listPublications(userId, signal);
     if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
       throw new PublishError("auth");
 
-    const localTarget = this.store.findByRoot(userId, identity);
+    if (this.store.findByRoot(userId, identity)?.releaseId !== localTarget?.releaseId ||
+        this.activeJobs.has(identity.canonical))
+      throw new PublishError("scope-changed");
     const remoteExisting = localTarget
       ? remote.publications.find((pub) => pub.id === localTarget.publicationId)
       : undefined;
@@ -494,9 +513,8 @@ export class ProjectPublishService {
       localTarget && remoteExisting
         ? this.syncLocalTargetMetadata(localTarget, remoteExisting)
         : undefined;
-    if (localTarget && !remoteExisting) {
-      this.store.removeByPublication(userId, localTarget.publicationId);
-    }
+    // A withdrawn link becomes a new, explicitly reviewed publication. Keep
+    // the local scope stable until the replacement commit succeeds.
 
     const nestedRoots = await resolveNestedRoots(identity, this.options.configuredRoots());
     const permitted = makeNestedFilter(identity.canonical, nestedRoots);
@@ -568,13 +586,15 @@ export class ProjectPublishService {
     let uploadBytes = 0;
     for (const bytes of uploadBlobs.values()) uploadBytes += bytes;
 
-    const prevBytes = existingTarget ? existingTarget.storageBytes : 0;
-    const prevFiles = existingTarget ? existingTarget.fileCount : 0;
+    // Account usage includes Sync. Replace only the current remote snapshot, even
+    // after another device published or a plan downgrade put the account over limit.
+    const prevBytes = BigInt(remoteExisting?.storageBytes ?? 0);
+    const prevFiles = remoteExisting?.fileCount ?? 0;
     const { projected, exceeded } = projectUsage(
       remote.usage,
       !existingTarget,
       files.length - prevFiles,
-      totalBytes - prevBytes,
+      BigInt(totalBytes) - prevBytes,
     );
 
     if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
@@ -620,6 +640,9 @@ export class ProjectPublishService {
       skippedCount,
       skips,
       diff,
+      ...(remoteExisting && remoteExisting.activeReleaseId !== localTarget?.releaseId
+        ? { remoteChanged: true }
+        : {}),
       usage: remote.usage,
       projectedUsage: projected,
       ...(exceeded.length ? { exceeded } : {}),
@@ -954,18 +977,29 @@ export class ProjectPublishService {
   }
 
   async listPublications(): Promise<PublishListResponseWire> {
-    const { userId } = this.requireAccount();
+    const { userId, epoch } = this.requireAccount();
     const remote = await this.transport.listPublications(userId, AbortSignal.timeout(30_000));
-    const localTargets = this.store.listForAccount(userId);
-    const byPubId = new Map(localTargets.map((record) => [record.publicationId, record]));
+    if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
+      throw new PublishError("scope-changed");
+    // An offline or replaced folder must not hide the remote Unpublish action.
+    const registered = new Set(this.options.configuredRoots().map((root) => filesystemPath.absolute(root)));
+    const byPubId = new Map(this.store.listForAccount(userId).map((row) => [row.publicationId, row]));
+    const roots = new Set(remote.publications.map((pub) => byPubId.get(pub.id)?.root));
+    const identities = new Map<string, RootIdentity>();
+    await Promise.all([...roots].map(async (root) => {
+      if (!root || !registered.has(root)) return;
+      const identity = await withinIoBudget(identifyRootAsync(root)).catch(() => null);
+      if (identity) identities.set(root, identity);
+    }));
+    if (this.currentEpoch() !== epoch || this.currentSession()?.userId !== userId)
+      throw new PublishError("scope-changed");
     return {
       publications: remote.publications.map((pub) => {
         const local = byPubId.get(pub.id);
-        const synced = local ? this.syncLocalTargetMetadata(local, pub) : undefined;
-        return {
-          ...pub,
-          ...(synced ? { boundRoot: synced.root } : {}),
-        };
+        const identity = local && identities.get(local.root);
+        if (!local || !identity || this.store.findByRoot(userId, identity)?.releaseId !== local.releaseId) return pub;
+        if (local.releaseId === pub.activeReleaseId) this.syncLocalTargetMetadata(local, pub);
+        return { ...pub, boundRoot: local.root };
       }),
       usage: remote.usage,
     };

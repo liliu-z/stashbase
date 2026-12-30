@@ -87,7 +87,7 @@ export function PublishedSettingsPanel({
         <h2 className="text-heading font-semibold text-foreground">{t('Published pages')}</h2>
         <p className="mt-1 text-caption text-muted-foreground">
           {t(
-            'Published pages are read-only snapshots accessible to anyone with the link. Updating publishes a new version at the same link.',
+            'Anyone with the public link can view and download a snapshot. Private previews stay private when updated.',
           )}
         </p>
       </div>

@@ -74,7 +74,10 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 pnpm test:sync-local
 
 # Default Sync entry, explicit project approval, local-only saves and account changes.
-# Check Publish independently with Sync disabled and with both controls available.
+# Check both controls with no flags, then disable each independently with
+# STASHBASE_SYNC_BETA=0 or STASHBASE_PUBLISH_BETA=0. Confirm Share and Agent stay off.
+# Check public snapshot review, private pilot updates and cross-device replacement.
+# A packaged launch must not serve mock pages or use fixture transports.
 # Private recovery copies must not enter a public snapshot. Test only synthetic projects.
 pnpm test:publish
 

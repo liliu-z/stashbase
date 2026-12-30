@@ -376,10 +376,17 @@ function PublishDialogContent({
                 <span className="font-medium text-foreground">{preview.defaultTitle}</span> ·{' '}
                 {preview.fileCount.toLocaleString()} {t('files')} ·{' '}
                 {publishBytes(preview.totalBytes)}
-                {preview.existingPublication
+                {preview.existingPublication && !preview.remoteChanged
                   ? ` · +${preview.diff.added} / ~${preview.diff.modified} / -${preview.diff.removed}`
                   : ''}
               </p>
+              {preview.remoteChanged && (
+                <p role="alert" className="text-decision">
+                  {t(
+                    'A newer snapshot was published elsewhere. Updating will replace it with the files on this device.',
+                  )}
+                </p>
+              )}
               {preview.skippedCount > 0 && (
                 <details>
                   <summary className="cursor-pointer">

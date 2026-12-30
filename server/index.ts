@@ -53,7 +53,7 @@ import { mountFileSyncRoutes } from './routes/file-sync.ts';
 import { localSharingEnabled, localSyncEnabled, wakeLocalSync } from './file-sync/events.ts';
 import { onCloudAccountChanged } from './cloud-upload/account-events.ts';
 import { LocalMockPublishTransport } from './publish/local-mock-transport.ts';
-import { ProjectPublishService } from './publish/service.ts';
+import { ProjectPublishService, publishMode } from './publish/service.ts';
 import { HostedPublishTransport } from './publish/transport.ts';
 import { mountPublishRoutes } from './routes/publish.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
@@ -176,9 +176,12 @@ function parsePublishDevFixture(): { origin: string; subject: string; token: str
   return { origin: url.origin, subject: parsed.subject.trim(), token: parsed.token.trim() };
 }
 
-const publishDevFixture = parsePublishDevFixture();
+const publishRuntime = publishMode();
+const publishDevFixture = publishRuntime === 'fixture' ? parsePublishDevFixture() : null;
+const publishLocalPreview = publishRuntime === 'hosted' && process.env.STASHBASE_PACKAGED !== '1' &&
+  process.env.STASHBASE_DEV_RUNTIME === '1' && process.env.STASHBASE_PUBLISH_BETA === '1';
 const publishMockTransport =
-  !publishDevFixture && process.env.STASHBASE_PUBLISH_MOCK === '1'
+  publishRuntime === 'mock'
     ? new LocalMockPublishTransport(
         path.join(appDataRoot(), 'publish', 'mock-cloud'),
         `http://127.0.0.1:${PORT}`,
@@ -195,13 +198,10 @@ const publishDevTransport = publishDevFixture
     })
   : undefined;
 const projectPublish = new ProjectPublishService({
-  enabled:
-    process.env.STASHBASE_PUBLISH_BETA === '1' ||
-    Boolean(publishMockTransport) ||
-    Boolean(publishDevTransport),
-  directory: path.join(appDataRoot(), 'publish'),
+  enabled: publishRuntime !== 'disabled',
+  directory: path.join(appDataRoot(), publishRuntime === 'mock' || publishRuntime === 'fixture' ? 'publish-' + publishRuntime : 'publish'),
   configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
-  ...(!publishMockTransport && !publishDevTransport && process.env.STASHBASE_PUBLISH_BETA === '1'
+  ...(publishLocalPreview
     ? { localPreviewOrigin: `http://127.0.0.1:${PORT}` }
     : {}),
   ...(publishDevTransport
@@ -421,7 +421,7 @@ app.use([
 // ----- mount routes -------------------------------------------------------
 mountFileSyncRoutes(app, localSync);
 const loadRendererIndexHtml =
-  publishMockTransport || process.env.STASHBASE_PUBLISH_BETA === '1'
+  publishMockTransport || publishLocalPreview
     ? async (): Promise<string | null> => {
       if (DEV_VITE) {
         try {

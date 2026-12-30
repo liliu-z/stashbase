@@ -36,6 +36,12 @@ const storeFileSchema = z.object({
 export type PublishedManifestEntry = z.infer<typeof manifestEntrySchema>;
 export type PublishTargetRecord = z.infer<typeof targetRecordSchema>;
 
+// A reused path or a directory moved into a different project is not an
+// authorization to update the original link.
+function sameProject(record: PublishTargetRecord, identity: Pick<RootIdentity, "canonical" | "physical">) {
+  return record.canonical === identity.canonical && record.physical === identity.physical;
+}
+
 export class PublishStore {
   private readonly filePath: string;
   private cache: PublishTargetRecord[] | null = null;
@@ -70,9 +76,7 @@ export class PublishStore {
     identity: Pick<RootIdentity, "canonical" | "physical">,
   ): PublishTargetRecord | undefined {
     return this.load().find(
-      (record) =>
-        record.account === account &&
-        (record.canonical === identity.canonical || record.physical === identity.physical),
+      (record) => record.account === account && sameProject(record, identity),
     );
   }
 
@@ -95,9 +99,7 @@ export class PublishStore {
       (existing) =>
         !(
           existing.account === record.account &&
-          (existing.canonical === record.canonical ||
-            existing.physical === record.physical ||
-            existing.publicationId === record.publicationId)
+          (sameProject(existing, record) || existing.publicationId === record.publicationId)
         ),
     );
     this.save([...remaining, record]);

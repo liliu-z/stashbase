@@ -92,6 +92,7 @@ export interface PublishPreviewView {
   skippedCount: number;
   skips: { path: string; reason: string }[];
   diff: PublishDiffCounts;
+  remoteChanged?: boolean | undefined;
   usage: PublishUsage;
   projectedUsage?: PublishUsage | undefined;
   exceeded?: PublishQuotaDimension[] | undefined;

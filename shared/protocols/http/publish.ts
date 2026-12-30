@@ -121,6 +121,7 @@ export const publishPreviewSchema = z.object({
   skippedCount: z.number().int().nonnegative(),
   skips: z.array(z.object({ path: z.string(), reason: z.string() })),
   diff: publishDiffCountsSchema,
+  remoteChanged: z.boolean().optional(),
   usage: publishUsageSchema,
   projectedUsage: publishUsageSchema.optional(),
   exceeded: z.array(publishQuotaDimensionSchema).optional(),

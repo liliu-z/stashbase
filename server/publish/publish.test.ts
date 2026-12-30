@@ -9,7 +9,7 @@ import express from "express";
 import { contentDigest } from "../cloud-upload/digest.ts";
 import type { PresignedBlobPut } from "../cloud-upload/hosted-client.ts";
 import { mountPublishRoutes } from "../routes/publish.ts";
-import { ProjectPublishService } from "./service.ts";
+import { ProjectPublishService, publishMode } from "./service.ts";
 import { LocalMockPublishTransport } from "./local-mock-transport.ts";
 import {
   HostedPublishTransport,
@@ -540,7 +540,7 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
             publication: {
               id: pubId,
               slug: "demo-site",
-              url: "https://stashbase.pub/p/demo-site",
+              url: "https://publish.stashbase.ai/p/demo-site",
               title: "Demo",
             },
           }),
@@ -585,7 +585,7 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
             publication: {
               id: pubId,
               slug: "demo-site",
-              url: "https://stashbase.pub/p/demo-site",
+              url: "https://publish.stashbase.ai/p/demo-site",
               title: "Demo",
               activeReleaseId: releaseId,
               activeReleaseNumber: 1,
@@ -615,7 +615,7 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
                   {
                     id: pubId,
                     slug: "demo-site",
-                    url: "https://stashbase.pub/p/demo-site",
+                    url: "https://publish.stashbase.ai/p/demo-site",
                     title: "Demo",
                     activeReleaseId: releaseId,
                     activeReleaseNumber: 1,
@@ -686,6 +686,7 @@ test("HostedPublishTransport exercises real loopback HTTP endpoints for create, 
     signal,
   );
   assert.equal(committed.release.id, releaseId);
+  assert.equal(committed.publication.url, "https://publish.stashbase.ai/p/demo-site");
 
   const listed = await transport.listPublications("user-1", signal);
   assert.equal(listed.publications.length, 1);
@@ -974,4 +975,124 @@ test("legacy publish.invalid cached URLs refresh from GET /v1/publications witho
     targets: Array<{ url: string }>;
   };
   assert.equal(persisted.targets[0]?.url, newPreviewUrl);
+});
+
+test("Publish is opt-in per release, independent from Sync and isolated from development transports", () => {
+  for (const sync of [undefined, "0", "1"]) {
+    const env = { STASHBASE_PACKAGED: "1", STASHBASE_SYNC_BETA: sync };
+    assert.equal(publishMode(env), "hosted");
+    assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_BETA: "1" }), "hosted");
+    for (const flag of ["0", "", "false", "invalid"]) {
+      assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_BETA: flag }), "disabled");
+    }
+    assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_MOCK: "1" }), "disabled");
+    assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_MOCK: "invalid" }), "disabled");
+    assert.equal(publishMode({ ...env, STASHBASE_PUBLISH_DEV_FIXTURE: "{}" }), "disabled");
+  }
+  const dev = { STASHBASE_DEV_RUNTIME: "1", STASHBASE_PUBLISH_MOCK: "1" };
+  assert.equal(publishMode(dev), "mock");
+  assert.equal(publishMode({ ...dev, STASHBASE_PUBLISH_BETA: "0" }), "disabled");
+  assert.equal(publishMode({ ...dev, STASHBASE_PACKAGED: "1" }), "disabled");
+  assert.equal(publishMode({ STASHBASE_DEV_VITE: "1", STASHBASE_PUBLISH_DEV_FIXTURE: "{}" }), "fixture");
+});
+
+test("Publish permits shrinking an over-limit shared account and charges growth against the live release", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-publish-shared-quota-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "project");
+  fs.mkdirSync(root);
+  const source = path.join(root, "a.md");
+  fs.writeFileSync(source, "1234");
+  const backend = new FakePublishBackend();
+  const service = new ProjectPublishService({
+    enabled: true,
+    directory: path.join(dir, "store"),
+    configuredRoots: () => [root],
+    transport: backend,
+    session: () => ({ userId: "user-1" }),
+  });
+  const first = await service.publish(root, (await service.preview(root)).previewId);
+  const current = backend.publications.get(first.publication.id)!;
+  // Another client expanded the active release, then the plan dropped below current usage.
+  current.activeReleaseId = randomUUID();
+  current.activeReleaseNumber++;
+  current.files.push({ path: "b.md", sha256: contentDigest(Buffer.from("x")), size: 1 });
+  const list = backend.listPublications.bind(backend);
+  backend.listPublications = async (account) => {
+    const remote = await list(account);
+    remote.usage.usedBytes = String(BigInt(remote.usage.usedBytes) + 10n);
+    remote.usage.limitBytes = "8";
+    remote.usage.fileCount = remote.usage.fileCount! + 2;
+    remote.usage.fileLimit = 2;
+    return remote;
+  };
+  const shrink = await service.preview(root);
+  assert.equal(shrink.remoteChanged, true);
+  assert.ok(shrink.projectedUsage);
+  assert.equal(shrink.projectedUsage.usedBytes, "14");
+  assert.equal(shrink.projectedUsage.fileCount, 3);
+  assert.equal(shrink.exceeded, undefined);
+  await service.publish(root, shrink.previewId);
+  fs.writeFileSync(path.join(root, "b.md"), "added");
+  assert.deepEqual((await service.preview(root)).exceeded, ["files", "bytes"]);
+});
+
+test("a delayed preview listing cannot detach a newer publication from its project", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-publish-stale-list-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "project");
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, "a.md"), "content");
+  const backend = new FakePublishBackend();
+  const service = new ProjectPublishService({
+    enabled: true, directory: path.join(dir, "store"), configuredRoots: () => [root],
+    transport: backend, session: () => ({ userId: "user-1" }),
+  });
+  const first = await service.preview(root);
+  const list = backend.listPublications.bind(backend);
+  backend.listPublications = async (account) => {
+    const before = await list(account);
+    await service.publish(root, first.previewId);
+    return before;
+  };
+  await assert.rejects(service.preview(root), { code: "scope-changed" });
+  assert.equal((await service.status(root)).target?.releaseNumber, 1);
+  assert.equal(backend.publications.size, 1);
+});
+
+test("a replacement directory never inherits an old link, which remains independently revocable", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-publish-replaced-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "project");
+  const moved = path.join(dir, "moved");
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, "a.md"), "original");
+  const backend = new FakePublishBackend();
+  const service = new ProjectPublishService({
+    enabled: true, directory: path.join(dir, "store"), configuredRoots: () => [root, moved],
+    transport: backend, session: () => ({ userId: "user-1" }),
+  });
+  const first = await service.publish(root, (await service.preview(root)).previewId);
+  const oldScope = await service.scope(root);
+  fs.renameSync(root, moved);
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, "a.md"), "different audience");
+  assert.equal((await service.status(root)).target, null);
+  assert.equal((await service.status(moved)).target, null);
+  assert.equal((await service.listPublications()).publications[0]?.boundRoot, undefined);
+  await assert.rejects(service.unpublishProject(root, oldScope), { code: "not-published" });
+  const preview = await service.preview(root);
+  assert.equal(preview.existingPublication, undefined);
+  const second = await service.publish(root, preview.previewId);
+  assert.notEqual(second.publication.id, first.publication.id);
+  const list = await service.listPublications();
+  assert.equal(list.publications.find((p) => p.id === first.publication.id)?.boundRoot, undefined);
+  assert.equal(list.publications.find((p) => p.id === second.publication.id)?.boundRoot, root);
+  assert.equal(backend.publications.get(first.publication.id)?.activeReleaseId, first.release.id);
+  fs.renameSync(root, path.join(dir, "replacement"));
+  fs.renameSync(moved, root);
+  assert.equal((await service.status(root)).target?.releaseId, first.release.id);
+  await service.unpublishById(second.publication.id, second.release.id);
+  assert.equal(backend.publications.size, 1);
+  assert.equal((await service.status(root)).target?.releaseId, first.release.id);
 });

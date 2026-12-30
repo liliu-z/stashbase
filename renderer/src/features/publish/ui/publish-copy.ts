@@ -5,6 +5,8 @@ const zh: Record<string, string> = {
   Publish: '发布',
   Published: '已发布',
   'Private preview': '私有预览',
+  'A newer snapshot was published elsewhere. Updating will replace it with the files on this device.':
+    '其他设备已发布新版本。继续更新将用本机文件替换该版本。',
   'Publish update': '发布更新',
   'Publish now': '立即发布',
   Publishing: '正在发布',
@@ -17,8 +19,8 @@ const zh: Record<string, string> = {
   'Open in browser': '在浏览器中打开',
   'Manage published': '管理已发布页面',
   'Published pages': '已发布页面',
-  'Published pages are read-only snapshots accessible to anyone with the link. Updating publishes a new version at the same link.':
-    '已发布页面是只读快照，任何持有链接的人都可以查看。发布更新后，原链接将自动展示最新版本。',
+  'Anyone with the public link can view and download a snapshot. Private previews stay private when updated.':
+    '任何持有公开链接的人都可以查看和下载快照。私有预览更新后仍仅本人可见。',
   'Anyone with the link can view and download this snapshot.':
     '任何持有链接的人都能查看并下载此快照。',
   'Only visible to your signed-in account.': '仅当前登录账号可见，不对外公开。',
