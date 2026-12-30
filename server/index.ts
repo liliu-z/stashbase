@@ -184,16 +184,15 @@ const publishDevTransport = publishDevFixture
       allowLoopback: true,
     })
   : undefined;
+const enableLocalPublishPreview =
+  !publishMockTransport &&
+  !publishDevTransport &&
+  process.env.STASHBASE_PUBLISH_LOCAL_PREVIEW === '1';
 const projectPublish = new ProjectPublishService({
-  enabled:
-    process.env.STASHBASE_PUBLISH_BETA === '1' ||
-    Boolean(publishMockTransport) ||
-    Boolean(publishDevTransport),
+  enabled: process.env.STASHBASE_PUBLISH_BETA !== '0',
   directory: path.join(appDataRoot(), 'publish'),
   configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
-  ...(!publishMockTransport && !publishDevTransport && process.env.STASHBASE_PUBLISH_BETA === '1'
-    ? { localPreviewOrigin: `http://127.0.0.1:${PORT}` }
-    : {}),
+  ...(enableLocalPublishPreview ? { localPreviewOrigin: `http://127.0.0.1:${PORT}` } : {}),
   ...(publishDevTransport
     ? {
         transport: publishDevTransport,
@@ -410,7 +409,7 @@ app.use([
 
 // ----- mount routes -------------------------------------------------------
 const loadRendererIndexHtml =
-  publishMockTransport || process.env.STASHBASE_PUBLISH_BETA === '1'
+  publishMockTransport || enableLocalPublishPreview
     ? async (): Promise<string | null> => {
       if (DEV_VITE) {
         try {

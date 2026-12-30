@@ -14,6 +14,7 @@ import {
 import { buildZipArchive } from "../publish/mock-viewer-zip.ts";
 import type { ProjectPublishService } from "../publish/service.ts";
 import { PublishError } from "../publish/transport.ts";
+import { telemetry } from "../telemetry.ts";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -84,6 +85,51 @@ function safeDownloadName(title: string, slug: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
   return `${cleaned || slug}.zip`;
+}
+
+const BLOCKED_PUBLISH_ERROR_CODES = new Set([
+  "auth",
+  "empty-project",
+  "publish-disabled",
+  "publish-in-progress",
+  "publish_quota_exceeded",
+  "publish_access_denied",
+]);
+
+function sanitizePublishErrorCode(code: string): string {
+  const cleaned = code.replace(/[^a-z0-9_-]/gi, "_").slice(0, 80);
+  return cleaned || "local-error";
+}
+
+function publishErrorOutcome(code: string): "cancelled" | "blocked" | "failed" {
+  if (code === "cancelled") return "cancelled";
+  if (BLOCKED_PUBLISH_ERROR_CODES.has(code)) return "blocked";
+  return "failed";
+}
+
+function recordPublishResult(
+  action: "preview" | "publish" | "update" | "unpublish" | "cancel",
+  outcome: "success" | "failed" | "cancelled" | "blocked",
+  startedAt: number,
+  extra: {
+    errorCode?: string;
+    fileCount?: number;
+    uploadFileCount?: number;
+    totalBytes?: number;
+    releaseNumber?: number;
+  } = {},
+): void {
+  telemetry.capture({
+    event: "project_publish_result",
+    action,
+    outcome,
+    elapsed_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+    ...(extra.errorCode ? { error_code: sanitizePublishErrorCode(extra.errorCode) } : {}),
+    ...(extra.fileCount !== undefined ? { file_count: extra.fileCount } : {}),
+    ...(extra.uploadFileCount !== undefined ? { upload_file_count: extra.uploadFileCount } : {}),
+    ...(extra.totalBytes !== undefined ? { total_bytes: extra.totalBytes } : {}),
+    ...(extra.releaseNumber !== undefined ? { release_number: extra.releaseNumber } : {}),
+  });
 }
 
 function sendPublishError(res: Response, action: string, error: unknown): void {
@@ -298,6 +344,7 @@ export function mountPublishRoutes(
       res.status(409).json({ code: "scope-changed" });
       return;
     }
+    const startedAt = performance.now();
     try {
       const input = parsed.data;
       if (input.action === "list") {
@@ -305,8 +352,13 @@ export function mountPublishRoutes(
         return;
       }
       await service.unpublishById(input.publicationId, input.expectedReleaseId);
+      recordPublishResult("unpublish", "success", startedAt);
       res.json({ ok: true });
     } catch (error) {
+      if (parsed.data.action === "unpublish") {
+        const code = error instanceof PublishError ? error.code : "local-error";
+        recordPublishResult("unpublish", publishErrorOutcome(code), startedAt, { errorCode: code });
+      }
       sendPublishError(res, `account:${parsed.data.action}`, error);
     }
   });
@@ -321,6 +373,7 @@ export function mountPublishRoutes(
     if (!root) return;
 
     const input = parsed.data;
+    const startedAt = performance.now();
     try {
       const currentScope = await service.scope(root);
       if (
@@ -328,6 +381,7 @@ export function mountPublishRoutes(
         input.action !== "cancel" &&
         (typeof req.body.scope !== "string" || req.body.scope !== currentScope)
       ) {
+        recordPublishResult(input.action, "failed", startedAt, { errorCode: "scope-changed" });
         res.status(409).json({ code: "scope-changed" });
         return;
       }
@@ -338,21 +392,55 @@ export function mountPublishRoutes(
           res.json({ ...status, accountGeneration: hostedAccountGeneration() ?? null });
           return;
         }
-        case "preview":
-          res.json(await service.preview(root));
+        case "preview": {
+          const preview = await service.preview(root);
+          recordPublishResult("preview", "success", startedAt, {
+            fileCount: preview.fileCount,
+            uploadFileCount: preview.uploadFileCount,
+            totalBytes: preview.totalBytes,
+          });
+          res.json(preview);
           return;
-        case "publish":
-          res.json(await service.publish(root, input.previewId, input.title));
+        }
+        case "publish": {
+          const result = await service.publish(root, input.previewId, input.title);
+          const storageBytes = Number(result.release.storageBytes);
+          recordPublishResult(
+            result.release.number > 1 ? "update" : "publish",
+            "success",
+            startedAt,
+            {
+              fileCount: result.release.fileCount,
+              ...(Number.isSafeInteger(storageBytes) && storageBytes >= 0
+                ? { totalBytes: storageBytes }
+                : {}),
+              releaseNumber: result.release.number,
+            },
+          );
+          res.json(result);
           return;
-        case "cancel":
-          res.json(await service.cancel(root));
+        }
+        case "cancel": {
+          const cancelled = await service.cancel(root);
+          if (cancelled.cancelled) {
+            recordPublishResult("cancel", "cancelled", startedAt);
+          }
+          res.json(cancelled);
           return;
+        }
         case "unpublish":
           await service.unpublishProject(root);
+          recordPublishResult("unpublish", "success", startedAt);
           res.json({ ok: true });
           return;
       }
     } catch (error) {
+      if (input.action !== "status") {
+        const code = error instanceof PublishError ? error.code : "local-error";
+        recordPublishResult(input.action, publishErrorOutcome(code), startedAt, {
+          errorCode: code,
+        });
+      }
       sendPublishError(res, input.action, error);
     }
   });

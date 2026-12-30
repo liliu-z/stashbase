@@ -274,6 +274,16 @@ const templateInteractionActionSchema = z.enum([
   'create_project_cancelled',
   'add_to_project_started',
 ]);
+const publishActionSurfaceSchema = z.enum(['titlebar', 'sidebar', 'dialog', 'settings']);
+const publishUiActionSchema = z.enum([
+  'dialog_opened',
+  'copy_link',
+  'open_browser',
+  'open_manage',
+  'sign_in_clicked',
+]);
+const publishResultActionSchema = z.enum(['preview', 'publish', 'update', 'unpublish', 'cancel']);
+const publishErrorCodeSchema = z.string().min(1).max(80).regex(/^[a-z0-9_-]+$/i);
 
 /** Strict field allowlist. The Node collection owner additionally redacts every
  * diagnostic; schema validation alone is not a privacy boundary. */
@@ -294,6 +304,23 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     surface: entrySurfaceSchema,
     action: templateInteractionActionSchema,
     template_id: templateIdSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('project_publish_action'),
+    surface: publishActionSurfaceSchema,
+    action: publishUiActionSchema,
+  }).strict(),
+  z.object({
+    event: z.literal('project_publish_result'),
+    ...correlation,
+    action: publishResultActionSchema,
+    outcome,
+    error_code: publishErrorCodeSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    file_count: nonNegInt.optional(),
+    upload_file_count: nonNegInt.optional(),
+    total_bytes: nonNegInt.optional(),
+    release_number: z.number().int().positive().optional(),
   }).strict(),
   z.object({
     event: z.literal('account_sign_in_prompt'),
@@ -599,7 +626,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'project_entry_action', 'template_interaction', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'project_entry_action', 'template_interaction', 'project_publish_action', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && (value.event !== 'template_interaction'
     || (value.action === 'browse_opened' ? value.template_id === undefined : value.template_id !== undefined))

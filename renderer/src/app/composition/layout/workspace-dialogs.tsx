@@ -90,7 +90,21 @@ export function WorkspaceDialogs({
                   <PublishedSettingsPanel
                     api={publishApi}
                     generation={accountGeneration}
-                    onOpenExternal={(href) => void dependencies.documents.openExternal(href)}
+                    onCopyLink={() =>
+                      dependencies.recordUsage({
+                        event: 'project_publish_action',
+                        surface: 'settings',
+                        action: 'copy_link',
+                      })
+                    }
+                    onOpenExternal={(href) => {
+                      dependencies.recordUsage({
+                        event: 'project_publish_action',
+                        surface: 'settings',
+                        action: 'open_browser',
+                      });
+                      void dependencies.documents.openExternal(href);
+                    }}
                     onRefresh={() => {
                       void queryClient.invalidateQueries({ queryKey: ['publish'] });
                     }}

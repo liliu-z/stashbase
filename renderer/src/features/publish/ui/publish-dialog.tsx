@@ -42,6 +42,7 @@ export interface PublishDialogProps {
   status: PublishStatusView;
   signedIn: boolean;
   hasDirtyDrafts(): boolean;
+  onCopyLink?: (() => void) | undefined;
   onFlushDrafts(): Promise<boolean>;
   onRefresh(checkChanges?: boolean): void;
   onOpenExternal(href: string): void;
@@ -64,6 +65,7 @@ function PublishDialogContent({
   status,
   signedIn,
   hasDirtyDrafts,
+  onCopyLink,
   onFlushDrafts,
   onRefresh,
   onOpenExternal,
@@ -221,6 +223,7 @@ function PublishDialogContent({
   const copyLink = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
+      onCopyLink?.();
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {

@@ -299,6 +299,24 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
       { event: 'template_interaction', surface: 'sidebar', action: 'browse_opened', outcome: undefined, template_id: undefined },
       { event: 'template_interaction', surface: 'welcome', action: 'template_opened', outcome: undefined, template_id: 'paper-wiki' },
     ]);
+
+    // Publish UI interactions are renderer-allowlisted without paths/URLs; host publish outcomes stay host-only.
+    assert.equal((await post('/events', envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', url: 'https://publish.stashbase.ai/p/abc' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_publish_result', action: 'publish', outcome: 'success' }))).status, 400);
+    const publishDialogOpen = envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened' });
+    assert.deepEqual(await (await post('/events', publishDialogOpen)).json(), { status: 'accepted' });
+    f.service.capture({ event: 'project_publish_result', action: 'publish', outcome: 'success', elapsed_ms: 420, file_count: 5, total_bytes: 12000, release_number: 1 });
+    await f.service.flush();
+    assert.deepEqual(f.sent.slice(-2).map((item) => ({
+      event: item.body.event,
+      surface: item.body.properties.surface,
+      action: item.body.properties.action,
+      outcome: item.body.properties.outcome,
+      release_number: item.body.properties.release_number,
+    })), [
+      { event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', outcome: undefined, release_number: undefined },
+      { event: 'project_publish_result', surface: undefined, action: 'publish', outcome: 'success', release_number: 1 },
+    ]);
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);
     assert.equal(f.config().telemetry?.enabled, false);

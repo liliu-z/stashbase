@@ -93,17 +93,51 @@ export function useProjectPublish(
       description,
       tooltip,
       state,
-      open: () => setOpen(true),
+      open: (surface = 'titlebar') => {
+        dependencies.recordUsage({
+          event: 'project_publish_action',
+          surface,
+          action: 'dialog_opened',
+        });
+        setOpen(true);
+      },
     },
     dialogProps: {
       open,
       onOpenChange: setOpen,
       api,
       hasDirtyDrafts: () => Boolean(documents?.hasUnsavedEdits?.()),
+      onCopyLink: () =>
+        dependencies.recordUsage({
+          event: 'project_publish_action',
+          surface: 'dialog',
+          action: 'copy_link',
+        }),
       onFlushDrafts: () => documents?.flush() ?? Promise.resolve(true),
-      onOpenAccount: () => settings.openSettings('account'),
-      onOpenExternal: (href) => void dependencies.documents.openExternal(href),
-      onOpenManage: () => settings.openSettings('publish'),
+      onOpenAccount: () => {
+        dependencies.recordUsage({
+          event: 'project_publish_action',
+          surface: 'dialog',
+          action: 'sign_in_clicked',
+        });
+        settings.openSettings('account');
+      },
+      onOpenExternal: (href) => {
+        dependencies.recordUsage({
+          event: 'project_publish_action',
+          surface: 'dialog',
+          action: 'open_browser',
+        });
+        void dependencies.documents.openExternal(href);
+      },
+      onOpenManage: () => {
+        dependencies.recordUsage({
+          event: 'project_publish_action',
+          surface: 'dialog',
+          action: 'open_manage',
+        });
+        settings.openSettings('publish');
+      },
       onRefresh: handleRefresh,
       root,
       signedIn: Boolean(account?.signedIn || status.data.account),
