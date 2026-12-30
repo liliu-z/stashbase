@@ -71,6 +71,8 @@ const fallbackMediaTranscriptApi: MediaTranscriptPort = {
 export interface DocumentWorkspaceProps {
   /** False while Chat mode or the New tab page covers the retained documents. */
   active?: boolean;
+  /** Suppress the cross-project read-only banner when the entire workspace is read-only. */
+  hideReadOnlyBanner?: boolean | undefined;
   recordUsage?: ((event: DocumentUsageEvent) => void) | undefined;
   onInputActivity?: SubscribeDocumentInput | undefined;
   assetApi: DocumentAssetPort;
@@ -111,6 +113,7 @@ export interface DocumentWorkspaceProps {
 
 export function DocumentWorkspace({
   active = true,
+  hideReadOnlyBanner = false,
   assetApi,
   docxPreviewApi,
   exportApi,
@@ -186,7 +189,11 @@ export function DocumentWorkspace({
         key={tab.id}
         role="region"
       >
-        <DocumentHeaderSlotProvider container={headerActions} isFront={!hidden}>
+        <DocumentHeaderSlotProvider
+          container={headerActions}
+          hideReadOnlyBanner={hideReadOnlyBanner}
+          isFront={!hidden}
+        >
           <DocumentReadingSurface
             onInputActivity={onInputActivity}
             runtime={document}

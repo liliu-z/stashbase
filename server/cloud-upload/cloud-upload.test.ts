@@ -18,6 +18,22 @@ import {
 import { pathDisposition, placeholderTarget, wirePath } from "./policy.ts";
 import { identifyRootAsync } from "./root-identity.ts";
 
+test("Publish excludes Sync recovery copies without suppressing private synchronization", () => {
+  for (const relative of [
+    "docs/draft (conflict 2026-12-30 MacBook_2 3).md",
+    "draft (restored deadbeef)",
+    "notes (mobile conflict abc).txt",
+    "Recovered Sync file 1234567890abcdef1234567890abcdef.bin",
+    "draft (restored deadbeef)/notes.md",
+  ]) {
+    assert.equal(pathDisposition(relative, "sync"), "eligible", relative);
+    assert.equal(pathDisposition(relative, "publish"), "excluded", relative);
+    assert.throws(() => wirePath(relative, "publish"), /Ineligible Publish path/);
+  }
+  assert.equal(pathDisposition("draft (restored deadbeef)/.shortcuts.json", "publish"), "excluded");
+  assert.equal(pathDisposition("draft (restored by author).md", "publish"), "eligible");
+});
+
 test("cloud-upload policy allows publish instructions/shortcuts while keeping sync dotfiles excluded", () => {
   for (const profile of ["sync", "publish"] as const) {
     assert.equal(pathDisposition("AGENTS.md", profile), "eligible");

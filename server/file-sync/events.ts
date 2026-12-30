@@ -15,8 +15,24 @@ interface Listener {
 }
 
 let listener: Listener | undefined;
+// Setup reviews can exist before a registry is created. Invalidate unbound
+// handles on removal without persisting local-only paths or changing the
+// durable review fingerprint used for retries after restart.
+let setupEpoch = 0;
+export function localSyncSetupEpoch(): number {
+  return setupEpoch;
+}
+// Private Sync is available by default. Existing beta-only capabilities
+// still require an explicit opt-in, even if SHARE_BETA is set on its own.
 export function localSyncEnabled(): boolean {
+  const flag = process.env.STASHBASE_SYNC_BETA;
+  return flag === undefined || flag === "1";
+}
+export function localSyncBetaEnabled(): boolean {
   return process.env.STASHBASE_SYNC_BETA === "1";
+}
+export function localSharingEnabled(): boolean {
+  return localSyncBetaEnabled() && process.env.STASHBASE_SHARE_BETA === "1";
 }
 export function hasLocalSyncListener(): boolean {
   return listener !== undefined;
@@ -58,6 +74,7 @@ export function beginLocalSyncChange(root: string | null): Publish {
 }
 
 export function localSyncProjectRemoved(root: string): void {
+  setupEpoch++;
   safely(() => listener?.removed(root));
 }
 export function wakeLocalSync(root?: string): void {

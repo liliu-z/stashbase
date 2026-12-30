@@ -97,6 +97,7 @@ export const syncSummariesSchema = z.object({
   })),
 });
 export const syncStatusSchema = z.object({
+  agentReadsAvailable: z.boolean().optional(),
   clientVersion: z.string().optional(),
   available: z.boolean(),
   sharingAvailable: z.boolean().optional(),

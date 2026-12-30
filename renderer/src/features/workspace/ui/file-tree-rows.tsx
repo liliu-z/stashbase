@@ -163,6 +163,7 @@ export interface FileTreeRowProps {
   onRename(row: TreeRow, caretOffset?: number): void;
   /** This row's menu is open, so its "…" stays showing. */
   menuOpen: boolean;
+  readOnly?: boolean | undefined;
   registerRow(path: string, element: HTMLButtonElement | null): void;
   revealLabel: string;
   row: TreeRow;
@@ -184,6 +185,7 @@ export const FileTreeRow = memo(function FileTreeRow({
   onOpenMenu,
   onRename,
   menuOpen,
+  readOnly = false,
   registerRow,
   revealLabel,
   row,
@@ -191,10 +193,10 @@ export const FileTreeRow = memo(function FileTreeRow({
   tabStop,
 }: FileTreeRowProps) {
   const restricted = rowIsRestricted(row);
-  const editable = !restricted;
+  const editable = !restricted && !readOnly;
   // Any editable entry can move. Every ordinary file can also be explicitly
   // attached to Chat; its runtime decides how to read it.
-  const draggable = !restricted;
+  const draggable = !restricted && !readOnly;
   const trailingIcon = restricted ? ExternalLink : marker ? MARKER_ICONS[marker.kind] : undefined;
   const element = useRef<HTMLButtonElement | null>(null);
   const menuButton = useRef<HTMLButtonElement | null>(null);
@@ -229,12 +231,14 @@ export const FileTreeRow = memo(function FileTreeRow({
   // A double click keeps a file's document open; on a folder it starts the
   // rename, which a file still reaches through F2 and the menu.
   const onDoubleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!editable) return;
-    event.preventDefault();
+    if (restricted) return;
     if (row.node.type === 'file') {
+      event.preventDefault();
       onKeep(row);
       return;
     }
+    if (!editable) return;
+    event.preventDefault();
     const target = event.target instanceof HTMLElement ? event.target : event.currentTarget;
     onRename(row, caretOffsetAtPoint(target, event.clientX, event.clientY));
   };
@@ -272,15 +276,16 @@ export const FileTreeRow = memo(function FileTreeRow({
           // glyph widens its gutter to clear it, the reservation a sidebar
           // row makes for its revealed action; a trailing glyph gives up its
           // place instead, so the label never moves.
-          trailingIcon === undefined
-            ? cn(
-                'transition-[padding] duration-fast group-hover/tree-row:pr-[34px] group-has-[:focus-visible]/tree-row:pr-[34px]',
-                menuOpen && 'pr-[34px]',
-              )
-            : cn(
-                '[&_svg:last-of-type]:transition-opacity [&_svg:last-of-type]:duration-fast group-hover/tree-row:[&_svg:last-of-type]:opacity-0 group-has-[:focus-visible]/tree-row:[&_svg:last-of-type]:opacity-0',
-                menuOpen && '[&_svg:last-of-type]:opacity-0',
-              ),
+          !readOnly &&
+            (trailingIcon === undefined
+              ? cn(
+                  'transition-[padding] duration-fast group-hover/tree-row:pr-[34px] group-has-[:focus-visible]/tree-row:pr-[34px]',
+                  menuOpen && 'pr-[34px]',
+                )
+              : cn(
+                  '[&_svg:last-of-type]:transition-opacity [&_svg:last-of-type]:duration-fast group-hover/tree-row:[&_svg:last-of-type]:opacity-0 group-has-[:focus-visible]/tree-row:[&_svg:last-of-type]:opacity-0',
+                  menuOpen && '[&_svg:last-of-type]:opacity-0',
+                )),
           // The reveal glyph on a restricted row is a trailing control, not a
           // status: the row already says what it is by carrying a folder glyph
           // where a browsable folder carries its chevron, so it stands only on
@@ -310,7 +315,10 @@ export const FileTreeRow = memo(function FileTreeRow({
         onKeyDown={(event) => {
           // The keys a context menu is asked for with, answered here on every
           // platform rather than only where the browser maps them to one.
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          if (
+            !readOnly &&
+            (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+          ) {
             event.preventDefault();
             onOpenMenu(row, menuButton.current ?? event.currentTarget);
             return;
@@ -333,28 +341,30 @@ export const FileTreeRow = memo(function FileTreeRow({
        *  and the tab order; the row's menu key is its keyboard way in. It
        *  carries the row's path, so a right click on it opens that row's menu
        *  too. */}
-      <SidebarMenuAction
-        aria-hidden="true"
-        className={cn(
-          'opacity-0 group-hover/tree-row:opacity-100 group-has-[:focus-visible]/tree-row:opacity-100',
-          menuOpen && 'opacity-100',
-        )}
-        data-path={row.node.path}
-        onClick={(event) => {
-          if (menuWasOpen.current) return;
-          // Focus goes to the row first, so closing the menu returns it there.
-          element.current?.focus();
-          onOpenMenu(row, event.currentTarget);
-        }}
-        onMouseDown={(event) => event.preventDefault()}
-        onPointerDown={() => {
-          menuWasOpen.current = menuOpen;
-        }}
-        ref={menuButton}
-        tabIndex={-1}
-      >
-        <MoreHorizontal aria-hidden="true" />
-      </SidebarMenuAction>
+      {!readOnly && (
+        <SidebarMenuAction
+          aria-hidden="true"
+          className={cn(
+            'opacity-0 group-hover/tree-row:opacity-100 group-has-[:focus-visible]/tree-row:opacity-100',
+            menuOpen && 'opacity-100',
+          )}
+          data-path={row.node.path}
+          onClick={(event) => {
+            if (menuWasOpen.current) return;
+            // Focus goes to the row first, so closing the menu returns it there.
+            element.current?.focus();
+            onOpenMenu(row, event.currentTarget);
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerDown={() => {
+            menuWasOpen.current = menuOpen;
+          }}
+          ref={menuButton}
+          tabIndex={-1}
+        >
+          <MoreHorizontal aria-hidden="true" />
+        </SidebarMenuAction>
+      )}
     </div>
   );
 });

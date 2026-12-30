@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { filesystemPath } from "../filesystem-path.ts";
-import { localSyncEnabled } from "./events.ts";
+import { localSyncBetaEnabled } from "./events.ts";
 
 interface Reference {
   root: string;
@@ -35,9 +35,9 @@ export async function resolveCloudAgentReferences(
   turn: string,
   signal: AbortSignal,
 ): Promise<Buffer> {
-  // With Sync off, marker examples are ordinary chat text. An explicitly
-  // enabled service may also issue references without the desktop flag.
-  if (!references.size && !localSyncEnabled()) return body;
+  // Private Sync alone must not reinterpret marker examples in ordinary chats.
+  // An explicitly enabled service may issue references without the desktop flag.
+  if (!references.size && !localSyncBetaEnabled()) return body;
   if (!body.includes("stashbase-sync-context")) return body;
   const payload = JSON.parse(body.toString("utf8")) as {
     messages?: { role?: string; content?: unknown }[];

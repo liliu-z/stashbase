@@ -1,6 +1,7 @@
 /** Failure-isolated server shutdown ladder. Every owner gets a cleanup attempt. */
 export interface ShutdownCleanupOptions {
   closeSpeech?(): Promise<void>;
+  closePublish?(): void;
   closeLocalSync?(): Promise<void>;
   closeMcp(): Promise<void>;
   cancelAgentInstalls(): Promise<string[]>;
@@ -9,10 +10,12 @@ export interface ShutdownCleanupOptions {
   closeStateDb(): void;
   onCancelled?(paths: string[]): void;
   onAgentInstallsCancelled?(ids: string[]): void;
-  onError(step: 'local-sync' | 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'conversions' | 'state-db', error: unknown): void;
+  onError(step: 'publish' | 'local-sync' | 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'conversions' | 'state-db', error: unknown): void;
 }
 
 export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promise<void> {
+  try { options.closePublish?.(); }
+  catch (err: unknown) { options.onError('publish', err); }
   try { await options.closeLocalSync?.(); }
   catch (err: unknown) { options.onError('local-sync', err); }
   try { await options.closeSpeech?.(); }

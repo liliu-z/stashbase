@@ -22,6 +22,7 @@ import {
 import { documentEncodingLabel } from '@/features/documents/domain/document-format';
 import type { DocumentRevision } from '@/features/documents/domain/revision';
 import { useDocumentSource } from '@/features/documents/hooks/use-document-source';
+import { useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
 import { NoticeStrip } from '@/shared/ui/notice';
 
 import { DocumentPending } from './status';
@@ -120,6 +121,7 @@ export function TextSurface({
     revision,
     source,
   } = useDocumentSource(runtime, sourceApi, active);
+  const { hideReadOnlyBanner } = useDocumentHeaderSlot();
   // An older non-UTF-8 export is shown decoded but never saved, so it can't be re-encoded.
   const legacyEncoding = source.data?.encoding;
   const access: DocumentAccess = legacyEncoding ? 'read-only' : runtimeAccess;
@@ -141,7 +143,7 @@ export function TextSurface({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-document-access={access}>
-      {access === 'read-only' && (
+      {access === 'read-only' && (!hideReadOnlyBanner || Boolean(legacyEncoding)) && (
         <NoticeStrip className="text-muted-foreground">
           <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.5} />
           {legacyEncoding

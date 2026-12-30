@@ -9,6 +9,13 @@ const excluded = new Set([...INDEX_EXCLUDED_DIRS].map((name) => name.toLowerCase
 excluded.add("thumbs.db");
 const deviceName = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/i;
 
+// Sync may carry generated recovery copies privately. Keep them out of public snapshots and Share.
+const recoverySuffix = /(?: \(conflict \d{4}-\d{2}-\d{2} [A-Za-z0-9_-]+(?: \d+)?\)| \(restored [0-9a-f]{8}\)| \(mobile conflict [0-9a-f]{1,8}\))(?:\.[^/]*)?$/i;
+const recoveredName = /^Recovered Sync file [0-9a-f]{32}(?:\.[^/]*)?$/i;
+export function isRecoveryName(part: string): boolean {
+  return recoverySuffix.test(part) || recoveredName.test(part);
+}
+
 export type CloudUploadProfile = "sync" | "publish";
 export type PathDisposition = "eligible" | "excluded" | "nonportable" | "placeholder";
 
@@ -44,6 +51,7 @@ export function pathDisposition(
   if (
     segments.some(
       (part, index) =>
+        (profile === "publish" && isRecoveryName(part)) ||
         (part.startsWith(".") && !(allowShortcutsFile && index === segments.length - 1)) ||
         part.toLowerCase().endsWith(".nosync") ||
         excluded.has(part.toLowerCase()),

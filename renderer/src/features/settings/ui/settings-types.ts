@@ -17,6 +17,7 @@ import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
 const SETTINGS_SECTION_IDS = [
   'account',
   'sync',
+  'publish',
   'editor',
   'agents',
   'notifications',
@@ -49,6 +50,7 @@ export interface SettingsProps {
         onAgentReference?: ((root: string, reference: string, path: string) => boolean) | undefined;
       }
     | undefined;
+  publishSection?: { label: string; content: ReactNode } | undefined;
   voiceModelApi?: VoiceModelPort | undefined;
   /** Optional app-composed development surfaces; absent in production. */
   revisionPreview?: ReactNode;

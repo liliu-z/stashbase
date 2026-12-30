@@ -33,6 +33,7 @@ Map your change via [ARCHITECTURE.md](ARCHITECTURE.md#module-navigation-map), th
 | Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/server-host.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke`, `pnpm test:updates`, `pnpm check:host-architecture` |
 | Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts`, `server/import-publication.ts` | `pnpm test:server`, `pnpm check:host-architecture` |
 | Local Sync persistence | `server/file-sync/`, project path locks, source and account lifecycle | `pnpm test:sync-local`, `pnpm test:server`, `pnpm check:host-architecture` |
+| Publish snapshots | `server/cloud-upload/`, `server/publish/`, project controls and account changes | `pnpm test:publish`, `pnpm test:renderer src/features/publish`, `pnpm check:host-architecture` |
 | Preparation, discovery, retrieval | `shared/file-formats.ts`, `server/format.ts`, `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python`, `pnpm check:host-architecture` |
 | Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts`, `server/pi-agent.ts`, `server/pi-history.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:pi:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
 | Settings, account, MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server`, `pnpm test:mcp` |
@@ -71,6 +72,11 @@ node --import tsx --import ./server/__tests__/isolated-home.ts --test server/tex
 # redacted diagnostics with pnpm test:renderer src/features/settings/ui/share-owner-panel.test.tsx.
 # Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
 pnpm test:sync-local
+
+# Default Sync entry, explicit project approval, local-only saves and account changes.
+# Check Publish independently with Sync disabled and with both controls available.
+# Private recovery copies must not enter a public snapshot. Test only synthetic projects.
+pnpm test:publish
 
 # Chat formulas, Agent-written Markdown and copy/paste into Documents
 pnpm test:renderer src/app/composition/layout/math-workflow.test.tsx

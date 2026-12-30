@@ -102,10 +102,12 @@ describe('project sidebar', () => {
     const current = vi.fn();
     const other = vi.fn();
     const resume = vi.fn();
+    const publish = vi.fn();
     const entry = projectEntry();
     renderProject({
       api: { load: vi.fn(async () => activeProject) },
       entry,
+      projectPublish: { label: 'Publish', tooltip: 'Publish', state: 'idle', open: publish },
       projectSync: new Map([
         [
           RESEARCH.path,
@@ -134,8 +136,23 @@ describe('project sidebar', () => {
     });
     const user = userEvent.setup();
     const trigger = await screen.findByRole('button', { name: 'Switch project: Research' });
-    return { current, other, resume, entry, user, trigger };
+    return { current, other, resume, publish, entry, user, trigger };
   }
+
+  it('keeps public publishing separate from private Sync and other project actions', async () => {
+    const { current, other, publish, trigger, user } = await renderSyncSwitcher();
+    await user.click(trigger);
+    await user.click(await screen.findByRole('menuitem', { name: 'Publish' }));
+    expect(publish).toHaveBeenCalledOnce();
+    expect(current).not.toHaveBeenCalled();
+    await user.click(trigger);
+    fireEvent.contextMenu(await screen.findByRole('menuitemradio', { name: /notes/i }));
+    await screen.findByRole('menuitem', { name: 'Resume Sync' });
+    expect(screen.queryByRole('menuitem', { name: 'Publish' })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: 'Sync settings' }));
+    expect(other).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+  });
 
   it('opens Sync controls without changing the normal project switch action', async () => {
     const { current, other, entry, user, trigger } = await renderSyncSwitcher();

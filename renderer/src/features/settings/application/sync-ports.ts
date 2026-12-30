@@ -78,6 +78,7 @@ export interface SyncPreview {
 type DeleteReview = { paths: { path: string; expectedVersion: string }[]; baselineCount: number };
 type RecoveryReview = { path: string; digest: string }[];
 export interface SyncStatusView {
+  agentReadsAvailable?: boolean | undefined;
   clientVersion?: string | undefined;
   sharingAvailable?: boolean | undefined;
   available: boolean;

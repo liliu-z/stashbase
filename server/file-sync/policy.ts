@@ -1,6 +1,6 @@
 import { fileCapabilitiesForPath } from "../../shared/file-formats.ts";
 import { SHARE_CANDIDATE_SAMPLE_SIZE, SHARE_MAX_TEXT_BYTES, type ShareCandidates } from "../../shared/protocols/http/file-sync-share.ts";
-import { pathDisposition, wirePath } from "../cloud-upload/policy.ts";
+import { isRecoveryName, pathDisposition, wirePath } from "../cloud-upload/policy.ts";
 
 export {
   MAX_CLOUD_UPLOAD_FILE_BYTES as MAX_SYNC_FILE_BYTES,
@@ -12,15 +12,13 @@ export {
 // Scope v1 potential exposure for local review only. The cloud decides the
 // exact included inventory. Keep name rules aligned with its share-policy.ts.
 const shareInstruction = /^(?:agents(?:\.override)?|claude(?:\.local)?|context|gemini|skill)\.md$/i;
-const shareRecovery = /(?: \(conflict \d{4}-\d{2}-\d{2} [A-Za-z0-9_-]+(?: \d+)?\)| \(restored [0-9a-f]{8}\)| \(mobile conflict [0-9a-f]{1,8}\))(?:\.[^/]*)?$/i;
-const shareRecovered = /^Recovered Sync file [0-9a-f]{32}(?:\.[^/]*)?$/i;
 
 export function addPotentialShareCandidate(view: ShareCandidates, path: string, size: number): boolean {
   const format = fileCapabilitiesForPath(path)?.id;
   if ((format !== "markdown" && format !== "plain-text") ||
     !Number.isSafeInteger(size) || size < 0 || size > SHARE_MAX_TEXT_BYTES ||
     pathDisposition(path) !== "eligible" ||
-    path.split("/").some((part) => shareInstruction.test(part) || shareRecovery.test(part) || shareRecovered.test(part)))
+    path.split("/").some((part) => shareInstruction.test(part) || isRecoveryName(part)))
     return false;
   view.count++;
   if (view.paths.length < SHARE_CANDIDATE_SAMPLE_SIZE) view.paths.push(path);

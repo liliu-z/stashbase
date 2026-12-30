@@ -4,6 +4,7 @@ import {
   Bell,
   Cloud,
   Bot,
+  Globe,
   Type,
   UserRound,
   Settings as SettingsIcon,
@@ -30,6 +31,7 @@ import { SyncPublishedPanel } from './sync-published-panel';
 export default function ManagedSettings({
   notifications,
   sync,
+  publishSection,
   agentRuntimeApi,
   appearanceApi,
   mcpAccessApi,
@@ -143,6 +145,17 @@ export default function ManagedSettings({
                   </p>
                 </SettingsPane>
               ),
+          },
+        ] as SettingsSectionDef[])
+      : []),
+    ...(publishSection
+      ? ([
+          {
+            available: true,
+            icon: Globe,
+            id: 'publish',
+            label: publishSection.label,
+            render: () => publishSection.content,
           },
         ] as SettingsSectionDef[])
       : []),

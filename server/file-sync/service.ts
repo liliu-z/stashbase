@@ -24,6 +24,7 @@ import { discover, readStableSnapshot } from "./discovery.ts";
 import { wirePath, copyPath, addPotentialShareCandidate } from "./policy.ts";
 import { RemoteSyncError, type QuotaDimension } from "./protocol.ts";
 import { createCloudAgentReference } from "./agent-reference.ts";
+import { localSyncSetupEpoch } from "./events.ts";
 import { withProjectPathLock } from "../project-path-lock.ts";
 import { writeFileAtomicAsync } from "../atomic-write.ts";
 import { noteTreeChanged } from "../watcher.ts";
@@ -64,6 +65,7 @@ function quotaRefusal(usage: HostedUsage, count: number, bytes: number, exceeded
     projection ?? quotaProjectionSchema.parse(projectUsage(usage, 1, count, bytes)));
 }
 interface PublicationReview {
+  setupEpoch: number;
   account: string;
   epoch: string;
   identity: RootIdentity;
@@ -362,7 +364,7 @@ export class FileSyncService {
   }
   private scopeFor(root: string, epoch: string, binding?: Binding) {
     const project = createHash("sha256").update(filesystemPath.absolute(root)).digest("hex");
-    return epoch + ":" + project + ":" + (binding ? binding.id + ":" + binding.generation : "none");
+    return epoch + ":" + project + ":" + (binding ? binding.id + ":" + binding.generation : "none:" + localSyncSetupEpoch());
   }
   scope(root: string) {
     if (!this.options.enabled || this.unavailable) return undefined;
@@ -598,6 +600,7 @@ export class FileSyncService {
     return { count, bytes, skippedCount, skips, shareCandidates, evidence, files, complete, observations };
   }
   private async scanPublication(owner: string, epoch: string, root: string, trackObservations = false) {
+    const setupEpoch = localSyncSetupEpoch();
     this.exactRoot(root);
     const identity = await identifyRootAsync(root);
     this.publicationCheck(owner, epoch, identity);
@@ -614,7 +617,7 @@ export class FileSyncService {
     const scope = await inspectProjectScopeAsync(previewBinding, this.store?.bindings() ?? [], this.options.configuredRoots());
     const check = () => {
       this.publicationCheck(owner, epoch, identity);
-      if (removed !== removalFence() || scope.inputs !== scopeInputs(previewBinding, this.store?.bindings() ?? [], this.options.configuredRoots()))
+      if (setupEpoch !== localSyncSetupEpoch() || removed !== removalFence() || scope.inputs !== scopeInputs(previewBinding, this.store?.bindings() ?? [], this.options.configuredRoots()))
         throw new RemoteSyncError("scope-changed");
     };
     check();
@@ -629,7 +632,7 @@ export class FileSyncService {
     };
     await verifyScope();
     const review = createHash("sha256").update(JSON.stringify([identity, scope.nested, removed, evidence.sort()])).digest("hex");
-    return { identity, review, count, bytes, skips, skippedCount, shareCandidates: complete ? shareCandidates : undefined, check, verifyScope, observations };
+    return { setupEpoch, identity, review, count, bytes, skips, skippedCount, shareCandidates: complete ? shareCandidates : undefined, check, verifyScope, observations };
   }
   private publishedRows(owner: string, projects: HostedProject[]) {
     const rows = this.store?.bindings().filter((binding) => binding.account === owner) ?? [];
@@ -661,7 +664,7 @@ export class FileSyncService {
     if (this.activePreviews.has(root)) throw new Error("Preview already in progress");
     this.activePreviews.add(root);
     try {
-      const { identity, review, count, bytes, skippedCount, skips, shareCandidates, verifyScope } = await this.scanPublication(owner, epoch, root);
+      const { setupEpoch, identity, review, count, bytes, skippedCount, skips, shareCandidates, verifyScope } = await this.scanPublication(owner, epoch, root);
       const signal = AbortSignal.timeout(30_000);
       const [usage, projects] = await Promise.all([this.transport.usage(owner, signal), this.transport.listProjects(owner, signal)]);
       await verifyScope();
@@ -673,7 +676,7 @@ export class FileSyncService {
       const previewId = randomUUID();
       for (const [id, prior] of this.previews)
         if (prior.expires < Date.now() || prior.identity.root === root) this.previews.delete(id);
-      this.previews.set(previewId, { account: owner, epoch, identity, review, usage,
+      this.previews.set(previewId, { setupEpoch, account: owner, epoch, identity, review, usage,
         projects: projects.projects.map((row) => row.id), ...(pending ? { pendingId: pending.operationId } : {}), expires: Date.now() + REVIEW_TTL });
       const connectProjectedUsage = Object.fromEntries(projects.projects.filter((project) => count === 0 || project.fileCount === 0)
         .map((project) => [project.id, projectUsage(usage, 0, count, bytes)]));
@@ -686,7 +689,7 @@ export class FileSyncService {
     const owner = this.owner(), epoch = syncAccountEpoch();
     this.exactRoot(root);
     const preview = this.previews.get(previewId);
-    if (!preview || preview.account !== owner || preview.epoch !== epoch || preview.identity.root !== root ||
+    if (!preview || preview.setupEpoch !== localSyncSetupEpoch() || preview.account !== owner || preview.epoch !== epoch || preview.identity.root !== root ||
       preview.expires < Date.now() || this.activePreviews.has(root)) throw new RemoteSyncError("preview-expired");
     this.activePreviews.add(root);
     this.previews.delete(previewId);

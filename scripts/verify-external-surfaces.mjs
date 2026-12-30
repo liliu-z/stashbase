@@ -279,6 +279,12 @@ function checkOfflineContracts(pkg) {
     share.includes('stashbase\\.ai') && share.includes('shareLinkSchema');
   results.push(checkResult('share-owner-transport', shareContract ? 'pass' : 'fail',
     shareContract ? 'Authenticated owner route family and fragment link validation present' : 'Share owner transport or link validation drifted'));
+  const publish = fs.readFileSync(path.resolve('server/publish/transport.ts'), 'utf8');
+  const requiredPublishRoutes = ['/v1/publications', '/uploads', '/releases', '/unpublish'];
+  const publishContract = cloudClient.includes('STASHBASE_API_URL') && requiredPublishRoutes.every(route=>publish.includes(route));
+  results.push(checkResult('publish-transport',publishContract?'pass':'fail',
+    publishContract?'Fixed hosted origin and v1/publications route family present; authenticated acceptance is local':'Publish hosted transport route inventory drifted'));
+
   // 1. Telemetry destination format
   try {
     const dest = JSON.parse(fs.readFileSync(path.resolve('shared/telemetry-destination.json'), 'utf8'));

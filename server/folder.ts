@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
-import { hasLocalSyncListener, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './file-sync/events.ts';
+import { hasLocalSyncListener, localSyncProjectRemoved, wakeLocalSync } from './file-sync/events.ts';
 import { fileSyncDirectory } from './local-data.ts';
 import { HttpError } from './http-error.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -707,7 +707,7 @@ export function markProjectFirstChatStarted(absPath: string): void {
 /** A disabled build can still have paused bindings or an unavailable registry.
  * Only a confirmed absent registry allows skipping project identity probes. */
 async function needsSyncRemovalFence(): Promise<boolean> {
-  if (localSyncEnabled() || hasLocalSyncListener()) return true;
+  if (hasLocalSyncListener()) return true;
   try {
     await withinIoBudget(fs.promises.lstat(fileSyncDirectory()));
     return true;
@@ -734,7 +734,7 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
         storedFolderPathEqualsAsync(scope, target)));
       const removed = list.filter((_, index) => matches[index]);
       let removalFences: SyncProjectRemoval[] = [];
-      if (removed.length && (snapshot.syncProjectRemovals !== undefined || await needsSyncRemovalFence())) {
+      if (removed.length && (snapshot.syncProjectRemovals !== undefined || await needsSyncRemovalFence() || hasLocalSyncListener())) {
         const epoch = randomUUID();
         const roots = new Set(removed.map(member => filesystemPath.absolute(member.path)));
         removalFences = await Promise.all([...roots].map(async root => {

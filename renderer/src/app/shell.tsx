@@ -1,10 +1,4 @@
-/**
- * The workspace window's composition root. It owns no behaviour of its own:
- * it publishes the adapter record, calls one binder per capability, and
- * decides which of their results each region of the layout is handed. A rule
- * that belongs to a feature belongs in that feature, and a rule about the
- * window belongs in a hook under `./composition`.
- */
+/** Compose feature ports here. Window behavior lives in hooks under `./composition`. */
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -67,6 +61,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useProjectPublish } from './composition/project/use-project-publish';
 import { useProjectSync } from './composition/project/use-project-sync';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
@@ -207,6 +202,7 @@ function WorkspaceWindow() {
 
   const syncApi = dependencies.settings.registeredSyncApi;
   const projectSync = useProjectSync(syncApi, chrome.settings, folderPath);
+  const projectPublish = useProjectPublish(activeFolder, documents, chrome.settings);
 
   useAgentNotifications(runtime, dependencies.notifications, () => {
     chrome.settings.close();
@@ -471,6 +467,7 @@ function WorkspaceWindow() {
                 chrome.navigator.selectMode('chats');
                 return true;
               }}
+              projectPublish={projectPublish}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -553,6 +550,7 @@ function WorkspaceWindow() {
             preparationPending={preparation.policyPending}
             projectEntry={entry}
             projectSync={projectSync.rows}
+            projectPublish={projectPublish.action}
             settings={chrome.settings}
             sources={sources}
             workspace={workspace}
@@ -565,6 +563,7 @@ function WorkspaceWindow() {
             chatPaneOpen={chatPaneOpen}
             newTab={newTab}
             onToggleChatPane={() => setChatPaneOpen((open) => !open)}
+            projectPublish={projectPublish.action}
             sidebarNotices={notices.cornerShown}
             tabMenu={tabMenu.actions}
             projectShare={folderPath ? projectSync.rows?.get(folderPath) : undefined}

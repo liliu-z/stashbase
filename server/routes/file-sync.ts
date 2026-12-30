@@ -3,6 +3,7 @@ import { syncActionSchema, syncPublishedActionSchema } from "../../shared/protoc
 import { shareActionSchema, shareSelectionSchema } from "../../shared/protocols/http/file-sync-share.ts";
 import { hostedAccountGeneration, stashbaseClientVersion } from "../hosted-account.ts";
 import { guardExplicitFolder } from "../http.ts";
+import { localSyncBetaEnabled } from "../file-sync/events.ts";
 import type { FileSyncService } from "../file-sync/service.ts";
 import { RemoteSyncError } from "../file-sync/protocol.ts";
 
@@ -63,7 +64,8 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
       if (!res.writableEnded) disconnect.abort();
     });
     try {
-      if (registered && ["agent-access", "set-agent-access", "agent-reference"].includes(input.action)) {
+      const agentReadsAvailable = !registered && localSyncBetaEnabled();
+      if (!agentReadsAvailable && ["agent-access", "set-agent-access", "agent-reference"].includes(input.action)) {
         res.status(409).json({ code: "scope-changed" });
         return;
       }
@@ -76,7 +78,7 @@ export function mountFileSyncRoutes(app: Express, service: FileSyncService) {
       }
       switch (input.action) {
         case "status":
-          res.json({ ...service.status(root), clientVersion: stashbaseClientVersion(), accountGeneration: hostedAccountGeneration() ?? null });
+          res.json({ ...service.status(root), agentReadsAvailable, clientVersion: stashbaseClientVersion(), accountGeneration: hostedAccountGeneration() ?? null });
           return;
         case "preview":
           res.json(await service.preview(root));

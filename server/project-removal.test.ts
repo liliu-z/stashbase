@@ -352,7 +352,7 @@ test('missing-directory classifier keeps permission errors, slow mounts, and unm
   );
 });
 
-test('disabled Sync forgets local-only roots but fences removals if a registry might exist', async (t) => {
+test('local-only removals leave no sync paths by default or with Sync off, but an old registry stays fenced', async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-remove-sync-'));
   const root = filesystemPath.absolute(path.join(scratch, 'Project'));
   const saved = readAppConfigStrict();
@@ -375,6 +375,11 @@ test('disabled Sync forgets local-only roots but fences removals if a registry m
   assert.equal(probe.mock.callCount(), 0);
   assert.equal(readAppConfigStrict().syncProjectRemovals, undefined);
   assert.equal(fs.existsSync(fileSyncDirectory()), false);
+
+  process.env.STASHBASE_SYNC_BETA = '0';
+  await registerProjectFolderAsync(root);
+  await removeRecentAsync(root);
+  assert.equal(readAppConfigStrict().syncProjectRemovals, undefined);
 
   // A damaged registry is still evidence of a prior installation, even with
   // the beta disabled and no running coordinator to pause the old binding.

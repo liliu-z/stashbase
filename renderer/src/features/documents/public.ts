@@ -17,6 +17,10 @@ export type { DocumentRuntime } from './application/document-runtime';
 export { turnChangeReviewMessage } from './application/failure-messages';
 export { openTurnChangeReview } from './application/open-revision';
 export { createDocumentAdapters, type DocumentAdapters } from './infrastructure/adapters';
+export {
+  createPublishedDocumentAdapters,
+  type PublishedManifestFile,
+} from './infrastructure/published-adapters';
 export { useDocumentCommands } from './hooks/use-document-commands';
 export { useDocumentSaveBarrier } from './hooks/use-document-save-barrier';
 export {

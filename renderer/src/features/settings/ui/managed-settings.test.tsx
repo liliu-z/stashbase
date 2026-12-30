@@ -166,13 +166,14 @@ it('discards history when a binding changes in the same folder', async () => {
 });
 
 it('requires explicit Cloud Agent permission and prepares a scoped reference instead of sending a message', async () => {
+  const status = {
+    available: true,
+    scope: 'agent-scope',
+    account: 'writer@example.invalid',
+    binding: { status: 'synced', project: 'cloud-project' },
+  };
   const port = {
-    status: vi.fn().mockResolvedValue({
-      available: true,
-      scope: 'agent-scope',
-      account: 'writer@example.invalid',
-      binding: { status: 'synced', project: 'cloud-project' },
-    }),
+    status: vi.fn().mockResolvedValue(status),
     history: vi.fn(),
     usage: vi.fn(),
     preview: vi.fn(),
@@ -184,7 +185,7 @@ it('requires explicit Cloud Agent permission and prepares a scoped reference ins
     agentReference: vi.fn().mockResolvedValue('<stashbase-sync-context id="reference"/>'),
   };
   const onAgentReference = vi.fn().mockReturnValue(true);
-  withQueryClient(
+  const { client } = withQueryClient(
     <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
       <ManagedSettings
         sync={{ root: '/project', api: port, onAgentReference }}
@@ -197,6 +198,11 @@ it('requires explicit Cloud Agent permission and prepares a scoped reference ins
     </AccountProvider>,
   );
   const user = userEvent.setup();
+  await screen.findByText('writer@example.invalid');
+  expect(screen.queryByRole('region', { name: 'Cloud Agent access' })).toBeNull();
+  expect(port.agentAccess).not.toHaveBeenCalled();
+  port.status.mockResolvedValue({ ...status, agentReadsAvailable: true });
+  await client.invalidateQueries({ queryKey: ['settings', 'file-sync', '/project'] });
   const group = await screen.findByRole('region', { name: 'Cloud Agent access' });
   await user.click(within(group).getByRole('button', { name: 'Check permission' }));
   expect(within(group).queryByRole('button', { name: 'Add to Agent draft' })).toBeNull();

@@ -129,6 +129,16 @@ async function verifiedEntry(
   throw new Error("Invalid Sync path");
 }
 
+/** Recheck a reviewed file without re-reading its contents, including parent and root identity. */
+export async function matchesReviewedFile(root: RootIdentity, relative: string, version: string): Promise<boolean> {
+  try {
+    const entry = await verifiedEntry(root, relative);
+    return !!entry && entry.stat.isFile() && entry.stat.nlink === 1n && fileObservationVersion(entry.stat) === version;
+  } catch {
+    return false;
+  }
+}
+
 function sameVersion(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
   return fileObservationVersion(a) === fileObservationVersion(b);
 }

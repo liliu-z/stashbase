@@ -18,6 +18,7 @@ import {
   FoldVertical,
   FolderPlus,
   MoreHorizontal,
+  Globe,
   Plus,
   RefreshCw,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import { MenuItem } from '@/components/ui/menu-item';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { ProjectRegistryPort } from '@/features/workspace/application/ports';
+import type { ProjectPublishAction } from '@/features/workspace/application/project-publish';
 import type { ProjectSyncRows } from '@/features/workspace/application/project-sync';
 import { projectQuery } from '@/features/workspace/application/queries';
 import {
@@ -69,6 +71,7 @@ export interface ProjectSidebarProps {
    *  switcher's rows start. */
   entry: ProjectEntry;
   projectSync?: ProjectSyncRows | undefined;
+  projectPublish?: ProjectPublishAction | undefined;
   /** Starts a new file in the folder, beside the tree's selection. Absent,
    *  the header offers no such action. */
   onNewFile?: (() => void) | undefined;
@@ -96,6 +99,7 @@ export function ProjectSidebar({
   contentId,
   entry,
   projectSync,
+  projectPublish,
   onCollapseAll,
   onNewFile,
   onNewFolder,
@@ -424,6 +428,20 @@ export function ProjectSidebar({
                 {activeSync && (
                   <>
                     <ProjectSyncActions row={activeSync} />
+                    <DropdownSeparator />
+                  </>
+                )}
+                {projectPublish && (
+                  <>
+                    <MenuItem
+                      className={MENU_ROW}
+                      icon={Globe}
+                      label={projectPublish.label}
+                      {...(projectPublish.description
+                        ? { description: projectPublish.description }
+                        : {})}
+                      onSelect={projectPublish.open}
+                    />
                     <DropdownSeparator />
                   </>
                 )}

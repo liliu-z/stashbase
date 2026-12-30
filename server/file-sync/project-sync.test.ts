@@ -8,13 +8,66 @@ import test from 'node:test';
 import express from 'express';
 import { syncSummariesSchema, syncStatusSchema } from '../../shared/protocols/http/file-sync.ts';
 import { mountFileSyncRoutes } from '../routes/file-sync.ts';
+import { beginLocalSyncChange, localSharingEnabled, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './events.ts';
 import { FileSyncService } from './service.ts';
 import { createCloudAgentReference, resolveCloudAgentReferences } from './agent-reference.ts';
 import { LocalSyncStore, contentDigest } from './store.ts';
 import { HostedSyncTransport } from './transport.ts';
 import { readStableSnapshot } from './discovery.ts';
 
-test('disabled Sync leaves literal markers alone while enabled Sync rejects expired references', async (t) => {
+test('default private Sync exposes local project controls without background transfers or enrollment', async (t) => {
+  const original = process.env.STASHBASE_SYNC_BETA;
+  const sharing = process.env.STASHBASE_SHARE_BETA;
+  t.after(() => {
+    if (original === undefined) delete process.env.STASHBASE_SYNC_BETA;
+    else process.env.STASHBASE_SYNC_BETA = original;
+    if (sharing === undefined) delete process.env.STASHBASE_SHARE_BETA;
+    else process.env.STASHBASE_SHARE_BETA = sharing;
+  });
+  delete process.env.STASHBASE_SYNC_BETA;
+  delete process.env.STASHBASE_SHARE_BETA;
+  assert.equal(localSyncEnabled(), true);
+  assert.equal(localSharingEnabled(), false);
+  let requests = 0;
+  const { directory, root, roots, transport } = serviceFixture(t, async () => {
+    requests++;
+    throw new Error('Unexpected request');
+  });
+  const service = new FileSyncService({
+    enabled: localSyncEnabled(), sharingEnabled: localSharingEnabled(), directory, transport,
+    configuredRoots: () => roots, openRoots: () => roots,
+    session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
+  });
+  try {
+    const summary = service.summaries();
+    assert.equal(summary.available, true);
+    assert.equal(summary.sharingAvailable, false);
+    assert.equal(summary.projects[0]?.binding, null);
+    beginLocalSyncChange(root)({ kind: 'saved' });
+    wakeLocalSync(root);
+    assert.equal(syncStatusSchema.parse(service.status(root)).binding, null);
+    await assert.rejects(service.share({ project: cloudId, accountGeneration: 'fixture' }, { action: 'status' }), /share-disabled/);
+  } finally {
+    await service.close();
+  }
+  assert.equal(requests, 0);
+  assert.equal(fs.existsSync(directory), false);
+
+  process.env.STASHBASE_SHARE_BETA = '1';
+  assert.equal(localSharingEnabled(), false);
+  for (const flag of ['0', '', 'false', 'unexpected']) {
+    process.env.STASHBASE_SYNC_BETA = flag;
+    assert.equal(localSyncEnabled(), false);
+    assert.equal(localSharingEnabled(), false);
+  }
+  process.env.STASHBASE_SYNC_BETA = '1';
+  assert.equal(localSyncEnabled(), true);
+  assert.equal(localSharingEnabled(), true);
+  delete process.env.STASHBASE_SHARE_BETA;
+  assert.equal(localSharingEnabled(), false);
+});
+
+test('default private Sync leaves literal markers alone while explicit beta rejects expired references', async (t) => {
   const original = process.env.STASHBASE_SYNC_BETA;
   t.after(() => {
     if (original === undefined) delete process.env.STASHBASE_SYNC_BETA;
@@ -24,6 +77,8 @@ test('disabled Sync leaves literal markers alone while enabled Sync rejects expi
   const body = Buffer.from(JSON.stringify({ messages: [{ role: 'user', content }] }));
   const resolve = () => resolveCloudAgentReferences(body, undefined, 'turn', new AbortController().signal);
   delete process.env.STASHBASE_SYNC_BETA;
+  assert.equal(await resolve(), body);
+  process.env.STASHBASE_SYNC_BETA = '0';
   assert.equal(await resolve(), body);
   process.env.STASHBASE_SYNC_BETA = '1';
   await assert.rejects(resolve(), { status: 422 });
@@ -175,6 +230,24 @@ function serviceFixture(t: import('node:test').TestContext, handler: typeof fetc
   });
   return { directory, root, roots, create, transport };
 }
+
+test('removal and re-registration invalidate unbound setup before a registry exists', async (t) => {
+  let requests = 0;
+  const fixture = serviceFixture(t, async (input) => {
+    requests++;
+    return Response.json(new URL(String(input)).pathname.endsWith('/usage') ? usageResponse(0) : { projects: [] });
+  });
+  const service = fixture.create();
+  const scope = service.scope(fixture.root);
+  const review = await service.preview(fixture.root);
+  fixture.roots.pop();
+  localSyncProjectRemoved(fixture.root);
+  fixture.roots.push(fixture.root);
+  assert.notEqual(service.scope(fixture.root), scope);
+  await assert.rejects(service.enable(fixture.root, review.previewId, { name: 'Novel' }), { code: 'preview-expired' });
+  assert.equal(requests, 2);
+  assert.equal(fs.existsSync(fixture.directory), false);
+});
 
 test('disabled Sync leaves a previous registry untouched even when Share is enabled', async (t) => {
   let requests = 0;

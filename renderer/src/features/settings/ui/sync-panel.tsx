@@ -554,7 +554,7 @@ export function SyncPanel({
               }}
             />
           )}
-          {onAgentReference && !binding.retrieveOnly && (
+          {status.agentReadsAvailable && onAgentReference && !binding.retrieveOnly && (
             <SyncAgentPanel
               api={api}
               root={root}
