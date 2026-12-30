@@ -439,6 +439,24 @@ describe('prompt rendering', () => {
       ].join('\n'),
     );
 
+    expect(
+      renderPromptContext('Read these', items, {
+        hintTransientExtraction: true,
+        hintTransientPdfExtraction: true,
+      }),
+    ).toBe(
+      [
+        'Read these',
+        '',
+        'Attached files:',
+        '- /tmp/stashbase-attachments/batch/Presentation1.pptx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Presentation1.pptx; it returns the derived text representation for this pptx)',
+        '- /tmp/stashbase-attachments/batch/Budget.xlsx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Budget.xlsx; it returns the derived text representation for this xlsx)',
+        '- /tmp/stashbase-attachments/batch/Brief.docx (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Brief.docx; it returns the derived text representation for this docx)',
+        '- /tmp/stashbase-attachments/batch/Slides.pdf (for text context, use mcp__stashbase__read_file with path /tmp/stashbase-attachments/batch/Slides.pdf; it returns the derived text representation for this pdf)',
+        '- /tmp/stashbase-attachments/batch/screen shot.png',
+      ].join('\n'),
+    );
+
     expect(renderPromptContext('Read these', [{ item: pptx, resolved: null }])).toBe(
       'Read these\n\nAttached files:\n- /tmp/stashbase-attachments/batch/Presentation1.pptx',
     );

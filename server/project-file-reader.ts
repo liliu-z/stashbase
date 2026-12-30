@@ -7,6 +7,7 @@ import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
 import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
 import { extractDocxInWorker } from './docx.ts';
+import { extractPdfTextInWorker } from './pdf.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile, isOnDemandDerivedSource } from './format.ts';
@@ -322,8 +323,8 @@ async function readPptxFile(sourceAbs: string, folderRel: string, signal?: Abort
 }
 
 /** Read a live transient chat attachment belonging to the active agent's bound
- *  project (read-only). Extracts PPTX, DOCX, XLSX, and ODS on demand without
- *  importing into the project or writing AppData preparation state. */
+ *  project (read-only). Extracts PDF text layers, PPTX, DOCX, XLSX, and ODS on
+ *  demand without importing into the project or writing AppData preparation state. */
 async function readTransientAttachmentFile(
   requestedAbs: string,
   attachment: UploadedAttachmentMatch,
@@ -349,11 +350,42 @@ async function readTransientAttachmentFile(
   if (!format) {
     const viewerFormat = detectViewerFormat(basename);
     if (viewerFormat === 'pdf') {
-      throw routeError(
-        `read_file does not prepare transient PDF attachments; read this PDF directly at ${requestedAbs} with native tools if supported.`,
-        415,
-        'UNSUPPORTED_FORMAT',
-      );
+      const bytes = await readVerifiedBytes(READ_FILE_WAIT_MAX_BYTES.pdf);
+      let result: { markdown: string; hasText: boolean; pageCount: number };
+      try {
+        result = await extractPdfTextInWorker(attachment.safePath, undefined, signal, {
+          bytes,
+          inactivityTimeoutMs: TRANSIENT_PDF_TIMEOUT_MS,
+          totalTimeoutMs: TRANSIENT_PDF_TIMEOUT_MS,
+        });
+        signal?.throwIfAborted();
+      } catch (error: unknown) {
+        if (signal?.aborted) throw error;
+        const rawDetail = error instanceof Error && error.message
+          ? error.message.replace(/^pdf_extract \(js fallback\):\s*/u, '').trim()
+          : '';
+        const detail = rawDetail || 'This PDF could not be read.';
+        throw routeError(
+          `${detail} Read the original file directly at ${requestedAbs} with native tools if supported.`,
+          422,
+          'UNSUPPORTED_FORMAT',
+        );
+      }
+      if (!result.hasText || !result.markdown.trim()) {
+        throw routeError(
+          `This transient PDF has no embedded text layer (it may be scanned); read this PDF directly at ${requestedAbs} with native tools if supported, or import it into your project for OCR.`,
+          422,
+          'UNSUPPORTED_FORMAT',
+        );
+      }
+      return {
+        path: requestedAbs,
+        format: 'pdf-derived-md',
+        sourceFormat: 'pdf',
+        derived: true,
+        readOnly: true,
+        content: result.markdown,
+      };
     }
     if (viewerFormat === 'docx') {
       const bytes = await readVerifiedBytes(READ_FILE_WAIT_MAX_BYTES.docx);
@@ -597,6 +629,7 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
  *  while keeping background preparation queued. */
 const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = RUNTIME_BUDGETS.preparation.readFileWaitMaxBytes;
 const READ_FILE_WAIT_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.readFileWaitTimeoutMs;
+const TRANSIENT_PDF_TIMEOUT_MS = RUNTIME_BUDGETS.preparation.transientPdfTimeoutMs;
 
 async function waitForPreparationBounded(
   completion: Promise<void>,

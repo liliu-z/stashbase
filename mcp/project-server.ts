@@ -311,7 +311,7 @@ const BUILTIN_TOOLS = [
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
         'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. In built-in Chat sessions, live files ' +
         'attached to the message for the bound project can also be read read-only by their attached path (extracting ' +
-        'DOCX, PPTX, XLSX, and ODS to Markdown on demand). Images are visible in ' +
+        'PDF text layers, DOCX, PPTX, XLSX, and ODS to Markdown on demand). Images are visible in ' +
         '`list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +

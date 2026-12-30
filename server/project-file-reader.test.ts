@@ -378,7 +378,11 @@ test('built-in agent read_file reads digest-verified live transient attachments 
   const xlsxPath = stageFile('Sheet.xlsx', XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer);
 
   const txtPath = stageFile('notes.txt', Buffer.from('Line 1\nLine 2\n', 'utf8'));
-  const pdfPath = stageFile('handout.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
+  const reportPdfBytes = fs.readFileSync(path.resolve('scripts/fixtures/manual-test/template/project-a/sources/report.pdf'));
+  const scannedPdfBytes = fs.readFileSync(path.resolve('scripts/fixtures/manual-test/template/project-a/sources/scanned.pdf'));
+  const pdfPath = stageFile('report.pdf', reportPdfBytes);
+  const scannedPdfPath = stageFile('scanned.pdf', scannedPdfBytes);
+  const brokenPdfPath = stageFile('handout.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
   const pngPath = stageFile('shot.png', SAMPLE_PNG);
   const unregisteredPath = path.join(batchDir, 'unregistered.pptx');
   fs.writeFileSync(unregisteredPath, samplePptxFixture());
@@ -419,8 +423,21 @@ test('built-in agent read_file reads digest-verified live transient attachments 
     assert.equal(txt.readOnly, true);
     assert.equal(txt.content, 'Line 1\nLine 2\n');
 
-    // PDF and image attachments return graceful UNSUPPORTED_FORMAT pointing at the attached path.
-    await assert.rejects(readProjectFile(pdfPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /transient PDF/ });
+    // Text-layer PDF attachments extract Markdown on demand without touching AppData derived state.
+    const pdf = await readProjectFile(pdfPath);
+    assert.equal(pdf.format, 'pdf-derived-md');
+    assert.equal(pdf.sourceFormat, 'pdf');
+    assert.equal(pdf.derived, true);
+    assert.equal(pdf.readOnly, true);
+    assert.equal(pdf.version, undefined);
+    assert.match(pdf.content, /^# report\n\n<!-- stashbase-pdf-page: 1 -->/m);
+    const pdfWindow = await readProjectFile(pdfPath, { offset: 1, limit: 3 });
+    assert.equal(pdfWindow.partial, true);
+    assert.equal(pdfWindow.readOnly, true);
+
+    // Scanned (no text layer), broken PDF, and image attachments return graceful errors pointing at the attached path.
+    await assert.rejects(readProjectFile(scannedPdfPath), { status: 422, code: 'UNSUPPORTED_FORMAT', message: /no embedded text layer/ });
+    await assert.rejects(readProjectFile(brokenPdfPath), { status: 422, code: 'UNSUPPORTED_FORMAT', message: /Read the original file directly/ });
     await assert.rejects(readProjectFile(pngPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /read this image directly/ });
 
     // Unregistered files under stashbase-attachments stay refused.

@@ -25,13 +25,21 @@ export interface RenderPromptContextOptions {
    *  the runtime receives attachments only by path (external CLIs) rather than
    *  inline file parts. */
   hintTransientExtraction?: boolean;
+  /** Also emit a `read_file` text-extraction hint for transient PDFs when the
+   *  runtime has no native PDF reader tool (Codex). Runtimes with native visual
+   *  PDF reading keep the bare path so they can inspect page layout directly. */
+  hintTransientPdfExtraction?: boolean;
 }
 
 const PREPARED_FORMATS = new Set(['pdf', 'docx', 'audio']);
 
-function transientExtractedFormat(filePath: string): 'docx' | 'pptx' | 'xlsx' | 'ods' | null {
+function transientExtractedFormat(
+  filePath: string,
+  includePdf = false,
+): 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'ods' | null {
   const capability = fileCapabilitiesForPath(filePath);
   if (!capability) return null;
+  if (includePdf && capability.id === 'pdf') return 'pdf';
   if (capability.id === 'docx' || capability.id === 'pptx') return capability.id;
   if (capability.id === 'spreadsheet') return /\.ods$/iu.test(filePath) ? 'ods' : 'xlsx';
   return null;
@@ -56,7 +64,7 @@ function contextLine(
     return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
   }
   if (options.hintTransientExtraction && item.kind === 'transient') {
-    const format = transientExtractedFormat(item.path);
+    const format = transientExtractedFormat(item.path, options.hintTransientPdfExtraction);
     if (format) {
       return `- ${item.path} (for text context, use mcp__stashbase__read_file with path ${item.path}; it returns the derived text representation for this ${format})`;
     }
