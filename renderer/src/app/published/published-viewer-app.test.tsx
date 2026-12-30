@@ -280,7 +280,12 @@ it('caches published file bytes in memory and retries transient HTTP 429 respons
   expect(rawHits).toBe(2);
 
   // In-browser search reusing adapters.readBytes also hits cache with zero extra requests
-  const { exactApi } = createPublishedSearchAdapters('/p/slug/v/1', files, true, adapters.readBytes);
+  const { exactApi } = createPublishedSearchAdapters(
+    '/p/slug/v/1',
+    files,
+    true,
+    adapters.readBytes,
+  );
   const search = await exactApi.search(
     { folderPath: 'published', query: 'Chapter', caseSensitive: false, wholeWord: false },
     new AbortController().signal,

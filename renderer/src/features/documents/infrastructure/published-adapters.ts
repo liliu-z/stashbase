@@ -16,8 +16,8 @@ import {
 } from '@/features/documents/application/ports';
 import { documentTextFormat } from '@/features/documents/domain/document-format';
 import type { TableDelimiter } from '@/features/documents/domain/table';
-import type { SourceReference } from '@/shared/domain/source-reference';
 import { FeatureError } from '@/shared/domain/feature-error';
+import type { SourceReference } from '@/shared/domain/source-reference';
 import { basePathName } from '@/shared/utils/file-path';
 
 import { createDocxPreviewAdapter } from './docx-preview-api';

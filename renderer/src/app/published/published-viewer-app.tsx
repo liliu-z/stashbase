@@ -306,7 +306,15 @@ function PublishedWorkspaceLoaded({
         window.alert('Download incomplete. Reload the page and try again.');
       })
       .finally(() => setDownloadingZip(false));
-  }, [adapters.readBytes, downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
+  }, [
+    adapters.readBytes,
+    downloadingZip,
+    manifest.files,
+    manifest.mode,
+    manifest.title,
+    normalizedBase,
+    zipUrl,
+  ]);
 
   if (!documents) return null;
 
