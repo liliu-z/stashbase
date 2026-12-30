@@ -1,5 +1,4 @@
 import '@/globals.css';
-
 import { mountPublishedViewer } from './mount';
 
 const root = document.getElementById('root');

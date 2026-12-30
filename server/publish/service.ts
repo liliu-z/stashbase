@@ -5,6 +5,7 @@ import { getHostedAccountSession, syncAccountEpoch } from "../app-config.ts";
 import {
   CloudFileUnavailableError,
   discoverFiles,
+  isUnmaterializedPlaceholderStat,
   readStableFile,
 } from "../cloud-upload/discovery.ts";
 import { MAX_CLOUD_UPLOAD_FILE_BYTES, wirePath } from "../cloud-upload/policy.ts";
@@ -331,7 +332,7 @@ export class ProjectPublishService {
       }
       if (!stat.isFile() || stat.nlink !== 1n || stat.size > BigInt(MAX_CLOUD_UPLOAD_FILE_BYTES))
         continue;
-      if (stat.size > 0n && stat.blocks === 0n) continue;
+      if (isUnmaterializedPlaceholderStat(stat)) continue;
 
       if (!previous) {
         added += 1;

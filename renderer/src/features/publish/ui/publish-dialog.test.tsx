@@ -249,7 +249,12 @@ it('labels owner-only pilot preview links as Private preview, hides Copy link, a
       open
       root="/projects/case"
       signedIn
-      status={{ available: true, scope: 'scope-1', target: { ...baseTarget, url: pilotUrl }, activeJob: null }}
+      status={{
+        available: true,
+        scope: 'scope-1',
+        target: { ...baseTarget, url: pilotUrl },
+        activeJob: null,
+      }}
     />,
   );
 

@@ -315,7 +315,10 @@ export const FileTreeRow = memo(function FileTreeRow({
         onKeyDown={(event) => {
           // The keys a context menu is asked for with, answered here on every
           // platform rather than only where the browser maps them to one.
-          if (!readOnly && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+          if (
+            !readOnly &&
+            (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+          ) {
             event.preventDefault();
             onOpenMenu(row, menuButton.current ?? event.currentTarget);
             return;

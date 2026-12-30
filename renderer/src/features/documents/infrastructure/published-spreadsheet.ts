@@ -48,9 +48,9 @@ function sheetDenseRows(
   sheet: XlsxModule.WorkSheet | undefined,
 ): Array<Array<XlsxModule.CellObject | undefined> | undefined> {
   if (!sheet) return [];
-  const dense = (sheet as { '!data'?: Array<Array<XlsxModule.CellObject | undefined> | undefined> })[
-    '!data'
-  ];
+  const dense = (
+    sheet as { '!data'?: Array<Array<XlsxModule.CellObject | undefined> | undefined> }
+  )['!data'];
   return Array.isArray(dense) ? dense : [];
 }
 
@@ -58,7 +58,10 @@ function computeSheetRange(
   xlsx: typeof XlsxModule,
   sheet: XlsxModule.WorkSheet | undefined,
 ): { s: { r: number; c: number }; e: { r: number; c: number } } {
-  const range = { s: { r: Number.POSITIVE_INFINITY, c: Number.POSITIVE_INFINITY }, e: { r: -1, c: -1 } };
+  const range = {
+    s: { r: Number.POSITIVE_INFINITY, c: Number.POSITIVE_INFINITY },
+    e: { r: -1, c: -1 },
+  };
   const cover = (r: number, c: number) => {
     if (r < range.s.r) range.s.r = r;
     if (c < range.s.c) range.s.c = c;
@@ -73,8 +76,7 @@ function computeSheetRange(
       if (row[c]) cover(r, c);
     }
   }
-  const declared =
-    (sheet as { '!fullref'?: string } | undefined)?.['!fullref'] ?? sheet?.['!ref'];
+  const declared = (sheet as { '!fullref'?: string } | undefined)?.['!fullref'] ?? sheet?.['!ref'];
   if (declared) {
     const decoded = xlsx.utils.decode_range(declared);
     if (decoded.e.r >= decoded.s.r && decoded.e.c >= decoded.s.c) {
@@ -94,9 +96,7 @@ function isZipArchive(bytes: Uint8Array): boolean {
   );
 }
 
-export async function parsePublishedWorkbook(
-  bytes: Uint8Array,
-): Promise<ParsedPublishedWorkbook> {
+export async function parsePublishedWorkbook(bytes: Uint8Array): Promise<ParsedPublishedWorkbook> {
   if (!isZipArchive(bytes)) {
     throw new Error('This file is not a valid spreadsheet workbook.');
   }
@@ -135,7 +135,9 @@ function searchWorkbook(
       const row = dense[r];
       if (!row) continue;
       for (let c = 0; c < row.length; c += 1) {
-        const text = formatCellValue(xlsx, row[c]).replace(/\r\n|\r|\n/gu, ' ').trim();
+        const text = formatCellValue(xlsx, row[c])
+          .replace(/\r\n|\r|\n/gu, ' ')
+          .trim();
         if (!text) continue;
         if (!cellMatchesQuery(text, view.query, view)) continue;
         if (matches.length >= MAX_SEARCH_MATCHES) {
@@ -174,7 +176,15 @@ function sliceSheet(
   const dense = sheetDenseRows(sheet);
   const range = computeSheetRange(xlsx, sheet);
   if (range.e.r < 0 || range.e.c < 0) {
-    return { name, firstRow: 0, firstColumn: 0, rowCount: 0, columnCount: 0, rows: [], formulas: [] };
+    return {
+      name,
+      firstRow: 0,
+      firstColumn: 0,
+      rowCount: 0,
+      columnCount: 0,
+      rows: [],
+      formulas: [],
+    };
   }
   const rowCount = range.e.r - range.s.r + 1;
   const columnCount = range.e.c - range.s.c + 1;
@@ -217,7 +227,9 @@ function sliceSheet(
       const value = formatCellValue(xlsx, cell);
       budget.characters += value.length;
       if (value.length > MAX_CELL_TEXT || budget.characters > MAX_TOTAL_CHARS) {
-        throw new Error('This workbook contains too much text to preview. Download the project ZIP to open it locally.');
+        throw new Error(
+          'This workbook contains too much text to preview. Download the project ZIP to open it locally.',
+        );
       }
       row.push(value);
     }

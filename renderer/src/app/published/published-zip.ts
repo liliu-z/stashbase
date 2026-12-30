@@ -29,9 +29,7 @@ function concatBytes(chunks: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function buildBrowserZip(
-  entries: ReadonlyArray<{ path: string; bytes: Uint8Array }>,
-): Blob {
+export function buildBrowserZip(entries: ReadonlyArray<{ path: string; bytes: Uint8Array }>): Blob {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];

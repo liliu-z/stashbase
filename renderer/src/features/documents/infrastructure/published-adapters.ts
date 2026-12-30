@@ -300,7 +300,8 @@ export function createPublishedDocumentAdapters(
       return {
         kind: 'invalid-pptx',
         name: basePathName(ref.path),
-        message: 'Presentation preview is unavailable in web preview. Download the project ZIP to open locally.',
+        message:
+          'Presentation preview is unavailable in web preview. Download the project ZIP to open locally.',
       };
     },
     mediaUrl: () => '',

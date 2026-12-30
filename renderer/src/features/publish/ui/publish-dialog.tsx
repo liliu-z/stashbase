@@ -90,6 +90,15 @@ function PublishDialogContent({
   );
   const activeJob = status.activeJob ?? null;
 
+  const applyPublishFailure = useCallback((cause: unknown): string => {
+    const code = cause instanceof PublishRequestError ? cause.code : 'local-error';
+    setError(publishReason(code));
+    if (cause instanceof PublishRequestError && cause.exceeded?.length) {
+      setQuotaError(cause.exceeded);
+    }
+    return code;
+  }, []);
+
   const loadReview = useCallback(
     async (flushFirst: boolean) => {
       if (flushFirst) {
@@ -117,17 +126,12 @@ function PublishDialogContent({
         setPreview(result);
         setMode('review');
       } catch (cause) {
-        if (signal.aborted) return;
-        const code = cause instanceof PublishRequestError ? cause.code : 'local-error';
-        setError(publishReason(code));
-        if (cause instanceof PublishRequestError && cause.exceeded?.length) {
-          setQuotaError(cause.exceeded);
-        }
+        if (!signal.aborted) applyPublishFailure(cause);
       } finally {
         if (!signal.aborted) setBusy(false);
       }
     },
-    [api, hasDirtyDrafts, onFlushDrafts, request, root, status.scope],
+    [api, applyPublishFailure, hasDirtyDrafts, onFlushDrafts, request, root, status.scope],
   );
 
   const onDialogOpened = useEffectEvent(() => {
@@ -168,11 +172,7 @@ function PublishDialogContent({
       onRefresh(true);
     } catch (cause) {
       if (signal.aborted) return;
-      const code = cause instanceof PublishRequestError ? cause.code : 'local-error';
-      setError(publishReason(code));
-      if (cause instanceof PublishRequestError && cause.exceeded?.length) {
-        setQuotaError(cause.exceeded);
-      }
+      const code = applyPublishFailure(cause);
       if (
         code === 'publish_precondition_failed' ||
         code === 'idempotency_conflict' ||
@@ -212,9 +212,7 @@ function PublishDialogContent({
       setPreview(null);
       onRefresh(true);
     } catch (cause) {
-      if (signal.aborted) return;
-      const code = cause instanceof PublishRequestError ? cause.code : 'local-error';
-      setError(publishReason(code));
+      if (!signal.aborted) applyPublishFailure(cause);
     } finally {
       if (!signal.aborted) setBusy(false);
     }
@@ -242,301 +240,295 @@ function PublishDialogContent({
         : t('Preparing…');
 
   return (
-      <DialogContent
-        initialFocus={mode === 'confirm-unpublish' ? 'first' : 'panel'}
-        width="narrow"
-      >
-        <DialogHeader className="pr-8">
-          <DialogTitle>
-            {mode === 'confirm-unpublish'
-              ? t('Unpublish')
-              : mode === 'review' && preview?.existingPublication
-                ? t('Publish update')
-                : mode === 'overview' && target && !activeJob && signedIn
-                  ? t(targetIsPrivate ? 'Private preview' : 'Published')
-                  : t('Publish')}
-          </DialogTitle>
-          <DialogDescription>
-            {mode === 'confirm-unpublish'
-              ? t(
-                  targetIsPrivate
-                    ? 'The private preview will be removed. Local files stay untouched.'
-                    : 'The public link will stop working. Local files stay untouched.',
-                )
+    <DialogContent initialFocus={mode === 'confirm-unpublish' ? 'first' : 'panel'} width="narrow">
+      <DialogHeader className="pr-8">
+        <DialogTitle>
+          {mode === 'confirm-unpublish'
+            ? t('Unpublish')
+            : mode === 'review' && preview?.existingPublication
+              ? t('Publish update')
               : mode === 'overview' && target && !activeJob && signedIn
-                ? targetIsPrivate
-                  ? `${t('Only visible to your signed-in account.')} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
-                  : `${target.title} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
-                : t(
-                    reviewIsPrivate
-                      ? 'Only visible to your signed-in account.'
-                      : 'Anyone with the link can view this snapshot.',
-                  )}
-          </DialogDescription>
-        </DialogHeader>
+                ? t(targetIsPrivate ? 'Private preview' : 'Published')
+                : t('Publish')}
+        </DialogTitle>
+        <DialogDescription>
+          {mode === 'confirm-unpublish'
+            ? t(
+                targetIsPrivate
+                  ? 'The private preview will be removed. Local files stay untouched.'
+                  : 'The public link will stop working. Local files stay untouched.',
+              )
+            : mode === 'overview' && target && !activeJob && signedIn
+              ? targetIsPrivate
+                ? `${t('Only visible to your signed-in account.')} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
+                : `${target.title} · ${target.fileCount.toLocaleString()} ${t('files')} · ${publishBytes(target.storageBytes)}`
+              : t(
+                  reviewIsPrivate
+                    ? 'Only visible to your signed-in account.'
+                    : 'Anyone with the link can view this snapshot.',
+                )}
+        </DialogDescription>
+      </DialogHeader>
 
-        <div className="flex flex-col gap-3">
-          {error && (
-            <p role="alert" className="text-caption text-destructive">
-              {error}
+      <div className="flex flex-col gap-3">
+        {error && (
+          <p role="alert" className="text-caption text-destructive">
+            {error}
+          </p>
+        )}
+
+        {!signedIn ? (
+          <>
+            <p className="text-caption text-muted-foreground">
+              {t('Sign in to share a read-only link for this project.')}
             </p>
-          )}
-
-          {!signedIn ? (
-            <>
-              <p className="text-caption text-muted-foreground">
-                {t('Sign in to share a read-only link for this project.')}
-              </p>
-              <DialogFooter>
-                <Button variant="tertiary" onClick={() => onOpenChange(false)}>
-                  {t('Cancel')}
-                </Button>
-                <Button
-                  onClick={() => {
-                    onOpenChange(false);
-                    onOpenAccount();
-                  }}
-                >
-                  {t('Sign in')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : activeJob ? (
-            <>
-              <p className="text-body font-medium text-foreground">{phaseLabel}</p>
-              {progress && (
-                <>
-                  <progress
-                    aria-label={t('Publishing')}
-                    className="h-2 w-full"
-                    max={Math.max(1, progress.totalUploads)}
-                    value={Math.min(progress.filesUploaded, progress.totalUploads)}
-                  />
-                  <p className="text-caption text-muted-foreground">
-                    {progress.filesUploaded.toLocaleString()} /{' '}
-                    {progress.totalUploads.toLocaleString()} {t('files')} ·{' '}
-                    {publishBytes(progress.bytesUploaded)} /{' '}
-                    {publishBytes(progress.totalUploadBytes)}
-                  </p>
-                </>
+            <DialogFooter>
+              <Button variant="tertiary" onClick={() => onOpenChange(false)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenAccount();
+                }}
+              >
+                {t('Sign in')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : activeJob ? (
+          <>
+            <p className="text-body font-medium text-foreground">{phaseLabel}</p>
+            {progress && (
+              <>
+                <progress
+                  aria-label={t('Publishing')}
+                  className="h-2 w-full"
+                  max={Math.max(1, progress.totalUploads)}
+                  value={Math.min(progress.filesUploaded, progress.totalUploads)}
+                />
+                <p className="text-caption text-muted-foreground">
+                  {progress.filesUploaded.toLocaleString()} /{' '}
+                  {progress.totalUploads.toLocaleString()} {t('files')} ·{' '}
+                  {publishBytes(progress.bytesUploaded)} / {publishBytes(progress.totalUploadBytes)}
+                </p>
+              </>
+            )}
+            <DialogFooter>
+              <Button variant="tertiary" onClick={() => void cancelPublish()}>
+                {t('Cancel')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : dirtyBlocked ? (
+          <>
+            <p className="text-body font-medium text-foreground">{t('Unsaved drafts')}</p>
+            <p className="text-caption text-muted-foreground">
+              {t('Save open drafts before publishing.')}
+            </p>
+            <DialogFooter>
+              <Button variant="tertiary" onClick={() => setDirtyBlocked(false)}>
+                {t('Cancel')}
+              </Button>
+              <Button disabled={busy} onClick={() => void loadReview(true)}>
+                {t('Save and continue')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : mode === 'confirm-unpublish' && target ? (
+          <>
+            <div
+              className={cn(
+                'border border-border bg-surface-1 px-3 py-2 text-caption text-muted-foreground',
+                shape.item,
               )}
-              <DialogFooter>
-                <Button variant="tertiary" onClick={() => void cancelPublish()}>
-                  {t('Cancel')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : dirtyBlocked ? (
-            <>
-              <p className="text-body font-medium text-foreground">{t('Unsaved drafts')}</p>
-              <p className="text-caption text-muted-foreground">
-                {t('Save open drafts before publishing.')}
+            >
+              <p className="truncate select-all">{target.url}</p>
+            </div>
+            <DialogFooter>
+              <Button variant="tertiary" disabled={busy} onClick={() => setMode('overview')}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                className="text-destructive destructive-on-accent hover:text-destructive"
+                disabled={busy}
+                leadingIcon={Trash2}
+                variant="secondary"
+                onClick={() => void executeUnpublish()}
+              >
+                {t('Unpublish')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : mode === 'review' && preview ? (
+          <>
+            <div className="flex flex-col gap-1 text-caption text-muted-foreground">
+              <p>
+                <span className="font-medium text-foreground">{preview.defaultTitle}</span> ·{' '}
+                {preview.fileCount.toLocaleString()} {t('files')} ·{' '}
+                {publishBytes(preview.totalBytes)}
+                {preview.existingPublication
+                  ? ` · +${preview.diff.added} / ~${preview.diff.modified} / -${preview.diff.removed}`
+                  : ''}
               </p>
-              <DialogFooter>
-                <Button variant="tertiary" onClick={() => setDirtyBlocked(false)}>
-                  {t('Cancel')}
-                </Button>
-                <Button disabled={busy} onClick={() => void loadReview(true)}>
-                  {t('Save and continue')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : mode === 'confirm-unpublish' && target ? (
-            <>
+              {preview.skippedCount > 0 && (
+                <details>
+                  <summary className="cursor-pointer">
+                    {preview.skippedCount.toLocaleString()} {t('excluded')}
+                  </summary>
+                  <p className="mt-1">
+                    {t('Hidden files, credentials, and files over 50 MB are excluded.')}
+                  </p>
+                  <ul className="mt-1 max-h-36 overflow-auto">
+                    {preview.skips.map((row) => (
+                      <li key={row.path} className="break-all">
+                        {row.path} · {t(row.reason)}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+
+            {blockedByQuota && (
+              <div className={cn('border border-border p-3 text-caption', shape.item)}>
+                <p className="font-medium text-decision">{t('Plan limit reached')}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {publishQuotaDimensions(exceeded) ?? t('Affected limit unknown')}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onOpenManage();
+                    }}
+                  >
+                    {t('Manage published')}
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onOpenAccount();
+                    }}
+                  >
+                    {t('Upgrade')}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                variant="tertiary"
+                disabled={busy}
+                onClick={() => {
+                  setPreview(null);
+                  setMode('overview');
+                  if (!target) onOpenChange(false);
+                }}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button
+                disabled={busy || blockedByQuota || preview.fileCount === 0}
+                onClick={() => void executePublish()}
+              >
+                {t(preview.existingPublication ? 'Publish update' : 'Publish')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : target ? (
+          <>
+            {targetIsPlaceholder ? (
               <div
                 className={cn(
                   'border border-border bg-surface-1 px-3 py-2 text-caption text-muted-foreground',
                   shape.item,
                 )}
               >
-                <p className="truncate select-all">{target.url}</p>
+                <p>{t('Preview link unavailable. Refresh to fetch the updated link.')}</p>
               </div>
-              <DialogFooter>
-                <Button variant="tertiary" disabled={busy} onClick={() => setMode('overview')}>
-                  {t('Cancel')}
-                </Button>
-                <Button
-                  className="text-destructive destructive-on-accent hover:text-destructive"
-                  disabled={busy}
-                  leadingIcon={Trash2}
-                  variant="secondary"
-                  onClick={() => void executeUnpublish()}
-                >
-                  {t('Unpublish')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : mode === 'review' && preview ? (
-            <>
-              <div className="flex flex-col gap-1 text-caption text-muted-foreground">
-                <p>
-                  <span className="font-medium text-foreground">{preview.defaultTitle}</span> ·{' '}
-                  {preview.fileCount.toLocaleString()} {t('files')} ·{' '}
-                  {publishBytes(preview.totalBytes)}
-                  {preview.existingPublication
-                    ? ` · +${preview.diff.added} / ~${preview.diff.modified} / -${preview.diff.removed}`
-                    : ''}
-                </p>
-                {preview.skippedCount > 0 && (
-                  <details>
-                    <summary className="cursor-pointer">
-                      {preview.skippedCount.toLocaleString()} {t('excluded')}
-                    </summary>
-                    <p className="mt-1">
-                      {t(
-                        'Hidden files, credentials, and files over 50 MB are excluded.',
-                      )}
-                    </p>
-                    <ul className="mt-1 max-h-36 overflow-auto">
-                      {preview.skips.map((row) => (
-                        <li key={row.path} className="break-all">
-                          {row.path} · {t(row.reason)}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+            ) : (
+              <div
+                className={cn(
+                  'flex h-9 items-center gap-0.5 border border-border bg-surface-1 pr-1 pl-3',
+                  shape.item,
                 )}
-              </div>
-
-              {blockedByQuota && (
-                <div className={cn('border border-border p-3 text-caption', shape.item)}>
-                  <p className="font-medium text-decision">{t('Plan limit reached')}</p>
-                  <p className="mt-1 text-muted-foreground">
-                    {publishQuotaDimensions(exceeded) ?? t('Affected limit unknown')}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-2">
+              >
+                <span className="min-w-0 flex-1 truncate text-caption text-foreground select-all">
+                  {target.url}
+                </span>
+                {!targetIsPrivate && (
+                  <Tooltip content={t(copied ? 'Copied' : 'Copy link')} side="bottom">
                     <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() => {
-                        onOpenChange(false);
-                        onOpenManage();
-                      }}
-                    >
-                      {t('Manage published')}
-                    </Button>
-                    <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() => {
-                        onOpenChange(false);
-                        onOpenAccount();
-                      }}
-                    >
-                      {t('Upgrade')}
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              <DialogFooter>
-                <Button
-                  variant="tertiary"
-                  disabled={busy}
-                  onClick={() => {
-                    setPreview(null);
-                    setMode('overview');
-                    if (!target) onOpenChange(false);
-                  }}
-                >
-                  {t('Cancel')}
-                </Button>
-                <Button
-                  disabled={busy || blockedByQuota || preview.fileCount === 0}
-                  onClick={() => void executePublish()}
-                >
-                  {t(preview.existingPublication ? 'Publish update' : 'Publish')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : target ? (
-            <>
-              {targetIsPlaceholder ? (
-                <div
-                  className={cn(
-                    'border border-border bg-surface-1 px-3 py-2 text-caption text-muted-foreground',
-                    shape.item,
-                  )}
-                >
-                  <p>{t('Preview link unavailable. Refresh to fetch the updated link.')}</p>
-                </div>
-              ) : (
-                <div
-                  className={cn(
-                    'flex h-9 items-center gap-0.5 border border-border bg-surface-1 pr-1 pl-3',
-                    shape.item,
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate text-caption text-foreground select-all">
-                    {target.url}
-                  </span>
-                  {!targetIsPrivate && (
-                    <Tooltip content={t(copied ? 'Copied' : 'Copy link')} side="bottom">
-                      <Button
-                        aria-label={t(copied ? 'Copied' : 'Copy link')}
-                        size="icon-compact"
-                        variant="ghost"
-                        onClick={() => void copyLink(target.url)}
-                      >
-                        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                      </Button>
-                    </Tooltip>
-                  )}
-                  <Tooltip content={t('Open in browser')} side="bottom">
-                    <Button
-                      aria-label={t('Open in browser')}
+                      aria-label={t(copied ? 'Copied' : 'Copy link')}
                       size="icon-compact"
                       variant="ghost"
-                      onClick={() => onOpenExternal(target.url)}
+                      onClick={() => void copyLink(target.url)}
                     >
-                      <ExternalLink aria-hidden="true" />
+                      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                     </Button>
                   </Tooltip>
-                </div>
-              )}
+                )}
+                <Tooltip content={t('Open in browser')} side="bottom">
+                  <Button
+                    aria-label={t('Open in browser')}
+                    size="icon-compact"
+                    variant="ghost"
+                    onClick={() => onOpenExternal(target.url)}
+                  >
+                    <ExternalLink aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              </div>
+            )}
 
-              {target.hasUnpublishedChanges && (
-                <p className="text-caption text-muted-foreground">
-                  {t('Unpublished changes')}
-                  {target.changedCounts
-                    ? ` · +${target.changedCounts.added} / ~${target.changedCounts.modified} / -${target.changedCounts.removed}`
-                    : ''}
-                </p>
-              )}
+            {target.hasUnpublishedChanges && (
+              <p className="text-caption text-muted-foreground">
+                {t('Unpublished changes')}
+                {target.changedCounts
+                  ? ` · +${target.changedCounts.added} / ~${target.changedCounts.modified} / -${target.changedCounts.removed}`
+                  : ''}
+              </p>
+            )}
 
-              <DialogFooter className="justify-between">
-                <Button
-                  className="-ml-3 text-muted-foreground hover:text-destructive"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setMode('confirm-unpublish')}
-                >
-                  {t('Unpublish')}
-                </Button>
-                <Button
-                  variant={target.hasUnpublishedChanges ? 'primary' : 'tertiary'}
-                  disabled={busy}
-                  onClick={() => void loadReview(false)}
-                >
-                  {t('Publish update')}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : busy && mode === 'overview' && !target ? (
-            <p role="status" className="text-caption text-muted-foreground">
-              {t('Scanning files…')}
-            </p>
-          ) : (
-            <DialogFooter>
-              <Button variant="tertiary" onClick={() => onOpenChange(false)}>
-                {t('Cancel')}
+            <DialogFooter className="justify-between">
+              <Button
+                className="-ml-3 text-muted-foreground hover:text-destructive"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setMode('confirm-unpublish')}
+              >
+                {t('Unpublish')}
               </Button>
-              <Button disabled={busy} onClick={() => void loadReview(false)}>
-                {t('Publish')}
+              <Button
+                variant={target.hasUnpublishedChanges ? 'primary' : 'tertiary'}
+                disabled={busy}
+                onClick={() => void loadReview(false)}
+              >
+                {t('Publish update')}
               </Button>
             </DialogFooter>
-          )}
-        </div>
-      </DialogContent>
+          </>
+        ) : busy && mode === 'overview' && !target ? (
+          <p role="status" className="text-caption text-muted-foreground">
+            {t('Scanning files…')}
+          </p>
+        ) : (
+          <DialogFooter>
+            <Button variant="tertiary" onClick={() => onOpenChange(false)}>
+              {t('Cancel')}
+            </Button>
+            <Button disabled={busy} onClick={() => void loadReview(false)}>
+              {t('Publish')}
+            </Button>
+          </DialogFooter>
+        )}
+      </div>
+    </DialogContent>
   );
 }

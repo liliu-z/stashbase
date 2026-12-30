@@ -6,7 +6,14 @@
  * matches the desktop app pixel for pixel with zero duplicated tree or icon logic.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, ChevronsDownUp, FolderTree, ListTree, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  FolderTree,
+  ListTree,
+  Search,
+} from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 
 import type { SidebarPanelId } from '@/app/composition/commands/use-workspace-commands';
@@ -123,8 +130,7 @@ export function PublishedSidebar({
     [baseUrl, files, mode],
   );
   const searchableFiles = useMemo<readonly SourceReference[]>(
-    () =>
-      listing.files.map((file) => ({ folderPath: PUBLISHED_FOLDER_SCOPE, path: file.path })),
+    () => listing.files.map((file) => ({ folderPath: PUBLISHED_FOLDER_SCOPE, path: file.path })),
     [listing.files],
   );
   const bandShowsArrows = open && !isMobile;

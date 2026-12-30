@@ -147,7 +147,9 @@ it('renders .shortcuts.json pills and prompts to download StashBase when cloud c
       }
       if (url.endsWith('/__raw/.shortcuts.json')) {
         return new Response(
-          JSON.stringify({ shortcuts: [{ id: 'hint', label: 'Give me a hint', prompt: 'Give me a hint' }] }),
+          JSON.stringify({
+            shortcuts: [{ id: 'hint', label: 'Give me a hint', prompt: 'Give me a hint' }],
+          }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
@@ -233,9 +235,7 @@ it('supports raw stashbase-api manifests ({ title, number, files }), in-browser 
   expect(search.files[0]?.matches[0]?.line).toBe(2);
 
   // Pure-browser ZIP starts with local file header PK\x03\x04
-  const zip = buildBrowserZip([
-    { path: 'notes.md', bytes: new TextEncoder().encode('# Title\n') },
-  ]);
+  const zip = buildBrowserZip([{ path: 'notes.md', bytes: new TextEncoder().encode('# Title\n') }]);
   const header = new Uint8Array(await zip.arrayBuffer()).slice(0, 4);
   expect(Array.from(header)).toEqual([0x50, 0x4b, 0x03, 0x04]);
 });

@@ -73,21 +73,19 @@ function createPublishedShortcutsAdapter(
         if (!response.ok) return empty;
         const raw = (await response.json()) as { shortcuts?: unknown };
         if (!Array.isArray(raw?.shortcuts)) return empty;
-        const shortcuts = raw.shortcuts
-          .slice(0, 30)
-          .flatMap((entry, index) => {
-            if (!entry || typeof entry !== 'object') return [];
-            const record = entry as { id?: unknown; label?: unknown; prompt?: unknown };
-            const label = typeof record.label === 'string' ? record.label.trim() : '';
-            const rawPrompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
-            const prompt = rawPrompt || label;
-            if (!label || !prompt) return [];
-            const id =
-              typeof record.id === 'string' && record.id.trim()
-                ? record.id.trim()
-                : `shortcut-${index}`;
-            return [{ id, label, prompt, usesLabel: !rawPrompt, problem: null }];
-          });
+        const shortcuts = raw.shortcuts.slice(0, 30).flatMap((entry, index) => {
+          if (!entry || typeof entry !== 'object') return [];
+          const record = entry as { id?: unknown; label?: unknown; prompt?: unknown };
+          const label = typeof record.label === 'string' ? record.label.trim() : '';
+          const rawPrompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+          const prompt = rawPrompt || label;
+          if (!label || !prompt) return [];
+          const id =
+            typeof record.id === 'string' && record.id.trim()
+              ? record.id.trim()
+              : `shortcut-${index}`;
+          return [{ id, label, prompt, usesLabel: !rawPrompt, problem: null }];
+        });
         return { shortcuts, problem: null, version: null };
       } catch {
         return empty;

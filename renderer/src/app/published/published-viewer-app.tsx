@@ -67,7 +67,9 @@ function pickDefaultFile(files: readonly PublishedManifestFile[]): PublishedMani
     .filter((file) => /\.(md|markdown)$/iu.test(file.path))
     .toSorted((a, b) => {
       const depthDiff = a.path.split('/').length - b.path.split('/').length;
-      return depthDiff !== 0 ? depthDiff : a.path.localeCompare(b.path, undefined, { numeric: true });
+      return depthDiff !== 0
+        ? depthDiff
+        : a.path.localeCompare(b.path, undefined, { numeric: true });
     });
   return mdFiles[0] ?? visible[0] ?? null;
 }
@@ -206,7 +208,7 @@ function PublishedWorkspaceLoaded({
     const requested = params.get('file')?.normalize('NFC') ?? null;
     const initial =
       requested && fileSet.has(requested)
-        ? manifest.files.find((file) => file.path === requested) ?? null
+        ? (manifest.files.find((file) => file.path === requested) ?? null)
         : pickDefaultFile(manifest.files);
     if (initial) {
       void documents.open(sourceFor(initial.path), { preview: false });

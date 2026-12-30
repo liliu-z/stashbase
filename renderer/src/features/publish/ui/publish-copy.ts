@@ -85,8 +85,7 @@ const zh: Record<string, string> = {
     '发布请求与之前的操作冲突，请重新核对后再试。',
   'Some uploaded files expired before publishing finished. Try again.':
     '部分已上传的文件已过期，请重试。',
-  'Too many publish requests. Wait a moment and try again.':
-    '发布请求过于频繁，请稍后再试。',
+  'Too many publish requests. Wait a moment and try again.': '发布请求过于频繁，请稍后再试。',
   'The project or account changed. Reopen Publish and try again.':
     '项目或账户已变更，请重新打开后再试。',
   'Could not reach the publish service. Check your connection and try again.':
@@ -96,8 +95,7 @@ const zh: Record<string, string> = {
   'Please update StashBase before publishing.': '请更新 StashBase 客户端后再发布。',
   'This project has too many files or metadata to publish in one request.':
     '项目文件数量过多，超出单次发布请求上限。',
-  'This publication was already removed or is no longer available.':
-    '该发布页面已下线或不再存在。',
+  'This publication was already removed or is no longer available.': '该发布页面已下线或不再存在。',
   'Some files in this project could not be accepted by the publish service.':
     '部分文件路径不符合服务端发布规则，请检查后重试。',
   'Uploading files to cloud storage failed. Try again.': '文件上传到云存储失败，请重试。',
@@ -141,8 +139,7 @@ const reasons: Record<string, string> = {
   cancelled: 'Publish cancelled. Any previously live version remains unchanged.',
   publish_quota_exceeded:
     'Publish quota reached. Review your published pages or upgrade your plan.',
-  publish_precondition_failed:
-    'A newer version was published elsewhere. Review and publish again.',
+  publish_precondition_failed: 'A newer version was published elsewhere. Review and publish again.',
   idempotency_conflict:
     'This publish request conflicted with an earlier attempt. Review and try again.',
   publish_blob_missing: 'Some uploaded files expired before publishing finished. Try again.',
@@ -185,7 +182,9 @@ const quotaLabels: Record<PublishQuotaDimension, string> = {
   bytes: 'Storage',
 };
 
-export function publishQuotaDimensions(dimensions?: readonly PublishQuotaDimension[]): string | undefined {
+export function publishQuotaDimensions(
+  dimensions?: readonly PublishQuotaDimension[],
+): string | undefined {
   if (!dimensions?.length) return undefined;
   return dimensions.map((item) => publishText(quotaLabels[item])).join(' · ');
 }

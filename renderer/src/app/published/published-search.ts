@@ -58,13 +58,18 @@ export function createPublishedSearchAdapters(
   let useClientSearch = preferClientSearch;
   const textCache = new Map<string, string | null>();
 
-  async function loadText(file: PublishedManifestFile, signal: AbortSignal): Promise<string | null> {
+  async function loadText(
+    file: PublishedManifestFile,
+    signal: AbortSignal,
+  ): Promise<string | null> {
     if (textCache.has(file.path)) return textCache.get(file.path) ?? null;
     if (file.size > MAX_CLIENT_SEARCH_FILE_BYTES) {
       textCache.set(file.path, null);
       return null;
     }
-    const response = await fetch(`${normalizedBase}/__raw/${encodeSegments(file.path)}`, { signal });
+    const response = await fetch(`${normalizedBase}/__raw/${encodeSegments(file.path)}`, {
+      signal,
+    });
     if (!response.ok) return null;
     const decoded = decodeTextIfUtf8(new Uint8Array(await response.arrayBuffer()));
     textCache.set(file.path, decoded);
