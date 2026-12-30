@@ -8,6 +8,7 @@ import { contentDigest } from "./digest.ts";
 import {
   CloudFileUnavailableError,
   discoverFiles,
+  isUnmaterializedPlaceholderStat,
   readStableFile,
 } from "./discovery.ts";
 import {
@@ -17,6 +18,12 @@ import {
 } from "./hosted-client.ts";
 import { pathDisposition, placeholderTarget, wirePath } from "./policy.ts";
 import { identifyRootAsync } from "./root-identity.ts";
+
+test("Sync and Publish accept zero-block NTFS files and keep Unix placeholder protection", () => {
+  assert.equal(isUnmaterializedPlaceholderStat({ size: 1024n, blocks: 0n }), process.platform !== "win32");
+  assert.equal(isUnmaterializedPlaceholderStat({ size: 1024n, blocks: 8n }), false);
+  assert.equal(isUnmaterializedPlaceholderStat({ size: 0n, blocks: 0n }), false);
+});
 
 test("Publish excludes Sync recovery copies without suppressing private synchronization", () => {
   for (const relative of [

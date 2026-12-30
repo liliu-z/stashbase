@@ -156,6 +156,11 @@ export class CloudFileUnavailableError extends Error {
   }
 }
 
+export function isUnmaterializedPlaceholderStat(stat: Pick<fs.BigIntStats, "size" | "blocks">): boolean {
+  // libuv leaves st_blocks at 0n on Windows for ordinary NTFS files.
+  return process.platform !== "win32" && stat.size > 0n && stat.blocks === 0n;
+}
+
 export async function readStableFile(
   root: RootIdentity,
   relative: string,
@@ -167,7 +172,7 @@ export async function readStableFile(
   // Multiple links and unmaterialized/sparse entries are held for review.
   if (!stat.isFile() || stat.nlink !== 1n) throw new CloudFileUnavailableError("special");
   if (stat.size > BigInt(maxBytes)) throw new CloudFileUnavailableError("oversized");
-  if (stat.size > 0n && stat.blocks === 0n) throw new CloudFileUnavailableError("placeholder");
+  if (isUnmaterializedPlaceholderStat(stat)) throw new CloudFileUnavailableError("placeholder");
   const handle = await fs.promises.open(
     absolute,
     fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
