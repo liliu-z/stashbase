@@ -102,8 +102,14 @@ export async function downloadPublishedZipInBrowser(
       `${normalizedBase}/__raw/${encodeSegments(file.path)}`,
       signal ? { signal } : undefined,
     );
-    if (!response.ok) continue;
-    entries.push({ path: file.path, bytes: new Uint8Array(await response.arrayBuffer()) });
+    if (!response.ok) {
+      throw new Error(`File unavailable: ${file.path} (${response.status})`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength !== file.size) {
+      throw new Error(`Incomplete file: ${file.path}`);
+    }
+    entries.push({ path: file.path, bytes });
   }
   const blob = buildBrowserZip(entries);
   const objectUrl = URL.createObjectURL(blob);
