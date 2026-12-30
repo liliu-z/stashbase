@@ -743,9 +743,19 @@ test("forced process exit preserves uncertain submission and staged recovery byt
     for(let n=0;n<200;n++)if(await owner.scanSlice(scope))break;
     s.stageSubmission(scope,s.mutations(scope)[0],Buffer.from('local'));
     s.prepareApply(scope,{path:'remote.md',nativePath:'remote.md',version:'1',digest:contentDigest(Buffer.from('remote')),size:6},epoch,null,Buffer.from('remote'),null);
-    process.kill(process.pid,'SIGKILL');`;
+    process.getBuiltinModule('fs').writeSync(1,'submission and apply staged');
+    process.kill(process.pid,'SIGKILL');
+    process.exit(77);`;
   const result = await child(script, [data, root, epoch]);
-  assert.equal(result.signal, "SIGKILL", result.output);
+  assert.match(result.output, /submission and apply staged/);
+  // On Windows a self-directed SIGKILL calls TerminateProcess(handle, 1).
+  // The parent sees its exit code, not a Unix wait status.
+  if (process.platform === "win32") {
+    assert.equal(result.signal, null, result.output);
+    assert.equal(result.code, 1, result.output);
+  } else {
+    assert.equal(result.signal, "SIGKILL", result.output);
+  }
   const reopened = new LocalSyncStore(data);
   cleanup(() => reopened.close());
   const scope = reopened.bindings()[0]!;
@@ -798,11 +808,30 @@ test("snapshot budget, SQLite lock, corrupt and missing registry leave the local
 });
 
 test("an initialized registry cannot silently continue against a replaced database", (t) => {
-  const { data, store, scope } = harness(t);
-  const filename = path.join(data, "sync.sqlite");
-  fs.renameSync(filename, filename + ".old");
-  fs.writeFileSync(filename, "replacement");
+  if (process.platform !== "win32") {
+    const { data, store, scope } = harness(t);
+    const filename = path.join(data, "sync.sqlite");
+    fs.renameSync(filename, filename + ".old");
+    fs.writeFileSync(filename, "replacement");
+    assert.throws(() => store.binding(scope), /reviewed recovery/);
+    return;
+  }
+  // SQLite denies renaming an open database on Windows. Redirect its parent
+  // junction instead, leaving both real databases and their markers intact.
+  const { data, root, temp, cleanup } = workspace(t);
+  const replacement = path.join(temp, "replacement");
+  new LocalSyncStore(data).close();
+  new LocalSyncStore(replacement).close();
+  const alias = path.join(temp, "registry");
+  fs.symlinkSync(data, alias, "junction");
+  const store = new LocalSyncStore(alias);
+  cleanup(() => store.close());
+  const scope = reserve(store, root);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(replacement, alias, "junction");
   assert.throws(() => store.binding(scope), /reviewed recovery/);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(data, alias, "junction");
 });
 
 test("old experimental registry remains isolated for reviewed re-link or export", (t) => {
