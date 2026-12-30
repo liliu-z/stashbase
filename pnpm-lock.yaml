@@ -272,6 +272,9 @@ importers:
       tailwind-merge:
         specifier: 3.6.0
         version: 3.6.0
+      xlsx:
+        specifier: https://assets.stashbase.ai/vendor/npm/xlsx-0.20.3.tgz
+        version: https://assets.stashbase.ai/vendor/npm/xlsx-0.20.3.tgz
       yaml:
         specifier: ^2.9.0
         version: 2.9.0

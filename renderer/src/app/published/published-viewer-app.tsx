@@ -298,9 +298,11 @@ function PublishedWorkspaceLoaded({
     }
     if (downloadingZip) return;
     setDownloadingZip(true);
-    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files).finally(() =>
-      setDownloadingZip(false),
-    );
+    void downloadPublishedZipInBrowser(normalizedBase, manifest.title, manifest.files)
+      .catch(() => {
+        window.alert('Download incomplete. Reload the page and try again.');
+      })
+      .finally(() => setDownloadingZip(false));
   }, [downloadingZip, manifest.files, manifest.mode, manifest.title, normalizedBase, zipUrl]);
 
   if (!documents) return null;
@@ -357,6 +359,7 @@ function PublishedWorkspaceLoaded({
                 docxPreviewApi={adapters.docxPreview}
                 genericPreviewApi={adapters.genericPreview}
                 hideReadOnlyBanner
+                mediaTranscriptApi={adapters.mediaTranscript}
                 pptxPreviewApi={adapters.pptxPreview}
                 renderReadingControl={renderReadingControl}
                 revealLabel="Published snapshot"
