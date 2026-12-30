@@ -77,7 +77,10 @@ pnpm test:sync-local
 
 # Default Sync entry, explicit project approval, local-only saves and account changes.
 # Check both controls with no flags, then disable each independently with
-# STASHBASE_SYNC_BETA=0 or STASHBASE_PUBLISH_BETA=0. Confirm Share and Agent stay off.
+# STASHBASE_SYNC_BETA=0 or STASHBASE_PUBLISH_BETA=0. Confirm Cloud Agent stays off.
+# With reader admission paused, no link actions are offered. Verify existing grants and Stop
+# remain usable, including with STASHBASE_SHARE_BETA=0. Confirm newer scopes disclose unknown
+# local exposure and require a supported app for create, replace or copy.
 # Check public snapshot review, private pilot updates and cross-device replacement.
 # A packaged launch must not serve mock pages or use fixture transports.
 # Private recovery copies must not enter a public snapshot. Test only synthetic projects.
@@ -135,6 +138,7 @@ Automated CI and authenticated dev runs cannot prove real OS packaging, Gatekeep
 - [ ] **Start without an account:** choose **Continue without signing in**, open two disposable projects, edit and search locally with no repeated login prompt.
 - [ ] **Real Agent connect + first reply + reopen:** verify StashBase Agent (including send-before-sign-in draft preservation), Claude, Codex, and Antigravity across testers. Require visible completed output and login reuse after reopen; also check desktop-launcher CLI discovery with terminal closed.
 - [ ] **Attributed download (isolated staging API/analytics fixture with collection enabled):** verify renamed Windows EXE has the canonical SHA-256 and Authenticode status, installs with its opaque handoff, and claims using the same installation UUID as usage statistics. Verify normal and duplicate filename variants, expired ticket, ordinary installer and update, macOS browser handoff, native email and Google sign-in with or without the ticket, and opt-out using disposable staging identities.
+- [ ] **Cloud Sync and live Share.** Verify default Sync setup requires explicit folder review and Publish remains independent. Exercise an authenticated synthetic owner and signed-out reader through the approved isolated API and delivery path. Confirm private Sync updates an existing live link only after explicit sharing consent, and Stop remains available when reader admission and local link actions are off. For rollback, stop distribution, pause public access and new link admission on the API, preserve local originals and verify scopes and generations before enabling traffic again.
 - [ ] **Rollback to a pre-R11 desktop.** Pause cloud writes before launching an older binary. With the current desktop, disconnect every download-only folder and verify its local files are intact. Earlier builds can release the retrieval gate during bootstrap or recovery. Keep writes paused until every affected profile is checked. Restore two-way Sync only through a newly reviewed connection.
 - [ ] **Real N → N+1 upgrade:** update from published version N to candidate N+1 with an unsaved edit open (macOS DMG, Windows NSIS, Linux AppImage/deb, plus Windows Store channel separately). Confirm save-barrier handling, relaunch on N+1, single instance, and quiet offline check + Settings Retry.
 - [ ] **Native OS integration (when touched or on major releases):** native folder picker & OS drag-and-drop, native menus/shortcuts, signed PDF/OCR component download & offline reuse, packaged media playback (PDF/DOCX/image/audio), OS notifications & tray/Dock badges, and offline voice dictation with real OS microphone permission.

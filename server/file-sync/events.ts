@@ -22,16 +22,17 @@ let setupEpoch = 0;
 export function localSyncSetupEpoch(): number {
   return setupEpoch;
 }
-// Private Sync stays opt-in behind STASHBASE_SYNC_BETA=1 while Publish runs
-// independently by default. Sharing additionally requires STASHBASE_SHARE_BETA=1.
+// Sync is available by default, independently of Publish. Connecting a folder
+// still requires review. Keep experimental Agent reads explicitly gated.
 export function localSyncEnabled(): boolean {
-  return process.env.STASHBASE_SYNC_BETA === "1";
+  return process.env.STASHBASE_SYNC_BETA === undefined || process.env.STASHBASE_SYNC_BETA === "1";
 }
 export function localSyncBetaEnabled(): boolean {
   return process.env.STASHBASE_SYNC_BETA === "1";
 }
-export function localSharingEnabled(): boolean {
-  return localSyncBetaEnabled() && process.env.STASHBASE_SHARE_BETA === "1";
+// This switch limits link actions without hiding grant status or Stop.
+export function localShareLinksEnabled(): boolean {
+  return localSyncEnabled() && (process.env.STASHBASE_SHARE_BETA === undefined || process.env.STASHBASE_SHARE_BETA === "1");
 }
 export function hasLocalSyncListener(): boolean {
   return listener !== undefined;

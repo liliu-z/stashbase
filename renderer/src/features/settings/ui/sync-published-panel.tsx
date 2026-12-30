@@ -316,7 +316,7 @@ export function SyncPublishedPanel({
                                 else setShareProject(project.id);
                               }}
                             >
-                              {t('Manage link')}
+                              {t('Sharing settings')}
                             </Button>
                           )}
                           {project.boundRoot && paused && (

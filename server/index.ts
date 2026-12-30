@@ -50,7 +50,7 @@ import { appDataRoot, fileSyncDirectory } from './local-data.ts';
 import { readAppConfigStrict } from './app-config.ts';
 import { FileSyncService } from './file-sync/service.ts';
 import { mountFileSyncRoutes } from './routes/file-sync.ts';
-import { localSharingEnabled, localSyncEnabled, wakeLocalSync } from './file-sync/events.ts';
+import { localShareLinksEnabled, localSyncEnabled, wakeLocalSync } from './file-sync/events.ts';
 import { onCloudAccountChanged } from './cloud-upload/account-events.ts';
 import { LocalMockPublishTransport } from './publish/local-mock-transport.ts';
 import { ProjectPublishService, publishMode, localPublishPreviewEnabled } from './publish/service.ts';
@@ -150,7 +150,8 @@ const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 
 ensureFolderHome();
 const localSync = new FileSyncService({
   enabled: localSyncEnabled(),
-  sharingEnabled: localSharingEnabled(),
+  sharingEnabled: localSyncEnabled(),
+  shareLinksEnabled: localShareLinksEnabled(),
   directory: fileSyncDirectory(),
   openRoots: () => getActiveFolders().map((folder) => folder.path),
   configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),

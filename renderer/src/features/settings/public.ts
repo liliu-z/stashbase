@@ -36,4 +36,5 @@ export { syncText, syncReason, syncStatusLabel } from './ui/sync-copy';
 export { quotaDimensions } from './ui/sync-usage';
 export type { SyncSettingsPort } from './application/sync-ports';
 
+export { shareAvailability } from './ui/share-copy';
 export { useShareState, latestShareEvidence } from './hooks/use-share-state';

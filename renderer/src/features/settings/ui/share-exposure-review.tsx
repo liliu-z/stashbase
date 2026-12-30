@@ -38,6 +38,7 @@ export function ShareExposureReview({
   const [stopGeneration, setStopGeneration] = useState<string>();
   const [notice, setNotice] = useState('');
   const active = state?.status?.grant === 'active';
+  const unsupportedScope = active && state?.status?.scopeVersion !== 1;
   const generation = expectedSharingGeneration(state);
   const verify = (confirm: (fingerprint: string) => void) => {
     if (checking || busy || loading) return;
@@ -134,13 +135,21 @@ export function ShareExposureReview({
               )}
             </div>
           )}
-          {(active || !state || state.stale || state.pending) && candidateCoverageUnknown && (
+          {unsupportedScope && (
             <p className="font-medium">
               {t(
-                'Local sharing scope is unknown. More files may become visible when this device syncs.',
+                'This link uses a newer sharing format scope. Additional cloud files may be visible.',
               )}
             </p>
           )}
+          {(active || !state || state.stale || state.pending) &&
+            (candidateCoverageUnknown || unsupportedScope) && (
+              <p className="font-medium">
+                {t(
+                  'Local sharing scope is unknown. More files may become visible when this device syncs.',
+                )}
+              </p>
+            )}
           {shareCheckedLabel(state) && (
             <p className="text-muted-foreground">{shareCheckedLabel(state)}</p>
           )}

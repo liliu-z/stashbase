@@ -33,7 +33,10 @@ afterEach(() => {
 
 function sharingFixture(initiallyActive = false) {
   const timestamp = '2026-12-26T12:00:00Z';
-  const status = (generation: string, active: boolean): ShareOwnerState => ({
+  const status = (
+    generation: string,
+    active: boolean,
+  ): ShareOwnerState & { status: NonNullable<ShareOwnerState['status']> } => ({
     available: true,
     account: 'writer@example.test',
     checkedAt: new Date().toISOString(),
@@ -69,7 +72,7 @@ function sharingFixture(initiallyActive = false) {
     excluded: [{ path: 'AGENTS.md', reason: 'instruction' }],
     nextCursor: 'page-2',
   };
-  let current = status(initiallyActive ? '1' : '0', initiallyActive);
+  let current: ShareOwnerState = status(initiallyActive ? '1' : '0', initiallyActive);
   const link = 'https://stashbase.ai/share/#synthetic';
   const port: SharePort = {
     status: vi.fn(async () => current),
@@ -136,6 +139,31 @@ it('reviews exact paged cloud originals and creates without copying, then copies
   await user.click(screen.getByRole('button', { name: 'Confirm Stop' }));
   await screen.findByRole('button', { name: 'Review files and create link' });
   expect(port.stop).toHaveBeenCalledWith(target, '1', expect.any(AbortSignal));
+});
+
+it('keeps Stop visible during a reader rollback and hides link actions for an unsupported scope', async () => {
+  const { port, target, status, setState } = sharingFixture(true);
+  const active = status('1', true);
+  setState({ ...active, status: { ...active.status, scopeVersion: 3, availability: 'paused' } });
+  const user = userEvent.setup();
+  withQueryClient(<ShareOwnerPanel port={port} target={target} name="Cloud library" />);
+  expect(await screen.findByText(/Public reader service paused/)).toBeDefined();
+  expect(screen.getByText(/Additional cloud files may be visible/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Copy library link' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Replace link' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Stop sharing' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm Stop' }));
+  await waitFor(() => expect(port.stop).toHaveBeenCalledWith(target, '1', expect.any(AbortSignal)));
+});
+
+it('does not suggest a new public link while the reader service is paused', async () => {
+  const { port, target, status, setState } = sharingFixture();
+  const privateState = status('0', false);
+  setState({ ...privateState, status: { ...privateState.status, availability: 'paused' } });
+  withQueryClient(<ShareOwnerPanel port={port} target={target} name="Cloud library" />);
+  expect(await screen.findByText(/Public reader service paused/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Review files and create link' })).toBeNull();
+  expect(port.create).not.toHaveBeenCalled();
 });
 
 it('treats pending private generation as uncertain and permits cancel after restart', async () => {
@@ -218,6 +246,35 @@ it('rechecks changed sharing before allowing a reviewed batch, and tolerates a s
   await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
 });
 
+it('marks text-only transfer candidates as incomplete when a newer scope is active', async () => {
+  const { port, target, status, setState } = sharingFixture(true);
+  const active = status('1', true);
+  setState({ ...active, status: { ...active.status, scopeVersion: 2 } });
+  const confirm = vi.fn();
+  withQueryClient(
+    <ShareExposureReview
+      port={port}
+      target={target}
+      busy={false}
+      description="Review local changes"
+      candidates={{ count: 0, paths: [] }}
+    >
+      {(verify, checking) => (
+        <button disabled={checking} onClick={() => verify(confirm)}>
+          Continue
+        </button>
+      )}
+    </ShareExposureReview>,
+  );
+  await screen.findByText(
+    'Local sharing scope is unknown. More files may become visible when this device syncs.',
+  );
+  expect(screen.getByText(/Additional cloud files may be visible/)).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Stop sharing first' })).toBeDefined();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('active:1:2'));
+});
+
 it('leaves the existing connection action usable when the Share API is unavailable', async () => {
   const { port, target, setState } = sharingFixture();
   setState({ available: false, account: '' });
@@ -272,7 +329,7 @@ it('opens owner management for an unbound publication and exposes no link withou
     </AccountProvider>,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Manage link' }));
+  await user.click(await screen.findByRole('button', { name: 'Sharing settings' }));
   await screen.findByRole('button', { name: 'Review files and create link' });
   expect(fixture.port.status).toHaveBeenCalledWith(fixture.target, expect.any(AbortSignal));
   expect(fixture.port.create).not.toHaveBeenCalled();

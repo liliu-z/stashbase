@@ -9,14 +9,14 @@ import express from 'express';
 import { syncSummariesSchema, syncStatusSchema } from '../../shared/protocols/http/file-sync.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { mountFileSyncRoutes } from '../routes/file-sync.ts';
-import { beginLocalSyncChange, localSharingEnabled, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './events.ts';
+import { beginLocalSyncChange, localShareLinksEnabled, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './events.ts';
 import { FileSyncService } from './service.ts';
 import { createCloudAgentReference, resolveCloudAgentReferences } from './agent-reference.ts';
 import { LocalSyncStore, contentDigest } from './store.ts';
 import { HostedSyncTransport } from './transport.ts';
 import { readStableSnapshot } from './discovery.ts';
 
-test('private Sync stays hidden by default until STASHBASE_SYNC_BETA=1 is enabled', async (t) => {
+test('default private Sync exposes setup only, and its explicit off switch hides all Sync controls', async (t) => {
   const original = process.env.STASHBASE_SYNC_BETA;
   const sharing = process.env.STASHBASE_SHARE_BETA;
   t.after(() => {
@@ -27,27 +27,27 @@ test('private Sync stays hidden by default until STASHBASE_SYNC_BETA=1 is enable
   });
   delete process.env.STASHBASE_SYNC_BETA;
   delete process.env.STASHBASE_SHARE_BETA;
-  assert.equal(localSyncEnabled(), false);
-  assert.equal(localSharingEnabled(), false);
+  assert.equal(localSyncEnabled(), true);
+  assert.equal(localShareLinksEnabled(), true);
   let requests = 0;
   const { directory, root, roots, transport } = serviceFixture(t, async () => {
     requests++;
     throw new Error('Unexpected request');
   });
   const service = new FileSyncService({
-    enabled: localSyncEnabled(), sharingEnabled: localSharingEnabled(), directory, transport,
+    enabled: localSyncEnabled(), sharingEnabled: localSyncEnabled(), shareLinksEnabled: localShareLinksEnabled(), directory, transport,
     configuredRoots: () => roots, openRoots: () => roots,
     session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
   });
   try {
     const summary = service.summaries();
-    assert.equal(summary.available, false);
-    assert.equal(summary.sharingAvailable, false);
-    assert.deepEqual(summary.projects, []);
+    assert.equal(summary.available, true);
+    assert.equal(summary.sharingAvailable, true);
+    assert.equal(summary.projects.length, 1);
+    assert.equal(summary.projects[0]?.binding, null);
     beginLocalSyncChange(root)({ kind: 'saved' });
     wakeLocalSync(root);
-    assert.equal(syncStatusSchema.parse(service.status(root)).available, false);
-    await assert.rejects(service.share({ project: cloudId, accountGeneration: 'fixture' }, { action: 'status' }), /share-disabled/);
+    assert.equal(syncStatusSchema.parse(service.status(root)).available, true);
   } finally {
     await service.close();
   }
@@ -55,17 +55,22 @@ test('private Sync stays hidden by default until STASHBASE_SYNC_BETA=1 is enable
   assert.equal(fs.existsSync(directory), false);
 
   process.env.STASHBASE_SHARE_BETA = '1';
-  assert.equal(localSharingEnabled(), false);
+  assert.equal(localShareLinksEnabled(), true);
   for (const flag of ['0', '', 'false', 'unexpected']) {
     process.env.STASHBASE_SYNC_BETA = flag;
     assert.equal(localSyncEnabled(), false);
-    assert.equal(localSharingEnabled(), false);
+    assert.equal(localShareLinksEnabled(), false);
   }
   process.env.STASHBASE_SYNC_BETA = '1';
   assert.equal(localSyncEnabled(), true);
-  assert.equal(localSharingEnabled(), true);
+  assert.equal(localShareLinksEnabled(), true);
+  for (const flag of ['0', '', 'false', 'unexpected']) {
+    process.env.STASHBASE_SHARE_BETA = flag;
+    assert.equal(localShareLinksEnabled(), false);
+    assert.equal(localSyncEnabled(), true);
+  }
   delete process.env.STASHBASE_SHARE_BETA;
-  assert.equal(localSharingEnabled(), false);
+  assert.equal(localShareLinksEnabled(), true);
 });
 
 test('default private Sync leaves literal markers alone while explicit beta rejects expired references', async (t) => {
@@ -791,7 +796,7 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
       throw new Error('Unexpected synthetic endpoint');
     },
   });
-  const make = (sharingEnabled: boolean) => new FileSyncService({ enabled: true, sharingEnabled, directory,
+  const make = (sharingEnabled: boolean, shareLinksEnabled = true) => new FileSyncService({ enabled: true, sharingEnabled, shareLinksEnabled, directory,
     configuredRoots: () => roots, session: () => ({ userId: owner, email: owner + '@example.invalid' }), transport, automatic: false, listenEvents: false });
   let service = make(false);
   t.after(async () => { await service.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
@@ -820,6 +825,11 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   assert.equal((await state()).status?.grant, 'private');
   assert.equal(schemas.shareEvidenceFingerprint(await state()), 'private:0:');
   const first = await review();
+  availability = 'paused';
+  assert.deepEqual((await state()).status?.actions, { enable: false, replace: false, copy: false, stop: true });
+  await assert.rejects(execute({ action: 'enable', reviewId: first.reviewId }), /share-disabled/);
+  assert.equal(fs.existsSync(path.join(directory, 'share-pending')), false);
+  availability = 'available';
   assert.equal(first.account, 'writer@example.invalid');
   assert.equal(first.excluded[0]?.reason, 'instruction');
   assert.deepEqual(await execute({ action: 'read', reviewId: first.reviewId, path: file.path, version: file.version }), { text: bytes.toString() });
@@ -923,6 +933,8 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   assert.equal((await state()).status?.availability, 'paused');
   releaseStatus();
   assert.equal((await sameGeneration).status?.availability, 'paused');
+  assert.deepEqual((await state()).status?.actions, { enable: false, replace: false, copy: false, stop: true });
+  await assert.rejects(execute({ action: 'copy', generation: '6' }), /share-disabled/);
 
   // A later failed check is still unknown even if a delayed success reads a higher generation.
   holdStatusBeforeRead = true;
@@ -945,6 +957,22 @@ test('Share owner decisions are opt-in, pin reviewed originals and persist uncer
   roots = [];
   releaseStatus();
   await assert.rejects(staleSelection, /scope-changed/);
+
+  // Restart with link actions disabled. Existing and newer-scope grants stay
+  // visible and revocable without allowing a new URL or review.
+  holdStatus = false;
+  availability = 'available';
+  generation = '8'; grant = 'active'; scopeVersion = 3;
+  await service.close(); service = make(true, false);
+  const closed = await state();
+  assert.equal(closed.status?.grant, 'active');
+  assert.equal(closed.status?.scopeVersion, 3);
+  assert.deepEqual(closed.status?.actions, { enable: false, replace: false, copy: false, stop: true });
+  await assert.rejects(execute({ action: 'review' }), /share-disabled/);
+  await assert.rejects(execute({ action: 'copy', generation: '8' }), /share-disabled/);
+  await execute({ action: 'stop', generation: '8' });
+  assert.equal((await state()).status?.grant, 'private');
+  assert.equal((await state()).status?.actions.enable, false);
 });
 
 test('Connect and Resume report bounded potential Share exposure from existing inventory', async (t) => {

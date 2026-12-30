@@ -52,7 +52,17 @@ export class ProjectShareService {
   private readonly completedStatusRequests = new Map<string, number>();
   private readonly reviews = new Map<string, Review>();
   private lastObservation = 0;
-  constructor(private readonly directory: string, private readonly transport: HostedSyncTransport) {}
+  constructor(
+    private readonly directory: string,
+    private readonly transport: HostedSyncTransport,
+    private readonly linksEnabled = true,
+  ) {}
+
+  private ownerActions(status: ShareStatus): ShareStatus {
+    if (this.linksEnabled && status.availability !== "paused" && status.availability !== "suspended") return status;
+    return { ...status, actions: { ...status.actions, enable: false, replace: false, copy: false },
+      ...(status.grant === "private" && !status.enableBlockedBy ? { enableBlockedBy: "service" } : {}) };
+  }
 
   private observed(state: ShareOwnerState): ShareOwnerState {
     this.lastObservation = Math.max(Date.now(), this.lastObservation + 1);
@@ -124,7 +134,7 @@ export class ProjectShareService {
       }
       const latest = supersedingState();
       if (latest) return latest;
-      const state = this.observed({ available: true, account: context.email, status, checkedAt: new Date().toISOString(), ...(pending ? { pending } : {}) });
+      const state = this.observed({ available: true, account: context.email, status: this.ownerActions(status), checkedAt: new Date().toISOString(), ...(pending ? { pending } : {}) });
       this.cache.set(key, state);
       return state;
     });
@@ -209,11 +219,14 @@ export class ProjectShareService {
     const generation = input.action === "stop" ? input.generation : review!.pin.generation;
     const action = input.action;
     if (review && review.pin.scopeVersion !== approvedScopeVersion) throw new RemoteSyncError("share_scope_unsupported");
-    if (action === "replace") {
+    if (action !== "stop") {
       const latest = await this.status(context);
       context.check();
-      if (latest.stale || latest.status?.scopeVersion !== approvedScopeVersion ||
-        latest.status.generation !== generation) throw new RemoteSyncError("share_scope_unsupported");
+      if (latest.pending) throw new RemoteSyncError("share-pending");
+      if (latest.stale || latest.status?.generation !== generation) throw changed();
+      if (action === "replace" && latest.status.scopeVersion !== approvedScopeVersion)
+        throw new RemoteSyncError("share_scope_unsupported");
+      if (!latest.status.actions[action]) throw new RemoteSyncError("share-disabled");
       this.requireReview(context, input.reviewId);
     }
     const file = this.journal(context);
@@ -271,6 +284,8 @@ export class ProjectShareService {
   }
   async execute(context: Context, input: ShareAction) {
     context.check();
+    if (!this.linksEnabled && input.action !== "status" && input.action !== "stop")
+      throw new RemoteSyncError("share-disabled");
     switch (input.action) {
       case "status": return this.status(context);
       case "review": return this.review(context, input);
@@ -283,13 +298,14 @@ export class ProjectShareService {
         const before = await this.transport.shareStatus(context.account, context.project, signal, check);
         if (before.scopeVersion !== approvedScopeVersion || before.generation !== input.generation || before.grant !== "active")
           throw new RemoteSyncError("share_scope_unsupported");
+        if (!this.ownerActions(before).actions.copy) throw new RemoteSyncError("share-disabled");
         const result = await this.transport.shareCopy(context.account, context.project, input.generation, signal, check);
         const status = await this.transport.shareStatus(context.account, context.project, signal, check);
         const state = await this.confirmed(context, status, revision);
         check();
         if (state.stale || state.pending || result.generation !== input.generation ||
           state.status?.generation !== input.generation || state.status.grant !== "active" ||
-          state.status.scopeVersion !== approvedScopeVersion) throw changed();
+          state.status.scopeVersion !== approvedScopeVersion || !state.status.actions.copy) throw changed();
         return result;
       }
     }

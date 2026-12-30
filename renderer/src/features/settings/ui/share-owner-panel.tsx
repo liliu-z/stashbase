@@ -55,6 +55,8 @@ export function ShareOwnerPanel({
   const status = state?.status;
   const known = status && !state?.stale;
   const active = status?.grant === 'active';
+  const unsupportedScope = active && status?.scopeVersion !== 1;
+  const linksAvailable = status?.availability !== 'paused' && status?.availability !== 'suspended';
   const pending = state?.pending;
   const run = async (
     work: (guard: ReturnType<typeof lifetime>) => Promise<void>,
@@ -141,6 +143,7 @@ export function ShareOwnerPanel({
     void run(async (guard) => {
       if (
         reviewBlocked ||
+        !linksAvailable ||
         !mode ||
         !review ||
         review.scopeVersion !== 1 ||
@@ -152,6 +155,8 @@ export function ShareOwnerPanel({
       if (
         latest.stale ||
         latest.pending ||
+        latest.status?.availability === 'paused' ||
+        latest.status?.availability === 'suspended' ||
         !latest.status?.actions[mode] ||
         latest.status.generation !== review.generation
       ) {
@@ -188,6 +193,8 @@ export function ShareOwnerPanel({
       if (
         before.stale ||
         before.pending ||
+        before.status?.availability === 'paused' ||
+        before.status?.availability === 'suspended' ||
         !before.status?.actions.copy ||
         before.status.scopeVersion !== 1 ||
         shareFingerprint(before) !== shareFingerprint(state)
@@ -202,6 +209,8 @@ export function ShareOwnerPanel({
       if (
         after.stale ||
         after.pending ||
+        after.status?.availability === 'paused' ||
+        after.status?.availability === 'suspended' ||
         !after.status?.actions.copy ||
         after.status.scopeVersion !== 1 ||
         result.generation !== after.status.generation ||
@@ -246,7 +255,13 @@ export function ShareOwnerPanel({
       </p>
     );
   return (
-    <SettingsGroup title={t('Share knowledge base')}>
+    <SettingsGroup
+      title={t(
+        known && status.actions.enable && linksAvailable
+          ? 'Share knowledge base'
+          : 'Manage sharing',
+      )}
+    >
       <SettingsList>
         <SettingsRow
           title={
@@ -267,6 +282,23 @@ export function ShareOwnerPanel({
               {t('Last known state')} · {t(active ? 'Anyone with the link · View only' : 'Private')}
             </p>
           )}
+          {unsupportedScope && (
+            <p role="status" className="text-caption text-muted-foreground">
+              {t(
+                'This link uses a newer sharing format scope. Additional cloud files may be visible. Stop sharing or update the app to manage the link.',
+              )}
+            </p>
+          )}
+          {known &&
+            active &&
+            linksAvailable &&
+            !unsupportedScope &&
+            !status.actions.copy &&
+            !status.actions.replace && (
+              <p className="text-caption text-muted-foreground">
+                {t('Link actions are currently disabled. You can still stop sharing.')}
+              </p>
+            )}
           {localWarning && (
             <p className="mt-1 text-caption text-muted-foreground">{localWarning}</p>
           )}
@@ -311,7 +343,7 @@ export function ShareOwnerPanel({
             >
               {t('Recheck sharing')}
             </Button>
-            {known && status.actions.enable && !pending && !review && (
+            {known && linksAvailable && status.actions.enable && !pending && !review && (
               <Button
                 disabled={busy || loading || reviewBlocked}
                 onClick={() => startReview('enable')}
@@ -319,12 +351,17 @@ export function ShareOwnerPanel({
                 {t('Review files and create link')}
               </Button>
             )}
-            {known && status.scopeVersion === 1 && status.actions.copy && !pending && (
-              <Button disabled={busy || loading} variant="secondary" onClick={copy}>
-                {t('Copy library link')}
-              </Button>
-            )}
             {known &&
+              linksAvailable &&
+              status.scopeVersion === 1 &&
+              status.actions.copy &&
+              !pending && (
+                <Button disabled={busy || loading} variant="secondary" onClick={copy}>
+                  {t('Copy library link')}
+                </Button>
+              )}
+            {known &&
+              linksAvailable &&
               status.scopeVersion === 1 &&
               status.actions.replace &&
               !pending &&
@@ -337,18 +374,20 @@ export function ShareOwnerPanel({
                   {t('Replace link')}
                 </Button>
               )}
-            {(status?.actions.stop || pending) && stopReview === undefined && (
-              <Button
-                disabled={busy || loading}
-                variant="secondary"
-                onClick={() => {
-                  clearReview();
-                  setStopReview(expectedSharingGeneration(state));
-                }}
-              >
-                {t(active ? 'Stop sharing' : 'Cancel pending sharing')}
-              </Button>
-            )}
+            {((status?.actions.stop && (active || status.actions.enable || state?.stale)) ||
+              pending) &&
+              stopReview === undefined && (
+                <Button
+                  disabled={busy || loading}
+                  variant="secondary"
+                  onClick={() => {
+                    clearReview();
+                    setStopReview(expectedSharingGeneration(state));
+                  }}
+                >
+                  {t(active ? 'Stop sharing' : 'Cancel pending sharing')}
+                </Button>
+              )}
           </div>
           {error && (
             <p role="alert" className="mt-2 text-caption text-muted-foreground">
@@ -460,7 +499,7 @@ export function ShareOwnerPanel({
             </p>
             <p className="mt-2 text-caption text-muted-foreground">
               {t(
-                'Eligible Markdown and text files up to 1 MB are shared. Review confidential content and use a dedicated project for public files.',
+                'Eligible Markdown and text files up to 1 MB are shared. Agent instructions and generated Sync conflict and recovery copies are excluded. Review confidential content and use a dedicated project for public files.',
               )}
             </p>
             <p className="mt-3 text-body">{t(SHARE_CONSENT)}</p>
@@ -489,6 +528,7 @@ export function ShareOwnerPanel({
                   reviewBlocked ||
                   loading ||
                   !known ||
+                  !linksAvailable ||
                   !status.actions[mode] ||
                   Boolean(pending) ||
                   review.includedCount === 0 ||

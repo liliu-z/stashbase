@@ -94,6 +94,7 @@ type FirstTransfer = {
 type Options = {
   enabled: boolean;
   sharingEnabled?: boolean;
+  shareLinksEnabled?: boolean;
   directory: string;
   configuredRoots: () => readonly string[];
   openRoots?: () => readonly string[];
@@ -156,7 +157,7 @@ export class FileSyncService {
   constructor(private readonly options: Options) {
     this.session = options.session ?? getHostedAccountSession;
     this.transport = options.transport ?? new HostedSyncTransport();
-    this.sharing = new ProjectShareService(path.join(options.directory, "share-pending"), this.transport);
+    this.sharing = new ProjectShareService(path.join(options.directory, "share-pending"), this.transport, options.shareLinksEnabled);
     this.native = options.native ?? syncNativeRequest;
     if (
       options.enabled &&

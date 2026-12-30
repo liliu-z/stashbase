@@ -3,7 +3,7 @@ import type { ShareOwnerState } from '@/features/settings/application/share-port
 import { syncText as t } from './sync-copy';
 
 export const SHARE_CONSENT =
-  'Anyone with the link can read this knowledge base. New files and edits from every connected device will be visible once they sync, including files saved by tools.';
+  'Anyone who receives or is forwarded the link can read the entire eligible knowledge base without signing in. New files, edits and removals from every connected device become visible as they sync, including changes made using older apps, agents and external tools. Pausing or disconnecting a device does not stop sharing.';
 
 export function shareStateLabel(state: ShareOwnerState | undefined) {
   if (!state || state.stale || state.pending || !state.status) {

@@ -257,18 +257,26 @@ it('refreshes the open paused project grant at the active and idle cadences with
     fixture.ownerStatus.mockResolvedValue({
       ...active,
       checkedAt: new Date().toISOString(),
-      status: { ...active.status, generation: '2', grant: 'private', scopeVersion: null },
+      status: {
+        ...active.status,
+        generation: '2',
+        grant: 'private',
+        scopeVersion: null,
+        availability: 'paused',
+        actions: { enable: false, replace: false, copy: false, stop: true },
+      },
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_100);
     });
     expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toBeUndefined();
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareLabel).toBeUndefined();
 
     focusManager.setFocused(false);
     fixture.ownerStatus.mockResolvedValue({
       ...active,
       checkedAt: new Date().toISOString(),
-      status: { ...active.status, generation: '3' },
+      status: { ...active.status, generation: '3', availability: 'paused' },
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(180_100);
@@ -276,6 +284,10 @@ it('refreshes the open paused project grant at the active and idle cadences with
     expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toContain(
       'Anyone with the link',
     );
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareDescription).toContain(
+      'Public reader service paused',
+    );
+    expect(fixture.result.current.rows?.get(fixture.other)?.shareLabel).toBe('Manage sharing');
     expect(fixture.mutate).not.toHaveBeenCalled();
     fixture.unmount();
   } finally {

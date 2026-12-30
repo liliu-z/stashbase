@@ -11,6 +11,7 @@ import {
   useAccountView,
   useShareState,
   latestShareEvidence,
+  shareAvailability,
   type SyncSettingsPort,
 } from '@/features/settings/public';
 import type { ProjectSyncRows } from '@/features/workspace/public';
@@ -161,6 +162,20 @@ export function useProjectSync(
           ? latestShareEvidence(activeShare.state, binding?.share)
           : binding?.share;
       const canManageShare = supportsShare && share?.available !== false;
+      const canCreateLink = Boolean(
+        share?.status?.actions.enable &&
+        !share.stale &&
+        !share.pending &&
+        share.status.availability !== 'paused' &&
+        share.status.availability !== 'suspended',
+      );
+      const showShareEntry =
+        canManageShare &&
+        (canCreateLink ||
+          !share?.status ||
+          share.stale ||
+          share.pending ||
+          share.status.grant === 'active');
       const shareDescription =
         canManageShare &&
         (share?.pending ||
@@ -182,6 +197,7 @@ export function useProjectSync(
                       ? 'Anyone with the link · View only'
                       : 'Private',
                   ),
+              shareAvailability(share),
               share?.checkedAt &&
                 t('Last checked') + ' ' + new Date(share.checkedAt).toLocaleString(),
             ]
@@ -238,8 +254,11 @@ export function useProjectSync(
           ...(binding
             ? { manageLabel: t(status === 'needs-attention' ? 'Review pending work' : 'Manage') }
             : {}),
-          ...(canManageShare
-            ? { shareLabel: t('Share'), ...(shareDescription ? { shareDescription } : {}) }
+          ...(showShareEntry
+            ? {
+                shareLabel: t(canCreateLink ? 'Share' : 'Manage sharing'),
+                ...(shareDescription ? { shareDescription } : {}),
+              }
             : {}),
           actionsLabel: t('Cloud Sync'),
           backLabel: t('Back to projects'),
