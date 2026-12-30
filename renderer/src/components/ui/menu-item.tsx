@@ -24,7 +24,7 @@
  */
 'use client';
 
-import { forwardRef, type HTMLAttributes } from 'react';
+import { forwardRef, type HTMLAttributes, type ReactNode } from 'react';
 
 import { MenuItemCheck } from '@/components/internal/menu-item-check';
 import { MenuItemSwitch } from '@/components/internal/menu-item-switch';
@@ -83,6 +83,8 @@ interface MenuItemProps extends HTMLAttributes<HTMLDivElement> {
    *  rather than choosing something. It sits where a chosen row draws its
    *  check, so the two never appear together. */
   trailingIcon?: IconComponent;
+  /** Optional independent secondary controls adjacent to the selection check. */
+  trailingContent?: ReactNode;
   /** When a boolean, the row is an on/off toggle (role="menuitemcheckbox")
    *  and draws a switch at its trailing edge. Activating the row flips it
    *  through `onSelect`. Not combined with `checked`. */
@@ -112,6 +114,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       disabled,
       trailingAction,
       trailingIcon: TrailingIcon,
+      trailingContent,
       switched,
       closeOnClick,
       destructive = false,
@@ -268,6 +271,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
             <TrailingActionIcon aria-hidden="true" />
           </Button>
         )}
+        {trailingContent}
         {typeof switched === 'boolean' && <MenuItemSwitch on={switched} />}
         <MenuItemCheck
           checked={checked === true}
@@ -288,8 +292,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
 
     // The surrounding surface's menu-item primitive owns the role,
     // aria-checked, tabIndex, roving highlight, typeahead, and Enter/Space/
-    // click activation (activation synthesizes a click, so handleActivate also
-    // fires for keyboard). The styled div carries the Fluid Functionalism
+    // click activation (activation calls the primitive onClick for both pointer and keyboard). The styled div carries the Fluid Functionalism
     // visuals and the proximity-hover registration; MenuItem itself imports no
     // primitive.
     // The role is spelled out on each branch rather than computed: the
@@ -301,7 +304,6 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       'data-proximity-index': index,
       'aria-label': accessibleLabel,
       'aria-keyshortcuts': trailingAction ? 'Delete' : undefined,
-      onClick: handleActivate,
       onKeyDown: handleKeyDown,
       className: itemClassName,
       ...props,
@@ -313,6 +315,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       disabled,
       closeOnClick,
       label: accessibleLabel,
+      activate: handleActivate,
       element:
         typeof switched === 'boolean' ? (
           <div role="menuitemcheckbox" aria-checked={switched} {...primitiveRow} />

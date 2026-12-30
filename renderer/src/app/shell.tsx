@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   askAbout,
@@ -27,7 +27,7 @@ import {
   refreshFolderStatus,
   useFolderStatus,
 } from '@/features/preparation/public';
-import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
+import { TitlebarAccountControls } from '@/features/settings/public';
 import type { TemplateTargetProject } from '@/features/templates/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
@@ -67,11 +67,13 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useProjectSync } from './composition/project/use-project-sync';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
 import { useDesktopUsage } from './composition/use-desktop-usage';
+import { WorkspaceAccountProvider } from './composition/workspace-account-provider';
 import type { AppDependencies } from './dependencies';
 import { ShellBoundary } from './shell-boundary';
 
@@ -89,30 +91,6 @@ export function App({ dependencies }: { dependencies: AppDependencies }) {
         </WorkspaceAccountProvider>
       </ShellBoundary>
     </DependencyProvider>
-  );
-}
-
-function WorkspaceAccountProvider({ children }: { children: ReactNode }) {
-  const dependencies = useDependencies();
-  const project = useProject(dependencies.workspace.adapters.project).data;
-  return (
-    // One account for the window: the sidebar's footer row, the composer's
-    // runtime picker, and Settings all read the same open sign-in rather than
-    // each starting one of their own.
-    <AccountProvider
-      launchPromptEnabled={project === undefined ? null : project.activeFolder !== null}
-      onSignInPrompt={(signInEntry, outcome) =>
-        dependencies.recordUsage({
-          event: 'account_sign_in_prompt',
-          entry: signInEntry,
-          outcome,
-        })
-      }
-      openExternal={dependencies.documents.openExternal}
-      port={dependencies.settings.accountApi}
-    >
-      {children}
-    </AccountProvider>
   );
 }
 
@@ -226,6 +204,9 @@ function WorkspaceWindow() {
     tabMenu,
     workspace,
   });
+
+  const syncApi = dependencies.settings.registeredSyncApi;
+  const projectSync = useProjectSync(syncApi, chrome.settings, folderPath);
 
   useAgentNotifications(runtime, dependencies.notifications, () => {
     chrome.settings.close();
@@ -471,6 +452,25 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onCloudAgentReference={(root, reference, path) => {
+                const target = runtime.activeSession();
+                const state = target.store.getState();
+                if (
+                  activeFolderRef.current?.path !== root ||
+                  state.scope.path !== root ||
+                  state.agent !== 'stashbase' ||
+                  state.draftLocked
+                )
+                  return false;
+                target.setDraft(
+                  [state.draft, 'Cloud file ' + path + ' ' + reference]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                );
+                chrome.settings.close();
+                chrome.navigator.selectMode('chats');
+                return true;
+              }}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -481,6 +481,7 @@ function WorkspaceWindow() {
                 ) : null
               }
               settings={chrome.settings}
+              projectSync={projectSync}
               renderUpdatePreview={(closeDeveloper) =>
                 import.meta.env.DEV ? (
                   <UpdatePreview
@@ -551,6 +552,7 @@ function WorkspaceWindow() {
             onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
             preparationPending={preparation.policyPending}
             projectEntry={entry}
+            projectSync={projectSync.rows}
             settings={chrome.settings}
             sources={sources}
             workspace={workspace}
@@ -565,6 +567,7 @@ function WorkspaceWindow() {
             onToggleChatPane={() => setChatPaneOpen((open) => !open)}
             sidebarNotices={notices.cornerShown}
             tabMenu={tabMenu.actions}
+            projectShare={folderPath ? projectSync.rows?.get(folderPath) : undefined}
             documents={documents}
             hasActiveFolder={activeFolder !== null}
             mode={chrome.navigator.mode}
@@ -582,6 +585,7 @@ function WorkspaceWindow() {
         }
         welcome={
           <ProjectWelcome
+            projectSync={projectSync.rows}
             {...dependencies.project}
             templates={templates.band}
             entry={entry}

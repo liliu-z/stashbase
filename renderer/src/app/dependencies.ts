@@ -43,6 +43,8 @@ import {
   createAccountAdapter,
   createAgentRuntimeAdapter,
   createAppearanceAdapter,
+  createSyncSettingsAdapter,
+  type SyncSettingsPort,
   createSystemTextAdapter,
   createMcpAccessAdapter,
   createLocalComponentAdapter,
@@ -129,6 +131,8 @@ export interface AppDependencies {
     exactSearchApi: ExactSearchPort;
   };
   settings: {
+    syncApi?: SyncSettingsPort;
+    registeredSyncApi?: SyncSettingsPort;
     voiceModelApi?: VoiceModelPort;
     accountApi: AccountPort;
     agentRuntimeApi: AgentRuntimePort;
@@ -224,6 +228,8 @@ export function createDependencies(): AppDependencies {
       exactSearchApi: createExactSearchAdapter(http),
     },
     settings: {
+      syncApi: createSyncSettingsAdapter(http),
+      registeredSyncApi: createSyncSettingsAdapter(http, true),
       voiceModelApi: createVoiceModelAdapter(http),
       accountApi: createAccountAdapter(http, bridge.runtime.serverOrigin),
       agentRuntimeApi: createAgentRuntimeAdapter(http, signInBrowser),

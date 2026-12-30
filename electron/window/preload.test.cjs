@@ -55,7 +55,7 @@ test('window preload flushes registered barriers and refuses release after unsub
     { ready: false, reason: 'window-close', requestId: 'close-2' },
   ]);
 
-  assert.deepEqual(Object.keys(preload), ['onInputActivity', 'onPrepareContextRelease', 'setAppearance']);
+  assert.deepEqual(Object.keys(preload), ['onSyncCheck', 'onInputActivity', 'onPrepareContextRelease', 'setAppearance']);
 });
 
 test('native input subscription admits presence only and stops on disposal', () => {

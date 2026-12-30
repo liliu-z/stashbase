@@ -32,6 +32,7 @@ Map your change via [ARCHITECTURE.md](ARCHITECTURE.md#module-navigation-map), th
 |---|---|---|
 | Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/server-host.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke`, `pnpm test:updates`, `pnpm check:host-architecture` |
 | Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts`, `server/import-publication.ts` | `pnpm test:server`, `pnpm check:host-architecture` |
+| Local Sync persistence | `server/file-sync/`, project path locks, source and account lifecycle | `pnpm test:sync-local`, `pnpm test:server`, `pnpm check:host-architecture` |
 | Preparation, discovery, retrieval | `shared/file-formats.ts`, `server/format.ts`, `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python`, `pnpm check:host-architecture` |
 | Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts`, `server/pi-agent.ts`, `server/pi-history.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:pi:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
 | Settings, account, MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server`, `pnpm test:mcp` |
@@ -48,6 +49,28 @@ pnpm test:renderer src/features/settings/domain/appearance.test.ts
 
 # Single host test file (always keep isolated-home preload)
 node --import tsx --import ./server/__tests__/isolated-home.ts --test server/text-file-transaction.test.ts
+
+# Local Sync path baselines, real temporary folders, SQLite, and forced child-process recovery
+# Covers root reservations and relocation, account/project-removal fencing, scope holds,
+# portable and native names, stable scans, absence checks, tombstone/epoch recovery,
+# submitted snapshots, interrupted apply records and local saves during SQLite failures.
+# Includes two-root sync with a test-only metadata peer, cross-page moves and reverse case
+# collisions, pending pull restart and snapshot limits, conflict copies, lost replies,
+# dirty drafts, bootstrap replay, quota recovery and bulk-delete review.
+# The registered-project route regression checks lightweight scoped status,
+# stale actions, account isolation, and removal during preview.
+# Access on Mobile covers publication replay and scope changes, first-transfer
+# progress, capacity backpressure, durable throttling, MCP read cadence and
+# conditional retirement with incomplete local coverage.
+# The adjacent stashbase-api repository owns the authenticated PostgreSQL +
+# local signed-storage acceptance in tests/acceptance/desktop-sync.mjs.
+# Reviewed paused transfers, exact binding fences, unknown exposure, owner grant compatibility,
+# out-of-order owner status responses, recovered setup, and delayed original-restore/recovery
+# confirmations, optional usage fields, quota changes and independent Share transfer accounting
+# are in server/file-sync/project-sync.test.ts. Check localized usage, retrieval mode and explicit
+# redacted diagnostics with pnpm test:renderer src/features/settings/ui/share-owner-panel.test.tsx.
+# Run on case-sensitive and case-insensitive volumes (set TMPDIR to the test volume).
+pnpm test:sync-local
 
 # Chat formulas, Agent-written Markdown and copy/paste into Documents
 pnpm test:renderer src/app/composition/layout/math-workflow.test.tsx
@@ -101,6 +124,7 @@ Automated CI and authenticated dev runs cannot prove real OS packaging, Gatekeep
 - [ ] **Start without an account:** choose **Continue without signing in**, open two disposable projects, edit and search locally with no repeated login prompt.
 - [ ] **Real Agent connect + first reply + reopen:** verify StashBase Agent (including send-before-sign-in draft preservation), Claude, Codex, and Antigravity across testers. Require visible completed output and login reuse after reopen; also check desktop-launcher CLI discovery with terminal closed.
 - [ ] **Attributed download (isolated staging API/analytics fixture with collection enabled):** verify renamed Windows EXE has the canonical SHA-256 and Authenticode status, installs with its opaque handoff, and claims using the same installation UUID as usage statistics. Verify normal and duplicate filename variants, expired ticket, ordinary installer and update, macOS browser handoff, native email and Google sign-in with or without the ticket, and opt-out using disposable staging identities.
+- [ ] **Rollback to a pre-R11 desktop.** Pause cloud writes before launching an older binary. With the current desktop, disconnect every download-only folder and verify its local files are intact. Earlier builds can release the retrieval gate during bootstrap or recovery. Keep writes paused until every affected profile is checked. Restore two-way Sync only through a newly reviewed connection.
 - [ ] **Real N → N+1 upgrade:** update from published version N to candidate N+1 with an unsaved edit open (macOS DMG, Windows NSIS, Linux AppImage/deb, plus Windows Store channel separately). Confirm save-barrier handling, relaunch on N+1, single instance, and quiet offline check + Settings Retry.
 - [ ] **Native OS integration (when touched or on major releases):** native folder picker & OS drag-and-drop, native menus/shortcuts, signed PDF/OCR component download & offline reuse, packaged media playback (PDF/DOCX/image/audio), OS notifications & tray/Dock badges, and offline voice dictation with real OS microphone permission.
 

@@ -54,6 +54,7 @@
     "setup:python": "node scripts/setup-python.mjs",
     "setup:python-extract": "node scripts/setup-python.mjs --with-extract",
     "test:python": "node scripts/test-python.mjs",
+    "test:sync-local": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/cloud-upload/cloud-upload.test.ts server/file-sync/local-sync.test.ts server/file-sync/loop.test.ts server/file-sync/project-sync.test.ts",
     "test:server": "node --import tsx --import ./server/__tests__/isolated-home.ts --test \"server/**/!(*-native-smoke).test.ts\" \"scripts/**/*.test.ts\"",
     "lint:web": "vp run @stashbase/renderer#lint",
     "check:host-architecture": "depcruise --config dependency-cruiser.host.config.cjs shared server mcp electron",
@@ -129,7 +130,7 @@
     "test:electron:fuses": "node --test scripts/packaging/electron-fuses.test.mjs",
     "profile:default-session": "node --import tsx scripts/profiling/default-session.mjs",
     "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:pi:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
-    "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:pi:native",
+    "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/cloud-upload/cloud-upload.test.ts server/file-sync/local-sync.test.ts server/file-sync/loop.test.ts server/file-sync/project-sync.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:pi:native",
     "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs",
     "verify:external-surfaces": "node --import tsx scripts/verify-external-surfaces.mjs",
     "test:pi:native": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/pi-native-smoke.test.ts server/__tests__/pi-history-upgrade.test.ts server/__tests__/pi-auto-permission.test.ts"

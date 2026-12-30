@@ -43,6 +43,9 @@ import type {
 
 export type { DocumentOpenOptions, DocumentTabsRuntime, DocumentTabsRuntimeOptions };
 
+const foldSyncPath = (value: string) =>
+  value.normalize('NFC').toLowerCase().toUpperCase().toLowerCase();
+
 export function createDocumentTabsRuntime({
   api,
   prepare,
@@ -394,6 +397,37 @@ export function createDocumentTabsRuntime({
       return enqueueTransition(() => mutateOpenSources(settlement, path, operation));
     },
     forward: () => stepHistory(history.next, history.stepForward),
+    hasPendingSyncEdits(relative) {
+      const pending = (document: DocumentRuntime): boolean => {
+        const state = document.store.getState();
+        const source = state.scope.source;
+        if (
+          isExternalSource(source) ||
+          (relative !== null && foldSyncPath(source.path) !== foldSyncPath(relative))
+        )
+          return false;
+        document.settleEdits();
+        const current = document.store.getState();
+        const editor = current.editor;
+        return (
+          current.mutationPending ||
+          current.releasePending ||
+          current.revision.kind !== 'idle' ||
+          Boolean(
+            editor &&
+            (isDocumentDirty(editor) ||
+              editor.save.kind === 'saving' ||
+              editor.save.kind === 'detached'),
+          )
+        );
+      };
+      for (const document of documents.values()) {
+        if (pending(document)) return true;
+        const data = document.htmlData?.store.getState().document;
+        if (data && pending(data)) return true;
+      }
+      return false;
+    },
     getDocument: (tabId) => documents.get(tabId) ?? null,
     hasDocuments() {
       return store.getState().tabs.length > 0 || store.getState().openFailure !== null;

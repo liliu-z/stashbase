@@ -10,10 +10,14 @@
  * `onSwitch()`.
  */
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { identifyRootAsync, withinIoBudget } from './cloud-upload/root-identity.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
+import { hasLocalSyncListener, localSyncEnabled, localSyncProjectRemoved, wakeLocalSync } from './file-sync/events.ts';
+import { fileSyncDirectory } from './local-data.ts';
 import { HttpError } from './http-error.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
@@ -25,6 +29,7 @@ import {
   readAppConfigStrict as readConfigStrict,
   writeAppConfigStrict as writeConfigStrict,
   type RecentFolder,
+  type SyncProjectRemoval,
 } from './app-config.ts';
 
 // Type re-exports so existing `from './folder.ts'` type imports keep
@@ -433,6 +438,7 @@ export async function openProjectFolder(absPath: string, signal?: AbortSignal): 
         windowFolderVersions.set(windowId, {});
         recentlyClearedWindows.delete(windowId);
         currentFolders.set(windowId, current.path);
+        wakeLocalSync(current.path);
         return { changed, snapshot };
       }
       throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
@@ -583,6 +589,7 @@ export async function registerProjectFolderAsync(absPath: string, options: { sig
       if (JSON.stringify(readConfigStrict()) !== registration.revision) continue;
       options.signal?.throwIfAborted();
       writeConfigStrict(registration.config);
+      wakeLocalSync();
       return;
     }
     throw Object.assign(new Error('project membership changed repeatedly; try again'), { code: 'CONFIG_BUSY', status: 409 });
@@ -697,6 +704,18 @@ export function markProjectFirstChatStarted(absPath: string): void {
   }
 }
 
+/** A disabled build can still have paused bindings or an unavailable registry.
+ * Only a confirmed absent registry allows skipping project identity probes. */
+async function needsSyncRemovalFence(): Promise<boolean> {
+  if (localSyncEnabled() || hasLocalSyncListener()) return true;
+  try {
+    await withinIoBudget(fs.promises.lstat(fileSyncDirectory()));
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code !== 'ENOENT';
+  }
+}
+
 /** Forget membership and its app-owned Agent preferences and scheduled-task
  *  switches without deleting source files. */
 export async function removeRecentAsync(absPath: string): Promise<void> {
@@ -713,6 +732,21 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
         storedFolderPathEqualsAsync(entry?.scope, target)));
       const firstChatMatches = await Promise.all((snapshot.firstChatStartedScopes ?? []).map(scope =>
         storedFolderPathEqualsAsync(scope, target)));
+      const removed = list.filter((_, index) => matches[index]);
+      let removalFences: SyncProjectRemoval[] = [];
+      if (removed.length && (snapshot.syncProjectRemovals !== undefined || await needsSyncRemovalFence())) {
+        const epoch = randomUUID();
+        const roots = new Set(removed.map(member => filesystemPath.absolute(member.path)));
+        removalFences = await Promise.all([...roots].map(async root => {
+          try {
+            const { canonical, physical } = await withinIoBudget(identifyRootAsync(root));
+            return { root, epoch, canonical, physical };
+          } catch {
+            // The retained membership spelling is still durable evidence on a missing drive.
+            return { root, epoch };
+          }
+        }));
+      }
       const current = readConfigStrict();
       if (JSON.stringify(current) !== revision) continue;
       const filtered = list.filter((_, index) => !matches[index]);
@@ -723,10 +757,16 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
         !firstChatMatches.some(Boolean)
       ) return;
       current.recentFolders = filtered;
+      if (removalFences.length) {
+        const paths = new Set(removalFences.map(fence => fence.root));
+        const previous = Array.isArray(current.syncProjectRemovals) ? current.syncProjectRemovals : [];
+        current.syncProjectRemovals = [...previous.filter(fence => !paths.has(fence.root)), ...removalFences];
+      }
       if (preferenceMatches.some(Boolean)) current.agentPreferences = current.agentPreferences!.filter((_, index) => !preferenceMatches[index]);
       if (scheduleMatches.some(Boolean)) current.scheduledTasks = current.scheduledTasks!.filter((_, index) => !scheduleMatches[index]);
       if (firstChatMatches.some(Boolean)) current.firstChatStartedScopes = current.firstChatStartedScopes!.filter((_, index) => !firstChatMatches[index]);
       writeConfigStrict(current);
+      localSyncProjectRemoved(target);
       return;
     }
     throw new HttpError('project membership changed repeatedly; try again', 409, 'CONFIG_BUSY');

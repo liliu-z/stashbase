@@ -40,6 +40,7 @@ import {
   type ProjectFolderGuardDeps,
 } from './project-folder-guard.ts';
 import { forgetFolderTurnChanges } from './turn-changes.ts';
+import { beginLocalSyncChange, holdLocalSyncDiscovery } from './file-sync/events.ts';
 import { noteTreeChanged } from './watcher.ts';
 
 const log = logger('local-import');
@@ -489,6 +490,7 @@ export async function executeLocalImportAsync(input: {
   deps?: LocalImportDeps;
 }): Promise<LocalImportExecuteResult> {
   const { folderRoot, parentPath, items, signal, deps = {} } = input;
+  const publishSync = beginLocalSyncChange(folderRoot);
   const maxFileBytes = deps.maxFileBytes ?? MAX_LOCAL_IMPORT_FILE_BYTES;
   const prefix = normalizeParentPrefix(parentPath);
   const platform = deps.platform ?? filesystemPath.platform;
@@ -742,6 +744,7 @@ export async function executeLocalImportAsync(input: {
     }
   };
 
+  const releaseSyncDiscovery = holdLocalSyncDiscovery(folderRoot);
   try {
     for (const item of planned) {
       if (signal.aborted) throw signal.reason ?? new Error('import cancelled');
@@ -849,8 +852,13 @@ export async function executeLocalImportAsync(input: {
       await rollbackPublishedEntry(createdRoots[i]!);
     }
     throw mapImportFsError(err, maxFileBytes);
+  } finally {
+    releaseSyncDiscovery();
   }
 
-  if (importedPaths.length > 0) noteTreeChanged();
+  if (importedPaths.length > 0) {
+    publishSync({ kind: 'rescan' });
+    noteTreeChanged();
+  }
   return { paths: importedPaths, skippedSymlinks, toConvert };
 }

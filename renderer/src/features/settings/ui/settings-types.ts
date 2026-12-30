@@ -16,6 +16,7 @@ import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
  *  typecheck instead of quietly rendering an empty pane. */
 const SETTINGS_SECTION_IDS = [
   'account',
+  'sync',
   'editor',
   'agents',
   'notifications',
@@ -28,6 +29,26 @@ export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 export type SettingsTarget = SettingsSectionId | 'mcp';
 
 export interface SettingsProps {
+  sync?:
+    | {
+        api: import('@/features/settings/application/sync-ports').SyncSettingsPort;
+        root?: string | undefined;
+        registeredApi?:
+          | import('@/features/settings/application/sync-ports').SyncSettingsPort
+          | undefined;
+        available?: boolean | undefined;
+        initialProject?: string | undefined;
+        initialMode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
+        onOpenProject?:
+          | ((root: string, project?: string, mode?: 'share' | 'resume') => void)
+          | undefined;
+        targetGeneration?: string | null | undefined;
+        accountGeneration?: string | null | undefined;
+        accountScoped?: boolean | undefined;
+        explicit?: boolean | undefined;
+        onAgentReference?: ((root: string, reference: string, path: string) => boolean) | undefined;
+      }
+    | undefined;
   voiceModelApi?: VoiceModelPort | undefined;
   /** Optional app-composed development surfaces; absent in production. */
   revisionPreview?: ReactNode;

@@ -13,6 +13,8 @@ import {
   resolveSafeAsync,
 } from './file-paths.ts';
 import { MAX_INDEXABLE_BYTES } from './indexable.ts';
+import { getCurrentFolder } from './folder.ts';
+import { beginLocalSyncChange } from './file-sync/events.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 
 /** One synchronous text read is capped to the same admission ceiling as the
@@ -115,6 +117,7 @@ async function saveBytesAsync(
   beforePublish?: () => Promise<void>,
   options: { exclusive?: boolean } = {},
 ): Promise<void> {
+  const publishSync = beginLocalSyncChange(getCurrentFolder());
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
@@ -130,12 +133,14 @@ async function saveBytesAsync(
     beforeRename: beforePublish,
     exclusive: options.exclusive,
   });
+  publishSync({ kind: 'saved' });
 }
 
 /** Exclusive-create variant: returns false if the file already exists
  *  (POSIX O_EXCL via `wx` flag) and serializes with `ProjectPathLock` so a
  *  concurrent move or delete targeting the same path cannot interleave. */
 export async function createTextExclusiveAsync(relPath: string, content: string): Promise<boolean> {
+  const publishSync = beginLocalSyncChange(getCurrentFolder());
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > MAX_TEXT_READ_BYTES) throw textWriteSizeError(bytes, MAX_TEXT_READ_BYTES);
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
@@ -144,6 +149,7 @@ export async function createTextExclusiveAsync(relPath: string, content: string)
     await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
     try {
       await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
+      publishSync({ kind: 'saved' });
       return true;
     } catch (err: any) {
       if (errorCode(err) === 'EEXIST') return false;
@@ -382,6 +388,7 @@ export async function planBundleRenameAsync(oldNoteRel: string, newNoteRel: stri
 }
 
 async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
+  const publishSync = beginLocalSyncChange(getCurrentFolder());
   const bundle = bundleDirSibling(noteRel);
   if (!bundle) return;
   let abs: string;
@@ -390,6 +397,7 @@ async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
     if ((await fs.promises.lstat(abs)).isDirectory() &&
       !(await hasOtherBundleOwner(abs, path.join(path.dirname(abs), path.posix.basename(noteRel))))) {
       await fs.promises.rm(abs, { recursive: true, force: true });
+      publishSync({ kind: 'delete' });
     }
   } catch { /* no bundle — fine */ }
 }
@@ -397,11 +405,13 @@ async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
 /** Create a (possibly nested) folder inside the folder. Returns false if
  *  the folder already exists, throws on other errors. */
 export async function createFolderAsync(relPath: string): Promise<boolean> {
+  const publishSync = beginLocalSyncChange(getCurrentFolder());
   const target = await resolveSafeAsync(relPath, 'creatable', 'folder', { writable: true });
   const exists = await fs.promises.stat(target).then(() => true, () => false);
   if (exists) return false;
   await fs.promises.mkdir(target, { recursive: true });
   await resolveSafeAsync(relPath, 'existing', 'folder', { writable: true });
+  publishSync({ kind: 'rescan' });
   return true;
 }
 

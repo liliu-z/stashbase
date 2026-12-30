@@ -170,6 +170,7 @@ function attachWindowSmokeProbe(win) {
 }
 let mainWindowCapabilities = [];
 let replacementWindowLifecycle = null;
+let syncNativeHandler = null;
 let replacementAppearance = null;
 let replacementEditableContextMenu = null;
 let replacementUpdates = null;
@@ -201,6 +202,7 @@ const serverHost = createServerHost({
   serverStartTelemetry,
   nativeDiagnostics,
   lifecycleGate,
+  syncNative: (input, signal) => syncNativeHandler?.(input, signal) ?? Promise.resolve(false),
   onPortChanged: () => {
     if (app.isReady()) syncRequestAuthorization();
   },
@@ -502,6 +504,16 @@ function installReplacementBoundary() {
       },
     },
     ...ipcBoundary,
+  });
+  syncNativeHandler = windowLifecycle.createSyncNative({
+    cleanEditors: async (folder, relative) => {
+      const windows = await windowRegistry.windowsByFolder(folder);
+      const ready = await Promise.all(windows.map((win) =>
+        replacementWindowLifecycle.checkSyncEditors(win, { root: folder, path: relative })));
+      const current = await windowRegistry.windowsByFolder(folder);
+      return ready.every(Boolean) && current.every((win) => windows.includes(win));
+    },
+    trashItem: (absolute) => shell.trashItem(absolute),
   });
   replacementUpdates = updates.registerUpdatesIpc({
     ...ipcBoundary,

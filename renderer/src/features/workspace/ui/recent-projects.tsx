@@ -15,6 +15,10 @@ import {
 } from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
 import { Tooltip } from '@/components/ui/tooltip';
+import type {
+  ProjectSyncRow,
+  ProjectSyncRows,
+} from '@/features/workspace/application/project-sync';
 import {
   displayFolderPath,
   folderName,
@@ -28,6 +32,13 @@ import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { PathTail } from '@/shared/ui/path-tail';
 import { holdsTextSelection } from '@/shared/utils/click-intent';
+
+import {
+  hasSyncAttention,
+  ProjectSyncActions,
+  ProjectSyncIndicator,
+  ProjectSyncTooltip,
+} from './project-sync';
 
 /** The row's one menu. Its "…" button opens it beneath itself; a right click
  *  on the row opens the same menu at the pointer. */
@@ -45,6 +56,7 @@ function RecentRow({
   onRemove,
   onReveal,
   revealLabel,
+  sync,
 }: {
   disabled: boolean;
   homeDirectory: string;
@@ -54,59 +66,82 @@ function RecentRow({
   onRemove(): void;
   onReveal(): void;
   revealLabel: string;
+  sync?: ProjectSyncRow | undefined;
 }) {
   const shape = useShape();
   const sizeClasses = useSize();
   const [menu, setMenu] = useState<RowMenu>({ anchor: undefined, open: false });
   const name = folderName(member.path);
   const parentPath = displayFolderPath(parentFolderPath(member.path), homeDirectory);
+  const showAttention = hasSyncAttention(sync);
 
   return (
-    <li className="group relative min-w-0">
-      <button
-        className={cn(
-          'flex h-9 w-full cursor-pointer items-center justify-between gap-4 px-3 text-left transition-[background-color,padding] duration-fast outline-none group-hover:bg-hover group-hover:pr-9 group-has-[:focus-visible]:pr-9 disabled:pointer-events-none disabled:opacity-50',
-          menu.open && 'bg-hover pr-9',
-          sizeClasses.radius,
-          focusRing(),
-        )}
-        disabled={disabled}
-        onClick={(event) => {
-          if (holdsTextSelection(event.currentTarget)) return;
-          onOpen();
-        }}
-        onContextMenu={(event) => {
-          if (disabled) return;
-          event.preventDefault();
-          setMenu({ anchor: pointAnchor(event.clientX, event.clientY), open: true });
-        }}
-        onKeyDown={(event) => {
-          if (disabled) return;
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-            event.preventDefault();
-            setMenu({ anchor: undefined, open: true });
-          }
-        }}
-        title={member.path}
-        type="button"
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate text-body font-medium text-foreground select-text">
-            {name}
-          </span>
-          {isOpening && (
-            <LoaderCircle
-              aria-label="Opening"
-              className="size-3.5 shrink-0 motion-safe:animate-spin"
-              strokeWidth={1.5}
-            />
+    <li
+      className={cn(
+        'group relative min-w-0',
+        showAttention && 'grid grid-cols-[fit-content(52%)_1.5rem_minmax(0,1fr)_2.25rem]',
+      )}
+    >
+      <ProjectSyncTooltip row={sync} root={member.path} suppressed={menu.open}>
+        <button
+          className={cn(
+            'flex h-9 w-full cursor-pointer items-center justify-between gap-4 px-3 text-left transition-[background-color,padding] duration-fast outline-none group-hover:bg-hover group-hover:pr-9 group-has-[:focus-visible]:pr-9 disabled:pointer-events-none disabled:opacity-50',
+            menu.open && 'bg-hover pr-9',
+            showAttention &&
+              'col-span-4 col-start-1 row-start-1 grid min-w-0 grid-cols-subgrid gap-0 pr-0 group-hover:pr-0 group-has-[:focus-visible]:pr-0',
+            sizeClasses.radius,
+            focusRing(),
           )}
-        </span>
-        <PathTail
-          className="max-w-[54%] shrink-0 text-right text-caption text-muted-foreground/70 select-text"
-          path={parentPath}
+          disabled={disabled}
+          onClick={(event) => {
+            if (holdsTextSelection(event.currentTarget)) return;
+            onOpen();
+          }}
+          onContextMenu={(event) => {
+            if (disabled) return;
+            event.preventDefault();
+            setMenu({ anchor: pointAnchor(event.clientX, event.clientY), open: true });
+          }}
+          onKeyDown={(event) => {
+            if (disabled) return;
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+              event.preventDefault();
+              setMenu({ anchor: undefined, open: true });
+            }
+          }}
+          title={sync ? undefined : member.path}
+          type="button"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-body font-medium text-foreground select-text">
+              {name}
+            </span>
+            {isOpening && (
+              <LoaderCircle
+                aria-label="Opening"
+                className="size-3.5 shrink-0 motion-safe:animate-spin"
+                strokeWidth={1.5}
+              />
+            )}
+          </span>
+          <PathTail
+            className={cn(
+              'max-w-[54%] shrink-0 text-right text-caption text-muted-foreground/70 select-text',
+              showAttention && 'col-start-3 max-w-full justify-self-end',
+            )}
+            path={parentPath}
+          />
+        </button>
+      </ProjectSyncTooltip>
+      {sync && showAttention && (
+        <ProjectSyncIndicator
+          disabled={disabled}
+          row={sync}
+          root={member.path}
+          suppressed={menu.open}
+          className="z-10 col-start-2 row-start-1 self-center"
         />
-      </button>
+      )}
       <DropdownMenu
         disabled={disabled}
         onOpenChange={(open) => setMenu({ anchor: open ? undefined : menu.anchor, open })}
@@ -143,6 +178,12 @@ function RecentRow({
           {...(menu.anchor ? { anchor: menu.anchor } : {})}
           className="w-52"
         >
+          {sync && (
+            <>
+              <ProjectSyncActions row={sync} />
+              <DropdownSeparator />
+            </>
+          )}
           <MenuItem icon={ExternalLink} label={revealLabel} onSelect={onReveal} />
           <DropdownSeparator />
           <MenuItem destructive icon={Trash2} label="Remove project" onSelect={onRemove} />
@@ -158,6 +199,7 @@ export function RecentProjects({
   onRemove,
   onReveal,
   projects,
+  projectSync,
   removalPending,
   revealLabel,
 }: {
@@ -166,6 +208,7 @@ export function RecentProjects({
   onRemove(path: string): void;
   onReveal(path: string): void;
   projects: readonly RegisteredProject[];
+  projectSync?: ProjectSyncRows | undefined;
   removalPending: boolean;
   revealLabel: string;
 }) {
@@ -299,6 +342,7 @@ export function RecentProjects({
                 onRemove={() => onRemove(member.path)}
                 onReveal={() => onReveal(member.path)}
                 revealLabel={revealLabel}
+                sync={projectSync?.get(member.path)}
               />
             ))}
           </ul>

@@ -22,9 +22,12 @@ import {
   clearCurrentFolder,
   openProjectFolder,
   registerProjectFolderAsync,
+  removeRecentAsync,
   runWithWindowId,
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { fileSyncDirectory } from './local-data.ts';
+import { LocalSyncStore } from './file-sync/store.ts';
 import {
   getFolderPreparationPolicy,
   setFolderPreparationPolicy,
@@ -347,4 +350,56 @@ test('missing-directory classifier keeps permission errors, slow mounts, and unm
     }),
     false,
   );
+});
+
+test('disabled Sync forgets local-only roots but fences removals if a registry might exist', async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-remove-sync-'));
+  const root = filesystemPath.absolute(path.join(scratch, 'Project'));
+  const saved = readAppConfigStrict();
+  const { STASHBASE_SYNC_BETA: beta, STASHBASE_LOCAL_DATA_ROOT: data } = process.env;
+  t.after(() => {
+    if (beta === undefined) delete process.env.STASHBASE_SYNC_BETA;
+    else process.env.STASHBASE_SYNC_BETA = beta;
+    if (data === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = data;
+    writeAppConfigStrict(saved);
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+  delete process.env.STASHBASE_SYNC_BETA;
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(scratch, 'appdata');
+  fs.mkdirSync(root);
+  writeAppConfigStrict({});
+  await registerProjectFolderAsync(root);
+  const probe = t.mock.method(fs.promises, 'realpath');
+  await removeRecentAsync(root);
+  assert.equal(probe.mock.callCount(), 0);
+  assert.equal(readAppConfigStrict().syncProjectRemovals, undefined);
+  assert.equal(fs.existsSync(fileSyncDirectory()), false);
+
+  // A damaged registry is still evidence of a prior installation, even with
+  // the beta disabled and no running coordinator to pause the old binding.
+  await registerProjectFolderAsync(root);
+  const store = new LocalSyncStore(fileSyncDirectory());
+  try {
+    store.reserve({ root, account: 'owner', project: 'project', device: 'test' });
+  } finally {
+    store.close();
+  }
+  const marker = path.join(fileSyncDirectory(), 'registry-initialized');
+  fs.renameSync(marker, marker + '.missing');
+  await removeRecentAsync(root);
+  const [fence] = readAppConfigStrict().syncProjectRemovals ?? [];
+  assert.equal(fence?.root, root);
+  assert.ok(fence?.physical);
+  assert.ok(fence?.canonical);
+
+  await registerProjectFolderAsync(root);
+  fs.renameSync(marker + '.missing', marker);
+  const restarted = new LocalSyncStore(fileSyncDirectory());
+  try {
+    restarted.restart('owner');
+    assert.equal(restarted.bindings()[0]?.mode, 'paused');
+  } finally {
+    restarted.close();
+  }
 });

@@ -10,6 +10,7 @@ import type {
   ProjectLifecyclePort,
   ProjectRegistryPort,
 } from '@/features/workspace/application/ports';
+import type { ProjectSyncRows } from '@/features/workspace/application/project-sync';
 import { projectQuery } from '@/features/workspace/application/queries';
 import { isTemporaryFolderPath } from '@/features/workspace/domain/project';
 import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
@@ -30,6 +31,7 @@ import { RemoveFolderDialog } from './remove-folder-dialog';
 export interface ProjectWelcomeProps {
   api: ProjectRegistryPort;
   entry: ProjectEntry;
+  projectSync?: ProjectSyncRows | undefined;
   /** The Templates band. Composed rather than owned here: the shop is its own
    *  feature, and this screen is only one of the two ways in. */
   templates?: ReactNode;
@@ -42,6 +44,7 @@ export interface ProjectWelcomeProps {
 export function ProjectWelcome({
   api,
   entry: folders,
+  projectSync,
   templates,
   isRestoringSession = false,
   lifecycle,
@@ -213,6 +216,7 @@ export function ProjectWelcome({
                   }}
                   onReveal={(folderPath) => reveal.mutate(folderPath)}
                   projects={recent}
+                  projectSync={projectSync}
                   removalPending={removal.isPending}
                   revealLabel={revealLabel}
                 />

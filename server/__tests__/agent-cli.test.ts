@@ -220,7 +220,9 @@ test('async CLI discovery matches sync precedence without blocking on sync files
   const name = 'claude';
   const file = process.platform === 'win32' ? `${name}.exe` : name;
   const nativeShim = path.join(home, '.local', 'bin', file);
-  const pathCopy = path.join(pathBin, file);
+  // Global install directories precede PATH and may contain a real Claude.
+  const pathSpecName = `stashbase-path-fixture-${process.pid}`;
+  const pathCopy = path.join(pathBin, process.platform === 'win32' ? `${pathSpecName}.exe` : pathSpecName);
   fs.mkdirSync(path.dirname(nativeShim), { recursive: true });
   // Place an npm shim in `.local/bin` so native verification skips it and falls through to PATH.
   fs.writeFileSync(nativeShim, '#!/bin/sh\nnode "$basedir/../node_modules/@anthropic-ai/claude-code/cli.js" "$@"\n', { mode: 0o755 });
@@ -244,19 +246,17 @@ test('async CLI discovery matches sync precedence without blocking on sync files
   const expected = resolveAgentCli(spec);
   assert.equal(expected, nativeShim, 'PATH fallback finds the shim after native check rejects it as npm');
 
-  // Remove the shim so discovery actually walks PATH to `pathCopy`.
-  fs.rmSync(nativeShim);
-  const expectedPath = resolveAgentCli(spec);
-  assert.equal(expectedPath, pathCopy);
+  const pathSpec = { ...spec, name: pathSpecName };
+  assert.equal(resolveAgentCli(pathSpec), pathCopy);
 
-  // Restore the npm shim and verify async discovery avoids sync fs calls completely.
-  fs.writeFileSync(nativeShim, '#!/bin/sh\nnode "$basedir/../node_modules/@anthropic-ai/claude-code/cli.js" "$@"\n', { mode: 0o755 });
+  // Verify both discovery paths avoid synchronous filesystem calls.
   const syncAccess = t.mock.method(fs, 'accessSync', () => { throw new Error('unexpected accessSync'); });
   const syncStat = t.mock.method(fs, 'statSync', () => { throw new Error('unexpected statSync'); });
   const syncRealpath = t.mock.method(fs, 'realpathSync', () => { throw new Error('unexpected realpathSync'); });
   const syncReadFile = t.mock.method(fs, 'readFileSync', () => { throw new Error('unexpected readFileSync'); });
 
   assert.equal(await resolveAgentCliWithLoginShell(spec), nativeShim);
+  assert.equal(await resolveAgentCliWithLoginShell(pathSpec), pathCopy);
   process.env.STASHBASE_ASYNC_TEST_BIN = pathCopy;
   assert.equal(await resolveAgentCliWithLoginShell(spec), pathCopy);
   assert.equal(syncAccess.mock.callCount(), 0);

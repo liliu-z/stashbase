@@ -3,6 +3,7 @@ import {
   WINDOW_CONTEXT_RELEASE_READY_CHANNEL,
   WINDOW_CONTEXT_RELEASE_PENDING_CHANNEL,
   WINDOW_APPEARANCE_CHANNEL,
+  WINDOW_SYNC_CHECK_CHANNEL, WINDOW_SYNC_READY_CHANNEL, windowSyncRequestSchema, windowSyncSubjectSchema, type WindowSyncSubject,
   WINDOW_INPUT_ACTIVITY_CHANNEL,
   WINDOW_PREPARE_CONTEXT_RELEASE_CHANNEL,
   type WindowContextReleaseReason,
@@ -30,10 +31,22 @@ export interface WindowLifecyclePreload {
     handler: (reason: WindowContextReleaseReason) => boolean | Promise<boolean>,
     options?: WindowContextReleaseOptions,
   ): () => void;
+  onSyncCheck(handler: (subject: WindowSyncSubject) => boolean): () => void;
   setAppearance(appearance: WindowAppearance): Promise<void>;
 }
 
 export function createWindowLifecyclePreload(ipcRenderer: IpcRenderer): WindowLifecyclePreload {
+  const syncHandlers = new Set<(subject: WindowSyncSubject) => boolean>();
+  ipcRenderer.on(WINDOW_SYNC_CHECK_CHANNEL, (_event, payload) => {
+    const request = windowSyncRequestSchema.safeParse(payload);
+    if (!request.success) return;
+    let ready = false;
+    try {
+      const subject = windowSyncSubjectSchema.parse(JSON.parse(request.data.subject));
+      ready = syncHandlers.size > 0 && [...syncHandlers].every(handler => handler(subject));
+    } catch { /* Unverified renderers hold Sync work. */ }
+    void ipcRenderer.invoke(WINDOW_SYNC_READY_CHANNEL, { ...request.data, ready }).catch(() => {});
+  });
   const inputHandlers = new Set<(kind: WindowInputActivity) => void>();
   ipcRenderer.on(WINDOW_INPUT_ACTIVITY_CHANNEL, (_event, payload) => {
     const input = windowInputActivitySchema.safeParse(payload);
@@ -98,6 +111,10 @@ export function createWindowLifecyclePreload(ipcRenderer: IpcRenderer): WindowLi
   });
 
   const preload: WindowLifecyclePreload = {
+    onSyncCheck(handler) {
+      syncHandlers.add(handler);
+      return () => syncHandlers.delete(handler);
+    },
     onInputActivity(handler) {
       inputHandlers.add(handler);
       return () => inputHandlers.delete(handler);
