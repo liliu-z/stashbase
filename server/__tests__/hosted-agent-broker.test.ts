@@ -109,7 +109,14 @@ test('the hosted tool menu guides ordinary reads to available project tools', as
   const read = tool('read');
   const glob = tool('glob');
   const grep = tool('grep');
-  const projectTools = ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'].map(tool);
+  const projectTools = [
+    'stashbase_read_file',
+    'stashbase_list_directory',
+    'stashbase_search_project',
+    'stashbase_move_file',
+    'stashbase_delete_file',
+    'stashbase_create_interactive_note',
+  ].map(tool);
   const send = async (tools: typeof projectTools) => {
     const reply = await fetch(`${runtime.baseUrl}/chat/completions`, {
       method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
@@ -120,26 +127,27 @@ test('the hosted tool menu guides ordinary reads to available project tools', as
     return requests.at(-1)!;
   };
 
-  const nativeTools = [bash, read, glob, grep];
-  const primary = await send([...nativeTools, write, ...projectTools]);
+  const nativeTools = [bash, read, glob, grep, write];
+  const primary = await send([...nativeTools, ...projectTools]);
   for (const [index, nativeTool] of nativeTools.entries()) {
     const definition = primary.tools[index]!.function;
     assert.deepEqual({ ...definition, description: nativeTool.function.description }, nativeTool.function);
     assert.ok(definition.description.endsWith(nativeTool.function.description));
     assert.deepEqual(projectTools.filter(tool => definition.description.includes(tool.function.name)).map(tool => tool.function.name), [
-      ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'],
+      ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project', 'stashbase_move_file', 'stashbase_delete_file'],
       ['stashbase_read_file', 'stashbase_list_directory'],
       ['stashbase_list_directory'],
       ['stashbase_search_project'],
+      ['stashbase_create_interactive_note'],
     ][index]);
   }
-  assert.deepEqual(primary.tools.slice(nativeTools.length), [write, ...projectTools]);
+  assert.deepEqual(primary.tools.slice(nativeTools.length), projectTools);
   assert.equal(primary.tool_choice, 'auto');
 
   const partial = await send([bash, projectTools[0]!]);
   assert.match(partial.tools[0]!.function.description, /stashbase_read_file/);
-  assert.doesNotMatch(partial.tools[0]!.function.description, /stashbase_list_directory|stashbase_search_project/);
-  assert.deepEqual((await send([...nativeTools, write])).tools, [...nativeTools, write], 'no instruction to use unavailable tools');
+  assert.doesNotMatch(partial.tools[0]!.function.description, /stashbase_list_directory|stashbase_search_project|stashbase_move_file|stashbase_delete_file|stashbase_create_interactive_note/);
+  assert.deepEqual((await send(nativeTools)).tools, nativeTools, 'no instruction to use unavailable tools');
 });
 
 test('model calls and permission reviews share a turn and leave model routing to the service', async (t) => {

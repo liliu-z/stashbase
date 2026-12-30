@@ -461,6 +461,26 @@ describe('prompt rendering', () => {
       'Read these\n\nAttached files:\n- /tmp/stashbase-attachments/batch/Presentation1.pptx',
     );
   });
+
+  it('uses each runtime tool name for derived file hints', () => {
+    const derivedPdf = {
+      item: source('paper.pdf', 'pdf'),
+      resolved: {
+        available: true,
+        kind: 'derived' as const,
+        path: '/Library/Research/paper.pdf',
+        reason: '',
+        sourceFormat: 'pdf',
+        sourcePath: 'paper.pdf',
+      },
+    };
+    expect(renderPromptContext('Read', [derivedPdf], { agent: 'stashbase' })).toBe(
+      'Read\n\nAttached files:\n- paper.pdf (for text context, use stashbase_read_file with path /Library/Research/paper.pdf; it returns the derived text representation for this pdf)',
+    );
+    expect(renderPromptContext('Read', [derivedPdf], { agent: 'antigravity' })).toBe(
+      'Read\n\nAttached files:\n- paper.pdf (for text context, use StashBase MCP read_file with path /Library/Research/paper.pdf; it returns the derived text representation for this pdf)',
+    );
+  });
 });
 
 describe('file mention segmentation', () => {

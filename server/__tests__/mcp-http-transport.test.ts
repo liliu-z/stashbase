@@ -311,6 +311,11 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       builtInStdio.listed.result.tools.map((tool: any) => tool.name),
       ['read_file', 'create_interactive_note', 'move_file', 'delete_file', 'search_project'],
     );
+    const builtInRead = builtInStdio.listed.result.tools.find((tool: any) => tool.name === 'read_file');
+    const builtInSearch = builtInStdio.listed.result.tools.find((tool: any) => tool.name === 'search_project');
+    assert.doesNotMatch(builtInRead.description, /list_directory|baseVersion/u);
+    assert.doesNotMatch(builtInSearch.description, /list_projects/u);
+    assert.doesNotMatch(builtInSearch.inputSchema.properties.folder.description, /list_projects/u);
     assert.equal(builtInStdio.called.error, undefined);
     assert.equal(JSON.parse(builtInStdio.createdProject.result.content[0].text).registered, true);
     assert.equal(stdioReadAttribution, 'session-attr-42');

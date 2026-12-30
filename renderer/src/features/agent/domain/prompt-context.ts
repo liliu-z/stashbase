@@ -4,6 +4,7 @@
  */
 import { fileCapabilitiesForPath } from '@/contracts/file-formats';
 import type { AgentContextItem } from '@/features/agent/domain/context';
+import type { AgentId } from '@/shared/domain/agent-id';
 import { isExternalSource } from '@/shared/domain/external-source';
 
 export interface ResolvedContextFile {
@@ -21,6 +22,9 @@ export interface ResolvedContextLine {
 }
 
 export interface RenderPromptContextOptions {
+  /** Target Agent runtime so derived-file extraction hints name the exact tool
+   *  that runtime exposes (e.g. `stashbase_read_file` vs `mcp__stashbase__read_file`). */
+  agent?: AgentId;
   /** Emit a `read_file` extraction hint for transient Office attachments when
    *  the runtime receives attachments only by path (external CLIs) rather than
    *  inline file parts. */
@@ -53,12 +57,19 @@ function absolutePath(item: AgentContextItem): string {
     : `${item.source.folderPath}/${item.source.path}`;
 }
 
+function readFileToolForAgent(agent?: AgentId): string {
+  if (agent === 'stashbase') return 'stashbase_read_file';
+  if (agent === 'antigravity') return 'StashBase MCP read_file';
+  return 'mcp__stashbase__read_file';
+}
+
 function contextLine(
   { item, resolved }: ResolvedContextLine,
   options: RenderPromptContextOptions,
 ): string {
+  const readTool = readFileToolForAgent(options.agent);
   if (resolved?.kind === 'derived') {
-    return `- ${resolved.sourcePath} (for text context, use mcp__stashbase__read_file with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
+    return `- ${resolved.sourcePath} (for text context, use ${readTool} with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
   }
   if (resolved && !resolved.available && PREPARED_FORMATS.has(resolved.sourceFormat)) {
     return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
@@ -66,7 +77,7 @@ function contextLine(
   if (options.hintTransientExtraction && item.kind === 'transient') {
     const format = transientExtractedFormat(item.path, options.hintTransientPdfExtraction);
     if (format) {
-      return `- ${item.path} (for text context, use mcp__stashbase__read_file with path ${item.path}; it returns the derived text representation for this ${format})`;
+      return `- ${item.path} (for text context, use ${readTool} with path ${item.path}; it returns the derived text representation for this ${format})`;
     }
   }
   return `- ${absolutePath(item)}`;

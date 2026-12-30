@@ -24,6 +24,25 @@ test('the shared agent policy gives every runtime one dollar-math convention', (
   assert.doesNotMatch(instructions, /\\\(|\\\$/u, 'neither the \\(...\\) form nor escaped dollars are requested');
 });
 
+test('composeAgentRuntimeInstructions names StashBase project tools using each runtime vocabulary', () => {
+  const pi = composeAgentRuntimeInstructions(undefined, { runtime: 'stashbase' });
+  for (const tool of ['stashbase_search_project', 'stashbase_read_file', 'stashbase_move_file', 'stashbase_delete_file', 'stashbase_create_interactive_note']) {
+    assert.ok(pi.includes(`\`${tool}\``), `Pi policy should name ${tool}`);
+  }
+  assert.doesNotMatch(pi, /StashBase MCP/u, 'Pi exposes built-in project tools directly rather than MCP terminology');
+
+  for (const runtime of ['claude', 'codex'] as const) {
+    const policy = composeAgentRuntimeInstructions(undefined, { runtime });
+    for (const tool of ['mcp__stashbase__search_project', 'mcp__stashbase__read_file', 'mcp__stashbase__move_file', 'mcp__stashbase__delete_file', 'mcp__stashbase__create_interactive_note']) {
+      assert.ok(policy.includes(`\`${tool}\``), `${runtime} policy should name ${tool}`);
+    }
+  }
+
+  const agy = composeAgentRuntimeInstructions(undefined, { runtime: 'antigravity' });
+  assert.match(agy, /StashBase MCP `search_project`/u);
+  assert.match(agy, /StashBase MCP `create_interactive_note`/u);
+});
+
 test('composeAgentRuntimeInstructions scans top-level module AGENTS.md files and disappears cleanly on folder deletion', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'runtime-module-instructions-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

@@ -467,7 +467,7 @@ test("Codex injects the shared role and StashBase routing policy", async (t) => 
   )?.params.developerInstructions;
   assert.equal(
     developerInstructions,
-    composeAgentRuntimeInstructions(undefined, { setupMode: 'first-chat' }),
+    composeAgentRuntimeInstructions(undefined, { setupMode: 'first-chat', runtime: 'codex' }),
   );
 
   // A subsequent new chat in the same folder drops the proactive offer and keeps only the quiet on-demand guide.
@@ -494,7 +494,7 @@ test("Codex injects the shared role and StashBase routing policy", async (t) => 
   )?.params.developerInstructions;
   assert.equal(
     secondInstructions,
-    composeAgentRuntimeInstructions(undefined, { setupMode: 'on-demand' }),
+    composeAgentRuntimeInstructions(undefined, { setupMode: 'on-demand', runtime: 'codex' }),
   );
 });
 

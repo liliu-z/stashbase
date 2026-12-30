@@ -11,6 +11,7 @@ import {
   type ScheduledTaskDefinitionWire,
 } from '../shared/protocols/http/scheduled-tasks.ts';
 import type { ScheduledRunOutcome } from '../shared/protocols/electron/scheduled-tasks.ts';
+import { stashbaseRuntimeToolName } from '../shared/stashbase-mcp-tools.ts';
 import { isAgentQuestionToolCall, type AgentAdapter, type AgentId, type AgentServerEvent } from './agent-contract.ts';
 import { ensureAgentMcp } from './agent-mcp.ts';
 import { agentAdapter, agentExecutableFor, runtimeDescriptorFor } from './agent-registry.ts';
@@ -117,9 +118,11 @@ function formatScheduledContextLine(
   folderPath: string,
   file: string,
   resolved?: AgentContextFile,
+  agent?: AgentId,
 ): string {
   if (resolved?.kind === 'derived') {
-    return `- ${resolved.sourcePath} (for text context, use mcp__stashbase__read_file with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
+    const readTool = stashbaseRuntimeToolName('read_file', agent);
+    return `- ${resolved.sourcePath} (for text context, use ${readTool} with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
   }
   if (resolved && !resolved.available && PREPARED_FORMATS.has(resolved.sourceFormat)) {
     return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
@@ -137,6 +140,7 @@ export function buildScheduledPrompt(
   prompt: string,
   files: readonly string[] | undefined,
   resolvedFiles?: readonly AgentContextFile[],
+  agent?: AgentId,
 ): string {
   const uniqueFiles: string[] = [];
   const seen = new Set<string>();
@@ -152,7 +156,7 @@ export function buildScheduledPrompt(
   }
   const trimmed = prompt.trim();
   if (uniqueFiles.length === 0) return trimmed;
-  const lines = uniqueFiles.map((file) => formatScheduledContextLine(folderPath, file, bySource.get(file)));
+  const lines = uniqueFiles.map((file) => formatScheduledContextLine(folderPath, file, bySource.get(file), agent));
   const header = trimmed || 'Follow the attached files.';
   return `${header}\n\nAttached files:\n${lines.join('\n')}`;
 }
@@ -241,7 +245,7 @@ export function startHeadlessScheduledRun(
       elapsed_ms: Math.max(0, Math.round(performance.now() - startedAt)),
     });
   };
-  const promptText = buildScheduledPrompt(request.folderPath, request.prompt, request.files, request.resolvedFiles);
+  const promptText = buildScheduledPrompt(request.folderPath, request.prompt, request.files, request.resolvedFiles, request.agent);
   if (!promptText) {
     const reason = 'This task has nothing to send.';
     store.settle(request.folderPath, request.taskId, request.runId, {

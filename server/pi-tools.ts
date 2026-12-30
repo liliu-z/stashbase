@@ -103,7 +103,7 @@ async function approvedPiFileInput<T extends { path: string }>(folder: string, i
 export async function openPiProjectTools(attributionId: string, windowId: string) {
   const { Type } = await import('typebox');
   const operations = createProjectOperations();
-  const server = createProjectMcpServer({ webBase: '', windowId, agentSessionId: attributionId, operations: {
+  const server = createProjectMcpServer({ webBase: '', windowId, agentSessionId: attributionId, toolNamePrefix: 'stashbase_', operations: {
     ...operations,
     search: input => operations.search({ ...input, agentSessionId: attributionId, windowId }),
     read(input, range, signal) {
@@ -199,6 +199,19 @@ export async function assertPiNativeReadable(resolvedPath: string, signal?: Abor
   }
 }
 
+export function piShellEnvironmentHint(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'darwin') {
+    return "Host environment: macOS (BSD shell utilities, not GNU; e.g., `sed -i ''` instead of `sed -i`). Prefer the `edit` tool over `sed` for text edits.";
+  }
+  if (platform === 'win32') {
+    return 'Host environment: Windows (PowerShell). Prefer the `edit` tool for text edits.';
+  }
+  if (platform === 'linux') {
+    return 'Host environment: Linux. Prefer the `edit` tool over `sed` for text edits.';
+  }
+  return `Host environment: ${platform}. Prefer the \`edit\` tool for text edits.`;
+}
+
 export async function piLocalTools(options: {
   folder: string;
   home: string;
@@ -285,7 +298,8 @@ export async function piLocalTools(options: {
     executionMode: 'sequential',
     async execute(_id, args) { return textResult(JSON.stringify(args.todos)); },
   });
-  return [...native, sdk.defineTool({ ...shell, name: 'bash' }), glob, grep, list, webfetch, question, todo];
+  const shellDescription = [shell.description, piShellEnvironmentHint()].filter(Boolean).join(' ');
+  return [...native, sdk.defineTool({ ...shell, name: 'bash', description: shellDescription }), glob, grep, list, webfetch, question, todo];
 }
 
 async function fetchPiPage(input: { url: string; format?: string; timeout?: number }, signal?: AbortSignal): Promise<string> {
