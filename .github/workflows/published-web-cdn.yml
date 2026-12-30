@@ -5,7 +5,7 @@ on:
     tags:
       - 'v*'
     branches:
-      - 'feat/project-publish'
+      - 'main'
   workflow_dispatch:
     inputs:
       version:
