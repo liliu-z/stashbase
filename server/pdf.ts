@@ -119,9 +119,10 @@ export function extractPdfTextInWorker(
   };
   return runManagedWorker<{ markdown: string; hasText: boolean; pageCount: number }>({
     entry: new URL(built ? './pdf-worker.mjs' : './pdf-worker.ts', import.meta.url),
-    // Never inherit `--import tsx` / loader hooks into the pdfjs worker:
-    // `pdf-worker.ts` uses erasable types only (supported natively by Node 24+).
-    execArgv: [],
+    // Keep loader hooks and native add-ons out of this text-only worker.
+    // Node 24 handles its erasable types. PDF.js probes @napi-rs/canvas even
+    // with DOM stubs, loading native Skia during Windows extraction.
+    execArgv: ['--no-addons'],
     workerData,
     signal,
     inactivityTimeoutMs,
