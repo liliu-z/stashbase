@@ -31,11 +31,8 @@ export type { SettingsSectionId, SettingsTarget } from './ui/settings-types';
 export { LocalComponentRecovery } from './ui/general/local-component-group';
 export { AppearanceMenu } from './ui/appearance/appearance-menu';
 
-export { CloudSyncDialog, type CloudSyncDialogProps } from './ui/cloud-sync-dialog';
-export {
-  CloudSyncRemoveDialog,
-  type CloudSyncRemoveDialogProps,
-} from './ui/cloud-sync-remove-dialog';
+export { CloudSyncDialog } from './ui/cloud-sync-dialog';
+export { CloudSyncRemoveDialog } from './ui/cloud-sync-remove-dialog';
 export { createSyncSettingsAdapter } from './infrastructure/sync-api';
 export { syncText, syncReason, syncStatusLabel } from './ui/sync-copy';
 export { quotaDimensions } from './ui/sync-usage';
