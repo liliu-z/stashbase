@@ -227,18 +227,29 @@ function serviceFixture(t: import('node:test').TestContext, handler: typeof fetc
     token: async () => 'fixture', clientVersion: () => '1.0.0', fetch: handler,
   });
   const services: FileSyncService[] = [];
-  const create = (sharingEnabled = false) => {
-    const service = new FileSyncService({ enabled: true, sharingEnabled, directory, configuredRoots: () => roots,
-      session: () => ({ userId: 'owner', email: 'owner@example.invalid' }), transport,
-      automatic: false, listenEvents: false, native: async () => true });
+  const register = (service: FileSyncService) => {
     services.push(service);
     return service;
   };
+  const create = (sharingEnabled = false) =>
+    register(
+      new FileSyncService({
+        enabled: true,
+        sharingEnabled,
+        directory,
+        configuredRoots: () => roots,
+        session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
+        transport,
+        automatic: false,
+        listenEvents: false,
+        native: async () => true,
+      }),
+    );
   t.after(async () => {
     for (const service of services) await service.close();
     fs.rmSync(temporary, { recursive: true, force: true });
   });
-  return { directory, root, roots, create, transport };
+  return { directory, root, roots, create, register, transport };
 }
 
 test('removal and re-registration invalidate unbound setup before a registry exists', async (t) => {
@@ -1563,17 +1574,18 @@ test('Cloud Sync routes and background sync record operation, share, transfer, a
   });
 
   fs.writeFileSync(path.join(fixture.root, 'hello.md'), 'hello');
-  const service = new FileSyncService({
-    enabled: true, sharingEnabled: true, shareLinksEnabled: true,
-    directory: fixture.directory, transport: fixture.transport,
-    configuredRoots: () => fixture.roots, openRoots: () => fixture.roots,
-    session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
-    native: async () => true, automatic: false, listenEvents: false,
-    recordTelemetry: (event) => {
-      events.push(telemetryEventSchema.parse(event));
-    },
-  });
-  t.after(() => service.close());
+  const service = fixture.register(
+    new FileSyncService({
+      enabled: true, sharingEnabled: true, shareLinksEnabled: true,
+      directory: fixture.directory, transport: fixture.transport,
+      configuredRoots: () => fixture.roots, openRoots: () => fixture.roots,
+      session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
+      native: async () => true, automatic: false, listenEvents: false,
+      recordTelemetry: (event) => {
+        events.push(telemetryEventSchema.parse(event));
+      },
+    }),
+  );
 
   const app = express();
   app.use(express.json());
@@ -1584,7 +1596,10 @@ test('Cloud Sync routes and background sync record operation, share, transfer, a
     },
   });
   const server = app.listen(0, '127.0.0.1');
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const post = async (pathname: string, body: unknown) => {
