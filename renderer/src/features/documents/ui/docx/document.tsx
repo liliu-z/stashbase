@@ -34,7 +34,10 @@ function acceptDocxRange(range: Range): boolean {
   return !elementOfNode(range.startContainer)?.closest('header,footer');
 }
 
-function extractDocxLocation(article: HTMLElement | null, range: Range): PassageLocation | undefined {
+function extractDocxLocation(
+  article: HTMLElement | null,
+  range: Range,
+): PassageLocation | undefined {
   if (!article) return undefined;
   const headings = article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,[role="heading"]');
   let nearest: HTMLElement | null = null;

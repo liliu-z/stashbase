@@ -220,7 +220,10 @@ function SlideDeckView({
   const askAboutSlide = (slide: PptxSlide) => {
     if (!onAskAgent) return;
     const selection = articleRef.current?.ownerDocument.getSelection();
-    const range = selection && !selection.isCollapsed && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const range =
+      selection && !selection.isCollapsed && selection.rangeCount > 0
+        ? selection.getRangeAt(0)
+        : null;
     const selectedSlide = range ? extractPptxLocation(range)?.slide : undefined;
     const selectionText =
       selectedSlide === slide.number && range && acceptPptxRange(range)

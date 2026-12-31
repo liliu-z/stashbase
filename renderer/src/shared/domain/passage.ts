@@ -26,9 +26,13 @@ export function normalizePassageLocation(
   if (!location) return undefined;
   const pdfPage = positivePage(location.pdfPage);
   const rawEnd = positivePage(location.pdfPageEnd);
-  const pdfPageEnd = pdfPage !== undefined && rawEnd !== undefined && rawEnd > pdfPage ? rawEnd : undefined;
+  const pdfPageEnd =
+    pdfPage !== undefined && rawEnd !== undefined && rawEnd > pdfPage ? rawEnd : undefined;
   const slide = positivePage(location.slide);
-  const sectionText = location.section?.replace(/[\r\n\t]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+  const sectionText = location.section
+    ?.replace(/[\r\n\t]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
   const section = sectionText ? sectionText.slice(0, PASSAGE_SECTION_MAX) : undefined;
   if (pdfPage === undefined && slide === undefined && section === undefined) return undefined;
   return {

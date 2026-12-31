@@ -243,7 +243,9 @@ it('displays PDF, DOCX, and PPTX location badges on passage chips and locates th
   expect(screen.getByText('Indemnification')).not.toBeNull();
   expect(screen.getByText('Slide 3')).not.toBeNull();
 
-  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in annual-report.pdf \(p\.4–5\)/ }));
+  await userEvent.click(
+    screen.getByRole('button', { name: /^Locate passage in annual-report.pdf \(p\.4–5\)/ }),
+  );
   expect(onOpenSource).toHaveBeenLastCalledWith(
     pdfItem.source,
     'Revenue grew 18% year-over-year.',
@@ -251,7 +253,9 @@ it('displays PDF, DOCX, and PPTX location badges on passage chips and locates th
     { pdfPage: 4, pdfPageEnd: 5 },
   );
 
-  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in msa.docx \(Indemnification\)/ }));
+  await userEvent.click(
+    screen.getByRole('button', { name: /^Locate passage in msa.docx \(Indemnification\)/ }),
+  );
   expect(onOpenSource).toHaveBeenLastCalledWith(
     docxItem.source,
     'Each party shall indemnify the other.',
@@ -259,13 +263,12 @@ it('displays PDF, DOCX, and PPTX location badges on passage chips and locates th
     { section: 'Indemnification' },
   );
 
-  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in roadmap.pptx \(Slide 3\)/ }));
-  expect(onOpenSource).toHaveBeenLastCalledWith(
-    pptxItem.source,
-    'Slide 3: Goals',
-    undefined,
-    { slide: 3 },
+  await userEvent.click(
+    screen.getByRole('button', { name: /^Locate passage in roadmap.pptx \(Slide 3\)/ }),
   );
+  expect(onOpenSource).toHaveBeenLastCalledWith(pptxItem.source, 'Slide 3: Goals', undefined, {
+    slide: 3,
+  });
   await expectNoA11yViolations(container);
 });
 

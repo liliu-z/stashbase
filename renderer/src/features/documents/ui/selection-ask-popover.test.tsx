@@ -58,12 +58,7 @@ function selectTextNode(node: Text) {
 describe('SelectionAskPopover', () => {
   it('shows Ask agent on selection, emits location and text, and dismisses on click or Escape', async () => {
     const onAskAgent = vi.fn();
-    render(
-      <LightHost
-        extractLocation={() => ({ pdfPage: 3 })}
-        onAskAgent={onAskAgent}
-      />,
-    );
+    render(<LightHost extractLocation={() => ({ pdfPage: 3 })} onAskAgent={onAskAgent} />);
 
     const textNode = screen.getByText(/Quarterly margins/).firstChild as Text;
     selectTextNode(textNode);
@@ -97,7 +92,7 @@ describe('SelectionAskPopover', () => {
     const onAskAgent = vi.fn();
     render(<LightHost onAskAgent={onAskAgent} text={'x'.repeat(PASSAGE_QUOTE_LIMIT + 10)} />);
 
-  const paragraph = screen.getByTestId('content').querySelector('p');
+    const paragraph = screen.getByTestId('content').querySelector('p'); // dom-contract: select text node inside rendered paragraph
     const textNode = paragraph?.firstChild;
     if (!(textNode instanceof Text)) throw new Error('expected text node');
     selectTextNode(textNode);
@@ -139,8 +134,8 @@ describe('SelectionAskPopover', () => {
     }
 
     const { container } = render(<ShadowHost />);
-    const shadow = container.querySelector('article')?.shadowRoot;
-    const textNode = shadow?.querySelector('p')?.firstChild;
+    const shadow = container.querySelector('article')?.shadowRoot; // dom-contract: attach and inspect open ShadowRoot host
+    const textNode = shadow?.querySelector('p')?.firstChild; // dom-contract: select text node inside ShadowRoot
     if (!shadow || !(textNode instanceof Text)) throw new Error('expected shadow text node');
     const range = document.createRange();
     range.selectNodeContents(textNode);

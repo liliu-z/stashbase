@@ -17,10 +17,7 @@ const resource = {
   version: 'one',
 };
 
-function renderDocument(
-  api: DocxPreviewPort,
-  onAskAgent?: (selection: DocumentSelection) => void,
-) {
+function renderDocument(api: DocxPreviewPort, onAskAgent?: (selection: DocumentSelection) => void) {
   const runtime = createDocumentRuntime({
     activeFolderPath: '/project',
     generation: 1,

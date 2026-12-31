@@ -129,6 +129,13 @@ function RetryStatusIndicator({ retry }: { retry: AgentTurnRetryStatus }) {
   );
 }
 
+type OpenSourceHandler = (
+  source: SourceReference,
+  phrase: string | null,
+  quoteFormat?: 'markdown',
+  location?: PassageLocation,
+) => void;
+
 const TranscriptBlock = memo(function TranscriptBlock({
   block,
   canSwitchToTurbo,
@@ -164,14 +171,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   now: number;
   onEditPrompt?: ((blockId: string) => void) | undefined;
   onOpenExternal(href: string): void;
-  onOpenSource?:
-    | ((
-        source: SourceReference,
-        phrase: string | null,
-        quoteFormat?: 'markdown',
-        location?: PassageLocation,
-      ) => void)
-    | undefined;
+  onOpenSource?: OpenSourceHandler | undefined;
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
   projectPathFor?: ((path: string) => string | null) | undefined;
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
@@ -311,14 +311,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   onOpenExternal(href: string): void;
   /** Opens a file the Agent changed beside the chat, without selecting it
    *  on the Agent's behalf. */
-  onOpenSource?:
-    | ((
-        source: SourceReference,
-        phrase: string | null,
-        quoteFormat?: 'markdown',
-        location?: PassageLocation,
-      ) => void)
-    | undefined;
+  onOpenSource?: OpenSourceHandler | undefined;
   /** Opens what a turn changed in one file as a review inside the document. */
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
   /** Live retry state while the runtime waits to resend a failed model call. */

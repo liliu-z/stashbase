@@ -191,7 +191,11 @@ export function SelectionAskPopover({
     const topAbove = rect.top - viewerRect.top - POPOVER_GAP;
     const placeBelow = topAbove < POPOVER_HEIGHT + POPOVER_GAP;
     const top = placeBelow
-      ? clamp(rect.bottom - viewerRect.top + POPOVER_GAP, POPOVER_GAP, viewerRect.height - POPOVER_GAP)
+      ? clamp(
+          rect.bottom - viewerRect.top + POPOVER_GAP,
+          POPOVER_GAP,
+          viewerRect.height - POPOVER_GAP,
+        )
       : topAbove;
     setFloating({
       left,
@@ -279,8 +283,7 @@ export function SelectionAskPopover({
       style={{
         left: `${floating.left}px`,
         top: `${floating.top}px`,
-        transform:
-          floating.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+        transform: floating.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
       }}
     >
       {floating.tooLong ? (
