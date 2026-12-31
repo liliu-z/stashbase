@@ -17,7 +17,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      '1. Open a file or folder and click "Brief me". The agent summarizes the key points, numbers, and any contradictions.\n\n2. Ask questions across your files and get cited answers. You can also ask it to save summaries to notes/.',
+      '1. Click "Brief me". The agent reads your files and gives you a quick overview.\n\n2. Ask about specific details, like conflicts between two documents. Every answer comes with citations.\n\n3. Ask the agent to summarize its findings and save them as a note.',
     author: null,
     authorUrl: null,
     category: 'documents',
