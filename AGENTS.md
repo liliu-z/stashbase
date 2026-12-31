@@ -77,6 +77,7 @@ When your change touches any area below, update its companion files, scripts, an
 - **Retire features end to end:** when retiring a feature, remove its UI, commands, API routes, protocol fields, persistence, tests, docs, and release checks together.
 - **Previous-version data policy:** previous-version application data is not a compatibility requirement at this stage. Remove code whose sole purpose is migrating or repairing retired config fields, schemas, storage paths, or derived formats. Keep current-format validation, persistence across restarts, crash recovery, rollback, cancellation, retry, and active external/provider protocol compatibility.
 - **Keep docs single-sourced and English-only:** give every rule one home in the Documentation Map above; do not add extra doc folders or duplicate sections across files. Update affected docs in the same change and run `pnpm test:docs` when structure, links, or contracts change.
+- **User-facing copy and template writing:** write from the user's perspective in plain, genuine everyday English so tasks people previously couldn't do or couldn't be bothered to do feel approachable and doable, even for beginners. Avoid AI marketing tone, hype, salesy punchlines, repetitive sentence formulas across sibling items (such as starting every template description with `Turn ... into ...`), and em-dashes (use commas, colons, periods, or parentheses instead).
 
 ## Environment Traps
 
