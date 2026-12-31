@@ -1,5 +1,6 @@
 /** Composes the window title row across welcome, document, and Chat states. */
 import { AnimatePresence, motion } from 'framer-motion';
+import { Globe } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import type { SidebarMode } from '@/app/composition/commands/use-workspace-commands';
@@ -15,6 +16,11 @@ import {
   type NewTab,
   type DocumentTabsRuntime,
 } from '@/features/documents/public';
+import {
+  ProjectShareIndicator,
+  type ProjectPublishAction,
+  type ProjectSyncRow,
+} from '@/features/workspace/public';
 import { useIcon } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider } from '@/lib/size-context';
@@ -58,9 +64,11 @@ export function WorkspaceTitlebar({
   mode,
   newTab,
   onToggleChatPane,
+  projectPublish,
   sidebarNotices,
   tabMenu,
   welcomeActions,
+  projectShare,
   welcomeUpdate,
 }: {
   agent: AgentWorkspaceRuntime;
@@ -73,6 +81,8 @@ export function WorkspaceTitlebar({
   /** The New tab the strip's plus opens. */
   newTab: NewTab;
   onToggleChatPane(): void;
+  /** Active project's Publish button shown beside the chat toggle. */
+  projectPublish?: ProjectPublishAction | undefined;
   /** True while the sidebar's foot holds a notice, which a collapsed sidebar
    *  takes off screen with it. */
   sidebarNotices: boolean;
@@ -80,6 +90,7 @@ export function WorkspaceTitlebar({
   tabMenu?: DocumentTabMenuActions | undefined;
   /** Compact Settings and Account controls shown on Welcome while no sidebar is mounted. */
   welcomeActions?: ReactNode;
+  projectShare?: ProjectSyncRow | undefined;
   /** Compact update action shown beside Settings on Welcome while no sidebar is mounted. */
   welcomeUpdate?: ReactNode;
 }) {
@@ -223,19 +234,35 @@ export function WorkspaceTitlebar({
           )}
         </AnimatePresence>
       </div>
-      {hasActiveFolder && !chatHasCard ? (
-        <div className="workspace-titlebar-controls shrink-0">
-          <Tooltip content={chatPaneLabel} side="bottom">
-            <Button
-              aria-label={chatPaneLabel}
-              aria-expanded={chatPaneOpen}
-              onClick={onToggleChatPane}
-              size={size}
-              variant="ghost"
-            >
-              <PanelRight aria-hidden="true" />
-            </Button>
-          </Tooltip>
+      {hasActiveFolder && (!chatHasCard || projectPublish || projectShare) ? (
+        <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">
+          {projectShare && <ProjectShareIndicator row={projectShare} surface="titlebar" />}
+          {projectPublish && (
+            <Tooltip content={projectPublish.tooltip} side="bottom">
+              <Button
+                leadingIcon={Globe}
+                loading={projectPublish.state === 'publishing'}
+                onClick={() => projectPublish.open('titlebar')}
+                size="compact"
+                variant={projectPublish.state === 'changes' ? 'tertiary' : 'ghost'}
+              >
+                {projectPublish.label}
+              </Button>
+            </Tooltip>
+          )}
+          {!chatHasCard && (
+            <Tooltip content={chatPaneLabel} side="bottom">
+              <Button
+                aria-label={chatPaneLabel}
+                aria-expanded={chatPaneOpen}
+                onClick={onToggleChatPane}
+                size={size}
+                variant="ghost"
+              >
+                <PanelRight aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       ) : !hasActiveFolder && (welcomeActions || welcomeUpdate) ? (
         <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">

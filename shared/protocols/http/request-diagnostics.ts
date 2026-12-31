@@ -10,7 +10,7 @@ export function validHttpRequestId(value: unknown): value is string {
  *  Shared by client and server error reporting so route/operation names never drift. */
 export const HTTP_DIAGNOSTIC_FEATURES: ReadonlySet<string> = new Set([
   'account', 'agents', 'agent', 'project', 'upload', 'appearance', 'attach',
-  'copy-location', 'external-files', 'file-operations', 'file-preview', 'file-table',
+  'copy-location', 'external-files', 'file-operations', 'file-preview', 'file-sync', 'file-table',
   'files', 'folders', 'templates', 'github', 'index-status', 'interactive-notes', 'mcp',
   'preparation', 'projects', 'reveal', 'search', 'speech', 'sync', 'terminal',
   'keyword-search', 'local-components', 'turn-changes', 'updates', 'window',

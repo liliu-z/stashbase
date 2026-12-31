@@ -93,7 +93,8 @@ const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'app
   'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
   'agent_permission_result', 'agent_turn_friction', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
   'agent_sign_in_browser', 'account_oauth_exchange_result', 'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle',
-  'project_folder_inventory', 'preparation_wave_finished', 'project_search_observed', 'prepared_text_unavailable']);
+  'project_folder_inventory', 'preparation_wave_finished', 'project_search_observed', 'prepared_text_unavailable',
+  'cloud_sync_transfer', 'cloud_sync_health_changed']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
     || (event.event === 'agent_turn_started' && Boolean(event.turn_id)) ? null
@@ -512,7 +513,7 @@ export function createTelemetry(options: {
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
     const scopedHostEvent =
-      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'agent_turn_friction', 'scheduled_task_run_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'project_publish_result', 'cloud_sync_operation_result', 'cloud_share_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'agent_turn_friction', 'scheduled_task_run_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
       || (input.event === 'project_folder_scope' && input.stage === 'inspect');
     if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;

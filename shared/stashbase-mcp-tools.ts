@@ -7,6 +7,8 @@
  * semantic tool routing (`server/antigravity-protocol.ts`) so adding or
  * renaming a tool updates every caller together.
  */
+import type { AgentId } from './agent-protocol.ts';
+
 type StashbaseMcpToolKind = 'read' | 'write' | 'move' | 'delete' | 'project';
 
 interface StashbaseMcpToolSpec {
@@ -29,7 +31,26 @@ const STASHBASE_MCP_TOOLS = {
   create_project: { kind: 'project', builtInVisible: false },
 } as const satisfies Record<string, StashbaseMcpToolSpec>;
 
-type StashbaseMcpToolName = keyof typeof STASHBASE_MCP_TOOLS;
+export type StashbaseMcpToolName = keyof typeof STASHBASE_MCP_TOOLS;
+
+/** Exact tool name (or MCP server + tool label) exposed to the model for a
+ *  StashBase project tool in a given built-in Agent runtime. */
+export function stashbaseRuntimeToolName(
+  tool: StashbaseMcpToolName,
+  runtime?: AgentId,
+): string {
+  switch (runtime) {
+    case 'stashbase':
+      return `stashbase_${tool}`;
+    case 'claude':
+    case 'codex':
+      return `mcp__stashbase__${tool}`;
+    case 'antigravity':
+      return `StashBase MCP ${tool}`;
+    default:
+      return `mcp__stashbase__${tool}`;
+  }
+}
 
 const entries = Object.entries(STASHBASE_MCP_TOOLS) as Array<[StashbaseMcpToolName, StashbaseMcpToolSpec]>;
 

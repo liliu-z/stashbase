@@ -10,11 +10,14 @@ import type { WebSocket } from 'ws';
 import type { AgentServerEvent, AgentClientEvent } from '../../shared/agent-protocol.ts';
 import { agentContinuityFrameSchema } from '../../shared/protocols/websocket/agent-session.ts';
 import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '../agent-socket-continuity.ts';
+import { createCloudAgentReference } from '../file-sync/agent-reference.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { appDataRoot } from '../local-data.ts';
+import { derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 import { registerProjectFolderAsync } from '../folder.ts';
 import { killPiSessionsForFolder, PiPanelSession, stopPiRuntime } from '../pi-agent.ts';
 import { piHistoryActions } from '../pi-history.ts';
+import { piShellEnvironmentHint } from '../pi-tools.ts';
 import { MAX_AGENT_ATTACHMENT_BYTES } from '../agent-attachments.ts';
 import { attachmentPdf } from './attachment-fixtures.ts';
 import { mount as attachUploads } from '../routes/attach.ts';
@@ -171,6 +174,19 @@ test('bundled Pi completes turns through StashBase tools, approvals, attachments
   assert.doesNotMatch(JSON.stringify(requests[0]), /SKILL_FIXTURE_BODY/);
   assert.match(JSON.stringify(requests[0]), /stashbase_read_file/);
   assert.doesNotMatch(JSON.stringify(requests[0]), /"name":"stashbase_write_file"/);
+  const requestTools = (requests[0].tools as Array<{ function?: { name?: string; description?: string } }> | undefined) ?? [];
+  const toolDesc = (name: string) => requestTools.find(tool => tool.function?.name === name)?.function?.description ?? '';
+  const bashTool = toolDesc('bash');
+  assert.match(bashTool, /stashbase_move_file/);
+  assert.match(bashTool, /stashbase_delete_file/);
+  assert.ok(bashTool.includes(piShellEnvironmentHint()));
+  assert.match(toolDesc('write'), /stashbase_create_interactive_note/);
+  assert.match(toolDesc('stashbase_search_project'), /stashbase_read_file/);
+  assert.doesNotMatch(toolDesc('stashbase_search_project'), /list_projects/);
+  assert.doesNotMatch(toolDesc('stashbase_read_file'), /list_directory|baseVersion/);
+  assert.match(piShellEnvironmentHint('darwin'), /macOS.*BSD.*sed -i ''/u);
+  assert.match(piShellEnvironmentHint('linux'), /Linux.*edit/u);
+  assert.match(piShellEnvironmentHint('win32'), /Windows.*PowerShell/u);
   assert.match(JSON.stringify(panel.events), /Fixture reply/);
   assert.equal(requests[0].tool_choice, undefined);
 
@@ -618,4 +634,287 @@ test('Pi native Read sends bounded PDFs through the hosted gateway and retains t
   resumed.command({ t: 'prompt', text: 'Refer back to the two PDFs already read.' });
   assert.equal((await resumed.wait('turn-end')).isError, false);
   assert.deepEqual(pdfUrls(requests.at(-1)!), [projectUrl, externalUrl]);
+});
+
+test('Pi resumes cleanly after a mid-turn interruption without sending consecutive user messages', async (t) => {
+  const project = fs.mkdtempSync(path.join(appDataRoot(), 'pi-interrupt-resume-'));
+  await registerProjectFolderAsync(project);
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+
+  const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+  let releaseBlockedRequest!: () => void;
+  let markBlockedStarted!: () => void;
+  const blockedStarted = new Promise<void>((resolve) => { markBlockedStarted = resolve; });
+  let blockNext = false;
+
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    upstreamUrl: 'https://gateway.invalid/v1/agent/chat/completions',
+    clientVersion: () => 'fixture',
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> };
+      requests.push(body);
+      // Enforce strict alternating user/assistant roles just like the hosted gateway.
+      for (let i = 1; i < body.messages.length; i++) {
+        if (body.messages[i]?.role === 'user' && body.messages[i - 1]?.role === 'user') {
+          return Response.json(
+            { error: { code: 'agent_provider_rejected', message: 'The Agent model provider rejected the request.' } },
+            { status: 422 },
+          );
+        }
+      }
+      if (blockNext) {
+        blockNext = false;
+        markBlockedStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          releaseBlockedRequest = () => reject(new Error('interrupted'));
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return response({ content: `Reply #${requests.length}` }, 'stop');
+    },
+  });
+  const dependencies = {
+    start: broker.start.bind(broker), channel: broker.runtime.bind(broker), begin: broker.beginTurn.bind(broker),
+    end: broker.endTurn.bind(broker), diagnostic: broker.diagnostic.bind(broker), release: broker.releaseChannel.bind(broker),
+    profiles: async () => [{ id: 'stashbase-agent-default', displayName: 'Fixture', version: 1,
+      isDefault: true, contextTokenLimit: 128_000, outputTokenLimit: 8000 }],
+  };
+  const first = new Panel();
+  const resumed = new Panel();
+  t.after(async () => {
+    releaseBlockedRequest?.();
+    first.close();
+    resumed.close();
+    await stopPiRuntime();
+    await broker.close();
+  });
+
+  new PiPanelSession(first as unknown as AgentRuntimeSocket, { folder: project, windowId: 'interrupt-1', access: 'auto' }, dependencies);
+  await first.wait('ready');
+  const { id } = await first.wait('session-id');
+
+  // Turn 1 succeeds normally.
+  first.command({ t: 'prompt', text: 'First question' });
+  assert.equal((await first.wait('turn-end')).isError, false);
+
+  // Turn 2 is interrupted mid-flight by app/server shutdown (leaves an aborted assistant entry).
+  blockNext = true;
+  first.command({ t: 'prompt', text: 'Interrupted question' });
+  await blockedStarted;
+  await stopPiRuntime();
+  first.close();
+
+  // Resuming the same session and sending a follow-up must coalesce the consecutive user turns and succeed.
+  new PiPanelSession(resumed as unknown as AgentRuntimeSocket, { folder: project, windowId: 'interrupt-2', access: 'auto', resume: id }, dependencies);
+  await resumed.wait('ready');
+  const offset = resumed.events.length;
+  resumed.command({ t: 'prompt', text: 'Follow-up after restart' });
+  const ended = await resumed.wait('turn-end', offset);
+  assert.equal(ended.isError, false);
+
+  const lastRequest = requests.at(-1)!;
+  const roles = lastRequest.messages.map(message => message.role);
+  for (let i = 1; i < roles.length; i++) {
+    assert.notEqual(roles[i] === 'user' && roles[i - 1] === 'user', true, `unexpected consecutive user roles: ${roles.join(',')}`);
+  }
+  const lastUser = lastRequest.messages.at(-1)!;
+  assert.match(JSON.stringify(lastUser.content), /Interrupted question/);
+  assert.match(JSON.stringify(lastUser.content), /Follow-up after restart/);
+});
+
+test('Pi redirects ready project PDFs, recovers from length-stop after toolResult PDFs without deadlocking Turn 5, and keeps clean paths and PNG reads', { timeout: 120_000 }, async (t) => {
+  const project = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-guardrails-'));
+  await registerProjectFolderAsync(project);
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+
+  const readyPdf = path.join(project, 'ready.pdf');
+  const pendingPdf = path.join(project, 'pending.pdf');
+  const noteFile = path.join(project, 'draft.md');
+  const pngFile = path.join(project, 'icon.png');
+  fs.writeFileSync(readyPdf, attachmentPdf());
+  fs.writeFileSync(pendingPdf, attachmentPdf());
+  fs.copyFileSync('build/icons/16x16.png', pngFile);
+
+  // Mark readyPdf as having current prepared Markdown on disk.
+  fs.utimesSync(readyPdf, 100, 100);
+  registerDerivedSource(readyPdf);
+  const derived = derivedNoteFor(readyPdf);
+  fs.mkdirSync(path.dirname(derived), { recursive: true });
+  fs.writeFileSync(derived, '# Ready PDF\n\nPrepared text.\n\n<!-- stashbase-pdf-conversion: complete -->\n');
+
+  const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+  let script: Array<() => Response> = [];
+  const sseWithUsage = (
+    delta: Record<string, unknown>,
+    finish: string,
+    usage: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } },
+  ) => new Response([
+    `data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta: {}, finish_reason: finish }], usage })}\n\n`,
+    'data: [DONE]\n\n',
+  ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'test-hosted-token',
+    upstreamUrl: 'https://fixture.invalid/chat',
+    clientVersion: () => 'test',
+    fetch: async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      const next = script.shift();
+      return next ? next() : response({ content: 'Default reply' }, 'stop');
+    },
+  });
+  const panel = new Panel();
+  t.after(async () => { panel.close(); await stopPiRuntime(); await broker.close(); });
+  new PiPanelSession(panel as unknown as AgentRuntimeSocket, { folder: project, windowId: 'guardrails-fixture', access: 'auto' }, {
+    start: broker.start.bind(broker), channel: broker.runtime.bind(broker), begin: broker.beginTurn.bind(broker),
+    end: broker.endTurn.bind(broker), diagnostic: broker.diagnostic.bind(broker), release: broker.releaseChannel.bind(broker),
+    profiles: async () => [{ id: 'stashbase-agent-default', displayName: 'Fixture', version: 1, isDefault: true,
+      contextTokenLimit: 128_000, outputTokenLimit: 8_000 }],
+  });
+  await panel.wait('ready');
+
+  // 1. Native `write` does not leak file:/// URLs, and native `read` reads PNG cleanly with autoResizeImages: false.
+  const writeOffset = panel.events.length;
+  script = [
+    () => response({ tool_calls: [
+      { index: 0, id: 'w1', type: 'function', function: { name: 'write', arguments: JSON.stringify({ path: noteFile, content: 'Hello\n' }) } },
+      { index: 1, id: 'img1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: pngFile }) } },
+    ] }, 'tool_calls'),
+    () => response({ content: 'Wrote file and inspected image.' }, 'stop'),
+  ];
+  panel.command({ t: 'prompt', text: 'Write draft and inspect icon.' });
+  assert.equal((await panel.wait('turn-end', writeOffset)).isError, false);
+  const writeResult = panel.events.slice(writeOffset).find(e => e.t === 'tool-result' && e.id === 'w1');
+  const imgResult = panel.events.slice(writeOffset).find(e => e.t === 'tool-result' && e.id === 'img1');
+  assert.ok(writeResult && writeResult.t === 'tool-result');
+  assert.doesNotMatch(writeResult.content, /file:\/\//i, 'tool output must show native path, not file:// URL');
+  assert.ok(imgResult && imgResult.t === 'tool-result' && !imgResult.isError);
+  assert.match(imgResult.content, /Read image file \[image\/png\]/);
+
+  // 2. Ready project PDF redirects native `read` on first attempt, then allows explicit second visual read.
+  const redirectOffset = panel.events.length;
+  script = [
+    () => response({ tool_calls: [{ index: 0, id: 'r1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: readyPdf }) } }] }, 'tool_calls'),
+    () => response({ tool_calls: [{ index: 0, id: 'r2', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: readyPdf }) } }] }, 'tool_calls'),
+    () => response({ content: 'Read ready PDF visually on second attempt.' }, 'stop'),
+  ];
+  panel.command({ t: 'prompt', text: 'Read ready.pdf' });
+  assert.equal((await panel.wait('turn-end', redirectOffset)).isError, false);
+  const firstRead = panel.events.slice(redirectOffset).find(e => e.t === 'tool-result' && e.id === 'r1');
+  const secondRead = panel.events.slice(redirectOffset).find(e => e.t === 'tool-result' && e.id === 'r2');
+  assert.ok(firstRead && firstRead.t === 'tool-result' && firstRead.isError);
+  assert.match(firstRead.content, /StashBase has extracted Markdown ready for this PDF.*stashbase_read_file/);
+  assert.ok(secondRead && secondRead.t === 'tool-result' && !secondRead.isError);
+  assert.match(secondRead.content, /Read PDF file: ready\.pdf/);
+
+  // 3. Replicate incident: toolResult PDF followed by length stop (input=190k, output=1) must strip PDF, compact, and recover without deadlocking.
+  for (let i = 0; i < 3; i++) {
+    const fillOffset = panel.events.length;
+    script = [() => response({ content: `Filled turn ${i}` }, 'stop')];
+    panel.command({ t: 'prompt', text: `Draft context ${i}: ${'Long tender analysis text. '.repeat(1400)}` });
+    assert.equal((await panel.wait('turn-end', fillOffset)).isError, false);
+  }
+  const incidentOffset = panel.events.length;
+  const incidentReqStart = requests.length;
+  script = [
+    () => response({ tool_calls: [{ index: 0, id: 'p_pdf', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: pendingPdf }) } }] }, 'tool_calls'),
+    // Simulate context-exhausted `length` stop with 1 output token right after the PDF toolResult!
+    () => sseWithUsage({ content: ' ' }, 'length', { prompt_tokens: 190_000, completion_tokens: 1 }),
+    // Overflow compaction summarization succeeds:
+    () => response({ content: 'Compacted summary of earlier tender work.' }, 'stop'),
+    // Retried model call succeeds with the PDF stripped from context:
+    () => response({ content: 'Recovered cleanly after stripping oversized tool PDF.' }, 'stop'),
+  ];
+  panel.command({ t: 'prompt', text: 'Inspect pending.pdf now.' });
+  const incidentEnd = await panel.wait('turn-end', incidentOffset);
+  assert.equal(incidentEnd.isError, false, JSON.stringify(panel.events.slice(incidentOffset)));
+  assert.equal(requests.length - incidentReqStart, 4);
+  const finalRequestJson = JSON.stringify(requests.at(-1));
+  assert.doesNotMatch(finalRequestJson, /data:application\/pdf;base64,/, 'overflow recovery must strip toolResult PDF binaries');
+  assert.ok(panel.events.slice(incidentOffset).some(e => e.t === 'notice' && /context limit was reached/i.test(e.message)));
+
+  // 4. Follow-up Turn 5 works normally (no deadlock) and threshold compaction emits a notice once enough post-compaction history exists.
+  for (let i = 0; i < 3; i++) {
+    const postOffset = panel.events.length;
+    script = [() => response({ content: `Post-recovery turn ${i}` }, 'stop')];
+    panel.command({ t: 'prompt', text: `Follow-up context ${i}: ${'Continued writing draft. '.repeat(1400)}` });
+    assert.equal((await panel.wait('turn-end', postOffset)).isError, false);
+  }
+  const turn5Offset = panel.events.length;
+  script = [
+    () => sseWithUsage({ content: 'Turn 5 succeeded with high usage.' }, 'stop', { prompt_tokens: 120_000, completion_tokens: 200 }),
+    // Threshold compaction after Turn 5:
+    () => response({ content: 'Threshold compaction summary.' }, 'stop'),
+  ];
+  panel.command({ t: 'prompt', text: 'Continue with Turn 5.' });
+  assert.equal((await panel.wait('turn-end', turn5Offset)).isError, false);
+  assert.ok(
+    panel.events.slice(turn5Offset).some(e => e.t === 'notice' && /Compacting conversation history/i.test(e.message)),
+    'threshold compaction should emit user-visible notice',
+  );
+});
+
+test('Pi binds its broker channel to the session project so Cloud Agent references resolve only for that project', { timeout: 30_000 }, async (t) => {
+  const project = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-cloud-ref-'));
+  const otherProject = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-cloud-other-'));
+  await registerProjectFolderAsync(project);
+  await registerProjectFolderAsync(otherProject);
+
+  const requests: Record<string, unknown>[] = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'test-hosted-token',
+    upstreamUrl: 'https://fixture.invalid/chat',
+    clientVersion: () => 'test',
+    fetch: async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return response({ content: 'Cloud reference read.' }, 'stop');
+    },
+  });
+  const panel = new Panel();
+  t.after(async () => { panel.close(); await stopPiRuntime(); await broker.close(); });
+  new PiPanelSession(panel as unknown as AgentRuntimeSocket, { folder: project, windowId: 'cloud-ref-fixture', access: 'auto' }, {
+    start: broker.start.bind(broker),
+    channel: broker.runtime.bind(broker),
+    begin: broker.beginTurn.bind(broker),
+    end: broker.endTurn.bind(broker),
+    diagnostic: broker.diagnostic.bind(broker),
+    release: broker.releaseChannel.bind(broker),
+    profiles: async () => [{ id: 'stashbase-agent-default', displayName: 'Fixture', version: 1, isDefault: true,
+      contextTokenLimit: 128_000, outputTokenLimit: 8_000 }],
+  });
+  await panel.wait('ready');
+
+  // 1. A Cloud Agent reference issued for this session's project resolves in the broker.
+  let ownReads = 0;
+  const ownRef = createCloudAgentReference(project, async () => {
+    ownReads++;
+    return { path: 'notes/cloud.md', text: 'CLOUD_PROJECT_SECRET_CONTENT' };
+  });
+  const ownOffset = panel.events.length;
+  panel.command({ t: 'prompt', text: `Summarize this cloud file:\n${ownRef}` });
+  const ownEnd = await panel.wait('turn-end', ownOffset);
+  assert.equal(ownEnd.isError, false, JSON.stringify(panel.events.slice(ownOffset)));
+  assert.equal(ownReads, 1);
+  assert.equal(requests.length, 1);
+  const sentJson = JSON.stringify(requests[0]);
+  assert.match(sentJson, /CLOUD_PROJECT_SECRET_CONTENT/);
+  assert.doesNotMatch(sentJson, /stashbase-sync-context/);
+
+  // 2. A Cloud Agent reference from another project is refused before reaching upstream.
+  let foreignReads = 0;
+  const foreignRef = createCloudAgentReference(otherProject, async () => {
+    foreignReads++;
+    return { path: 'notes/other.md', text: 'FOREIGN_PROJECT_CONTENT' };
+  });
+  const foreignOffset = panel.events.length;
+  panel.command({ t: 'prompt', text: `Read foreign cloud file:\n${foreignRef}` });
+  const foreignEnd = await panel.wait('turn-end', foreignOffset);
+  assert.equal(foreignEnd.isError, true, JSON.stringify(panel.events.slice(foreignOffset)));
+  assert.equal(foreignReads, 0);
+  assert.equal(requests.length, 1);
+  assert.ok(panel.events.slice(foreignOffset).some(
+    e => e.t === 'error' && /Cloud Agent file reference is unavailable/i.test(e.message),
+  ));
 });

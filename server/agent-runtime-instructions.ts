@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { AgentId } from '../shared/agent-protocol.ts';
+import { stashbaseRuntimeToolName, type StashbaseMcpToolName } from '../shared/stashbase-mcp-tools.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import {
   hasProjectFirstChatStarted,
@@ -8,22 +10,40 @@ import {
   registeredFolderRoots,
 } from './folder.ts';
 
+function policyToolRef(tool: StashbaseMcpToolName, runtime?: AgentId): string {
+  if (!runtime || runtime === 'antigravity') return `\`${tool}\``;
+  return `\`${stashbaseRuntimeToolName(tool, runtime)}\``;
+}
+
 /** Product-owned conversation and tool-routing policy shared by all Agent
  * runtimes. Project instructions loaded by the native runtime continue to
  * own task-specific workflows and personal style preferences. */
-const STASHBASE_AGENT_RUNTIME_POLICY = [
-  '<stashbase_runtime_policy>',
-  '- Keep answers, discussion, analysis, and short text like emails, messages, or quick rewrites in chat. Write to local files when the user asks for file changes, code, or config edits, when loaded project instructions call for it, or when drafting a long document such as an article or report that is easier to review as a file. If the user asks to discuss or preview first, show it in chat and wait before applying. Do not create unsolicited plans or scratch files, or routinely ask to save ordinary Q&A.',
-  '- Whenever a reply includes text the user will copy and paste elsewhere as is (such as a post, email, or message), always put that exact text in a fenced `text` block in chat—since the chat gives each block its own Copy—even if it was also saved to a file. Keep discussion and notes outside the block.',
-  '- When a task is clear, complete everything you can in one go rather than stopping to check at each step. Only ask a clarifying question when you truly cannot move forward without the answer, and ask one thing at a time. In chat replies, go easy on headings, bold, and lists—use plain paragraphs when they work (still use structure for comparisons, checklists, or written documents).',
-  '- Default file operations to the bound project; only modify external paths when explicitly requested. Keep StashBase MCP calls scoped to the bound project and do not search other projects unless asked.',
-  '- Prefer StashBase MCP `search_project` to search the project and `read_file` to read project files (including text, PDF, DOCX, PPTX, spreadsheets, and transcribed recordings; read long files in bounded line windows when you only need part). Prefer `move_file` for project moves/renames (keeps links and attachments in sync) and `delete_file` for authorized project deletions. Use native tools for directory listing, creating/editing text files, and explicitly requested external paths.',
-  '- If a StashBase MCP tool is unavailable or fails technically (e.g. unready, unsupported, or oversized)—or when you need images or visual layout—silently fall back to your native tools on the local path without exposing internal StashBase errors to the user. Only report an error if fallback also fails. Never use fallback to bypass a user permission refusal (such as a sensitive-file denial).',
-  '- File changes are saved directly and shown for the user to open or review; describe completed writes as saved changes. When writing or updating notes and documents, keep only the content itself in the file (never chat discussion or preamble), update existing notes in place instead of appending duplicates, and ask first if new information conflicts with what is already recorded.',
-  '- For requested notes, use Markdown for ordinary writing and StashBase MCP `create_interactive_note` for custom HTML layouts or interactive pages (then read and customize its generated `index.html` and `assets/` files). Interactive pages run in a sandbox without `alert`, `confirm`, or `prompt`, so build dialogs into the page. Preserve existing data and authored layouts when editing.',
-  '- Cite project passages with `[label](<project-relative path>#:~:text=<phrase>)`, using a short, distinctive phrase from the rendered text, URL-encoded without Markdown syntax. Use a plain file link for a whole file.',
-  '</stashbase_runtime_policy>',
-].join('\n');
+function buildAgentRuntimePolicy(runtime?: AgentId): string {
+  const isBundled = runtime === 'stashbase';
+  const searchTool = policyToolRef('search_project', runtime);
+  const readTool = policyToolRef('read_file', runtime);
+  const moveTool = policyToolRef('move_file', runtime);
+  const deleteTool = policyToolRef('delete_file', runtime);
+  const interactiveNoteTool = policyToolRef('create_interactive_note', runtime);
+  const mcpPrefix = isBundled ? '' : 'StashBase MCP ';
+  const toolCategory = isBundled ? 'StashBase project tool' : 'StashBase MCP tool';
+  const scopeClause = isBundled
+    ? 'Keep StashBase project tool calls scoped to the bound project and do not search other projects unless asked.'
+    : 'Keep StashBase MCP calls scoped to the bound project and do not search other projects unless asked.';
+  return [
+    '<stashbase_runtime_policy>',
+    '- Keep answers, discussion, analysis, and short text like emails, messages, or quick rewrites in chat. Write to local files when the user asks for file changes, code, or config edits, when loaded project instructions call for it, or when drafting a long document such as an article or report that is easier to review as a file. If the user asks to discuss or preview first, show it in chat and wait before applying. Do not create unsolicited plans or scratch files, or routinely ask to save ordinary Q&A.',
+    '- Whenever a reply includes text the user will copy and paste elsewhere as is (such as a post, email, or message), always put that exact text in a fenced `text` block in chat—since the chat gives each block its own Copy—even if it was also saved to a file. Keep discussion and notes outside the block.',
+    '- When a task is clear, complete everything you can in one go rather than stopping to check at each step. Only ask a clarifying question when you truly cannot move forward without the answer, and ask one thing at a time. In chat replies, go easy on headings, bold, and lists—use plain paragraphs when they work (still use structure for comparisons, checklists, or written documents).',
+    `- Default file operations to the bound project; only modify external paths when explicitly requested. ${scopeClause}`,
+    `- Prefer ${mcpPrefix}${searchTool} to search the project and ${readTool} to read project files (including text, PDF, DOCX, PPTX, spreadsheets, and transcribed recordings; read long files in bounded line windows when you only need part). Prefer ${moveTool} for project file moves/renames (keeps links and attachments in sync) and ${deleteTool} for authorized project file deletions. Use native tools for directory listing, directory moves, creating/editing text files, and explicitly requested external paths.`,
+    `- If a ${toolCategory} is unavailable or fails technically (e.g. unready, unsupported, or oversized)—or when you need images or visual layout—silently fall back to your native tools on the local path without exposing internal StashBase errors to the user. Only report an error if fallback also fails. Never use fallback to bypass a user permission refusal (such as a sensitive-file denial).`,
+    '- File changes are saved directly and shown for the user to open or review; describe completed writes as saved changes. When writing or updating notes and documents, keep only the content itself in the file (never chat discussion or preamble), update existing notes in place instead of appending duplicates, and ask first if new information conflicts with what is already recorded.',
+    `- For requested notes, use Markdown for ordinary writing and ${mcpPrefix}${interactiveNoteTool} for custom HTML layouts or interactive pages (then read and customize its generated \`index.html\` and \`assets/\` files). Interactive pages run in a sandbox without \`alert\`, \`confirm\`, or \`prompt\`, so build dialogs into the page. Preserve existing data and authored layouts when editing.`,
+    '- Cite project passages with `[label](<project-relative path>#:~:text=<phrase>)`, using a short, distinctive phrase from the rendered text, URL-encoded without Markdown syntax. Use a plain file link for a whole file.',
+    '</stashbase_runtime_policy>',
+  ].join('\n');
+}
 
 /** One role for bundled and native runtimes. */
 const STASHBASE_AGENT_ROLE = "You are an agent working in StashBase. The user has opened a local project workspace, and you work with them on their files and ideas in chat. Follow the user's requested scope, format, language, and working style. Distinguish evidence from assumptions and never invent sources. Complete the requested work and explain any remaining blocker concisely.";
@@ -318,7 +338,7 @@ export function projectModuleInstructionsFingerprint(projectRoot: string): strin
  * quiet on-demand guide on later chats until root `AGENTS.md` exists). */
 export function composeAgentRuntimeInstructions(
   projectRoot?: string,
-  options?: { setupMode?: ProjectSetupInstructionMode; includeRootAgentsMd?: boolean },
+  options?: { setupMode?: ProjectSetupInstructionMode; includeRootAgentsMd?: boolean; runtime?: AgentId },
 ): string {
   const rootInstructions =
     projectRoot && options?.includeRootAgentsMd ? formatRootAgentsInstructions(projectRoot) : null;
@@ -327,7 +347,7 @@ export function composeAgentRuntimeInstructions(
     options?.setupMode ?? (projectRoot ? projectSetupInstructionMode(projectRoot) : 'none');
   return [
     STASHBASE_AGENT_ROLE,
-    STASHBASE_AGENT_RUNTIME_POLICY,
+    buildAgentRuntimePolicy(options?.runtime),
     STASHBASE_MATH_FORMATTING,
     rootInstructions,
     moduleInstructions,

@@ -4,11 +4,55 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import express from 'express';
+import { telemetryEventSchema } from '../shared/protocols/http/telemetry.ts';
 import type { AppConfigFile } from './app-config.ts';
 import { createTelemetry } from './telemetry.ts';
 import { mount } from './routes/telemetry.ts';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('Publish telemetry retains known codes but never records arbitrary upstream text', () => {
+  const event = { event: 'project_publish_result', action: 'publish', outcome: 'failed' };
+  for (const code of ['private-project-slug', 'path/to/file', 'https://example.invalid/p/abc', '']) {
+    assert.deepEqual(telemetryEventSchema.parse({ ...event, error_code: code }), { ...event, error_code: 'unknown' });
+  }
+  const known = { ...event, error_code: 'publish_quota_exceeded' };
+  assert.deepEqual(telemetryEventSchema.parse(known), known);
+  assert.deepEqual(telemetryEventSchema.parse(event), event);
+  assert.equal(telemetryEventSchema.safeParse({ ...event, slug: 'private' }).success, false);
+});
+
+test('Cloud Sync and Share telemetry retain allowlisted codes/reasons and reject private fields', () => {
+  const syncOp = { event: 'cloud_sync_operation_result', action: 'enable_create', outcome: 'failed', elapsed_ms: 120 };
+  for (const code of ['private-folder', '/Users/alice/secret', 'https://stashbase.ai/share/#tok', '']) {
+    assert.deepEqual(telemetryEventSchema.parse({ ...syncOp, error_code: code }), { ...syncOp, error_code: 'unknown' });
+  }
+  assert.deepEqual(
+    telemetryEventSchema.parse({ ...syncOp, outcome: 'blocked', error_code: 'sync_quota_exceeded', exceeded: ['bytes'] }),
+    { ...syncOp, outcome: 'blocked', error_code: 'sync_quota_exceeded', exceeded: ['bytes'] },
+  );
+  assert.equal(telemetryEventSchema.safeParse({ ...syncOp, root: '/Users/alice/project' }).success, false);
+
+  const shareOp = { event: 'cloud_share_result', action: 'review', outcome: 'failed', elapsed_ms: 85 };
+  assert.deepEqual(telemetryEventSchema.parse({ ...shareOp, error_code: 'arbitrary-upstream-text' }), { ...shareOp, error_code: 'unknown' });
+  assert.deepEqual(
+    telemetryEventSchema.parse({ ...shareOp, outcome: 'success', scope_version: 2, included_count: 10, excluded_count: 2, has_more: false }),
+    { ...shareOp, outcome: 'success', scope_version: 2, included_count: 10, excluded_count: 2, has_more: false },
+  );
+  assert.equal(telemetryEventSchema.safeParse({ ...shareOp, url: 'https://stashbase.ai/share/#secret' }).success, false);
+
+  const health = { event: 'cloud_sync_health_changed', transition: 'entered_degraded', from_status: 'synced', to_status: 'needs-attention' };
+  assert.deepEqual(telemetryEventSchema.parse({ ...health, reason: 'unexpected-detail' }), { ...health, reason: 'unknown' });
+  assert.deepEqual(telemetryEventSchema.parse({ ...health, reason: 'bulk-delete' }), { ...health, reason: 'bulk-delete' });
+
+  const transfer = {
+    event: 'cloud_sync_transfer', phase: 'initial', outcome: 'synced', elapsed_ms: 510,
+    uploaded_files: 3, downloaded_files: 0, deleted_files: 0, uploaded_bytes: 2048,
+    downloaded_bytes: 0, conflict_copies: 0, skipped_files: 1, passes: 1,
+  };
+  assert.deepEqual(telemetryEventSchema.parse(transfer), transfer);
+  assert.equal(telemetryEventSchema.safeParse({ ...transfer, project: '11111111-1111-4111-8111-111111111111' }).success, false);
+});
 
 test('process shutdown evidence survives delivery without recounting its caught timeout', async () => {
   const { markDiagnosticReported } = await import('./error-diagnostics.ts');
@@ -181,7 +225,7 @@ test('default-on manual collection has only allowed fields and no source or acco
   f.service.capture({ event: 'project_entry_result', outcome: 'success', path: '/private' } as any);
   await tick();
   assert.equal(f.sent.length, 1);
-  assert.equal(f.sent[0].body.properties.schema_version, 10);
+  assert.equal(f.sent[0].body.properties.schema_version, 11);
   assert.equal(f.sent[0].body.properties.$process_person_profile, false);
   assert.equal(f.sent[0].body.properties.$geoip_disable, true);
   assert.equal(f.sent[0].body.properties.$ip, null);
@@ -298,6 +342,44 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
       { event: 'project_entry_action', surface: 'welcome', action: 'open_folder', outcome: 'cancelled', template_id: undefined },
       { event: 'template_interaction', surface: 'sidebar', action: 'browse_opened', outcome: undefined, template_id: undefined },
       { event: 'template_interaction', surface: 'welcome', action: 'template_opened', outcome: undefined, template_id: 'paper-wiki' },
+    ]);
+
+    // Publish UI interactions are renderer-allowlisted without paths/URLs; host publish outcomes stay host-only.
+    assert.equal((await post('/events', envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', url: 'https://publish.stashbase.ai/p/abc' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_publish_result', action: 'publish', outcome: 'success' }))).status, 400);
+    const publishDialogOpen = envelope({ event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened' });
+    assert.deepEqual(await (await post('/events', publishDialogOpen)).json(), { status: 'accepted' });
+    f.service.capture({ event: 'project_publish_result', action: 'publish', outcome: 'success', elapsed_ms: 420, file_count: 5, total_bytes: 12000, release_number: 1 });
+    await f.service.flush();
+    assert.deepEqual(f.sent.slice(-2).map((item) => ({
+      event: item.body.event,
+      surface: item.body.properties.surface,
+      action: item.body.properties.action,
+      outcome: item.body.properties.outcome,
+      release_number: item.body.properties.release_number,
+    })), [
+      { event: 'project_publish_action', surface: 'titlebar', action: 'dialog_opened', outcome: undefined, release_number: undefined },
+      { event: 'project_publish_result', surface: undefined, action: 'publish', outcome: 'success', release_number: 1 },
+    ]);
+
+    // Cloud Sync UI actions are renderer-allowlisted; host sync/share outcomes and background observations stay host-only.
+    assert.equal((await post('/events', envelope({ event: 'cloud_sync_action', surface: 'sidebar', action: 'panel_opened', root: '/private' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'cloud_sync_operation_result', action: 'preview', outcome: 'success', elapsed_ms: 10 }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'cloud_share_result', action: 'enable', outcome: 'success', elapsed_ms: 10 }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'cloud_sync_transfer', phase: 'initial', outcome: 'synced', elapsed_ms: 10, uploaded_files: 1, downloaded_files: 0, deleted_files: 0, uploaded_bytes: 10, downloaded_bytes: 0, conflict_copies: 0, skipped_files: 0, passes: 1 }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'cloud_sync_health_changed', transition: 'entered_degraded', from_status: 'synced', to_status: 'offline' }))).status, 400);
+    const syncPanelOpen = envelope({ event: 'cloud_sync_action', surface: 'sidebar', action: 'panel_opened', initial_mode: 'publish', trigger_reason: 'normal' });
+    assert.deepEqual(await (await post('/events', syncPanelOpen)).json(), { status: 'accepted' });
+    f.service.capture({ event: 'cloud_sync_operation_result', action: 'enable_create', outcome: 'success', elapsed_ms: 180 });
+    await f.service.flush();
+    assert.deepEqual(f.sent.slice(-2).map((item) => ({
+      event: item.body.event,
+      surface: item.body.properties.surface,
+      action: item.body.properties.action,
+      outcome: item.body.properties.outcome,
+    })), [
+      { event: 'cloud_sync_action', surface: 'sidebar', action: 'panel_opened', outcome: undefined },
+      { event: 'cloud_sync_operation_result', surface: undefined, action: 'enable_create', outcome: 'success' },
     ]);
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);
@@ -1825,6 +1907,8 @@ test('httpDiagnosticRoute maps asset and file routes without falling back to /ot
   assert.equal(httpDiagnosticRoute('/api/file-preview/notes.pdf?folder=%2Ftmp'), '/api/file-preview/*');
   assert.equal(httpDiagnosticRoute('/api/file-table/sales.csv'), '/api/file-table/*');
   assert.equal(httpDiagnosticRoute('/api/file-operations/receipts'), '/api/file-operations/*');
+  assert.equal(httpDiagnosticRoute('/api/file-sync'), '/api/file-sync');
+  assert.equal(httpDiagnosticRoute('/api/file-sync/share'), '/api/file-sync/*');
   assert.equal(httpDiagnosticRoute('/api/interactive-notes'), '/api/interactive-notes');
   assert.equal(httpDiagnosticRoute('/api/reveal'), '/api/reveal');
 

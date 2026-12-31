@@ -1,0 +1,53 @@
+name: Publish Published Web Edition CDN
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - 'main'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version override (e.g. 2.22.26 or 2.22.26-rc.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-web-cdn-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: voidzero-dev/setup-vp@1b32467adbe183473499fd9d5d372c3ed9641754 # v1.18.0
+        with:
+          version: '0.3.0'
+          node-manager: false
+          run-install: false
+          cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build Published Web Edition bundle
+        run: pnpm build:published-web
+      - name: Pack and publish versioned archive to R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ASSETS_BUCKET: ${{ vars.R2_ASSETS_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ASSETS_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_ASSETS_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
+          PUBLISHED_WEB_VERSION: ${{ inputs.version || '' }}
+        run: pnpm publish:published-web

@@ -24,7 +24,7 @@ import {
 } from './hosted-agent-broker.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE, defaultHostedAgentProfile, fetchHostedAgentProfiles, hostedAgentCatalogModels } from './hosted-agent-models.ts';
 import { errorMessage, logger } from './log.ts';
-import { piContextHasUnreadMedia, piPrompt } from './pi-attachments.ts';
+import { PiNativeMediaBudget, piContextHasUnreadMedia, piPrompt } from './pi-attachments.ts';
 import { openPiConversation, PI_DIFF_ENTRY, piToolName } from './pi-history.ts';
 import { BUNDLED_PI_VERSION, createBundledPiSession, piPrivateHome } from './pi-runtime.ts';
 import { openPiProjectTools, PI_NATIVE_PATH_TOOLS, PI_NATIVE_READS, PI_PROJECT_READS, piLocalTools, piNativePath, piPermissionExtension, piShellCommandInput } from './pi-tools.ts';
@@ -70,14 +70,53 @@ function parseHostedErrorEnvelope(raw: string): { message: string; code?: string
   return null;
 }
 
+const CONTEXT_OVERFLOW_RECOVERY_PATTERN = /context overflow recovery failed|truncated response recovery failed/i;
+
+/** Distinguish input-context exhaustion (tiny output alongside huge input)
+ *  from genuine output-limit truncation when a provider finishes with `length`. */
+export function classifyPiLengthStop(
+  message: {
+    usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+    content?: ReadonlyArray<{ type: string; text?: string }>;
+  },
+  limits: { contextWindow: number; outputTokenLimit: number },
+): { message: string; failureKind?: 'context-too-large'; hasVisibleText: boolean } {
+  const hasVisibleText = Boolean(message.content?.some(part => part.type === 'text' && Boolean(part.text?.trim())));
+  const input = (message.usage?.input ?? 0) + (message.usage?.cacheRead ?? 0) + (message.usage?.cacheWrite ?? 0);
+  const output = message.usage?.output ?? 0;
+  const tinyOutput = Math.max(64, Math.floor(limits.outputTokenLimit * 0.05));
+  const contextExhausted = (output <= tinyOutput && input >= Math.floor(limits.contextWindow * 0.85))
+    || (output <= 16 && !hasVisibleText && (input > 0 || output > 0));
+  if (contextExhausted) {
+    return {
+      message: 'This conversation exceeded the model’s context limit before it could reply. Start a new chat or read large files in smaller sections.',
+      failureKind: 'context-too-large',
+      hasVisibleText,
+    };
+  }
+  return {
+    message: 'The model reached its output limit before finishing. Ask for a shorter passage and try again.',
+    hasVisibleText,
+  };
+}
+
 /** Unwrap Pi's `<status>: <json>` hosted-broker error string into user-facing
  * prose while preserving machine-classified failure kinds from the code/status. */
-export function piTurnErrorEvent(raw: string): ReturnType<typeof agentTurnErrorEvent> {
+export function piTurnErrorEvent(
+  raw: string,
+  explicitFailureKind?: 'context-too-large',
+): ReturnType<typeof agentTurnErrorEvent> {
   const envelope = parseHostedErrorEnvelope(raw);
-  if (!envelope) return agentTurnErrorEvent(raw.slice(0, 2000));
+  if (!envelope) {
+    const message = raw.slice(0, 2000);
+    if (explicitFailureKind || CONTEXT_OVERFLOW_RECOVERY_PATTERN.test(message)) {
+      return { t: 'error', message, failure: { kind: explicitFailureKind ?? 'context-too-large' } };
+    }
+    return agentTurnErrorEvent(message);
+  }
   const message = envelope.message.slice(0, 2000);
-  if (envelope.code && CONTEXT_TOO_LARGE_CODES.has(envelope.code)) {
-    return { t: 'error', message, failure: { kind: 'context-too-large' } };
+  if (explicitFailureKind || (envelope.code && CONTEXT_TOO_LARGE_CODES.has(envelope.code))) {
+    return { t: 'error', message, failure: { kind: explicitFailureKind ?? 'context-too-large' } };
   }
   const failure = agentTurnFailureFor(message) ?? agentTurnFailureFor(raw);
   return { t: 'error', message, ...(failure ? { failure } : {}) };
@@ -107,6 +146,7 @@ interface PiTurn {
   sawCompletion: boolean;
   partialFailure: boolean;
   error?: string;
+  failureKind?: 'context-too-large';
   promise?: Promise<void>;
   snapshots: Map<string, { path: string; before: string }>;
 }
@@ -125,6 +165,8 @@ export class PiPanelSession extends AgentSessionBase {
   private turn?: PiTurn;
   private conversationResumable = false;
   private profile = DEFAULT_HOSTED_AGENT_PROFILE;
+  private contextWindow = 128_000;
+  private outputTokenLimit = 16_000;
   private access: AgentAccessMode;
   private get disposed(): boolean { return this.closed; }
   private readonly onMessage = (data: RawData) => { void this.message(data); };
@@ -189,7 +231,7 @@ export class PiPanelSession extends AgentSessionBase {
     const catalog = this.dependencies.profiles().catch(() => []);
     await this.dependencies.start();
     if (this.disposed) return;
-    const channel = this.dependencies.channel(this.attributionId);
+    const channel = this.dependencies.channel(this.attributionId, this.cwd);
     if (!channel) throw new Error('The StashBase Agent could not connect to the local model broker.');
     const home = piPrivateHome();
     const panel = this;
@@ -201,7 +243,8 @@ export class PiPanelSession extends AgentSessionBase {
     });
     if (this.disposed) return;
     this.projectTools = await openPiProjectTools(this.attributionId, this.windowId);
-    const local = await piLocalTools({ folder: this.cwd, home,
+    const mediaBudget = new PiNativeMediaBudget(this.conversation.manager);
+    const local = await piLocalTools({ folder: this.cwd, home, mediaBudget,
       question: async (id, args, signal) => {
         const reply = await this.ask('AskUserQuestion', id, args, signal);
         return reply.allow ? reply.answers : undefined;
@@ -211,20 +254,26 @@ export class PiPanelSession extends AgentSessionBase {
     if (this.disposed) return;
     const profile = defaultHostedAgentProfile(profiles);
     this.profile = profile?.id ?? DEFAULT_HOSTED_AGENT_PROFILE;
+    this.contextWindow = Math.min(profile?.contextTokenLimit ?? 128_000, 200_000);
+    this.outputTokenLimit = profile?.outputTokenLimit ?? 16_000;
     prepared();
     this.session = await createBundledPiSession({
-      cwd: this.cwd, manager: this.conversation.manager, broker: channel, profile,
+      cwd: this.cwd, manager: this.conversation.manager, broker: channel, profile, mediaBudget,
       instructions: () => this.sessionRuntimeInstructions(this.cwd, { resumed: Boolean(this.options.resume) }),
       tools: [...local, ...this.projectTools.tools],
       extensions: [piPermissionExtension(this.review.bind(this)), this.fileDiffExtension()],
       allowCompaction: ({ reason }) => {
         const turn = this.turn;
         if (!turn || !this.conversation || turn.cancel.signal.aborted) return false;
-        // Unread media can belong to an earlier prompt or a tool result.
-        // Fresh media may not yet be present in the projection at preflight.
+        // Unread user attachments can belong to an earlier prompt.
+        // Fresh user attachments may not yet be present in the projection at preflight.
         if ((turn.hasNewMedia && !turn.sawReply) || piContextHasUnreadMedia(this.conversation.manager)) return false;
         if (turn.error && (reason !== 'overflow' || turn.partialFailure)) return false;
-        if (reason === 'overflow') this.send({ t: 'notice', message: 'The model context limit was reached. The agent is trying to compact the conversation.' });
+        if (reason === 'overflow') {
+          this.send({ t: 'notice', message: 'The model context limit was reached. The agent is trying to compact the conversation.' });
+        } else if (reason === 'threshold') {
+          this.send({ t: 'notice', message: 'Compacting conversation history to stay within the context window.' });
+        }
         return true;
       },
     });
@@ -321,7 +370,7 @@ export class PiPanelSession extends AgentSessionBase {
     } catch (error) {
       if (!signal.aborted && !this.disposed) {
         turn.error = errorMessage(error);
-        this.send(piTurnErrorEvent(turn.error), this.dependencies.diagnostic(this.attributionId) ?? error);
+        this.send(piTurnErrorEvent(turn.error, turn.failureKind), this.dependencies.diagnostic(this.attributionId) ?? error);
       }
     } finally {
       if (turn.sawReply && !this.disposed) {
@@ -353,17 +402,25 @@ export class PiPanelSession extends AgentSessionBase {
       }
       case 'message_end':
         if (event.message.role !== 'assistant') break;
-        if (event.message.stopReason === 'error' || event.message.stopReason === 'length') {
-          turn.error = event.message.stopReason === 'error'
-            ? event.message.errorMessage ?? 'The StashBase Agent model failed.'
-            : 'The model reached its output limit before finishing. Ask for a shorter passage and try again.';
-          turn.partialFailure = event.message.content.some(part => part.type === 'text' ? Boolean(part.text)
-            : part.type === 'thinking' ? Boolean(part.thinking) : true);
+        if (event.message.stopReason === 'length') {
+          const classified = classifyPiLengthStop(event.message, {
+            contextWindow: this.contextWindow,
+            outputTokenLimit: this.outputTokenLimit,
+          });
+          turn.error = classified.message;
+          turn.failureKind = classified.failureKind;
+          // Context-exhausted 1-token stops must not block overflow compaction recovery.
+          turn.partialFailure = classified.hasVisibleText && !classified.failureKind;
+        } else if (event.message.stopReason === 'error') {
+          turn.error = event.message.errorMessage ?? 'The StashBase Agent model failed.';
+          turn.failureKind = undefined;
+          turn.partialFailure = event.message.content.some(part => part.type === 'text' && Boolean(part.text.trim()));
         }
         if (event.message.stopReason === 'stop' || event.message.stopReason === 'toolUse') {
           turn.sawReply = true;
           turn.sawCompletion = event.message.stopReason === 'stop';
           turn.error = undefined;
+          turn.failureKind = undefined;
           turn.partialFailure = false;
         }
         break;
@@ -379,6 +436,7 @@ export class PiPanelSession extends AgentSessionBase {
       case 'compaction_end':
         if (event.reason === 'overflow' && turn.error && event.errorMessage && !turn.cancel.signal.aborted) {
           turn.error = event.errorMessage;
+          turn.failureKind = 'context-too-large';
         }
         break;
     }

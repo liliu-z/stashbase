@@ -8,6 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -16,13 +17,17 @@ import {
   FolderOpen,
   FoldVertical,
   FolderPlus,
+  MoreHorizontal,
+  Globe,
   Plus,
   RefreshCw,
 } from 'lucide-react';
+import { useState, type MouseEvent, type KeyboardEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
   DropdownContent,
+  DropdownLabel,
   DropdownMenu,
   DropdownSeparator,
   DropdownTrigger,
@@ -31,6 +36,8 @@ import { MenuItem } from '@/components/ui/menu-item';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { ProjectRegistryPort } from '@/features/workspace/application/ports';
+import type { ProjectPublishAction } from '@/features/workspace/application/project-publish';
+import type { ProjectSyncRows } from '@/features/workspace/application/project-sync';
 import { projectQuery } from '@/features/workspace/application/queries';
 import {
   displayFolderPath,
@@ -48,6 +55,14 @@ import { useMotionTier } from '@/lib/use-motion-tier';
 import { cn } from '@/lib/utils';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
+import {
+  hasSyncAttention,
+  ProjectSyncActions,
+  ProjectShareIndicator,
+  ProjectSyncIndicator,
+  ProjectSyncTooltip,
+} from './project-sync';
+
 export interface ProjectSidebarProps {
   api: ProjectRegistryPort;
   /** The id of the region the header folds, for its `aria-controls`. */
@@ -55,6 +70,8 @@ export interface ProjectSidebarProps {
   /** The window's one entry operation, shared with Welcome, which the
    *  switcher's rows start. */
   entry: ProjectEntry;
+  projectSync?: ProjectSyncRows | undefined;
+  projectPublish?: ProjectPublishAction | undefined;
   /** Starts a new file in the folder, beside the tree's selection. Absent,
    *  the header offers no such action. */
   onNewFile?: (() => void) | undefined;
@@ -81,6 +98,8 @@ export function ProjectSidebar({
   api,
   contentId,
   entry,
+  projectSync,
+  projectPublish,
   onCollapseAll,
   onNewFile,
   onNewFolder,
@@ -89,6 +108,15 @@ export function ProjectSidebar({
   revealLabel,
 }: ProjectSidebarProps) {
   const project = useQuery(projectQuery(api));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [actionRoot, setActionRoot] = useState<string | null>(null);
+  const [actionControlRoot, setActionControlRoot] = useState<string | null>(null);
+  const closeMenu = () => {
+    // Keep the selected action page mounted until Base UI completes the
+    // keyboard or pointer click and the popup's exit.
+    setMenuOpen(false);
+    setActionControlRoot(null);
+  };
   const reveal = useRevealFolder(api);
   // The section header is the kit's collapsible group label, fed the group
   // context by hand: the region it folds is the sidebar's filling pane
@@ -131,6 +159,8 @@ export function ProjectSidebar({
     .slice(0, RECENT_LIMIT);
   const names = recent.map((member) => folderName(member.path));
   const sharedNames = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  const activeSync = projectSync?.get(activeFolder.path);
+  const selectedSync = actionRoot ? projectSync?.get(actionRoot) : undefined;
   const actionsCount = (onNewFile ? 1 : 0) + (onNewFolder ? 1 : 0) + (onCollapseAll ? 1 : 0);
 
   return (
@@ -198,87 +228,257 @@ export function ProjectSidebar({
             <ChevronRight aria-hidden className="size-3.5" strokeWidth={1.5} />
           </motion.span>
         </button>
-        <DropdownMenu disabled={entry.isPending}>
-          <DropdownTrigger
-            render={
-              <button
-                aria-label={`Switch project: ${activeFolder.name}`}
-                className={cn(
-                  // ml-0.5 and pl-[3px] land the name 8px past the glyph,
-                  // the gap every sidebar row keeps, with the hover fill
-                  // clear of the glyph's own box.
-                  'ml-0.5 flex h-7 min-w-0 cursor-pointer items-center gap-1 pr-1.5 pl-[3px] text-left text-ui-13 text-foreground outline-none select-none hover:bg-hover data-[popup-open]:bg-hover',
-                  FOCUS_RING,
-                  shape.item,
-                )}
-                title={activeFolder.path}
-                type="button"
-              />
+        <DropdownMenu
+          key={actionRoot ?? 'projects'}
+          disabled={entry.isPending}
+          open={menuOpen}
+          onOpenChange={(next) => {
+            if (!next) closeMenu();
+            else {
+              setActionRoot(null);
+              setActionControlRoot(null);
+              setMenuOpen(true);
             }
-          >
-            {/* The header's substance: a 32px row, one step over the 28px
-             *  rows it heads, the name set semibold at the rows' 13px, so
-             *  the identity reads as a heading and not as a stray row. */}
-            <span
-              className="min-w-0 truncate"
-              style={{ fontVariationSettings: fontWeights.semibold }}
+          }}
+        >
+          <ProjectSyncTooltip root={activeFolder.path} row={activeSync} suppressed={menuOpen}>
+            <DropdownTrigger
+              render={
+                <button
+                  aria-label={`Switch project: ${activeFolder.name}`}
+                  className={cn(
+                    // ml-0.5 and pl-[3px] land the name 8px past the glyph,
+                    // the gap every sidebar row keeps, with the hover fill
+                    // clear of the glyph's own box.
+                    'ml-0.5 flex h-7 min-w-0 cursor-pointer items-center gap-1 pr-1.5 pl-[3px] text-left text-ui-13 text-foreground outline-none select-none hover:bg-hover data-[popup-open]:bg-hover',
+                    FOCUS_RING,
+                    shape.item,
+                  )}
+                  title={activeSync ? undefined : activeFolder.path}
+                  onContextMenu={
+                    activeSync
+                      ? (event) => {
+                          event.preventDefault();
+                          setActionRoot(activeFolder.path);
+                          setMenuOpen(true);
+                        }
+                      : undefined
+                  }
+                  onKeyDown={
+                    activeSync
+                      ? (event) => {
+                          if (
+                            event.key === 'ContextMenu' ||
+                            (event.shiftKey && event.key === 'F10')
+                          ) {
+                            event.preventDefault();
+                            setActionRoot(activeFolder.path);
+                            setMenuOpen(true);
+                          }
+                        }
+                      : undefined
+                  }
+                  type="button"
+                />
+              }
             >
-              {activeFolder.name}
-            </span>
-            <ChevronDown
-              aria-hidden
-              className="size-3 shrink-0 text-muted-foreground"
-              strokeWidth={1.5}
-            />
-          </DropdownTrigger>
-          <DropdownContent align="start" className="w-72">
-            {recent.map((member) => (
-              <MenuItem
-                checked={member.path === activeFolder.path}
-                className={MENU_ROW}
-                // A choice that takes the reader elsewhere: the menu is done
-                // either way, unlike a radio that stays to be changed again.
-                closeOnClick
-                // Distinct folders may share a name; only then does the
-                // directory each sits in say which is which. The full path
-                // is the row's title either way.
-                {...(sharedNames.has(folderName(member.path)) && {
-                  description: displayFolderPath(parentFolderPath(member.path), homeDirectory),
-                })}
-                key={member.path}
-                label={folderName(member.path)}
-                // Another project opens in its own window, or focuses the
-                // window already showing it; this one keeps its folder.
-                onSelect={() => {
-                  if (member.path !== activeFolder.path) entry.select(member.path);
-                }}
-                title={member.path}
+              {/* The header's substance: a 32px row, one step over the 28px
+               *  rows it heads, the name set semibold at the rows' 13px, so
+               *  the identity reads as a heading and not as a stray row. */}
+              <span
+                className="min-w-0 truncate"
+                style={{ fontVariationSettings: fontWeights.semibold }}
+              >
+                {activeFolder.name}
+              </span>
+              <ChevronDown
+                aria-hidden
+                className="size-3 shrink-0 text-muted-foreground"
+                strokeWidth={1.5}
               />
-            ))}
-            {recent.length > 0 && <DropdownSeparator />}
-            {/* The one row about this project rather than another: where its
-             *  folder sits on disk, which the name alone does not say. */}
-            <MenuItem
-              className={MENU_ROW}
-              icon={ExternalLink}
-              label={revealLabel}
-              onSelect={() => reveal.mutate(activeFolder.path)}
-            />
-            <DropdownSeparator />
-            <MenuItem
-              className={MENU_ROW}
-              icon={FolderOpen}
-              label="Open project…"
-              onSelect={entry.open}
-            />
-            <MenuItem
-              className={MENU_ROW}
-              icon={Plus}
-              label="Create project…"
-              onSelect={entry.create}
-            />
+            </DropdownTrigger>
+          </ProjectSyncTooltip>
+          <DropdownContent align="start" className="w-72">
+            {actionRoot ? (
+              <>
+                <MenuItem
+                  icon={ArrowLeft}
+                  label={selectedSync?.backLabel ?? 'Back to projects'}
+                  closeOnClick={false}
+                  onSelect={() => {
+                    setActionRoot(null);
+                    setActionControlRoot(null);
+                  }}
+                />
+                <DropdownLabel className="break-all">{actionRoot}</DropdownLabel>
+                {selectedSync && <ProjectSyncActions row={selectedSync} />}
+              </>
+            ) : (
+              <>
+                {recent.map((member) => {
+                  const row = projectSync?.get(member.path);
+                  return (
+                    <ProjectSyncTooltip
+                      key={member.path}
+                      root={member.path}
+                      row={row}
+                      side="right"
+                      suppressed={!menuOpen || actionControlRoot === member.path}
+                    >
+                      <MenuItem
+                        checked={member.path === activeFolder.path}
+                        className={cn(MENU_ROW, row && 'group/sync-menu')}
+                        {...(row && {
+                          'aria-keyshortcuts': row.status ? 'ArrowRight Shift+F10' : 'Shift+F10',
+                          onContextMenu: (event: MouseEvent) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setActionControlRoot(null);
+                            setActionRoot(member.path);
+                          },
+                          onKeyDown: (event: KeyboardEvent) => {
+                            if (
+                              event.key === 'ContextMenu' ||
+                              (event.shiftKey && event.key === 'F10')
+                            ) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setActionControlRoot(null);
+                              setActionRoot(member.path);
+                            } else if (row.status && event.key === 'ArrowRight') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              closeMenu();
+                              row.open();
+                            }
+                          },
+                          trailingContent: (
+                            <span
+                              className="flex shrink-0 items-center gap-0.5"
+                              onPointerEnter={() => setActionControlRoot(member.path)}
+                              onPointerLeave={() => setActionControlRoot(null)}
+                              onFocusCapture={() => setActionControlRoot(member.path)}
+                              onBlurCapture={(event) => {
+                                if (!event.currentTarget.contains(event.relatedTarget))
+                                  setActionControlRoot(null);
+                              }}
+                            >
+                              {hasSyncAttention(row) && (
+                                <ProjectSyncIndicator
+                                  row={row}
+                                  root={member.path}
+                                  side="right"
+                                  onOpen={closeMenu}
+                                  suppressed={!menuOpen}
+                                />
+                              )}
+                              <button
+                                type="button"
+                                aria-label={row.actionsLabel + ' · ' + folderName(member.path)}
+                                className={cn(
+                                  'inline-grid size-5 shrink-0 cursor-pointer place-items-center text-muted-foreground opacity-0 group-focus-within/sync-menu:opacity-100 group-hover/sync-menu:opacity-100 pointer-coarse:opacity-100',
+                                  FOCUS_RING,
+                                  shape.item,
+                                )}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setActionControlRoot(null);
+                                  setActionRoot(member.path);
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter' || event.key === ' ')
+                                    event.stopPropagation();
+                                }}
+                              >
+                                <MoreHorizontal
+                                  aria-hidden
+                                  className="size-3.5"
+                                  strokeWidth={1.5}
+                                />
+                              </button>
+                            </span>
+                          ),
+                        })}
+                        // A choice that takes the reader elsewhere: the menu is done
+                        // either way, unlike a radio that stays to be changed again.
+                        closeOnClick
+                        // Distinct folders may share a name; only then does the
+                        // directory each sits in say which is which. The full path
+                        // is the row's title either way.
+                        {...(sharedNames.has(folderName(member.path)) && {
+                          description: displayFolderPath(
+                            parentFolderPath(member.path),
+                            homeDirectory,
+                          ),
+                        })}
+                        label={folderName(member.path)}
+                        // Another project opens in its own window, or focuses the
+                        // window already showing it; this one keeps its folder.
+                        onSelect={() => {
+                          if (member.path !== activeFolder.path) entry.select(member.path);
+                        }}
+                        title={row ? undefined : member.path}
+                      />
+                    </ProjectSyncTooltip>
+                  );
+                })}
+                {recent.length > 0 && <DropdownSeparator />}
+                {activeSync && (
+                  <>
+                    <ProjectSyncActions row={activeSync} />
+                    <DropdownSeparator />
+                  </>
+                )}
+                {projectPublish && (
+                  <>
+                    <MenuItem
+                      className={MENU_ROW}
+                      icon={Globe}
+                      label={projectPublish.label}
+                      {...(projectPublish.description
+                        ? { description: projectPublish.description }
+                        : {})}
+                      onSelect={() => projectPublish.open('sidebar')}
+                    />
+                    <DropdownSeparator />
+                  </>
+                )}
+                {/* The one row about this project rather than another: where its
+                 *  folder sits on disk, which the name alone does not say. */}
+                <MenuItem
+                  className={MENU_ROW}
+                  icon={ExternalLink}
+                  label={revealLabel}
+                  onSelect={() => reveal.mutate(activeFolder.path)}
+                />
+                <DropdownSeparator />
+                <MenuItem
+                  className={MENU_ROW}
+                  icon={FolderOpen}
+                  label="Open project…"
+                  onSelect={entry.open}
+                />
+                <MenuItem
+                  className={MENU_ROW}
+                  icon={Plus}
+                  label="Create project…"
+                  onSelect={entry.create}
+                />
+              </>
+            )}
           </DropdownContent>
         </DropdownMenu>
+        {activeSync && <ProjectShareIndicator row={activeSync} />}
+        {activeSync && hasSyncAttention(activeSync) && (
+          <ProjectSyncIndicator
+            row={activeSync}
+            root={activeFolder.path}
+            suppressed={menuOpen}
+            onOpen={closeMenu}
+          />
+        )}
       </div>
       {actionsCount > 0 && (
         // Revealed with the column's hover, or with a keyboard focus inside

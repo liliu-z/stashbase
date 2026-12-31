@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -98,13 +98,125 @@ describe('project sidebar', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  async function renderSyncSwitcher() {
+    const current = vi.fn();
+    const other = vi.fn();
+    const resume = vi.fn();
+    const publish = vi.fn();
+    const entry = projectEntry();
+    renderProject({
+      api: { load: vi.fn(async () => activeProject) },
+      entry,
+      projectPublish: { label: 'Publish', tooltip: 'Publish', state: 'idle', open: publish },
+      projectSync: new Map([
+        [
+          RESEARCH.path,
+          {
+            status: 'synced',
+            description: 'Synced',
+            open: current,
+            settingsLabel: 'Sync settings',
+            actionsLabel: 'Sync actions',
+            backLabel: 'Back to projects',
+          },
+        ],
+        [
+          notesMember.path,
+          {
+            status: 'paused',
+            description: 'Paused',
+            open: other,
+            settingsLabel: 'Sync settings',
+            actionsLabel: 'Sync actions',
+            backLabel: 'Back to projects',
+            toggle: { label: 'Resume Sync', run: resume },
+          },
+        ],
+      ]),
+    });
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole('button', { name: 'Switch project: Research' });
+    return { current, other, resume, publish, entry, user, trigger };
+  }
+
+  it('keeps public publishing separate from private Sync and other project actions', async () => {
+    const { current, other, publish, trigger, user } = await renderSyncSwitcher();
+    await user.click(trigger);
+    await user.click(await screen.findByRole('menuitem', { name: 'Publish' }));
+    expect(publish).toHaveBeenCalledOnce();
+    expect(current).not.toHaveBeenCalled();
+    await user.click(trigger);
+    fireEvent.contextMenu(await screen.findByRole('menuitemradio', { name: /notes/i }));
+    await screen.findByRole('menuitem', { name: 'Resume Sync' });
+    expect(screen.queryByRole('menuitem', { name: 'Publish' })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: 'Sync settings' }));
+    expect(other).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('opens Sync controls without changing the normal project switch action', async () => {
+    const { current, other, entry, user, trigger } = await renderSyncSwitcher();
+    expect(screen.queryByRole('button', { name: 'Synced · Sync settings' })).toBeNull();
+    expect(trigger.getAttribute('title')).toBeNull();
+    expect(trigger.getAttribute('aria-description')).toBe(RESEARCH.path + '\nSynced');
+    await user.hover(trigger);
+    const details = await screen.findByRole('tooltip');
+    expect(within(details).getByText(RESEARCH.path)).toBeDefined();
+    expect(within(details).getByText('Synced')).toBeDefined();
+    await user.click(trigger);
+    await user.click(await screen.findByRole('menuitem', { name: 'Sync settings' }));
+    expect(current).toHaveBeenCalledOnce();
+    await user.click(trigger);
+    await user.click(await screen.findByRole('button', { name: 'Paused · Sync settings' }));
+    expect(other).toHaveBeenCalledOnce();
+    expect(entry.select).not.toHaveBeenCalled();
+
+    // A status action must not take over the row's normal project switch.
+    await user.click(screen.getByRole('button', { name: 'Switch project: Research' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /notes/i }));
+    expect(entry.select).toHaveBeenCalledExactlyOnceWith(notesMember.path);
+    expect(other).toHaveBeenCalledOnce();
+  });
+
+  it('uses keyboard controls on the focused project without entering it', async () => {
+    const { other, resume, entry, user, trigger } = await renderSyncSwitcher();
+    await user.click(trigger);
+    const row = await screen.findByRole('menuitemradio', { name: /notes/i });
+    expect(row.getAttribute('aria-description')).toBe(notesMember.path + '\nPaused');
+    await user.keyboard('{Home}{ArrowDown}');
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    const selected = await screen.findByRole('tooltip');
+    expect(within(selected).getByText(notesMember.path)).toBeDefined();
+    expect(within(selected).getByText('Paused')).toBeDefined();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    const back = await screen.findByRole('menuitem', { name: 'Back to projects' });
+    await user.keyboard('{ArrowDown}');
+    await waitFor(() => expect(document.activeElement).toBe(back));
+    const resumeItem = screen.getByRole('menuitem', { name: 'Resume Sync' });
+    await user.keyboard('{ArrowDown}');
+    await waitFor(() => expect(document.activeElement).toBe(resumeItem));
+    await user.keyboard('{Enter}');
+    expect(resume).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Switch project: Research' }));
+    fireEvent.keyDown(await screen.findByRole('menuitemradio', { name: /notes/i }), {
+      key: 'ArrowRight',
+    });
+    expect(other).toHaveBeenCalledOnce();
+    expect(entry.select).not.toHaveBeenCalled();
+  });
+
   it('switches to another recent project from the name, keeping this window its own', async () => {
     const entry = projectEntry();
     renderProject({ api: { load: vi.fn(async () => activeProject) }, entry });
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole('button', { name: 'Switch project: Research' }));
+    const trigger = await screen.findByRole('button', { name: 'Switch project: Research' });
+    expect(trigger.getAttribute('title')).toBe(RESEARCH.path);
+    await user.click(trigger);
     const current = await screen.findByRole('menuitemradio', { name: /research/ });
+    expect(current.getAttribute('title')).toBe(RESEARCH.path);
+    expect(current.getAttribute('aria-keyshortcuts')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /sync/i })).toBeNull();
     expect(current.getAttribute('aria-checked')).toBe('true');
     await user.click(current);
     expect(entry.select).not.toHaveBeenCalled();

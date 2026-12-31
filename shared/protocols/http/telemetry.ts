@@ -274,6 +274,84 @@ const templateInteractionActionSchema = z.enum([
   'create_project_cancelled',
   'add_to_project_started',
 ]);
+const publishActionSurfaceSchema = z.enum(['titlebar', 'sidebar', 'dialog', 'settings']);
+const publishUiActionSchema = z.enum([
+  'dialog_opened',
+  'copy_link',
+  'open_browser',
+  'open_manage',
+  'sign_in_clicked',
+]);
+const publishResultActionSchema = z.enum(['preview', 'publish', 'update', 'unpublish', 'cancel']);
+// Upstream business codes can contain arbitrary text. Never forward them verbatim.
+export const publishErrorCodeSchema = z.enum([
+  'auth', 'cancelled', 'empty-project', 'invalid-response', 'invalid-signed-url', 'invalid-upload',
+  'link-expired', 'local-error', 'not-found', 'not-published', 'offline', 'preview-expired',
+  'publish-disabled', 'publish-in-progress', 'scope-changed', 'service-unavailable', 'source-changed',
+  'upload-failed', 'idempotency_conflict', 'invalid_request', 'publish_access_denied',
+  'publish_blob_missing', 'publish_not_found', 'publish_precondition_failed', 'publish_quota_exceeded',
+  'rate_limited', 'service_unavailable', 'unknown',
+]).catch('unknown');
+const cloudSyncActionSurfaceSchema = z.enum(['sidebar', 'recent_projects', 'titlebar', 'settings']);
+const cloudSyncUiActionSchema = z.enum([
+  'panel_opened',
+  'setup_cancelled',
+  'transfer_review_cancelled',
+  'unpublish_cancelled',
+  'history_opened',
+  'restore_cancelled',
+  'upgrade_clicked',
+  'manage_clicked',
+  'sign_in_clicked',
+  'share_review_cancelled',
+]);
+const cloudSyncInitialModeSchema = z.enum(['publish', 'connect', 'share', 'resume', 'refresh']);
+const cloudSyncActionTriggerSchema = z.enum(['quota', 'retrieve_only', 'auth', 'attention', 'normal']);
+const cloudSyncOperationActionSchema = z.enum([
+  'preview',
+  'enable_create',
+  'enable_connect',
+  'transfer_review',
+  'pause',
+  'resume',
+  'refresh',
+  'disconnect',
+  'approve_deletes',
+  'recover',
+  'recover_detached',
+  'unpublish_review',
+  'unpublish',
+  'history',
+  'restore',
+  'set_agent_access',
+  'agent_reference',
+]);
+const cloudSyncQuotaDimensionSchema = z.enum(['projects', 'files', 'bytes']);
+export const cloudSyncErrorCodeSchema = z.enum([
+  'acknowledgement-required', 'auth', 'auth_required', 'cancelled', 'download-checksum',
+  'download-failed', 'invalid-download', 'invalid-request', 'invalid-response', 'link-expired',
+  'local-error', 'offline', 'pause-required', 'preview-expired', 'publication-review-required',
+  'rate_limited', 'retrieve-only', 'scope-changed', 'service_unavailable', 'share-disabled',
+  'share_precondition_failed', 'sync_access_denied', 'sync_agent_access_denied', 'sync_conflict',
+  'sync_path_conflict', 'sync_precondition_failed', 'sync_project_not_found', 'sync_quota_exceeded',
+  'sync_reset_required', 'transfer_review_changed', 'transfer_review_required', 'unknown',
+]).catch('unknown');
+const cloudShareOperationActionSchema = z.enum(['review', 'enable', 'replace', 'copy', 'stop']);
+export const cloudShareErrorCodeSchema = z.enum([
+  'auth', 'cancelled', 'invalid-request', 'invalid-response', 'local-error', 'offline',
+  'rate_limited', 'scope-changed', 'service_unavailable', 'share-disabled', 'share-pending',
+  'share-pending-unavailable', 'share_media_preview_unavailable', 'share_precondition_failed',
+  'share_scope_unsupported', 'unknown',
+]).catch('unknown');
+export const cloudSyncHealthReasonSchema = z.enum([
+  'account-changed', 'auth', 'bulk-delete', 'case-collision', 'changing', 'commit-response',
+  'conflict-copy', 'conflict-copy-changed', 'conflict-copy-missing', 'conflict-name',
+  'dirty-editor', 'download-checksum', 'excluded-path', 'file-changed', 'interrupted-publication',
+  'invalid-page', 'invalid-tombstone', 'local-error', 'local-review', 'nonportable-path',
+  'old-apply', 'path-changed', 'path-collision', 'path-unavailable', 'placeholder',
+  'project-unavailable', 'quota', 'recovery', 'recovery-bytes', 'reset', 'retrieve-only',
+  'scan-incomplete', 'staging', 'throttled', 'trash-failed', 'unicode-collision', 'unknown',
+]).catch('unknown');
 
 /** Strict field allowlist. The Node collection owner additionally redacts every
  * diagnostic; schema validation alone is not a privacy boundary. */
@@ -294,6 +372,83 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     surface: entrySurfaceSchema,
     action: templateInteractionActionSchema,
     template_id: templateIdSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('project_publish_action'),
+    surface: publishActionSurfaceSchema,
+    action: publishUiActionSchema,
+  }).strict(),
+  z.object({
+    event: z.literal('project_publish_result'),
+    ...correlation,
+    action: publishResultActionSchema,
+    outcome,
+    error_code: publishErrorCodeSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    file_count: nonNegInt.optional(),
+    upload_file_count: nonNegInt.optional(),
+    total_bytes: nonNegInt.optional(),
+    release_number: z.number().int().positive().optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('cloud_sync_action'),
+    surface: cloudSyncActionSurfaceSchema,
+    action: cloudSyncUiActionSchema,
+    initial_mode: cloudSyncInitialModeSchema.optional(),
+    trigger_reason: cloudSyncActionTriggerSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('cloud_sync_operation_result'),
+    ...correlation,
+    action: cloudSyncOperationActionSchema,
+    outcome,
+    error_code: cloudSyncErrorCodeSchema.optional(),
+    elapsed_ms: z.number().nonnegative(),
+    file_count: nonNegInt.optional(),
+    skipped_count: nonNegInt.optional(),
+    total_bytes: nonNegInt.optional(),
+    exceeded: z.array(cloudSyncQuotaDimensionSchema).max(3).optional(),
+    discard_pending: z.boolean().optional(),
+    acknowledge_loss: z.boolean().optional(),
+    history_scope: z.enum(['file', 'deleted']).optional(),
+    restore_mode: z.enum(['overwrite', 'copy']).optional(),
+    agent_access_enabled: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('cloud_share_result'),
+    ...correlation,
+    action: cloudShareOperationActionSchema,
+    outcome,
+    error_code: cloudShareErrorCodeSchema.optional(),
+    elapsed_ms: z.number().nonnegative(),
+    scope_version: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    included_count: nonNegInt.optional(),
+    excluded_count: nonNegInt.optional(),
+    has_more: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('cloud_sync_transfer'),
+    phase: z.enum(['initial', 'delta', 'reset_bootstrap']),
+    outcome: z.enum(['synced', 'needs_attention', 'offline', 'paused']),
+    reason: cloudSyncHealthReasonSchema.optional(),
+    elapsed_ms: z.number().nonnegative(),
+    uploaded_files: nonNegInt,
+    downloaded_files: nonNegInt,
+    deleted_files: nonNegInt,
+    uploaded_bytes: nonNegInt,
+    downloaded_bytes: nonNegInt,
+    conflict_copies: nonNegInt,
+    skipped_files: nonNegInt,
+    passes: z.number().int().positive(),
+  }).strict(),
+  z.object({
+    event: z.literal('cloud_sync_health_changed'),
+    transition: z.enum(['entered_degraded', 'reason_changed', 'recovered']),
+    from_status: z.enum(['synced', 'syncing', 'offline', 'paused', 'needs-attention']),
+    to_status: z.enum(['synced', 'offline', 'paused', 'needs-attention']),
+    reason: cloudSyncHealthReasonSchema.optional(),
+    exceeded: z.array(cloudSyncQuotaDimensionSchema).max(3).optional(),
+    degraded_duration_ms: z.number().nonnegative().optional(),
   }).strict(),
   z.object({
     event: z.literal('account_sign_in_prompt'),
@@ -599,7 +754,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'project_entry_action', 'template_interaction', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'project_entry_action', 'template_interaction', 'project_publish_action', 'cloud_sync_action', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && (value.event !== 'template_interaction'
     || (value.action === 'browse_opened' ? value.template_id === undefined : value.template_id !== undefined))

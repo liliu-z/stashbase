@@ -16,6 +16,10 @@ export function appDataRoot(): string {
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), APP_NAME);
 }
 
+export function fileSyncDirectory(): string {
+  return path.join(appDataRoot(), 'file-sync', 'path-v1');
+}
+
 export function appStateDbPath(): string {
   return path.join(appDataRoot(), 'state', 'conversion-status.json');
 }

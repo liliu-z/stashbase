@@ -109,7 +109,14 @@ test('the hosted tool menu guides ordinary reads to available project tools', as
   const read = tool('read');
   const glob = tool('glob');
   const grep = tool('grep');
-  const projectTools = ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'].map(tool);
+  const projectTools = [
+    'stashbase_read_file',
+    'stashbase_list_directory',
+    'stashbase_search_project',
+    'stashbase_move_file',
+    'stashbase_delete_file',
+    'stashbase_create_interactive_note',
+  ].map(tool);
   const send = async (tools: typeof projectTools) => {
     const reply = await fetch(`${runtime.baseUrl}/chat/completions`, {
       method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
@@ -120,26 +127,27 @@ test('the hosted tool menu guides ordinary reads to available project tools', as
     return requests.at(-1)!;
   };
 
-  const nativeTools = [bash, read, glob, grep];
-  const primary = await send([...nativeTools, write, ...projectTools]);
+  const nativeTools = [bash, read, glob, grep, write];
+  const primary = await send([...nativeTools, ...projectTools]);
   for (const [index, nativeTool] of nativeTools.entries()) {
     const definition = primary.tools[index]!.function;
     assert.deepEqual({ ...definition, description: nativeTool.function.description }, nativeTool.function);
     assert.ok(definition.description.endsWith(nativeTool.function.description));
     assert.deepEqual(projectTools.filter(tool => definition.description.includes(tool.function.name)).map(tool => tool.function.name), [
-      ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'],
+      ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project', 'stashbase_move_file', 'stashbase_delete_file'],
       ['stashbase_read_file', 'stashbase_list_directory'],
       ['stashbase_list_directory'],
       ['stashbase_search_project'],
+      ['stashbase_create_interactive_note'],
     ][index]);
   }
-  assert.deepEqual(primary.tools.slice(nativeTools.length), [write, ...projectTools]);
+  assert.deepEqual(primary.tools.slice(nativeTools.length), projectTools);
   assert.equal(primary.tool_choice, 'auto');
 
   const partial = await send([bash, projectTools[0]!]);
   assert.match(partial.tools[0]!.function.description, /stashbase_read_file/);
-  assert.doesNotMatch(partial.tools[0]!.function.description, /stashbase_list_directory|stashbase_search_project/);
-  assert.deepEqual((await send([...nativeTools, write])).tools, [...nativeTools, write], 'no instruction to use unavailable tools');
+  assert.doesNotMatch(partial.tools[0]!.function.description, /stashbase_list_directory|stashbase_search_project|stashbase_move_file|stashbase_delete_file|stashbase_create_interactive_note/);
+  assert.deepEqual((await send(nativeTools)).tools, nativeTools, 'no instruction to use unavailable tools');
 });
 
 test('model calls and permission reviews share a turn and leave model routing to the service', async (t) => {
@@ -656,6 +664,60 @@ test('hosted broker adapts inline PDFs without changing image bytes, text, tools
   assert.equal(response.status, 200);
   await response.text();
   assert.deepEqual(forwarded, { messages: [{ role: 'user', content: [text, image, file, { type: 'image_url', image_url: { url: pdf } }] }, tool], stream: true });
+});
+
+test('hosted broker coalesces consecutive user messages and deduplicates repeated retries', async (t) => {
+  const forwarded: Array<Record<string, unknown>> = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async (_url, init) => {
+      forwarded.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'test',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('consecutive-user-test')!;
+  broker.beginTurn('consecutive-user-test', '00000000-0000-4000-8000-000000000099');
+
+  const pdf = 'data:application/pdf;base64,JVBERi0xLjQ=';
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: [{ type: 'text', text: 'First question' }] },
+        { role: 'assistant', content: 'First answer' },
+        // Simulates an aborted turn followed by a follow-up retried 3 times.
+        { role: 'user', content: [{ type: 'text', text: 'Interrupted question' }, { type: 'file', file: { file_data: pdf } }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Follow-up question' }] },
+      ],
+      stream: true,
+    }),
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.deepEqual(forwarded[0], {
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: [{ type: 'text', text: 'First question' }] },
+      { role: 'assistant', content: 'First answer' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Interrupted question' },
+          { type: 'image_url', image_url: { url: pdf } },
+          { type: 'text', text: 'Follow-up question' },
+        ],
+      },
+    ],
+    stream: true,
+  });
 });
 
 for (const [label, suffix, expected] of [

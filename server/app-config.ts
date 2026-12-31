@@ -8,8 +8,10 @@
  * routes that only need a key shouldn't import the whole window-context machinery.
  */
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { notifyCloudAccountChanged } from './cloud-upload/account-events.ts';
 import { logger } from './log.ts';
 import { HttpError } from './http-error.ts';
 import { isWindowsRenameLockError, writeFileAtomic } from './atomic-write.ts';
@@ -32,6 +34,13 @@ const log = logger('app-config');
 
 const CONFIG_DIR = path.join(os.homedir(), '.stashbase');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+
+export interface SyncProjectRemoval {
+  root: string;
+  epoch: string;
+  canonical?: string;
+  physical?: string;
+}
 
 export interface RecentFolder {
   path: string;
@@ -83,6 +92,10 @@ export interface AppConfigFile {
   account?: {
     session?: HostedAccountSession;
   };
+  /** Durable fence for account transitions across cloud upload services. */
+  syncAccountEpoch?: string;
+  /** Removal epochs survive re-registration and Sync registry outages. */
+  syncProjectRemovals?: SyncProjectRemoval[];
   /** Settings-managed bearer credential and explicit exposure preference for
    *  the Streamable HTTP MCP transport. The token lives beside the existing
    *  API key so config.json remains the only persistent app config file. */
@@ -292,14 +305,30 @@ export function getHostedAccountSession(): HostedAccountSession | undefined {
   };
 }
 
+export function syncProjectRemovals(): SyncProjectRemoval[] {
+  const records = readAppConfigStrict().syncProjectRemovals;
+  if (records === undefined) return [];
+  if (!Array.isArray(records) || records.some(record => !record || typeof record.root !== 'string' || typeof record.epoch !== 'string')) {
+    throw new Error('Invalid Sync project removal fence');
+  }
+  return records;
+}
+
+export function syncAccountEpoch(): string {
+  const epoch = readAppConfigStrict().syncAccountEpoch;
+  return typeof epoch === 'string' && epoch ? epoch : 'uninitialized';
+}
+
 export function setHostedAccountSession(session: HostedAccountSession | undefined): void {
   const cfg = readAppConfigStrict();
+  if (!session || cfg.account?.session?.userId !== session.userId) cfg.syncAccountEpoch = randomUUID();
   if (session) cfg.account = { ...(cfg.account ?? {}), session: { ...session } };
   else {
     delete cfg.account?.session;
     if (cfg.account && Object.keys(cfg.account).length === 0) delete cfg.account;
   }
   writeAppConfigStrict(cfg);
+  notifyCloudAccountChanged(session?.userId, cfg.syncAccountEpoch ?? 'uninitialized');
 }
 
 export { normalizeAppearancePreferences };

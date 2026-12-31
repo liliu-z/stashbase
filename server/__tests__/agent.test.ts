@@ -101,7 +101,7 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
 
   session.begin();
   await settle();
-  assert.equal(appended, composeAgentRuntimeInstructions());
+  assert.equal(appended, composeAgentRuntimeInstructions(undefined, { runtime: 'claude' }));
 });
 
 test("Claude injects root AGENTS.md when no CLAUDE.md imports it", async (t) => {

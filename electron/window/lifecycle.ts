@@ -7,6 +7,7 @@ import {
   WINDOW_FULLSCREEN_CHANNEL,
   WINDOW_INPUT_ACTIVITY_CHANNEL,
   WINDOW_LIFECYCLE_CAPABILITY,
+  WINDOW_SYNC_CHECK_CHANNEL, WINDOW_SYNC_READY_CHANNEL, windowSyncReadySchema, type WindowSyncSubject,
   WINDOW_PREPARE_CONTEXT_RELEASE_CHANNEL,
   type WindowContextReleaseReason,
   windowContextReleaseReadySchema,
@@ -90,6 +91,19 @@ export function registerWindowLifecycle(
     message: (reason, requestId) => ({ reason, requestId }),
     createRequestId,
     timeoutMs,
+  });
+
+  const syncAcks = createAckCoordinator({
+    channel: WINDOW_SYNC_CHECK_CHANNEL,
+    message: (subject, requestId) => ({ subject, requestId }),
+    timeoutMs: 3_000,
+  });
+  dependencies.ipcMain.handle(WINDOW_SYNC_READY_CHANNEL, (event, input) => {
+    const window = authorizeSender(event, dependencies, WINDOW_LIFECYCLE_CAPABILITY);
+    const parsed = windowSyncReadySchema.safeParse(input);
+    if (window && parsed.success)
+      syncAcks.acknowledge(window.webContents.id, parsed.data.requestId, parsed.data.subject, parsed.data.ready);
+    return { ok: true };
   });
 
   const notifyReleaseCancelled = (
@@ -215,6 +229,10 @@ export function registerWindowLifecycle(
   };
 
   return {
+    async checkSyncEditors(window: LifecycleWindow, subject: WindowSyncSubject): Promise<boolean> {
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !loaded.has(window)) return false;
+      return syncAcks.request(window.webContents, JSON.stringify(subject));
+    },
     attach(window: LifecycleWindow) {
       const webContentsId = window.webContents.id;
       // Chromium reports real input even inside an opaque HTML frame. Authored
@@ -247,6 +265,8 @@ export function registerWindowLifecycle(
         // a save barrier. A live but unresponsive renderer still must do so.
         loaded.delete(window);
         acks.settle(webContentsId, true);
+        // A reloaded editor must confirm its own state before a Sync write or Trash.
+        syncAcks.settle(webContentsId, false);
         recoverCrashedRenderer(window, details);
       });
       window.on('close', (event) => {
@@ -278,7 +298,10 @@ export function registerWindowLifecycle(
           })
           .finally(() => closing.delete(window));
       });
-      window.on('closed', () => acks.settle(webContentsId, false));
+      window.on('closed', () => {
+        acks.settle(webContentsId, false);
+        syncAcks.settle(webContentsId, false);
+      });
     },
     hasLoadedRenderer(window: LifecycleWindow) {
       return loaded.has(window);
@@ -296,3 +319,5 @@ export function registerWindowLifecycle(
     },
   };
 }
+
+export { createSyncNative } from './sync-native.ts';

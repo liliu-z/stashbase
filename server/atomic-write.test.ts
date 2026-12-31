@@ -70,3 +70,35 @@ test('atomic replacement creates temp file restricted even if chmod is unsupport
     fs.rmSync(root, { force: true, recursive: true });
   }
 });
+
+test('durable exclusive writes recheck scope before falling back to wx on virtual drives', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-atomic-retry-'));
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const target = path.join(root, 'recovered.md');
+  const steps: string[] = [];
+  t.mock.method(fs.promises, 'link', async () => {
+    steps.push('link');
+    throw Object.assign(new Error('unsupported'), { code: 'EISDIR' });
+  });
+  await assert.rejects(writeFileAtomicAsync(target, 'private', {
+    durable: true,
+    mode: 0o600,
+    exclusive: true,
+    beforeStage: async () => {
+      assert.deepEqual(fs.readdirSync(root), []);
+      steps.push('stage');
+    },
+    beforeRename: async () => {
+      const [temp] = fs.readdirSync(root);
+      assert.ok(temp?.startsWith('.sb-'));
+      if (process.platform !== 'win32') assert.equal(modeOf(path.join(root, temp)), 0o600);
+      steps.push('rename');
+    },
+    beforeRetry: async () => {
+      steps.push('retry');
+      throw new Error('project changed');
+    },
+  }), /project changed/);
+  assert.deepEqual(steps, ['stage', 'rename', 'link', 'retry']);
+  assert.deepEqual(fs.readdirSync(root), []);
+});

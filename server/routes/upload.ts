@@ -50,6 +50,7 @@ import {
 import { queueConvertibleSource } from '../conversion-dispatch.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
+import { beginLocalSyncChange } from '../file-sync/events.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import type { UploadResult } from '../../shared/project-files.ts';
 
@@ -445,6 +446,7 @@ async function processUploadedFiles(
       .filter((entry) => entry && !entry.includes('/')),
   );
 
+  const publishSync = beginLocalSyncChange(folderAbs);
   const plan = await computeFinalNamesAsync(
     files,
     paths,
@@ -574,7 +576,10 @@ async function processUploadedFiles(
       out[i] = { file: name, error: errorMessage(err) };
     }
   }
-  if (out.some((x) => !x.error)) noteTreeChanged();
+  if (out.some((x) => !x.error)) {
+    publishSync({ kind: 'rescan' });
+    noteTreeChanged();
+  }
   const payload: UploadResult = { files: out };
   res.json(payload);
   // Kick off conversions fire-and-forget. They handle their own async

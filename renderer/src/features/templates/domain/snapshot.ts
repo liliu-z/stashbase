@@ -4,7 +4,7 @@ import type { TemplateEntry } from './entry';
 export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   {
     about:
-      '1. Click "Organize this folder". The agent reviews your files and suggests a cleaner layout. Nothing moves until you approve.\n\n2. When you add new files later, ask the agent to sort them into your folders. It also updates README.md.',
+      '1. Click "Organize this folder". The agent reviews your files and suggests a cleaner layout. Nothing moves until you approve.\n\n2. When you add new files later, ask the agent to sort them into the right folders so your layout stays tidy.',
     author: null,
     authorUrl: null,
     category: 'organization',

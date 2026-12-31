@@ -79,6 +79,11 @@ test('extractPdfTextInWorker extracts text from real PDFs and respects cancellat
   assert.ok(progressPages.includes(1));
   assert.match(extracted.markdown, /^# report\n\n<!-- stashbase-pdf-page: 1 -->/m);
 
+  const reportBytes = await fs.readFile(REPORT_PDF);
+  const fromBytes = await extractPdfTextInWorker(REPORT_PDF, undefined, undefined, { bytes: reportBytes });
+  assert.equal(fromBytes.hasText, true);
+  assert.equal(fromBytes.markdown, extracted.markdown);
+
   const scanned = await extractPdfTextInWorker(SCANNED_PDF);
   assert.equal(scanned.hasText, false);
   assert.equal(scanned.markdown, '');

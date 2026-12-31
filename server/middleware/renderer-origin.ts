@@ -37,10 +37,11 @@ export function createRendererOriginPolicy(
     }
     const origin = req.headers.origin;
     if (!origin) return next();
-    // Only bundled PDF.js resources are readable by opaque origins.
+    // Only bundled PDF.js resources and dev-only local Publish mock previews
+    // are readable by opaque origins.
     const documentResource = origin === 'null'
       && (req.method === 'GET' || req.method === 'HEAD')
-      && req.path.startsWith('/pdfjs-assets/');
+      && /^\/(?:pdfjs-assets|api\/publish\/mock\/[^/]+\/__raw)\//u.test(req.path);
     if (!allowedOrigins.has(origin) && !documentResource) {
       res.status(403).json({ error: 'cross-origin request rejected', code: 'BAD_ORIGIN' });
       return;

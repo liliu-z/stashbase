@@ -14,6 +14,7 @@ export async function createAuthNetworkBridge(options: {
   fetch: typeof fetch;
   oauthFetch?: typeof fetch;
   usageUrl?: string | undefined;
+  syncNative?: (input: unknown, signal: AbortSignal) => Promise<boolean>;
   onClockSkew?: (warning: { seconds: number; serverTime: string }) => void;
 }) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -40,10 +41,11 @@ export async function createAuthNetworkBridge(options: {
       response.writeHead(403).end();
       return;
     }
+    const syncNative = request.url === '/sync-native';
     const usage = request.url === USAGE_RELAY_PATH;
     const allowance = request.url === ALLOWANCE_RELAY_PATH;
     const templateDownload = request.url === TEMPLATE_DOWNLOAD_RELAY_PATH;
-    if (request.method !== 'POST' || (request.url !== '/' && !usage && !allowance && !templateDownload) || (usage && !usageUrl)) {
+    if (request.method !== 'POST' || (request.url !== '/' && !usage && !allowance && !templateDownload && !syncNative) || (usage && !usageUrl)) {
       response.writeHead(404).end(); return;
     }
     if (pending.size >= 8) { response.writeHead(503).end(); return; }
@@ -71,6 +73,12 @@ export async function createAuthNetworkBridge(options: {
       let input;
       try { input = JSON.parse(raw); }
       catch { response.writeHead(400).end(); return; }
+      if (syncNative) {
+        const ok = await options.syncNative?.(input, controller.signal) === true;
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: 200, body: JSON.stringify({ok}) }));
+        return;
+      }
       let target: { url: string; init: RequestInit };
       let upstreamFetch = options.fetch;
       if (templateDownload) {

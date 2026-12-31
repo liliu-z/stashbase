@@ -97,15 +97,35 @@ export const RUNTIME_BUDGETS = {
     maxOnDemandConcurrent: 20,
     pdfJsInactivityTimeoutMs: 60_000,
     pdfJsTotalTimeoutMs: 180_000,
+    /** Bounded on-demand JS text-layer extraction timeout for transient PDF attachments. */
+    transientPdfTimeoutMs: 15_000,
     /** PDFs at or above this size sort into a deferred cost tier. */
     largePdfDeferBytes: 5 * MIB,
     docxTimeoutMs: 60_000,
     /** Bounded interactive wait before `read_file` returns 409 `CONVERSION_NOT_READY`. */
     readFileWaitTimeoutMs: 4_000,
+    /** Bounded in-memory JS text-layer fallback when a small project PDF is still queued on the busy heavy lane. */
+    readFileJsFallbackTimeoutMs: 6_000,
     readFileWaitMaxBytes: {
       docx: 15 * MIB,
       pdf: 10 * MIB,
     },
+  },
+  pi: {
+    /** Single `stashbase_read_file` response budget in Pi before clean line-window truncation. */
+    maxProjectReadChars: 64 * KIB,
+    /** Hard character ceiling for any other `stashbase_*` MCP tool output in Pi. */
+    maxMcpToolChars: 128 * KIB,
+    /** Default timeout (seconds) for Pi `bash` / Windows `powershell` when the model omits `timeout`. */
+    defaultShellTimeoutSeconds: 120,
+    /** Upper bound (seconds) on model-supplied shell timeouts. */
+    maxShellTimeoutSeconds: 600,
+    /** Estimated/reported context token watermark where Pi starts pruning older tool outputs via `context_edit`. */
+    contextPruneTriggerTokens: 120_000,
+    /** Recent tool-result tokens kept unpruned when trimming older tool outputs. */
+    contextPruneProtectTokens: 32_000,
+    /** Minimum text length for an old `toolResult` to be pruned when context is under pressure. */
+    contextPruneMinToolChars: 4_000,
   },
   projectInspection: {
     largeFolderEntryThreshold: 3_000,

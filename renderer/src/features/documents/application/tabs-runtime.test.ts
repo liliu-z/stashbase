@@ -54,6 +54,25 @@ describe('Document tabs runtime', () => {
     });
   });
 
+  it('checks all project drafts for Publish and only the affected path for Sync', async () => {
+    const folderPath = '/project/notes';
+    const runtime = createDocumentTabsRuntime({
+      api: createApi(),
+      createId: idFactory(),
+      createQueries: () => documentQueryScope(),
+      folderPath,
+      generation: 1,
+    });
+    await runtime.open({ folderPath, path: 'plan.md' });
+    expect(runtime.hasUnsavedEdits()).toBe(false);
+    const draft = makeDirty(runtime, 'tab-1');
+    expect(runtime.hasPendingSyncEdits?.('PLAN.md')).toBe(true);
+    expect(runtime.hasPendingSyncEdits?.('other.md')).toBe(false);
+    expect(runtime.hasUnsavedEdits()).toBe(true);
+    expect(draft?.store.getState().editor?.value).toBe('draft');
+    runtime.dispose();
+  });
+
   it('makes the runtime collection the duplicate-open authority', async () => {
     const createId = vi.fn(idFactory());
     const runtime = createDocumentTabsRuntime({

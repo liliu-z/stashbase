@@ -8,7 +8,10 @@ import type { PdfLoadTask } from './use-pdf-document';
 export function openPdfDocument(url: string): PdfLoadTask {
   const port = new PdfWorkerPort();
   const worker = PDFWorker.create({ port });
-  const assetBase = new URL('/pdfjs-assets/', url).href;
+  const resolvedUrl = new URL(url, globalThis.location?.href ?? 'http://localhost');
+  const rawBase = import.meta.env.BASE_URL || '/';
+  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const assetBase = new URL(`${normalizedBase}pdfjs-assets/`, resolvedUrl).href;
   const task = getDocument({
     cMapPacked: true,
     cMapUrl: `${assetBase}cmaps/`,

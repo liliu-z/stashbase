@@ -11,12 +11,17 @@ export function useDocumentSaveBarrier(
   runtimeRef.current = runtime;
 
   useEffect(() => {
+    const unsubscribeSync = lifecycle.onSyncCheck?.(({ path }) => {
+      const current = runtimeRef.current;
+      return current ? current.hasPendingSyncEdits?.(path) === false : false;
+    });
     const unsubscribe = lifecycle.onPrepareContextRelease(
       () => runtimeRef.current?.flush({ lockOnSuccess: true }) ?? true,
       { onCancel: () => runtimeRef.current?.unlockRelease() },
     );
     return () => {
       unsubscribe();
+      unsubscribeSync?.();
       runtimeRef.current?.unlockRelease();
     };
   }, [lifecycle]);

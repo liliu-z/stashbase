@@ -18,6 +18,7 @@ import {
 } from './hosted-account.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
+import { resolveCloudAgentReferences } from './file-sync/agent-reference.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import {
@@ -128,34 +129,92 @@ class RequestSizeLimitError extends Error {
 type ModelFunction = { name?: string; description?: string };
 type ModelTool = { type?: string; function?: ModelFunction };
 
-const PROJECT_READ_ROUTES = [
+const PROJECT_TOOL_ROUTES = [
   ['stashbase_read_file', 'to read a known project file', ['bash', 'read']],
   ['stashbase_list_directory', 'to list project documents', ['bash', 'read', 'list', 'glob']],
   ['stashbase_search_project', 'to search project files by keyword', ['bash', 'grep']],
+  ['stashbase_move_file', 'to move or rename a project file while keeping links and prepared files in sync', ['bash']],
+  ['stashbase_delete_file', 'to delete an authorized project file', ['bash']],
+  ['stashbase_create_interactive_note', 'to create a new interactive HTML note', ['write']],
 ] as const;
 
-const PROJECT_READ_FALLBACKS = new Map([
-  ['bash', 'Use Bash when the task requires a shell command or the exact on-disk directory listing. '],
+const PROJECT_TOOL_FALLBACKS = new Map([
+  ['bash', 'Use this shell tool when the task requires a shell command, directory moves, or the exact on-disk directory listing. '],
   ['glob', 'Use Glob for on-disk filename matching when the project listing lacks the requested files. '],
   ['grep', 'Use Grep when the task requires on-disk matches, a regular expression, or sources outside the project index. '],
+  ['write', 'Use Write for ordinary Markdown, plain text, code, or config files, and to customize an interactive note after creating it. '],
 ]);
 
 /** Put project routing on the competing tools where the model makes its choice.
  * Only name project tools the harness actually supplied for this request. */
-function guideProjectReads(functions: ModelFunction[]): boolean {
+function guideProjectTools(functions: ModelFunction[]): boolean {
   const names = new Set(functions.map((definition) => definition.name));
-  const available = PROJECT_READ_ROUTES.filter(([name]) => names.has(name));
+  const available = PROJECT_TOOL_ROUTES.filter(([name]) => names.has(name));
   let changed = false;
   for (const definition of functions) {
     const alternatives = available.filter(([, , nativeTools]) => nativeTools.some((name) => name === definition.name))
       .map(([name, purpose]) => `${name} ${purpose}`);
     if (alternatives.length === 0) continue;
-    const fallback = PROJECT_READ_FALLBACKS.get(definition.name ?? '')
+    const fallback = PROJECT_TOOL_FALLBACKS.get(definition.name ?? '')
       ?? 'Use this native tool for explicitly requested external paths or when the project tools lack the required capability. ';
     definition.description = `For ordinary project access, call ${alternatives.join(', ')} first. `
       + fallback + 'Respect the existing permissions, including any approval requirement or refusal for the same access.\n\n'
       + (definition.description ?? '');
     changed = true;
+  }
+  return changed;
+}
+
+type ChatMessage = { role?: string; content?: unknown; [key: string]: unknown };
+
+function userContentParts(content: unknown): unknown[] {
+  if (typeof content === 'string') return content.length > 0 ? [{ type: 'text', text: content }] : [];
+  if (Array.isArray(content)) return content;
+  return [];
+}
+
+function sameUserContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === 'string' && typeof b === 'string') return a === b;
+  try {
+    return JSON.stringify(userContentParts(a)) === JSON.stringify(userContentParts(b));
+  } catch {
+    return false;
+  }
+}
+
+/** Merge consecutive `role: "user"` messages left behind when Pi skips an
+ *  interrupted (`aborted`) or failed (`error`) assistant entry. Strict
+ *  alternating-role gateways reject consecutive user turns with 422.
+ *  Exact duplicate retries are deduplicated; distinct user turns keep all
+ *  text, image, and PDF parts in chronological order. */
+function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
+  let changed = false;
+  const merged: ChatMessage[] = [];
+  let lastUserContent: unknown;
+  for (const message of messages) {
+    const previous = merged.at(-1);
+    if (message?.role !== 'user' || previous?.role !== 'user') {
+      merged.push(message);
+      lastUserContent = message?.role === 'user' ? message.content : undefined;
+      continue;
+    }
+    changed = true;
+    if (sameUserContent(lastUserContent, message.content)) {
+      continue;
+    }
+    if (typeof previous.content === 'string' && typeof message.content === 'string') {
+      previous.content = previous.content && message.content
+        ? `${previous.content}\n\n${message.content}`
+        : previous.content || message.content;
+    } else {
+      previous.content = [...userContentParts(previous.content), ...userContentParts(message.content)];
+    }
+    lastUserContent = message.content;
+  }
+  if (changed) {
+    messages.length = 0;
+    messages.push(...merged);
   }
   return changed;
 }
@@ -181,15 +240,16 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   // The bundled SDK emits OpenAI file parts. The current Gemini-compatible
   // gateway accepts inline PDFs through image_url instead (verified against
   // the hosted provider). Preserve the original bytes; no URL fetch or upload.
-  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }>; tools?: ModelTool[]; tool_choice?: unknown };
+  const payload = parsed as { messages?: ChatMessage[]; tools?: ModelTool[]; tool_choice?: unknown };
   const functions = Array.isArray(payload.tools)
     ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
-  let changed = guideProjectReads(functions);
+  let changed = guideProjectTools(functions);
   let mediaParts = 0;
   let mediaEncodedBytes = 0;
   let unreadMedia = false;
   let hasPriorReply = false;
   if (Array.isArray(payload.messages)) {
+    if (coalesceConsecutiveUserMessages(payload.messages)) changed = true;
     for (const message of payload.messages) {
       if (message?.role === 'assistant') {
         hasPriorReply = true;
@@ -461,6 +521,9 @@ export class HostedAgentBroker {
         channel.diagnostic = diagnostic;
         const token = await this.dependencies.accessToken({ forceRefresh });
         signal.throwIfAborted();
+        const scopedBody = await resolveCloudAgentReferences(body, channel.project, turnId, signal);
+        if (scopedBody.length > MAX_BODY_BYTES) throw new RequestSizeLimitError(scopedBody.length);
+        signal.throwIfAborted();
         const requestAbort = new AbortController();
         let timedOut = false;
         const timer = responseTimeoutMs > 0 ? setTimeout(() => {
@@ -477,7 +540,7 @@ export class HostedAgentBroker {
               accept: request.headers.accept ?? 'text/event-stream, application/json',
               idempotencyKey, turnId,
             }),
-            body,
+            body: scopedBody,
             signal: timer ? AbortSignal.any([signal, requestAbort.signal]) : signal,
           });
         } catch (error) {

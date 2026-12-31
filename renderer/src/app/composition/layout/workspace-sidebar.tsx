@@ -43,6 +43,8 @@ import {
   type ActiveProjectFolder,
   type FileImportChangeSummary,
   type ProjectEntry,
+  type ProjectSyncRows,
+  type ProjectPublishAction,
   type FileTreeRowMarker,
   type WorkspaceRuntime,
 } from '@/features/workspace/public';
@@ -82,6 +84,8 @@ export interface WorkspaceSidebarProps {
   onChooseAnotherFolder?: (() => void) | undefined;
   /** The window's entry operation, which the folder header's switcher starts. */
   projectEntry: ProjectEntry;
+  projectSync?: ProjectSyncRows | undefined;
+  projectPublish?: ProjectPublishAction | undefined;
   /** The corner: cards for work the reader was not watching, such as an
    *  update or preparation that was refused, above the footer's rows. */
   notices?: ReactNode;
@@ -105,6 +109,8 @@ export function WorkspaceSidebar({
   onSlowLoadingNotice,
   preparationPending = false,
   projectEntry,
+  projectSync,
+  projectPublish,
   settings,
   sources,
   workspace,
@@ -173,6 +179,8 @@ export function WorkspaceSidebar({
         api={dependencies.project.api}
         contentId={folderContentId}
         entry={projectEntry}
+        projectSync={projectSync}
+        projectPublish={projectPublish}
         onNewFile={creates ? requestCreate?.('draft') : undefined}
         onNewFolder={creates ? requestCreate?.('folder') : undefined}
         onCollapseAll={creates && workspace ? () => workspace.collapseAll() : undefined}

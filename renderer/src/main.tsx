@@ -9,4 +9,14 @@ if (!root) {
   throw new Error('StashBase renderer root is missing');
 }
 
-mountApplication(root, createDependencies);
+const publishedBase = document
+  .querySelector('meta[name="stashbase-published-base"]')
+  ?.getAttribute('content');
+
+if (publishedBase) {
+  void import('@/app/published/mount').then(({ mountPublishedViewer }) => {
+    mountPublishedViewer(root, publishedBase);
+  });
+} else {
+  mountApplication(root, createDependencies);
+}

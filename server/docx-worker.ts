@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
 import mammoth from 'mammoth';
 import { DOCX_STYLE_MAP } from '../shared/html-sanitization.ts';
@@ -8,8 +9,32 @@ interface DocxWorkerInput {
   docxPath: string | Uint8Array;
 }
 
+/** OLE Compound File header used by password-protected/Purview-encrypted OOXML
+ * containers and legacy `.doc` files renamed to `.docx`. */
+const OLE_COMPOUND_SIGNATURE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+const ENCRYPTED_DOCX_ERROR =
+  'This Word document is password-protected, encrypted, or uses an older Word format.';
+
+function isOleCompoundDocx(source: string | Uint8Array): boolean {
+  if (typeof source !== 'string') {
+    return source.byteLength >= OLE_COMPOUND_SIGNATURE.length
+      && Buffer.from(source.buffer, source.byteOffset, OLE_COMPOUND_SIGNATURE.length).equals(OLE_COMPOUND_SIGNATURE);
+  }
+  const fd = fs.openSync(source, 'r');
+  try {
+    const header = Buffer.allocUnsafe(OLE_COMPOUND_SIGNATURE.length);
+    const read = fs.readSync(fd, header, 0, header.length, 0);
+    return read === OLE_COMPOUND_SIGNATURE.length && header.equals(OLE_COMPOUND_SIGNATURE);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function run(): Promise<void> {
   const { docxPath } = workerData as DocxWorkerInput;
+  if (isOleCompoundDocx(docxPath)) {
+    throw new Error(ENCRYPTED_DOCX_ERROR);
+  }
   const input = typeof docxPath === 'string'
     ? { path: docxPath }
     : { buffer: Buffer.from(docxPath) };

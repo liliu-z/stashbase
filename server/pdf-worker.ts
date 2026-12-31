@@ -69,6 +69,8 @@ function ensurePdfjsNodeGlobals(): void {
 
 export interface PdfWorkerInput {
   pdfPath: string;
+  /** Optional pre-verified PDF bytes to parse directly instead of re-reading `pdfPath`. */
+  pdfBytes?: Uint8Array;
   cMapUrl?: string;
   standardFontDataUrl?: string;
 }
@@ -184,8 +186,8 @@ async function run(): Promise<void> {
   (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker;
   const { getDocument, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs');
 
-  const { pdfPath, cMapUrl, standardFontDataUrl } = workerData as PdfWorkerInput;
-  const raw = await fs.readFile(pdfPath);
+  const { pdfPath, pdfBytes, cMapUrl, standardFontDataUrl } = workerData as PdfWorkerInput;
+  const raw = pdfBytes ?? (await fs.readFile(pdfPath));
   const data = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
 
   const loadingTask = getDocument({

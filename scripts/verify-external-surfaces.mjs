@@ -259,6 +259,34 @@ async function checkOutboundLinks() {
 function checkOfflineContracts(pkg) {
   const results = [];
 
+  // Sync connections require explicit project review and authentication. Check the fixed transport destination
+  // and route inventory without reaching a production account or storage bucket.
+  const cloudClient = fs.readFileSync(path.resolve('server/cloud-upload/hosted-client.ts'), 'utf8');
+  const sync = fs.readFileSync(path.resolve('server/file-sync/transport.ts'), 'utf8');
+  const requiredSyncRoutes = ['/changes', '/uploads', '/commit', '/downloads', '/versions?', '/unpublish', 'projects', 'usage'];
+  const usage = fs.readFileSync(path.resolve('shared/protocols/http/file-sync.ts'), 'utf8');
+  const syncContract = cloudClient.includes('STASHBASE_API_URL') && requiredSyncRoutes.every(route=>sync.includes(route)) &&
+    ['syncBytes', 'publishBytes', 'shareTransfer', 'projectedUsage'].every(field => usage.includes(field)) &&
+    sync.includes('syncUsageSchema') && sync.includes('projectedUsage');
+  results.push(checkResult('sync-transport',syncContract?'pass':'fail',
+    syncContract?'Fixed hosted origin and v1 route family present; authenticated acceptance is local':'Sync hosted transport route inventory drifted'));
+  // Share grants require explicit review under the authenticated origin.
+  // Text previews use version-pinned owner downloads; media capability is
+  // negotiated before optional scope fields are sent. Verify without a grant.
+  const share = fs.readFileSync(path.resolve('shared/protocols/http/file-sync-share.ts'), 'utf8');
+  const requiredShareCalls = ['shareStatus(', 'shareReview(', 'shareGrant(', 'shareCopy(', 'shareStop(', 'shareOriginal('];
+  const shareContract = sync.includes('namespace: "shares"') && requiredShareCalls.every(call => sync.includes(call)) &&
+    share.includes('stashbase\\.ai') && share.includes('shareLinkSchema') &&
+    sync.includes('?capabilities=media') && share.includes('allowedScopes') &&
+    share.includes('SHARE_MAX_IMAGE_BYTES') && share.includes('SHARE_MAX_PDF_BYTES');
+  results.push(checkResult('share-owner-transport', shareContract ? 'pass' : 'fail',
+    shareContract ? 'Authenticated owner route family, media negotiation and fragment link validation present' : 'Share owner transport or link validation drifted'));
+  const publish = fs.readFileSync(path.resolve('server/publish/transport.ts'), 'utf8');
+  const requiredPublishRoutes = ['/v1/publications', '/uploads', '/releases', '/unpublish'];
+  const publishContract = cloudClient.includes('STASHBASE_API_URL') && requiredPublishRoutes.every(route=>publish.includes(route));
+  results.push(checkResult('publish-transport',publishContract?'pass':'fail',
+    publishContract?'Fixed hosted origin and v1/publications route family present; authenticated acceptance is local':'Publish hosted transport route inventory drifted'));
+
   // 1. Telemetry destination format
   try {
     const dest = JSON.parse(fs.readFileSync(path.resolve('shared/telemetry-destination.json'), 'utf8'));

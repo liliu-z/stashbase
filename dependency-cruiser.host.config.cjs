@@ -112,6 +112,27 @@ module.exports = {
       },
     },
     {
+      name: 'cloud-upload-stays-feature-agnostic',
+      severity: 'error',
+      comment: 'Shared server/cloud-upload/ primitives serve both Cloud Sync and Publish and must never import feature-specific file-sync/ or publish/ modules.',
+      from: { path: '^server/cloud-upload/', pathNot: '[.]test[.]ts$' },
+      to: { path: '^server/(?:file-sync|publish)/' },
+    },
+    {
+      name: 'publish-and-file-sync-stay-decoupled',
+      severity: 'error',
+      comment: 'Publish (snapshot publications) and Cloud Sync (two-way file sync) share server/cloud-upload/ only and must never import each other.',
+      from: { path: '^server/publish/', pathNot: '[.]test[.]ts$' },
+      to: { path: '^server/file-sync/' },
+    },
+    {
+      name: 'file-sync-never-imports-publish',
+      severity: 'error',
+      comment: 'Cloud Sync must remain independent of Publish.',
+      from: { path: '^server/file-sync/', pathNot: '[.]test[.]ts$' },
+      to: { path: '^server/publish/' },
+    },
+    {
       name: 'no-circular-host',
       severity: 'error',
       comment: 'All L0 shared/, L1 electron/, and L2 server/mcp modules must form an acyclic dependency graph.',

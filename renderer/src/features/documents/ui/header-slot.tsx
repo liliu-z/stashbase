@@ -11,6 +11,8 @@ import { createPortal } from 'react-dom';
 interface DocumentHeaderSlot {
   /** The DOM container at the right end of the 40px document header bar. */
   container: HTMLElement | null;
+  /** Suppress the desktop cross-project read-only notice inside published read-only workspaces. */
+  hideReadOnlyBanner: boolean;
   /** True when the enclosing DocumentWorkspace owns the header bar. */
   hosted: boolean;
   /** True for the visible front tab; hidden retained tabs never portal into
@@ -20,6 +22,7 @@ interface DocumentHeaderSlot {
 
 const UNHOSTED_SLOT: DocumentHeaderSlot = {
   container: null,
+  hideReadOnlyBanner: false,
   hosted: false,
   isFront: true,
 };
@@ -29,15 +32,17 @@ const DocumentHeaderContext = createContext<DocumentHeaderSlot>(UNHOSTED_SLOT);
 export function DocumentHeaderSlotProvider({
   children,
   container,
+  hideReadOnlyBanner = false,
   isFront,
 }: {
   children: ReactNode;
   container: HTMLElement | null;
+  hideReadOnlyBanner?: boolean | undefined;
   isFront: boolean;
 }) {
   const value = useMemo<DocumentHeaderSlot>(
-    () => ({ container, hosted: true, isFront }),
-    [container, isFront],
+    () => ({ container, hideReadOnlyBanner, hosted: true, isFront }),
+    [container, hideReadOnlyBanner, isFront],
   );
   return <DocumentHeaderContext.Provider value={value}>{children}</DocumentHeaderContext.Provider>;
 }

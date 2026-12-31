@@ -54,7 +54,11 @@ function renameSyncWithWindowsRetry(tmp: string, file: string): void {
   }
 }
 
-async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<void> {
+async function renameAsyncWithWindowsRetry(
+  tmp: string,
+  file: string,
+  beforeRetry?: () => Promise<void>,
+): Promise<void> {
   let attempt = 0;
   for (;;) {
     try {
@@ -64,6 +68,7 @@ async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<v
       if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_ASYNC_DELAYS_MS.length) throw err;
       const delay = WINDOWS_RENAME_ASYNC_DELAYS_MS[attempt++]!;
       await new Promise((resolve) => setTimeout(resolve, delay));
+      if (beforeRetry) await beforeRetry();
     }
   }
 }
@@ -156,17 +161,29 @@ export function canFallbackFromHardLinkError(error: unknown): boolean {
  *  and may abort the publish by throwing. When `exclusive` is true, publish
  *  via no-clobber hard link (`EEXIST` if a concurrent external writer created
  *  `file` after `beforeRename`), falling back to `O_EXCL` (`wx`) on volumes
- *  without hard-link support. */
+ *  without hard-link support. Use `beforeRetry` to revalidate scope after a
+ *  failed link or a Windows rename delay. */
 export async function writeFileAtomicAsync(
   file: string,
   data: string | Uint8Array,
-  options: { mode?: number; beforeRename?: () => Promise<void>; exclusive?: boolean } = {},
+  options: {
+    mode?: number;
+    beforeStage?: () => Promise<void>;
+    beforeRename?: () => Promise<void>;
+    beforeRetry?: () => Promise<void>;
+    exclusive?: boolean;
+    durable?: boolean;
+  } = {},
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
   const mode = options.mode ?? (options.exclusive ? undefined : await existingModeAsync(file));
   try {
-    await fs.promises.writeFile(tmp, data, mode === undefined ? undefined : { mode });
+    if (options.beforeStage) await options.beforeStage();
+    await fs.promises.writeFile(tmp, data, {
+      ...(mode === undefined ? {} : { mode }),
+      ...(options.durable ? { flush: true } : {}),
+    });
     // Creation applies umask; an explicit mode (including a source file's
     // existing permissions) must survive replacement where the filesystem
     // supports POSIX chmod (FAT32/exFAT/SMB/cloud mounts may return ENOTSUP).
@@ -177,15 +194,25 @@ export async function writeFileAtomicAsync(
         await fs.promises.link(tmp, file);
       } catch (err: unknown) {
         if (!canFallbackFromHardLinkError(err)) throw err;
+        if (options.beforeRetry) await options.beforeRetry();
         await fs.promises.writeFile(file, data, {
           flag: 'wx',
+          ...(options.durable ? { flush: true } : {}),
           ...(options.mode === undefined ? {} : { mode: options.mode }),
         });
         await applyModeAsync(file, options.mode);
       }
       try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
     } else {
-      await renameAsyncWithWindowsRetry(tmp, file);
+      await renameAsyncWithWindowsRetry(tmp, file, options.beforeRetry);
+    }
+    if (options.durable && process.platform !== 'win32') {
+      const parent = await fs.promises.open(path.dirname(file), fs.constants.O_RDONLY);
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
     }
   } catch (err) {
     try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }

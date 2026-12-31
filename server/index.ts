@@ -40,12 +40,22 @@ import {
   registerAgentAdapter,
   stopAgentRuntime,
 } from './agent-registry.ts';
-import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
+import { onClose, ensureFolderHome, registeredFolderRoots, getActiveFolders } from './folder.ts';
 import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions } from './conversion.ts';
 import { flushDerivedManifestSync } from './derived-store.ts';
+import { appDataRoot, fileSyncDirectory } from './local-data.ts';
+import { readAppConfigStrict } from './app-config.ts';
+import { FileSyncService } from './file-sync/service.ts';
+import { mountFileSyncRoutes } from './routes/file-sync.ts';
+import { localShareLinksEnabled, localSyncEnabled, wakeLocalSync } from './file-sync/events.ts';
+import { onCloudAccountChanged } from './cloud-upload/account-events.ts';
+import { LocalMockPublishTransport } from './publish/local-mock-transport.ts';
+import { ProjectPublishService, publishMode, localPublishPreviewEnabled } from './publish/service.ts';
+import { HostedPublishTransport } from './publish/transport.ts';
+import { mountPublishRoutes } from './routes/publish.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
@@ -138,6 +148,73 @@ const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
 ensureFolderHome();
+const localSync = new FileSyncService({
+  enabled: localSyncEnabled(),
+  sharingEnabled: localSyncEnabled(),
+  shareLinksEnabled: localShareLinksEnabled(),
+  directory: fileSyncDirectory(),
+  openRoots: () => getActiveFolders().map((folder) => folder.path),
+  configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
+});
+
+function parsePublishDevFixture(): { origin: string; subject: string; token: string } | null {
+  const raw = process.env.STASHBASE_PUBLISH_DEV_FIXTURE?.trim();
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as Partial<{ origin: string; subject: string; token: string }>;
+  if (
+    typeof parsed.origin !== 'string' ||
+    typeof parsed.subject !== 'string' ||
+    typeof parsed.token !== 'string' ||
+    !parsed.subject.trim() ||
+    !parsed.token.trim()
+  ) {
+    throw new Error('Invalid STASHBASE_PUBLISH_DEV_FIXTURE JSON');
+  }
+  const url = new URL(parsed.origin);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') {
+    throw new Error('STASHBASE_PUBLISH_DEV_FIXTURE origin must use http://127.0.0.1');
+  }
+  return { origin: url.origin, subject: parsed.subject.trim(), token: parsed.token.trim() };
+}
+
+const publishRuntime = publishMode();
+const publishDevFixture = publishRuntime === 'fixture' ? parsePublishDevFixture() : null;
+const publishLocalPreview = localPublishPreviewEnabled(publishRuntime);
+const publishMockTransport =
+  publishRuntime === 'mock'
+    ? new LocalMockPublishTransport(
+        path.join(appDataRoot(), 'publish', 'mock-cloud'),
+        `http://127.0.0.1:${PORT}`,
+      )
+    : undefined;
+const publishDevTransport = publishDevFixture
+  ? new HostedPublishTransport({
+      origin: publishDevFixture.origin,
+      subject: () => publishDevFixture.subject,
+      epoch: () => 'local',
+      token: async () => publishDevFixture.token,
+      clientVersion: () => '2.22.23',
+      allowLoopback: true,
+    })
+  : undefined;
+const projectPublish = new ProjectPublishService({
+  enabled: publishRuntime !== 'disabled',
+  directory: path.join(appDataRoot(), publishRuntime === 'mock' || publishRuntime === 'fixture' ? 'publish-' + publishRuntime : 'publish'),
+  configuredRoots: () => (readAppConfigStrict().recentFolders ?? []).map((folder) => folder.path),
+  ...(publishLocalPreview
+    ? { localPreviewOrigin: `http://127.0.0.1:${PORT}` }
+    : {}),
+  ...(publishDevTransport
+    ? {
+        transport: publishDevTransport,
+        session: () => ({ userId: publishDevFixture!.subject, email: publishDevFixture!.subject }),
+        accountEpoch: () => 'local',
+      }
+    : publishMockTransport
+      ? { transport: publishMockTransport }
+      : {}),
+});
+onCloudAccountChanged(() => projectPublish.accountChanged());
 
 const app = express();
 const mcpHttpService = createMcpHttpService({ webPort: PORT });
@@ -286,7 +363,7 @@ mountInternalShutdownRoute(app, {
 });
 mountInternalPowerLifecycleRoute(app, {
   token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
-  record: (stage) => { powerLifecycle.record(stage); },
+  record: (stage) => { powerLifecycle.record(stage); if (stage === 'resume') wakeLocalSync(); },
 });
 
 // Static layer is mounted before the API routes for renderer bundle
@@ -342,6 +419,25 @@ app.use([
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
+mountFileSyncRoutes(app, localSync);
+const loadRendererIndexHtml =
+  publishMockTransport || publishLocalPreview
+    ? async (): Promise<string | null> => {
+      if (DEV_VITE) {
+        try {
+          const response = await fetch(`http://localhost:${VITE_PORT}/`, {
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (response.ok) return await response.text();
+        } catch {
+          /* Fall through to built dist/renderer/index.html if Vite is unreachable. */
+        }
+      }
+      const builtIndex = path.join(WEB_BUILD_DIR, 'index.html');
+      return fs.existsSync(builtIndex) ? fs.readFileSync(builtIndex, 'utf8') : null;
+    }
+  : undefined;
+mountPublishRoutes(app, projectPublish, publishMockTransport, loadRendererIndexHtml);
 mountPreferenceRoutes(app);
 mountSpeechRoutes(app);
 mountTelemetryRoutes(app);
@@ -610,7 +706,7 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 // conversion exits can clear in-flight state. Run the close ladder once, with a
 // hard ceiling so a stuck close can't keep us pinned.
 
-const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle);
+const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle, { onWake: wakeLocalSync });
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -634,6 +730,8 @@ async function shutdown(reason: string): Promise<void> {
   try {
     await runShutdownCleanup({
       closeSpeech,
+      closeLocalSync: async () => { await localSync.close(); },
+      closePublish: () => { projectPublish.close(); },
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopPiRuntime(), closeAgentProcesses()]); },

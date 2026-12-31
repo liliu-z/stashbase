@@ -63,7 +63,15 @@ export interface SidebarNavigatorState {
   selected: SidebarPanelId;
 }
 
+interface ProjectSyncTarget {
+  root: string;
+  accountGeneration: string | null;
+  project?: string | undefined;
+  mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
+}
 export interface SettingsCommand {
+  projectSync?: ProjectSyncTarget | undefined;
+  openProjectSync?(target: ProjectSyncTarget): void;
   close(): void;
   onSectionChange(id: SettingsSectionId): void;
   open: boolean;
@@ -115,10 +123,21 @@ export function useWorkspaceCommands({
 
   const settingsSurface = useCommandSurface();
   const [section, setSection] = useState<SettingsTarget>(DEFAULT_SECTION);
+  const [projectSync, setProjectSync] = useState<ProjectSyncTarget>();
   const presentSettings = settingsSurface.present;
   const openSettings = useCallback(
     (next: SettingsTarget = DEFAULT_SECTION) => {
+      setProjectSync(undefined);
       setSection(next);
+      presentSettings();
+    },
+    [presentSettings],
+  );
+
+  const openProjectSync = useCallback(
+    (target: ProjectSyncTarget) => {
+      setProjectSync(target);
+      setSection('sync');
       presentSettings();
     },
     [presentSettings],
@@ -177,6 +196,8 @@ export function useWorkspaceCommands({
       onSectionChange: setSection,
       open: settingsSurface.open,
       openSettings,
+      openProjectSync,
+      projectSync,
       section,
     },
     started: started && project !== null,

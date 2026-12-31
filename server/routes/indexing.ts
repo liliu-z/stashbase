@@ -2,6 +2,7 @@
  * Preparation and folder-sync routes: manual full sync, lightweight folder
  * status polling, and per-file preparation/reprocess/cancel controls.
  */
+import { wakeLocalSync } from '../file-sync/events.ts';
 import express from 'express';
 import fs from 'node:fs';
 import { getCurrentFolder } from '../folder.ts';
@@ -170,6 +171,7 @@ export function mount(app: express.Express): void {
     try {
       const explicit = parseFolderParam(req.query.folder);
       const { folderRoot } = await requireRequestFolder(explicit);
+      wakeLocalSync(folderRoot);
       const result = await syncFolderNow(folderRoot, {
         reason: 'manual sync',
         ...(req.query.fresh === 'true' ? { fresh: true as const } : {}),

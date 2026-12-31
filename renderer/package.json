@@ -6,10 +6,11 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
+    "build:published": "vp build --config vite.published.config.ts",
     "storybook": "storybook dev --port 6006 --no-open",
     "build:storybook": "storybook build --output-dir ../dist/storybook",
-    "format": "vp fmt src .storybook vite.config.ts vite.a11y.config.ts --check",
-    "lint": "vp lint --deny-warnings --config ../.oxlintrc.json src .storybook vite.config.ts vite.a11y.config.ts",
+    "format": "vp fmt src .storybook vite.config.ts vite.a11y.config.ts vite.published.config.ts --check",
+    "lint": "vp lint --deny-warnings --config ../.oxlintrc.json src .storybook vite.config.ts vite.a11y.config.ts vite.published.config.ts",
     "test": "vp test run --exclude src/stories.a11y.test.tsx",
     "typecheck": "tsc --noEmit",
     "test:coverage": "vp test run --coverage --exclude src/stories.a11y.test.tsx",
@@ -55,6 +56,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "6.0.0",
     "tailwind-merge": "3.6.0",
+    "xlsx": "https://assets.stashbase.ai/vendor/npm/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0",
     "zustand": "5.0.15"
   },

@@ -171,7 +171,9 @@ export function createPromptDispatcher({
       return false;
     }
     const wire = renderPromptContext(prompt, lines, {
+      agent: current.agent,
       hintTransientExtraction: current.agent !== 'stashbase',
+      hintTransientPdfExtraction: current.agent === 'codex',
     });
     if (startsTurn(current)) held.set(steerId, wire);
     else if (!takesFollowUp(current) || !sendSteer(steerId, wire)) {
@@ -277,7 +279,9 @@ export function createPromptDispatcher({
           display: prompt,
           skill,
           wire: renderPromptContext(prompt, lines, {
+            agent: current.agent,
             hintTransientExtraction: current.agent !== 'stashbase',
+            hintTransientPdfExtraction: current.agent === 'codex',
           }),
           ...(queued ? { queuedId: queued.id } : {}),
         };

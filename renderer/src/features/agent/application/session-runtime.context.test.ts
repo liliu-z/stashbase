@@ -347,3 +347,31 @@ it('finishes a stale manual retry as blocked and gives the next retry its own tu
   expect(recordUsage.mock.calls.at(-1)?.[0].turn_id).not.toBe(blocked.turn_id);
   runtime.dispose();
 });
+
+it('hints read_file for transient PDFs in Codex while leaving bare paths for Claude', async () => {
+  for (const agent of ['codex', 'claude'] as const) {
+    const test = harness();
+    const runtime = createAgentSessionRuntime({
+      agent,
+      context: agentContextPort(),
+      id: `transient-pdf-${agent}`,
+      port: test.port,
+      scheduler: test.scheduler,
+      scope: { kind: 'folder', path: '/project/Research' },
+    });
+    try {
+      test.listeners[0]?.onEvent({ kind: 'ready' });
+      await runtime.attachFiles([new File(['%PDF-1.4'], 'CV.pdf', { type: 'application/pdf' })]);
+      await expect(runtime.sendPrompt('Review this')).resolves.toEqual({ ok: true });
+      expect(test.sent.at(-1)).toMatchObject({
+        kind: 'prompt',
+        text:
+          agent === 'codex'
+            ? 'Review this\n\nAttached files:\n- /tmp/attach/CV.pdf (for text context, use mcp__stashbase__read_file with path /tmp/attach/CV.pdf; it returns the derived text representation for this pdf)'
+            : 'Review this\n\nAttached files:\n- /tmp/attach/CV.pdf',
+      });
+    } finally {
+      runtime.dispose();
+    }
+  }
+});

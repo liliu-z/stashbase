@@ -407,31 +407,34 @@ test('restores folder-relative document attachments, dropping available and unav
   }
 });
 
-test('restores transient Office attachments with read_file extraction hints cleanly', () => {
-  for (const [name, format] of [
-    ['Presentation (1).pptx', 'pptx'],
-    ['Notes (draft).docx', 'docx'],
-    ['Budget (Q4).xlsx', 'xlsx'],
-    ['Forecast.ods', 'ods'],
-  ] as const) {
-    const attachedPath = path.join(os.tmpdir(), 'stashbase-attachments', 'batch-office', name);
-    const blocks = codexThreadToBlocks({
-      turns: [{
-        items: [{
-          type: 'userMessage',
-          content: [{
-            type: 'text',
-            text: `read this\n\nAttached files:\n- ${attachedPath} (for text context, use mcp__stashbase__read_file with path ${attachedPath}; it returns the derived text representation for this ${format})`,
+test('restores transient Office and PDF attachments with read_file extraction hints cleanly', () => {
+  for (const readTool of ['mcp__stashbase__read_file', 'stashbase_read_file', 'StashBase MCP read_file'] as const) {
+    for (const [name, format] of [
+      ['Presentation (1).pptx', 'pptx'],
+      ['Notes (draft).docx', 'docx'],
+      ['Budget (Q4).xlsx', 'xlsx'],
+      ['Forecast.ods', 'ods'],
+      ['CV (2026).pdf', 'pdf'],
+    ] as const) {
+      const attachedPath = path.join(os.tmpdir(), 'stashbase-attachments', 'batch-office', name);
+      const blocks = codexThreadToBlocks({
+        turns: [{
+          items: [{
+            type: 'userMessage',
+            content: [{
+              type: 'text',
+              text: `read this\n\nAttached files:\n- ${attachedPath} (for text context, use ${readTool} with path ${attachedPath}; it returns the derived text representation for this ${format})`,
+            }],
           }],
         }],
-      }],
-    });
-    assert.deepEqual(blocks, [{
-      kind: 'user',
-      id: 'c0',
-      text: 'read this',
-      attachments: [{ path: attachedPath, name }],
-    }]);
+      });
+      assert.deepEqual(blocks, [{
+        kind: 'user',
+        id: 'c0',
+        text: 'read this',
+        attachments: [{ path: attachedPath, name }],
+      }]);
+    }
   }
 });
 

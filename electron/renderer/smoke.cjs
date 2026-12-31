@@ -379,7 +379,7 @@ app
       workspaceSession: { ok: true, session: null },
       workspaceSessionFrozen: true,
       windowLifecycleFrozen: true,
-      windowLifecycleKeys: ['onInputActivity', 'onPrepareContextRelease', 'setAppearance'],
+      windowLifecycleKeys: ['onInputActivity', 'onPrepareContextRelease', 'onSyncCheck', 'setAppearance'],
       updatesFrozen: true,
       updatesKeys: [
         'check',

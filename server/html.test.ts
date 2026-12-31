@@ -121,6 +121,48 @@ test('the frame forwards the original link for parent-side scope resolution', ()
   assert.match(preparedHtml, /type: 'stashbase-nav',[\s\S]*href: raw,/u);
 });
 
+test('the frame routes relative image links and linked images to stashbase-nav', () => {
+  const { preparedHtml } = analyzeHtml(
+    '<html><body><a href="evidence/lodge-floorplan.png"><img src="assets/thumb.png" alt="Plan"></a></body></html>',
+  );
+  const script = preparedHtml.slice(preparedHtml.lastIndexOf('<script>') + 8, preparedHtml.lastIndexOf('</script>'));
+  const posted: Array<Record<string, unknown>> = [];
+  const docListeners: Record<string, (event: unknown) => void> = {};
+  const location = { origin: 'http://127.0.0.1:8090', pathname: '/asset/index.html' };
+  const parent = { postMessage: (msg: Record<string, unknown>) => posted.push(msg) };
+  vm.runInNewContext(script, {
+    URL,
+    document: {
+      addEventListener: (type: string, listener: (event: unknown) => void) => { docListeners[type] = listener; },
+      baseURI: 'http://127.0.0.1:8090/asset/index.html',
+      head: { appendChild() {} },
+    },
+    location,
+    window: { addEventListener() {}, parent },
+  });
+  const anchor = {
+    getAttribute: (name: string) => (name === 'href' ? 'evidence/lodge-floorplan.png' : null),
+    parentElement: null,
+    tagName: 'A',
+  };
+  const img = {
+    currentSrc: 'http://127.0.0.1:8090/asset/assets/thumb.png',
+    getAttribute: (name: string) => (name === 'src' ? 'assets/thumb.png' : null),
+    parentElement: anchor,
+    tagName: 'IMG',
+  };
+  let prevented = false;
+  docListeners.click!({
+    preventDefault: () => { prevented = true; },
+    target: img,
+  });
+  assert.equal(prevented, true);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]?.type, 'stashbase-nav');
+  assert.equal(posted[0]?.href, 'evidence/lodge-floorplan.png');
+  assert.equal(posted[0]?.path, 'evidence/lodge-floorplan.png');
+});
+
 test('the frame accepts a bounded scrollbar theme only from its parent', () => {
   const { preparedHtml } = analyzeHtml('<p>content</p>');
   assert.match(preparedHtml, /e\.source !== window\.parent/u);

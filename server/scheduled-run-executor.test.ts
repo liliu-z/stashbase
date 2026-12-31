@@ -224,6 +224,26 @@ test('buildScheduledPrompt formats derived PDF and spaced file references like o
     'Summarize @Research 2026/report.pdf\n\nAttached files:\n- Research 2026/report.pdf (for text context, use mcp__stashbase__read_file with path /projects/work/Research 2026/report.pdf; it returns the derived text representation for this pdf)',
   );
 
+  const piPrompt = buildScheduledPrompt(
+    '/projects/work',
+    'Summarize @Research 2026/report.pdf',
+    ['Research 2026/report.pdf'],
+    [{
+      path: '/projects/work/Research 2026/report.pdf',
+      folder: 'work',
+      sourcePath: 'Research 2026/report.pdf',
+      kind: 'derived',
+      sourceFormat: 'pdf',
+      available: true,
+      reason: 'Use read_file.',
+    }],
+    'stashbase',
+  );
+  assert.equal(
+    piPrompt,
+    'Summarize @Research 2026/report.pdf\n\nAttached files:\n- Research 2026/report.pdf (for text context, use stashbase_read_file with path /projects/work/Research 2026/report.pdf; it returns the derived text representation for this pdf)',
+  );
+
   const fileOnly = buildScheduledPrompt('/projects/work', '', ['workflows/daily.md']);
   assert.equal(fileOnly, `Follow the attached files.\n\nAttached files:\n- ${filesystemPath.join('/projects/work', 'workflows/daily.md')}`);
 });

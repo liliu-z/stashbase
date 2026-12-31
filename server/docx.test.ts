@@ -19,6 +19,7 @@ import {
   resolveDocxSectionReferences,
 } from './docx-xml.ts';
 import { buildDocxReviewMarkdown, formatSectionList } from './docx-review.ts';
+import { classifyPreparationFailureKind } from './preparation-diagnostics.ts';
 
 test('DOCX preparation recovers escaped text when an embedded style map hides the document', async () => {
   const zip = XLSX.CFB.utils.cfb_new();
@@ -955,6 +956,40 @@ test("buildDocxReviewMarkdown reads XML parts from disk without inflating large 
     assert.match(review, /### Header \(default\), section 1\s+InternalOnly/);
     assert.match(review, /2 pending tracked changes in Word/);
     assert.doesNotMatch(review, /OldQuote/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("DOCX preparation classifies OLE compound containers as encrypted instead of generic zip errors", async () => {
+  const oleBytes = Buffer.concat([
+    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+    Buffer.alloc(504, 0),
+  ]);
+
+  let bufferError: unknown;
+  await assert.rejects(
+    extractDocxInWorker(oleBytes),
+    (error: unknown) => {
+      bufferError = error;
+      return error instanceof Error && /password-protected, encrypted/i.test(error.message);
+    },
+  );
+  assert.equal(classifyPreparationFailureKind((bufferError as Error).message), "encrypted");
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-docx-ole-"));
+  try {
+    const encryptedPath = path.join(root, "purview-protected.docx");
+    fs.writeFileSync(encryptedPath, oleBytes);
+    let fileError: unknown;
+    await assert.rejects(
+      extractDocxInWorker(encryptedPath),
+      (error: unknown) => {
+        fileError = error;
+        return error instanceof Error && /password-protected, encrypted/i.test(error.message);
+      },
+    );
+    assert.equal(classifyPreparationFailureKind((fileError as Error).message), "encrypted");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

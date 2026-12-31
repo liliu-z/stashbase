@@ -32,6 +32,7 @@ import {
   type PreparationControlPort,
   type PreparationStatusPort,
 } from '@/features/preparation/public';
+import { createPublishAdapter, type PublishPort } from '@/features/publish/public';
 import {
   createExactSearchAdapter,
   createIndexDecisionAdapter,
@@ -43,6 +44,8 @@ import {
   createAccountAdapter,
   createAgentRuntimeAdapter,
   createAppearanceAdapter,
+  createSyncSettingsAdapter,
+  type SyncSettingsPort,
   createSystemTextAdapter,
   createMcpAccessAdapter,
   createLocalComponentAdapter,
@@ -119,6 +122,7 @@ export interface AppDependencies {
   };
   /** The shop, and the whole take-this-copy action it does not own itself. */
   templates: TemplatesPort;
+  publish?: PublishPort | undefined;
   project: ProjectChrome;
   preparation: {
     controlApi: PreparationControlPort;
@@ -129,6 +133,8 @@ export interface AppDependencies {
     exactSearchApi: ExactSearchPort;
   };
   settings: {
+    syncApi?: SyncSettingsPort;
+    registeredSyncApi?: SyncSettingsPort;
     voiceModelApi?: VoiceModelPort;
     accountApi: AccountPort;
     agentRuntimeApi: AgentRuntimePort;
@@ -210,6 +216,7 @@ export function createDependencies(): AppDependencies {
       openExternal: externalNavigation.open,
     },
     templates: createTemplatesIndexAdapter(http, bridge.runtime.serverOrigin),
+    publish: createPublishAdapter(http),
     project: {
       api: workspace.project,
       folderPicker: createFolderPicker(bridge.project, reportError),
@@ -224,6 +231,8 @@ export function createDependencies(): AppDependencies {
       exactSearchApi: createExactSearchAdapter(http),
     },
     settings: {
+      syncApi: createSyncSettingsAdapter(http),
+      registeredSyncApi: createSyncSettingsAdapter(http, true),
       voiceModelApi: createVoiceModelAdapter(http),
       accountApi: createAccountAdapter(http, bridge.runtime.serverOrigin),
       agentRuntimeApi: createAgentRuntimeAdapter(http, signInBrowser),

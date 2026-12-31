@@ -42,6 +42,9 @@ export interface ProjectMcpServerOptions {
   agentSessionId?: string;
   /** Direct in-process adapter used by the app's HTTP MCP transport. */
   operations?: ProjectOperations;
+  /** Optional prefix applied when the caller exposes these MCP tools under a
+   *  prefixed name (e.g. `'stashbase_'` for the bundled Pi runtime). */
+  toolNamePrefix?: string;
 }
 
 const DEFAULT_TOP_K = 8;
@@ -51,8 +54,11 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
   const operations = withMcpErrors(opts.operations ?? createHttpProjectOperations(webBase, windowId, agentSessionId));
   const isBuiltInAgent = Boolean(agentSessionId?.trim());
+  const readToolName = `${opts.toolNamePrefix ?? ''}read_file`;
   const visibleTools = isBuiltInAgent
-    ? BUILTIN_TOOLS.filter((tool) => STASHBASE_BUILTIN_AGENT_MCP_TOOLS.has(tool.name))
+    ? BUILTIN_TOOLS
+      .filter((tool) => STASHBASE_BUILTIN_AGENT_MCP_TOOLS.has(tool.name))
+      .map((tool) => adaptBuiltInToolDefinition(tool, readToolName))
     : BUILTIN_TOOLS;
 
   function filePathArg(args: Record<string, unknown>): unknown {
@@ -118,7 +124,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         { query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord },
         signal,
       );
-      const hits = annotateSearchHitsForMcp(searchResult.hits);
+      const hits = annotateSearchHitsForMcp(searchResult.hits, readToolName);
       return {
         content: [{
           type: 'text',
@@ -160,8 +166,11 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         parseProjectReadWindow(args),
         signal,
       );
+      const formatted = opts.toolNamePrefix && result && typeof result === 'object' && 'content' in result && typeof result.content === 'string'
+        ? { ...result, content: result.content.replace('Use read_file with sheet and range', `Use ${readToolName} with sheet and range`) }
+        : result;
       return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify(formatted, null, 2) }],
       };
     }
 
@@ -240,7 +249,52 @@ function withMcpErrors(operations: ProjectOperations): ProjectOperations {
   }) as ProjectOperations;
 }
 
-function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
+function adaptBuiltInToolDefinition<T extends (typeof BUILTIN_TOOLS)[number]>(
+  tool: T,
+  readToolName: string,
+): T {
+  if (tool.name === 'read_file') {
+    return {
+      ...tool,
+      description: tool.description
+        .replace(
+          'Images are visible in `list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path.',
+          'Images remain original binary files (not returned as bytes; read directly with native vision tools if supported). Any project file, including code and dotfiles, can be read by its exact path.',
+        )
+        .replace(
+          'It also omits `version`, so read the whole file before any `baseVersion` write.',
+          'It also omits `version`.',
+        ),
+    };
+  }
+  if (tool.name === 'search_project') {
+    const properties = tool.inputSchema.properties as Record<string, { description?: string }>;
+    return {
+      ...tool,
+      description: tool.description
+        .replace(
+          'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; External clients must pass an absolute root from `list_projects` as `folder`. A bound Chat cannot override its project. Only external clients can select another registered project per request.',
+          "Every request searches this chat's bound project; omit `folder`.",
+        )
+        .replace('use `read_file` on that path', `use \`${readToolName}\` on that path`)
+        .replace('pass the returned sheet and range to read_file.', `pass the returned sheet and range to \`${readToolName}\`.`)
+        .replace('Read full text documents with `read_file`.', `Read full text documents with \`${readToolName}\`.`),
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...properties,
+          folder: {
+            ...properties.folder,
+            description: 'Optional bound project folder root. Omit this in a Folder Chat to search the bound project.',
+          },
+        },
+      },
+    };
+  }
+  return tool;
+}
+
+function annotateSearchHitsForMcp(hits: unknown[], readToolName: string): unknown[] {
   return hits.map((hit) => {
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return hit;
     const obj = hit as Record<string, unknown>;
@@ -249,25 +303,25 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (viewerFormat === 'pdf' || viewerFormat === 'docx') {
       return {
         ...obj,
-        read_hint: `Use read_file on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
+        read_hint: `Use ${readToolName} on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
       };
     }
     if (viewerFormat === 'pptx') {
       return {
         ...obj,
-        read_hint: 'Use read_file on this PPTX path (with optional offset/limit) to read extracted slide Markdown and speaker notes.',
+        read_hint: `Use ${readToolName} on this PPTX path (with optional offset/limit) to read extracted slide Markdown and speaker notes.`,
       };
     }
     if (viewerFormat === 'audio') {
       return {
         ...obj,
-        read_hint: 'Use read_file on this recording path to read its timestamped transcript (with optional offset/limit). Match timestamps are reported in timestampMs (milliseconds).',
+        read_hint: `Use ${readToolName} on this recording path to read its timestamped transcript (with optional offset/limit). Match timestamps are reported in timestampMs (milliseconds).`,
       };
     }
     if (isSpreadsheetPath(fileName)) {
       return {
         ...obj,
-        read_hint: 'Use read_file with this path, sheet and range to retrieve the matched cell. Widen the A1 range for context. If present, startLine also aligns with the default Markdown preview.',
+        read_hint: `Use ${readToolName} with this path, sheet and range to retrieve the matched cell. Widen the A1 range for context. If present, startLine also aligns with the default Markdown preview.`,
       };
     }
     return hit;
@@ -311,7 +365,7 @@ const BUILTIN_TOOLS = [
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
         'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. In built-in Chat sessions, live files ' +
         'attached to the message for the bound project can also be read read-only by their attached path (extracting ' +
-        'DOCX, PPTX, XLSX, and ODS to Markdown on demand). Images are visible in ' +
+        'PDF text layers, DOCX, PPTX, XLSX, and ODS to Markdown on demand). Images are visible in ' +
         '`list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +

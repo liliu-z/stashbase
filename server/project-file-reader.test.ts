@@ -378,7 +378,11 @@ test('built-in agent read_file reads digest-verified live transient attachments 
   const xlsxPath = stageFile('Sheet.xlsx', XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer);
 
   const txtPath = stageFile('notes.txt', Buffer.from('Line 1\nLine 2\n', 'utf8'));
-  const pdfPath = stageFile('handout.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
+  const reportPdfBytes = fs.readFileSync(path.resolve('scripts/fixtures/manual-test/template/project-a/sources/report.pdf'));
+  const scannedPdfBytes = fs.readFileSync(path.resolve('scripts/fixtures/manual-test/template/project-a/sources/scanned.pdf'));
+  const pdfPath = stageFile('report.pdf', reportPdfBytes);
+  const scannedPdfPath = stageFile('scanned.pdf', scannedPdfBytes);
+  const brokenPdfPath = stageFile('handout.pdf', Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8'));
   const pngPath = stageFile('shot.png', SAMPLE_PNG);
   const unregisteredPath = path.join(batchDir, 'unregistered.pptx');
   fs.writeFileSync(unregisteredPath, samplePptxFixture());
@@ -419,8 +423,21 @@ test('built-in agent read_file reads digest-verified live transient attachments 
     assert.equal(txt.readOnly, true);
     assert.equal(txt.content, 'Line 1\nLine 2\n');
 
-    // PDF and image attachments return graceful UNSUPPORTED_FORMAT pointing at the attached path.
-    await assert.rejects(readProjectFile(pdfPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /transient PDF/ });
+    // Text-layer PDF attachments extract Markdown on demand without touching AppData derived state.
+    const pdf = await readProjectFile(pdfPath);
+    assert.equal(pdf.format, 'pdf-derived-md');
+    assert.equal(pdf.sourceFormat, 'pdf');
+    assert.equal(pdf.derived, true);
+    assert.equal(pdf.readOnly, true);
+    assert.equal(pdf.version, undefined);
+    assert.match(pdf.content, /^# report\n\n<!-- stashbase-pdf-page: 1 -->/m);
+    const pdfWindow = await readProjectFile(pdfPath, { offset: 1, limit: 3 });
+    assert.equal(pdfWindow.partial, true);
+    assert.equal(pdfWindow.readOnly, true);
+
+    // Scanned (no text layer), broken PDF, and image attachments return graceful errors pointing at the attached path.
+    await assert.rejects(readProjectFile(scannedPdfPath), { status: 422, code: 'UNSUPPORTED_FORMAT', message: /no embedded text layer/ });
+    await assert.rejects(readProjectFile(brokenPdfPath), { status: 422, code: 'UNSUPPORTED_FORMAT', message: /Read the original file directly/ });
     await assert.rejects(readProjectFile(pngPath), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /read this image directly/ });
 
     // Unregistered files under stashbase-attachments stay refused.
@@ -499,4 +516,56 @@ test('on-demand audio transcripts require ready complete output and redirect nat
   // Newer source makes the transcript stale -> 409 CONVERSION_NOT_READY.
   fs.utimesSync(wav, 300, 300);
   await assert.rejects(readProjectFile(wav), { status: 409, code: 'CONVERSION_NOT_READY' });
+});
+
+test('read_file falls back to fast JS text extraction for pending text PDFs and keeps 409 for scanned PDFs', { timeout: 30_000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-pdf-fast-fallback-'));
+  t.after(async () => {
+    await cancelConversionsUnderAndWait(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await registerProjectFolderAsync(root);
+  const textPdf = path.join(root, 'report.pdf');
+  const scannedPdf = path.join(root, 'scanned.pdf');
+  fs.copyFileSync('scripts/fixtures/manual-test/template/project-a/sources/report.pdf', textPdf);
+  fs.copyFileSync('scripts/fixtures/manual-test/template/project-a/sources/scanned.pdf', scannedPdf);
+
+  let releaseJobs!: () => void;
+  const paused = new Promise<void>((resolve) => { releaseJobs = resolve; });
+  const pendingSpec = (source: string) => maybeConvert(source, {
+    kind: 'pdf-fast-fallback-fixture',
+    lane: 'heavy',
+    cost: 0,
+    matches: () => true,
+    derivedNote: () => derivedNoteFor(source),
+    convert: () => paused,
+  });
+  const textJob = pendingSpec(textPdf);
+  const scannedJob = pendingSpec(scannedPdf);
+  assert.ok(textJob && scannedJob);
+  try {
+    // Text-layer PDF blocked behind the busy heavy lane succeeds via bounded JS fallback without writing derived files.
+    const read = await readProjectFile(textPdf);
+    assert.equal(read.format, 'pdf-derived-md');
+    assert.equal(read.sourceFormat, 'pdf');
+    assert.equal(read.derived, true);
+    assert.equal(read.readOnly, true);
+    assert.ok(read.content.trim().length > 0);
+    assert.equal(fs.existsSync(derivedNoteFor(textPdf)), false);
+
+    // Line-window slicing works on top of the fast fallback result.
+    const window = await readProjectFile(textPdf, { offset: 1, limit: 1 });
+    assert.equal(window.partial, true);
+    assert.equal(window.version, undefined);
+
+    // Scanned PDF (no embedded text layer) still returns 409 with anti-bulk-native-read guidance.
+    await assert.rejects(readProjectFile(scannedPdf), {
+      status: 409,
+      code: 'CONVERSION_NOT_READY',
+      message: /still being prepared; read the original file directly.*do not bulk-read multiple pending files/i,
+    });
+  } finally {
+    releaseJobs();
+    await Promise.all([textJob, scannedJob]);
+  }
 });

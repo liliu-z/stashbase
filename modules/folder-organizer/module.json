@@ -3,7 +3,7 @@
   "name": "Folder Organizer",
   "category": "organization",
   "description": "Tidy up messy folders and keep new files organized.",
-  "about": "1. Click \"Organize this folder\". The agent reviews your files and suggests a cleaner layout. Nothing moves until you approve.\n\n2. When you add new files later, ask the agent to sort them into your folders. It also updates README.md.",
+  "about": "1. Click \"Organize this folder\". The agent reviews your files and suggests a cleaner layout. Nothing moves until you approve.\n\n2. When you add new files later, ask the agent to sort them into the right folders so your layout stays tidy.",
   "dir": "folder-organizer",
   "order": 1,
   "shortcuts": [
