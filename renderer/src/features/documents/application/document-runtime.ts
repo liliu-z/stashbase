@@ -258,12 +258,10 @@ export function createDocumentRuntime({
     setMutationPending(pending) {
       // Publish edits the mounted surface is still holding before locking input.
       if (pending && !store.getState().mutationPending) settleEdits();
-      autosave.cancelPending();
       store.setState((state) => ({ ...state, mutationPending: pending }));
     },
     setReleasePending(pending) {
       if (pending && !store.getState().releasePending) settleEdits();
-      autosave.cancelPending();
       store.setState((state) =>
         state.releasePending === pending ? state : { ...state, releasePending: pending },
       );

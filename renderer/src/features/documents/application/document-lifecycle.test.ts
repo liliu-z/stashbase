@@ -242,3 +242,28 @@ it('records an actual edit without source content, while reconciliation and no-c
   document.change('after disposal');
   expect(recordUsage).toHaveBeenCalledTimes(1);
 });
+
+it.each(['flush', 'rename'])('keeps other drafts autosaving after a failed %s', async (action) => {
+  vi.useFakeTimers();
+  const save = vi.fn<DocumentSourcePort['save']>(async (source, input) => {
+    if (source.path === 'dir/a.md') throw new Error('offline');
+    return textSource({ content: input.content, version: 'v2' });
+  });
+  const runtime = createDocumentTabsRuntime(
+    documentTabsRuntimeOptions({ api: sourceApi({ save }) }),
+  );
+  disposers.push(() => runtime.dispose());
+  for (const path of ['dir/a.md', 'dir/b.md']) {
+    const doc = await runtime.open({ folderPath: '/project/notes', path });
+    if (!doc) throw new Error('Document did not open.');
+    doc.reconcile(textSource());
+    doc.change('draft');
+  }
+  const saved =
+    action === 'flush'
+      ? await runtime.flush({ lockOnSuccess: true })
+      : await runtime.mutate('dir', async () => 'renamed');
+  expect(saved).toBe(false);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(save.mock.calls.map(([source]) => source.path)).toEqual(['dir/a.md', 'dir/b.md']);
+});

@@ -25,34 +25,37 @@ export interface AutosaveOptions {
 
 /**
  * Starts autosaving `store`'s editor. Answers a disposer that both stops
- * listening and drops a write that has not fired yet; callers that must not be
- * written to for a while (a pending file mutation) call it and subscribe again.
+ * listening and drops a write that has not fired yet. A temporary lock
+ * suspends scheduling until the last lock is released.
  */
 export function watchAutosave({ api, save, store }: AutosaveOptions): {
-  cancelPending(): void;
   dispose(): void;
 } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancelPending = () => clearTimeout(timer);
   const unsubscribe = store.subscribe((state, previous) => {
-    if (state.editor?.revision === previous.editor?.revision) return;
-    cancelPending();
+    const locked = state.mutationPending || state.releasePending;
+    const wasLocked = previous.mutationPending || previous.releasePending;
     const editor = state.editor;
     if (
-      !state.mutationPending &&
-      !state.releasePending &&
-      api &&
-      editor &&
-      isDocumentDirty(editor) &&
-      editor.save.kind !== 'merging' &&
-      editor.save.kind !== 'conflict' &&
-      editor.save.kind !== 'detached'
+      locked ||
+      !api ||
+      !editor ||
+      !isDocumentDirty(editor) ||
+      (editor.save.kind !== 'dirty' && editor.save.kind !== 'saving')
     ) {
-      timer = setTimeout(() => void save(api), AUTOSAVE_IDLE_MS);
+      cancelPending();
+      return;
     }
+    if (!wasLocked && editor.revision === previous.editor?.revision) {
+      // A manual save supersedes the timer for the same revision.
+      if (editor.save.kind === 'saving' && previous.editor.save.kind !== 'saving') cancelPending();
+      return;
+    }
+    cancelPending();
+    timer = setTimeout(() => void save(api), AUTOSAVE_IDLE_MS);
   });
   return {
-    cancelPending,
     dispose() {
       cancelPending();
       unsubscribe();
