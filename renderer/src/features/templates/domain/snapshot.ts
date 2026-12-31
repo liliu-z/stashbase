@@ -56,7 +56,7 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
   },
   {
     about:
-      "1. Click \"Plan my week\" to sort out what's on your plate. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click \"Weekly review\" at the end of the week. It logs what got done, notes blockers, and carries over what's left.",
+      '1. Click "Plan my week" to sort out what\'s on your plate. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click "Weekly review" at the end of the week. It logs what got done, notes blockers, and carries over what\'s left.',
     author: null,
     authorUrl: null,
     category: 'planning',
