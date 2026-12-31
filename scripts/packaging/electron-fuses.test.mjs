@@ -89,9 +89,14 @@ test('packaging blocks Electron inspect entry while preserving the Node service 
     assert.equal((await probe([...browserArgs, flag, entry])).inspector, false,
       `${flag} must neither open an Electron inspector nor block startup`);
   }
-  const node = await probe(['-e', `console.log('FUSE_PROBE ' + JSON.stringify({
-    electron: process.versions.electron, headerSize: require('node:http').maxHeaderSize
+  const node = await probe(['--use-system-ca', '-e', `console.log('FUSE_PROBE ' + JSON.stringify({
+    electron: process.versions.electron,
+    headerSize: require('node:http').maxHeaderSize,
+    defaultCaCount: require('node:tls').getCACertificates('default').length,
+    bundledCaCount: require('node:tls').getCACertificates('bundled').length,
   }))`], { ...environment, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--max-http-header-size=32768' });
   assert.ok(node.electron, 'the service must run in the packaged Electron Node runtime');
   assert.equal(node.headerSize, 32768, 'retained Node environment options must remain effective');
+  assert.ok(node.bundledCaCount > 0 && node.defaultCaCount >= node.bundledCaCount,
+    'packaged Node runtime must accept --use-system-ca without dropping bundled CAs');
 });

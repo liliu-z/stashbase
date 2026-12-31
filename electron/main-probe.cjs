@@ -362,9 +362,12 @@ async function startServer({
 /** Keep the Electron-owned process single-layered unless the caller is an
  * explicit Vite development session. A watch wrapper can outlive or orphan
  * its actual listener during Electron shutdown, while a direct source launch
- * needs one child whose exit is the server lifecycle boundary. */
+ * needs one child whose exit is the server lifecycle boundary. Packaged
+ * launches enable Node's OS root CA store (`--use-system-ca`) so host HTTPS
+ * requests match Electron/Chromium behind corporate TLS-inspecting proxies
+ * without leaking options into child processes via `NODE_OPTIONS`. */
 function createServerArguments({ entry, portArgs, packaged, vite }) {
-  if (packaged) return [entry, ...portArgs];
+  if (packaged) return ['--use-system-ca', entry, ...portArgs];
   return vite ? ['watch', entry, ...portArgs] : [entry, ...portArgs];
 }
 

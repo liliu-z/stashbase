@@ -265,10 +265,17 @@ test('Electron-owned server uses a single process unless Vite explicitly needs w
     packaged: true,
     vite: false,
   });
+  const packagedWithPort = createServerArguments({
+    entry: '/app/dist/server/index.mjs',
+    portArgs: ['--port=4200'],
+    packaged: true,
+    vite: false,
+  });
 
   assert.deepEqual(direct, ['/repo/server/index.ts', '--port=4200']);
   assert.deepEqual(vite, ['watch', '/repo/server/index.ts', '--port=4200']);
-  assert.deepEqual(packaged, ['/app/dist/server/index.mjs']);
+  assert.deepEqual(packaged, ['--use-system-ca', '/app/dist/server/index.mjs']);
+  assert.deepEqual(packagedWithPort, ['--use-system-ca', '/app/dist/server/index.mjs', '--port=4200']);
 });
 
 test('Windows source launch keeps a spaced checkout path intact through cmd.exe', async () => {

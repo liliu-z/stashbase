@@ -756,7 +756,7 @@ async function smoke(appPath, home) {
   async function withServer(run) {
     const output = [];
     const authFixture = await startPackagedPiAuthFixture();
-    const child = spawn(electronBin, ['--import', piFixturePreload(), serverEntry, `--port=${port}`], {
+    const child = spawn(electronBin, ['--use-system-ca', '--import', piFixturePreload(), serverEntry, `--port=${port}`], {
       cwd: resourcesPath,
       env: {
         ...process.env,
