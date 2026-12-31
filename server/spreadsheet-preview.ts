@@ -301,7 +301,7 @@ export function searchCachedSpreadsheetWorkbook(
   workbook: Workbook,
   name: string,
   query: string,
-  options: { caseStrict: boolean; wholeWord: boolean },
+  options: { caseStrict: boolean; wholeWord: boolean; preferExact?: boolean },
   limit: number,
   terms?: readonly string[],
 ): { rows: SpreadsheetSearchRow[]; truncated: boolean } {
@@ -317,14 +317,16 @@ export function searchCachedSpreadsheetWorkbook(
     rowLines ??= renderSpreadsheetAgentMarkdown(path.basename(name), workbook).rowLines;
     return rowLines.get(`${index}:${row}`);
   };
-  for (const { sheet, index } of sheets.values()) {
-    for (const [r, cells] of sheet.rows.entries()) {
-      for (const [c, cell] of cells.entries()) {
-        const text = cell.replace(/\r\n|\r|\n/g, ' ').trim();
-        if (!text || !exactPattern.test(text)) continue;
-        if (rows.length >= limit) return { rows, truncated: true };
-        const row = sheet.firstRow + r + 1;
-        rows.push({ sheet: sheet.name, row, column: sheet.firstColumn + c + 1, text, readLine: lineFor(index, row, sheet.firstColumn + c) });
+  if (options.preferExact !== false) {
+    for (const { sheet, index } of sheets.values()) {
+      for (const [r, cells] of sheet.rows.entries()) {
+        for (const [c, cell] of cells.entries()) {
+          const text = cell.replace(/\r\n|\r|\n/g, ' ').trim();
+          if (!text || !exactPattern.test(text)) continue;
+          if (rows.length >= limit) return { rows, truncated: true };
+          const row = sheet.firstRow + r + 1;
+          rows.push({ sheet: sheet.name, row, column: sheet.firstColumn + c + 1, text, readLine: lineFor(index, row, sheet.firstColumn + c) });
+        }
       }
     }
   }
@@ -375,7 +377,7 @@ export async function spreadsheetSearchRows(
   bytes: Buffer,
   name: string,
   query: string,
-  options: { caseStrict: boolean; wholeWord: boolean; signal?: AbortSignal; statKey?: string; terms?: readonly string[] },
+  options: { caseStrict: boolean; wholeWord: boolean; signal?: AbortSignal; statKey?: string; preferExact?: boolean; terms?: readonly string[] },
   limit: number,
 ): Promise<{ rows: SpreadsheetSearchRow[]; truncated: boolean }> {
   const { signal, statKey, terms } = options;
@@ -399,19 +401,22 @@ export async function spreadsheetSearchRows(
     return rowLines.get(`${index}:${row}`);
   };
   try {
-    const result = await parseWorkbook(bytes, signal, { find: { pattern, limit, locationsOnly: false } });
-    for (const match of result.matches ?? []) {
-      const source = sheets.get(match.sheet);
-      const row = match.row + 1;
-      const readLine = source && lineFor(source.index, row, match.column);
-      rows.push({ ...match, row, column: match.column + 1, readLine });
-    }
-    if (rows.length > 0 || !terms || terms.length <= 1) {
-      return { rows, truncated: result.incomplete ?? true };
+    let anyIncomplete = false;
+    if (options.preferExact !== false || !terms || terms.length <= 1) {
+      const result = await parseWorkbook(bytes, signal, { find: { pattern, limit, locationsOnly: false } });
+      for (const match of result.matches ?? []) {
+        const source = sheets.get(match.sheet);
+        const row = match.row + 1;
+        const readLine = source && lineFor(source.index, row, match.column);
+        rows.push({ ...match, row, column: match.column + 1, readLine });
+      }
+      if (rows.length > 0 || !terms || terms.length <= 1) {
+        return { rows, truncated: result.incomplete ?? true };
+      }
+      anyIncomplete = result.incomplete ?? true;
     }
     const seenCells = new Set<string>();
-    let anyIncomplete = result.incomplete ?? true;
-    for (const term of terms) {
+    for (const term of terms ?? []) {
       const termPattern = cellPattern({ query: term, caseSensitive: options.caseStrict, wholeWord: options.wholeWord });
       const termRes = await parseWorkbook(bytes, signal, { find: { pattern: termPattern, limit, locationsOnly: false } });
       if (termRes.incomplete ?? true) anyIncomplete = true;
@@ -420,8 +425,12 @@ export async function spreadsheetSearchRows(
       for (const match of matches) {
         const key = `${match.sheet}:${match.row}:${match.column}`;
         if (seenCells.has(key)) continue;
+        // Cap the projection, but still verify all remaining AND terms.
+        if (rows.length >= limit) {
+          anyIncomplete = true;
+          break;
+        }
         seenCells.add(key);
-        if (rows.length >= limit) return { rows, truncated: true };
         const source = sheets.get(match.sheet);
         const row = match.row + 1;
         const readLine = source && lineFor(source.index, row, match.column);

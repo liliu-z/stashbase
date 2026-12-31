@@ -613,3 +613,43 @@ test('grepFolder caps uncached spreadsheet parses per search without starving te
   assert.equal(second.truncated, true);
   assert.deepEqual(second.files.map((file) => file.path), ['a-sheet-1.xlsx', 'a-sheet-2.xlsx', 'z-notes.md']);
 });
+
+test('partial spreadsheet results must satisfy every term even when the first fills the page', async (t) => {
+  const { worksheetFixture, worksheetRows } = await import('../__tests__/spreadsheet-fixtures.ts');
+  const root = project(t, { 'large.xlsx': worksheetFixture('<sheetData>' + worksheetRows(15000, 2) + '</sheetData>') });
+  const result = await grepFolder('1 2 absent', root, { ...plain, maxElapsedMs: 60000 });
+  assert.deepEqual(result.files, []);
+  const found = await grepFolder('1 2', root, { ...plain, maxElapsedMs: 60000 });
+  assert.equal(found.files[0]?.totalMatches, 50);
+  assert.equal(found.truncated, true);
+});
+
+test('quoted phrases and ordinary terms match across sheets with and without a cached preview', async (t) => {
+  const { spreadsheetFixture } = await import('../__tests__/spreadsheet-fixtures.ts');
+  const root = project(t, { 'small.xlsx': spreadsheetFixture(), 'note.md': 'Second sheet\nStashBase' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const found = await grepFolder('"Second sheet" StashBase', root, plain);
+    assert.deepEqual(found.files.map(file => file.path).sort(), ['note.md', 'small.xlsx']);
+    assert.deepEqual((await grepFolder('"Second StashBase" sheet', root, plain)).files, []);
+  }
+});
+
+test('case-distinct terms remain separate in strict and smart case', async (t) => {
+  const root = project(t, { 'one.md': 'foo', 'both.md': 'foo\nFOO', 'upper.md': 'FOO' });
+  for (const caseStrict of [true, false]) {
+    for (const query of ['foo FOO', '"foo" "FOO"']) {
+      const found = await grepFolder(query, root, { ...plain, caseStrict });
+      assert.deepEqual(found.files.map(file => file.path).sort(), caseStrict ? ['both.md'] : ['both.md', 'upper.md']);
+    }
+  }
+});
+
+test('a full page of AND matches is truncated only when another range remains', async (t) => {
+  for (const count of [49, 50, 51]) {
+    const root = project(t, { 'dense.md': 'alpha\n'.repeat(count - 2) + 'beta\nbeta\n' });
+    const found = await grepFolder('alpha beta', root, plain);
+    assert.equal(found.files[0]?.totalMatches, Math.min(count, 50));
+    assert.equal(found.truncated, count > 50);
+    if (count > 50) assert.equal(found.diagnostics?.truncatedBy, 'max_matches');
+  }
+});

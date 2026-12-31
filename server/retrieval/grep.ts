@@ -140,9 +140,9 @@ function parseSearchQuery(raw: string): ParsedSearchQuery {
     if (quoted !== undefined) hasQuotes = true;
     const value = (quoted ?? bare ?? '').trim();
     if (!value) continue;
-    const key = value.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
+    // Uppercase tokens are case-sensitive even in smart-case mode.
+    if (!seen.has(value)) {
+      seen.add(value);
       terms.push(value);
     }
   }
@@ -283,7 +283,7 @@ function documentQueryMatches(
       }
       selected.push(range);
     }
-    if (selected.length >= limit) break;
+    if (selected.length >= limit && anyMore) break;
   }
   selected.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   return { ranges: selected, more: anyMore };
@@ -728,6 +728,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   const maxUncachedSpreadsheetBytes = options.maxUncachedSpreadsheetBytes ?? GREP_BUDGET.maxUncachedSpreadsheetBytes;
   const remainingElapsedMs = () => maxElapsedMs - (performance.now() - startedAt);
   const parsedQuery = parseSearchQuery(text);
+  const preferExact = !parsedQuery.hasQuotes || parsedQuery.terms.length === 1;
   const { list, fileMatches, unreadable, derivedFiles, unsupportedFiles } = await candidates(folderRoot, text, options);
   options.signal?.throwIfAborted();
   const files: KeywordHitFile[] = [];
@@ -806,9 +807,9 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
             cached.workbook,
             candidate.relative,
             parsedQuery.exactPhrase,
-            options,
+            { ...options, preferExact },
             perFileLimit,
-            parsedQuery.hasQuotes ? undefined : parsedQuery.terms,
+            parsedQuery.terms,
           );
         } else {
           if (
@@ -856,7 +857,8 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
                 ...options,
                 signal: parseSignal,
                 statKey,
-                terms: parsedQuery.hasQuotes ? undefined : parsedQuery.terms,
+                preferExact,
+                terms: parsedQuery.terms,
               },
               perFileLimit,
             );
@@ -897,7 +899,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
           truncatedBy ??= 'max_matches';
           break;
         }
-        const exactFound = literalMatches(entry.text, parsedQuery.exactPhrase, options, allowed + 1);
+        const exactFound = preferExact ? literalMatches(entry.text, parsedQuery.exactPhrase, options, allowed + 1) : [];
         let kept: Array<[number, number]>;
         if (exactFound.length > 0) {
           if (exactFound.length > allowed) {
