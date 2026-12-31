@@ -87,9 +87,6 @@ export interface ProjectSidebarProps {
   revealLabel: string;
 }
 
-/** Enough recent projects to switch between without the menu scrolling;
- *  the rest stay on the welcome screen. */
-const RECENT_LIMIT = 8;
 /** The menu hangs off the sidebar's header, so its rows keep the sidebar's
  *  8px inset and glyph gap, as the account menu at the column's foot does. */
 const MENU_ROW = 'gap-2 px-2';
@@ -152,16 +149,54 @@ export function ProjectSidebar({
 
   const { activeFolder, homeDirectory } = project.data;
   if (!activeFolder) return null;
-  // The same memory of places Welcome lists, without the scratch folders a
-  // smoke test or an import registers.
-  const recent = project.data.projects
-    .filter((member) => !isTemporaryFolderPath(member.path))
-    .slice(0, RECENT_LIMIT);
+  // The same full memory of places Welcome lists, without the scratch folders
+  // a smoke test or an import registers; the list scrolls above the pinned
+  // project actions when it outgrows the popup.
+  const recent = project.data.projects.filter((member) => !isTemporaryFolderPath(member.path));
   const names = recent.map((member) => folderName(member.path));
   const sharedNames = new Set(names.filter((name, index) => names.indexOf(name) !== index));
   const activeSync = projectSync?.get(activeFolder.path);
   const selectedSync = actionRoot ? projectSync?.get(actionRoot) : undefined;
   const actionsCount = (onNewFile ? 1 : 0) + (onNewFolder ? 1 : 0) + (onCollapseAll ? 1 : 0);
+  const projectActions = (
+    <>
+      {activeSync && (
+        <>
+          <ProjectSyncActions row={activeSync} />
+          <DropdownSeparator />
+        </>
+      )}
+      {projectPublish && (
+        <>
+          <MenuItem
+            className={MENU_ROW}
+            icon={Globe}
+            label={projectPublish.label}
+            {...(projectPublish.description ? { description: projectPublish.description } : {})}
+            onSelect={() => projectPublish.open('sidebar')}
+          />
+          <DropdownSeparator />
+        </>
+      )}
+      {/* The one row about this project rather than another: where its
+       *  folder sits on disk, which the name alone does not say. */}
+      <MenuItem
+        className={MENU_ROW}
+        icon={ExternalLink}
+        label={revealLabel}
+        onSelect={() => reveal.mutate(activeFolder.path)}
+      />
+      <DropdownSeparator />
+      <MenuItem
+        className={MENU_ROW}
+        icon={FolderOpen}
+        label="Open project…"
+        onSelect={entry.open}
+      />
+      <MenuItem className={MENU_ROW} icon={Plus} label="Create project…" onSelect={entry.create} />
+    </>
+  );
+  const hasScrollableProjects = !actionRoot && recent.length > 0;
 
   return (
     // No extra horizontal wrap: the group's own p-2 already gives the 8px
@@ -298,7 +333,14 @@ export function ProjectSidebar({
               />
             </DropdownTrigger>
           </ProjectSyncTooltip>
-          <DropdownContent align="start" className="w-72">
+          <DropdownContent
+            align="start"
+            className={cn(
+              'w-72',
+              hasScrollableProjects && 'max-h-[min(34rem,var(--available-height))]',
+            )}
+            {...(hasScrollableProjects ? { footer: projectActions } : {})}
+          >
             {actionRoot ? (
               <>
                 <MenuItem
@@ -313,160 +355,114 @@ export function ProjectSidebar({
                 <DropdownLabel className="break-all">{actionRoot}</DropdownLabel>
                 {selectedSync && <ProjectSyncActions row={selectedSync} />}
               </>
-            ) : (
-              <>
-                {recent.map((member) => {
-                  const row = projectSync?.get(member.path);
-                  return (
-                    <ProjectSyncTooltip
-                      key={member.path}
-                      root={member.path}
-                      row={row}
-                      side="right"
-                      suppressed={!menuOpen || actionControlRoot === member.path}
-                    >
-                      <MenuItem
-                        checked={member.path === activeFolder.path}
-                        className={cn(MENU_ROW, row && 'group/sync-menu')}
-                        {...(row && {
-                          'aria-keyshortcuts': row.status ? 'ArrowRight Shift+F10' : 'Shift+F10',
-                          onContextMenu: (event: MouseEvent) => {
+            ) : recent.length > 0 ? (
+              recent.map((member) => {
+                const row = projectSync?.get(member.path);
+                return (
+                  <ProjectSyncTooltip
+                    key={member.path}
+                    root={member.path}
+                    row={row}
+                    side="right"
+                    suppressed={!menuOpen || actionControlRoot === member.path}
+                  >
+                    <MenuItem
+                      checked={member.path === activeFolder.path}
+                      className={cn(MENU_ROW, row && 'group/sync-menu')}
+                      {...(row && {
+                        'aria-keyshortcuts': row.status ? 'ArrowRight Shift+F10' : 'Shift+F10',
+                        onContextMenu: (event: MouseEvent) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setActionControlRoot(null);
+                          setActionRoot(member.path);
+                        },
+                        onKeyDown: (event: KeyboardEvent) => {
+                          if (
+                            event.key === 'ContextMenu' ||
+                            (event.shiftKey && event.key === 'F10')
+                          ) {
                             event.preventDefault();
                             event.stopPropagation();
                             setActionControlRoot(null);
                             setActionRoot(member.path);
-                          },
-                          onKeyDown: (event: KeyboardEvent) => {
-                            if (
-                              event.key === 'ContextMenu' ||
-                              (event.shiftKey && event.key === 'F10')
-                            ) {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setActionControlRoot(null);
-                              setActionRoot(member.path);
-                            } else if (row.status && event.key === 'ArrowRight') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              closeMenu();
-                              row.open();
-                            }
-                          },
-                          trailingContent: (
-                            <span
-                              className="flex shrink-0 items-center gap-0.5"
-                              onPointerEnter={() => setActionControlRoot(member.path)}
-                              onPointerLeave={() => setActionControlRoot(null)}
-                              onFocusCapture={() => setActionControlRoot(member.path)}
-                              onBlurCapture={(event) => {
-                                if (!event.currentTarget.contains(event.relatedTarget))
-                                  setActionControlRoot(null);
+                          } else if (row.status && event.key === 'ArrowRight') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeMenu();
+                            row.open();
+                          }
+                        },
+                        trailingContent: (
+                          <span
+                            className="flex shrink-0 items-center gap-0.5"
+                            onPointerEnter={() => setActionControlRoot(member.path)}
+                            onPointerLeave={() => setActionControlRoot(null)}
+                            onFocusCapture={() => setActionControlRoot(member.path)}
+                            onBlurCapture={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget))
+                                setActionControlRoot(null);
+                            }}
+                          >
+                            {hasSyncAttention(row) && (
+                              <ProjectSyncIndicator
+                                row={row}
+                                root={member.path}
+                                side="right"
+                                onOpen={closeMenu}
+                                suppressed={!menuOpen}
+                              />
+                            )}
+                            <button
+                              type="button"
+                              aria-label={row.actionsLabel + ' · ' + folderName(member.path)}
+                              className={cn(
+                                'inline-grid size-5 shrink-0 cursor-pointer place-items-center text-muted-foreground opacity-0 group-focus-within/sync-menu:opacity-100 group-hover/sync-menu:opacity-100 pointer-coarse:opacity-100',
+                                FOCUS_RING,
+                                shape.item,
+                              )}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setActionControlRoot(null);
+                                setActionRoot(member.path);
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter' || event.key === ' ')
+                                  event.stopPropagation();
                               }}
                             >
-                              {hasSyncAttention(row) && (
-                                <ProjectSyncIndicator
-                                  row={row}
-                                  root={member.path}
-                                  side="right"
-                                  onOpen={closeMenu}
-                                  suppressed={!menuOpen}
-                                />
-                              )}
-                              <button
-                                type="button"
-                                aria-label={row.actionsLabel + ' · ' + folderName(member.path)}
-                                className={cn(
-                                  'inline-grid size-5 shrink-0 cursor-pointer place-items-center text-muted-foreground opacity-0 group-focus-within/sync-menu:opacity-100 group-hover/sync-menu:opacity-100 pointer-coarse:opacity-100',
-                                  FOCUS_RING,
-                                  shape.item,
-                                )}
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  setActionControlRoot(null);
-                                  setActionRoot(member.path);
-                                }}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter' || event.key === ' ')
-                                    event.stopPropagation();
-                                }}
-                              >
-                                <MoreHorizontal
-                                  aria-hidden
-                                  className="size-3.5"
-                                  strokeWidth={1.5}
-                                />
-                              </button>
-                            </span>
-                          ),
-                        })}
-                        // A choice that takes the reader elsewhere: the menu is done
-                        // either way, unlike a radio that stays to be changed again.
-                        closeOnClick
-                        // Distinct folders may share a name; only then does the
-                        // directory each sits in say which is which. The full path
-                        // is the row's title either way.
-                        {...(sharedNames.has(folderName(member.path)) && {
-                          description: displayFolderPath(
-                            parentFolderPath(member.path),
-                            homeDirectory,
-                          ),
-                        })}
-                        label={folderName(member.path)}
-                        // Another project opens in its own window, or focuses the
-                        // window already showing it; this one keeps its folder.
-                        onSelect={() => {
-                          if (member.path !== activeFolder.path) entry.select(member.path);
-                        }}
-                        title={row ? undefined : member.path}
-                      />
-                    </ProjectSyncTooltip>
-                  );
-                })}
-                {recent.length > 0 && <DropdownSeparator />}
-                {activeSync && (
-                  <>
-                    <ProjectSyncActions row={activeSync} />
-                    <DropdownSeparator />
-                  </>
-                )}
-                {projectPublish && (
-                  <>
-                    <MenuItem
-                      className={MENU_ROW}
-                      icon={Globe}
-                      label={projectPublish.label}
-                      {...(projectPublish.description
-                        ? { description: projectPublish.description }
-                        : {})}
-                      onSelect={() => projectPublish.open('sidebar')}
+                              <MoreHorizontal aria-hidden className="size-3.5" strokeWidth={1.5} />
+                            </button>
+                          </span>
+                        ),
+                      })}
+                      // A choice that takes the reader elsewhere: the menu is done
+                      // either way, unlike a radio that stays to be changed again.
+                      closeOnClick
+                      // Distinct folders may share a name; only then does the
+                      // directory each sits in say which is which. The full path
+                      // is the row's title either way.
+                      {...(sharedNames.has(folderName(member.path)) && {
+                        description: displayFolderPath(
+                          parentFolderPath(member.path),
+                          homeDirectory,
+                        ),
+                      })}
+                      label={folderName(member.path)}
+                      // Another project opens in its own window, or focuses the
+                      // window already showing it; this one keeps its folder.
+                      onSelect={() => {
+                        if (member.path !== activeFolder.path) entry.select(member.path);
+                      }}
+                      title={row ? undefined : member.path}
                     />
-                    <DropdownSeparator />
-                  </>
-                )}
-                {/* The one row about this project rather than another: where its
-                 *  folder sits on disk, which the name alone does not say. */}
-                <MenuItem
-                  className={MENU_ROW}
-                  icon={ExternalLink}
-                  label={revealLabel}
-                  onSelect={() => reveal.mutate(activeFolder.path)}
-                />
-                <DropdownSeparator />
-                <MenuItem
-                  className={MENU_ROW}
-                  icon={FolderOpen}
-                  label="Open project…"
-                  onSelect={entry.open}
-                />
-                <MenuItem
-                  className={MENU_ROW}
-                  icon={Plus}
-                  label="Create project…"
-                  onSelect={entry.create}
-                />
-              </>
+                  </ProjectSyncTooltip>
+                );
+              })
+            ) : (
+              projectActions
             )}
           </DropdownContent>
         </DropdownMenu>

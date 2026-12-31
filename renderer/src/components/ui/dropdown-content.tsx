@@ -232,7 +232,11 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                 }
                 {...list.surfaceProps}
                 {...(ariaLabel ? { 'aria-label': ariaLabel } : {})}
-                className={cn(popupClassName, 'gap-0.5 overflow-y-auto p-1', className)}
+                className={cn(
+                  popupClassName,
+                  'scroll-py-1 gap-0.5 overflow-y-auto overscroll-contain p-1',
+                  className,
+                )}
               >
                 {list.rows(children)}
               </Menu.Popup>
@@ -245,7 +249,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                 <div
                   ref={list.containerRef}
                   {...list.surfaceProps}
-                  className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1"
+                  className="scroll-fade relative flex min-h-0 scroll-py-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1 [--scroll-fade-size:1.5rem]"
                 >
                   {list.rows(children)}
                 </div>

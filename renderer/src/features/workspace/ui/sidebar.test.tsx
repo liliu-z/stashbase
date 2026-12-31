@@ -227,6 +227,42 @@ describe('project sidebar', () => {
     expect(entry.select).toHaveBeenCalledExactlyOnceWith('/project/notes');
   });
 
+  it('lists all recent projects in a scrollable region above pinned actions', async () => {
+    const manyProjects = [
+      researchMember,
+      ...Array.from({ length: 11 }, (_, index) => ({
+        openedAt: `2026-08-${String(29 - index).padStart(2, '0')}T12:00:00.000Z`,
+        path: `/project/folder-${index + 1}`,
+      })),
+    ];
+    const entry = projectEntry();
+    renderProject({
+      api: {
+        load: vi.fn(async () =>
+          projectRegistrySnapshot({
+            ...activeProject,
+            projects: manyProjects,
+          }),
+        ),
+      },
+      entry,
+    });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Switch project: Research' }));
+    const projectRows = await screen.findAllByRole('menuitemradio');
+    expect(projectRows).toHaveLength(12);
+
+    const lastProject = screen.getByRole('menuitemradio', { name: 'folder-11' });
+    const scrollRegion = lastProject.closest('.overflow-y-auto');
+    expect(scrollRegion).not.toBeNull();
+    const openAction = screen.getByRole('menuitem', { name: 'Open project…' });
+    expect(scrollRegion?.contains(openAction)).toBe(false);
+
+    await user.click(lastProject);
+    expect(entry.select).toHaveBeenCalledExactlyOnceWith('/project/folder-11');
+  });
+
   it('tells projects that share a name apart by their directory', async () => {
     const twin = { ...notesMember, path: '/archive/research' };
     renderProject({
