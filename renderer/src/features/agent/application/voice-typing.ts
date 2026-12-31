@@ -24,6 +24,7 @@ export const IDLE_VOICE_STATE: VoiceTypingState = {
 };
 interface Operation {
   id: string;
+  requested: boolean;
   requests: AbortController;
   captureAbort: AbortController;
   capture: SpeechCapture | null;
@@ -69,6 +70,7 @@ export function createVoiceTyping(options: {
   let active: Operation | null = null;
   let unsent = false;
   let unsentBaseline: string | null = null;
+  let releasing: Promise<void> | null = null;
   let cleanupId: string | null = null;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   const current = (operation: Operation) => active === operation && !options.signal.aborted;
@@ -96,10 +98,17 @@ export function createVoiceTyping(options: {
     }
   });
 
-  async function cleanup(id: string) {
+  function cleanup(id: string, stopped?: Promise<void>) {
+    if (releasing) return releasing;
     cleanupId = id;
-    await speech.cancel(id, AbortSignal.timeout(5000));
-    if (cleanupId === id) cleanupId = null;
+    releasing = (async () => {
+      await stopped;
+      await speech.cancel(id, AbortSignal.timeout(5000));
+      cleanupId = null;
+    })().finally(() => {
+      releasing = null;
+    });
+    return releasing;
   }
   function fail(operation: Operation, message: string, text = '') {
     if (!current(operation) || operation.applied) return;
@@ -264,20 +273,13 @@ export function createVoiceTyping(options: {
     hasRecording: () => active !== null,
     async start() {
       if (active || options.signal.aborted) return;
-      if (cleanupId) {
-        try {
-          await cleanup(cleanupId);
-        } catch (error) {
-          store.setState({ error: errorMessage(error) });
-          return;
-        }
-      }
       let settle!: () => void;
       const settled = new Promise<void>((resolve) => {
         settle = resolve;
       });
       const operation: Operation = {
         id: crypto.randomUUID(),
+        requested: false,
         requests: new AbortController(),
         captureAbort: new AbortController(),
         capture: null,
@@ -299,6 +301,11 @@ export function createVoiceTyping(options: {
       options.lock(true);
       store.setState({ phase: 'starting', error: null, seconds: 0, levels: [], completedText: '' });
       try {
+        // Reserve this start before waiting. Cancel/dispose can retire it while
+        // the previous server job is still shutting down.
+        if (cleanupId) await cleanup(cleanupId);
+        if (!current(operation)) return;
+        operation.requested = true;
         await speech.start(operation.id, options.conversation, options.folder, signal(operation));
         if (!current(operation)) return;
         poll(operation);
@@ -338,7 +345,7 @@ export function createVoiceTyping(options: {
       } catch (error) {
         if (!current(operation)) return;
         await runtime.cancel();
-        if (!options.signal.aborted) store.setState({ error: errorMessage(error) });
+        if (!active && !options.signal.aborted) store.setState({ error: errorMessage(error) });
       }
     },
     async stop(): Promise<void> {
@@ -375,14 +382,15 @@ export function createVoiceTyping(options: {
       operation.requests.abort();
       operation.captureAbort.abort();
       clearTimeout(operation.poll);
-      await operation.capture?.stop().catch(() => {});
+      const stopped = operation.capture?.stop().catch(() => {});
+      const released = operation.requested ? cleanup(operation.id, stopped) : undefined;
       operation.queue = [];
       operation.bytes = 0;
       operation.settle();
       options.lock(false);
       if (!options.signal.aborted)
         store.setState({ phase: 'idle', error: null, completedText: '', levels: [] });
-      await cleanup(operation.id).catch(() => {});
+      await released?.catch(() => {});
     },
   };
   options.signal.addEventListener(

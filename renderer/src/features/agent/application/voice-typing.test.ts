@@ -202,3 +202,36 @@ describe('conversation dictation', () => {
     }
   });
 });
+
+it.each(['restart', 'dispose', 'cancel'])(
+  'respects %s while a previous recording is being released',
+  async (action) => {
+    const fixture = speechFixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(fixture.speech.cancel).mockImplementation(() => blocked);
+    const runtime = session(fixture);
+    const voice = dictation(runtime);
+    await voice.start();
+    const cancelling = voice.cancel();
+    await waitFor(() => expect(fixture.speech.cancel).toHaveBeenCalledOnce());
+    const restarting = voice.start();
+    const extra =
+      action === 'restart'
+        ? voice.start()
+        : action === 'cancel'
+          ? voice.cancel()
+          : runtime.dispose();
+    release();
+    await Promise.all([cancelling, restarting, extra]);
+    expect(fixture.speech.start).toHaveBeenCalledTimes(action === 'restart' ? 2 : 1);
+    expect(fixture.speech.cancel).toHaveBeenCalledOnce();
+    expect(voice.hasRecording()).toBe(action === 'restart');
+    if (action === 'dispose') return; // Disposed sessions stop observing draft locks.
+    expect(runtime.store.getState().draftLocked).toBe(action === 'restart');
+    await voice.cancel();
+    expect(runtime.store.getState().draftLocked).toBe(false);
+  },
+);
