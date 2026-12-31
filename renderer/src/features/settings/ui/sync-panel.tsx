@@ -16,6 +16,7 @@ import { SyncRequestError } from '@/features/settings/application/sync-ports';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 import { SettingsGroup, SettingsList, SettingsPane, SettingsRow } from './rows';
+import type { CloudSyncActionInput } from './settings-types';
 import { ShareOwnerPanel } from './share-owner-panel';
 import { SyncAgentPanel } from './sync-agent-panel';
 import {
@@ -47,6 +48,7 @@ export function SyncPanel({
   initialMode,
   onManage,
   onUpgrade,
+  onRecordAction,
 }: {
   root: string;
   api: SyncSettingsPort;
@@ -57,6 +59,7 @@ export function SyncPanel({
   initialMode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh' | undefined;
   onManage: () => void;
   onUpgrade: () => void;
+  onRecordAction?: ((input: CloudSyncActionInput) => void) | undefined;
 }) {
   const [preview, setPreview] = useState<SyncPreview | null>(null);
   const [connectOnly, setConnectOnly] = useState(
@@ -254,6 +257,24 @@ export function SyncPanel({
         throw cause;
       }
     });
+  const triggerReason: CloudSyncActionInput['trigger_reason'] =
+    binding?.reason === 'quota' || Boolean(quota)
+      ? 'quota'
+      : binding?.retrieveOnly || binding?.reason === 'retrieve-only'
+        ? 'retrieve_only'
+        : binding?.reason === 'auth'
+          ? 'auth'
+          : binding?.status === 'needs-attention' || binding?.status === 'offline'
+            ? 'attention'
+            : 'normal';
+  const handleManage = () => {
+    onRecordAction?.({ action: 'manage_clicked', trigger_reason: triggerReason });
+    onManage();
+  };
+  const handleUpgrade = () => {
+    onRecordAction?.({ action: 'upgrade_clicked', trigger_reason: triggerReason });
+    onUpgrade();
+  };
   return (
     <SettingsPane
       title={t('Cloud Sync') + ' · ' + (root.split(/[\\/]/).at(-1) ?? root)}
@@ -268,7 +289,7 @@ export function SyncPanel({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={onManage}>
+        <Button variant="secondary" onClick={handleManage}>
           {t('Manage synced projects')}
         </Button>
       </div>
@@ -280,7 +301,10 @@ export function SyncPanel({
           api={api}
           busy={busy}
           detail={localWarning}
-          cancel={() => setBatchAction(undefined)}
+          cancel={() => {
+            onRecordAction?.({ action: 'transfer_review_cancelled' });
+            setBatchAction(undefined);
+          }}
           confirm={(transferReviewId, sharingFingerprint) => {
             const target = shareTarget;
             const action = batchAction;
@@ -317,6 +341,7 @@ export function SyncPanel({
             localCandidates={binding?.shareCandidates}
             reviewBlocked={busy || Boolean(batchAction)}
             updateNow={updateForShareReview}
+            onCancelReview={() => onRecordAction?.({ action: 'share_review_cancelled' })}
           />
         )}
       {quota && (
@@ -325,8 +350,8 @@ export function SyncPanel({
             <SyncQuotaRow
               exceeded={quota}
               projection={refused}
-              onManage={onManage}
-              onUpgrade={onUpgrade}
+              onManage={handleManage}
+              onUpgrade={handleUpgrade}
             />
           </SettingsList>
         </SettingsGroup>
@@ -391,8 +416,8 @@ export function SyncPanel({
                 <SyncQuotaRow
                   exceeded={binding.exceeded ?? (usage ? quotaOverage(usage, true) : undefined)}
                   projection={binding.projectedUsage}
-                  onManage={onManage}
-                  onUpgrade={onUpgrade}
+                  onManage={handleManage}
+                  onUpgrade={handleUpgrade}
                 />
               )}
               <SettingsRow
@@ -480,9 +505,12 @@ export function SyncPanel({
           sharePort={preview.sharingAvailable ? sharePort : undefined}
           accountGeneration={status.accountGeneration}
           onSubmit={submitPreview}
-          onCancel={() => setPreview(null)}
-          onManage={onManage}
-          onUpgrade={onUpgrade}
+          onCancel={() => {
+            onRecordAction?.({ action: 'setup_cancelled' });
+            setPreview(null);
+          }}
+          onManage={handleManage}
+          onUpgrade={handleUpgrade}
         />
       )}
       {binding && !binding.foreign && (
@@ -521,7 +549,7 @@ export function SyncPanel({
                   <Button
                     disabled={busy || !binding.project}
                     variant="secondary"
-                    onClick={onManage}
+                    onClick={handleManage}
                   >
                     {t('Manage')}
                   </Button>
@@ -575,6 +603,7 @@ export function SyncPanel({
             mutate={mutate}
             sharePort={sharePort}
             shareTarget={shareTarget}
+            onRecordAction={onRecordAction}
           />
         </>
       )}

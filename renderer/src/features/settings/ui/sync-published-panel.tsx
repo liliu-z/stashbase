@@ -12,6 +12,7 @@ import {
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 import { SettingsGroup, SettingsList, SettingsPane, SettingsRow } from './rows';
+import type { CloudSyncActionInput } from './settings-types';
 import { ShareUnpublishWarning } from './share-exposure-review';
 import { ShareOwnerPanel } from './share-owner-panel';
 import { syncReason, syncText as t } from './sync-copy';
@@ -25,6 +26,7 @@ export function SyncPublishedPanel({
   onBack,
   onOpenProject,
   onUpgrade,
+  onRecordAction,
   refresh,
 }: {
   api: SyncSettingsPort;
@@ -33,6 +35,7 @@ export function SyncPublishedPanel({
   onBack?: (() => void) | undefined;
   onOpenProject?: ((root: string, project?: string, mode?: 'share' | 'resume') => void) | undefined;
   onUpgrade: () => void;
+  onRecordAction?: ((input: CloudSyncActionInput) => void) | undefined;
   refresh: () => void;
 }) {
   const [shareProject, setShareProject] = useState<string>();
@@ -186,6 +189,7 @@ export function SyncPublishedPanel({
             variant="secondary"
             disabled={busy}
             onClick={() => {
+              if (review) onRecordAction?.({ action: 'unpublish_cancelled' });
               setReview(null);
               setConnecting(null);
               setShareProject(undefined);
@@ -240,6 +244,7 @@ export function SyncPublishedPanel({
               ? t('Check the connected folder for pending local edits.')
               : t('Other devices may have unsynced changes.')
           }
+          onCancelReview={() => onRecordAction?.({ action: 'share_review_cancelled' })}
         />
       )}
       {shareProject && (!selectedShare || published.isError) && (
@@ -470,6 +475,7 @@ export function SyncPublishedPanel({
                   variant="secondary"
                   disabled={busy}
                   onClick={() => {
+                    onRecordAction?.({ action: 'unpublish_cancelled' });
                     setReview(null);
                     setAcknowledge(false);
                   }}

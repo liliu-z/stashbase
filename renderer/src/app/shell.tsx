@@ -201,7 +201,12 @@ function WorkspaceWindow() {
   });
 
   const syncApi = dependencies.settings.registeredSyncApi;
-  const projectSync = useProjectSync(syncApi, chrome.settings, folderPath);
+  const projectSync = useProjectSync(
+    syncApi,
+    chrome.settings,
+    folderPath,
+    dependencies.recordUsage,
+  );
   const projectPublish = useProjectPublish(activeFolder, documents, chrome.settings);
 
   useAgentNotifications(runtime, dependencies.notifications, () => {

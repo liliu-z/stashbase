@@ -14,14 +14,28 @@ import {
   shareAvailability,
   type SyncSettingsPort,
 } from '@/features/settings/public';
-import type { ProjectSyncRows } from '@/features/workspace/public';
+import type { ProjectSyncRows, ProjectSyncSurface } from '@/features/workspace/public';
+import type { TelemetryEvent } from '@/protocols/http/telemetry';
 import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
+
+function syncTriggerReason(
+  binding: { status?: string | undefined; reason?: string | undefined } | null | undefined,
+  pendingPublication: unknown,
+): 'quota' | 'retrieve_only' | 'auth' | 'attention' | 'normal' {
+  if (binding?.reason === 'quota') return 'quota';
+  if (binding?.reason === 'retrieve-only') return 'retrieve_only';
+  if (binding?.reason === 'auth') return 'auth';
+  if (binding?.status === 'needs-attention' || binding?.status === 'offline' || pendingPublication)
+    return 'attention';
+  return 'normal';
+}
 
 export function useProjectSync(
   api: SyncSettingsPort | undefined,
   settings: SettingsCommand,
   activeRoot?: string | null,
+  recordUsage?: (event: TelemetryEvent) => void,
 ) {
   const { account } = useAccountView();
   const generation = account ? (account.generation ?? null) : undefined;
@@ -86,8 +100,18 @@ export function useProjectSync(
       const binding = project.binding;
       const key = project.scope;
       const pending = inFlight.current.has(project.root);
-      const open = (mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh') => {
-        if (current.current === generation)
+      const open = (
+        mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh',
+        surface: ProjectSyncSurface = 'sidebar',
+      ) => {
+        if (current.current === generation) {
+          recordUsage?.({
+            event: 'cloud_sync_action',
+            surface,
+            action: 'panel_opened',
+            ...(mode ? { initial_mode: mode } : {}),
+            trigger_reason: syncTriggerReason(binding, project.pendingPublication),
+          });
           settings.openProjectSync?.({
             root: project.root,
             accountGeneration: generation,
@@ -96,6 +120,7 @@ export function useProjectSync(
               ? { project: binding.project }
               : {}),
           });
+        }
       };
       const run = (action: 'resume' | 'pause' | 'refresh') => {
         if (current.current !== generation || inFlight.current.has(project.root)) return;

@@ -40,6 +40,7 @@ export function ShareOwnerPanel({
   updateNow,
   reviewBlocked = false,
   showTransfer = true,
+  onCancelReview,
 }: {
   port: SharePort;
   target: ShareTarget;
@@ -49,6 +50,7 @@ export function ShareOwnerPanel({
   updateNow?: (() => Promise<boolean>) | undefined;
   reviewBlocked?: boolean | undefined;
   showTransfer?: boolean | undefined;
+  onCancelReview?: (() => void) | undefined;
 }) {
   const [review, setReview] = useState<ShareReview>();
   const [reviewedName, setReviewedName] = useState<string>();
@@ -550,7 +552,10 @@ export function ShareOwnerPanel({
             onCloseOriginal={() => setOriginal(undefined)}
             onFirstPage={() => void run((guard) => loadReview(mode, guard, requestedScope))}
             onNextPage={nextPage}
-            onCancel={clearReview}
+            onCancel={() => {
+              onCancelReview?.();
+              clearReview();
+            }}
             onConfirm={create}
           />
         )}

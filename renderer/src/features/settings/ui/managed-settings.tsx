@@ -113,7 +113,11 @@ export default function ManagedSettings({
                     setManageTarget(undefined);
                     sync.onOpenProject?.(root, project, mode);
                   }}
-                  onUpgrade={() => onSectionChange('account')}
+                  onUpgrade={() => {
+                    sync.onRecordAction?.({ action: 'upgrade_clicked', trigger_reason: 'normal' });
+                    onSectionChange('account');
+                  }}
+                  onRecordAction={sync.onRecordAction}
                   refresh={refresh}
                 />
               ) : currentSync?.available && sync.root && !mismatchedProject ? (
@@ -127,6 +131,7 @@ export default function ManagedSettings({
                   initialMode={sync.initialMode}
                   onManage={() => setManageTarget(syncTarget)}
                   onUpgrade={() => onSectionChange('account')}
+                  onRecordAction={sync.onRecordAction}
                   refresh={refresh}
                 />
               ) : (

@@ -113,6 +113,12 @@ export function WorkspaceDialogs({
                 accountScoped: true,
                 explicit: Boolean(explicit),
                 targetGeneration: explicit?.accountGeneration,
+                onRecordAction: (input) =>
+                  dependencies.recordUsage({
+                    event: 'cloud_sync_action',
+                    surface: 'settings',
+                    ...input,
+                  }),
                 ...(isCurrent ? { onAgentReference: onCloudAgentReference } : {}),
               }
             : undefined
@@ -156,7 +162,17 @@ export function WorkspaceDialogs({
         mcpAccessApi={dependencies.settings.mcpAccessApi}
         onClose={settings.close}
         onOpenExternal={(href) => void dependencies.documents.openExternal(href)}
-        onSectionChange={settings.onSectionChange}
+        onSectionChange={(next) => {
+          if (next === 'sync' && settings.section !== 'sync') {
+            dependencies.recordUsage({
+              event: 'cloud_sync_action',
+              surface: 'settings',
+              action: 'panel_opened',
+              trigger_reason: 'normal',
+            });
+          }
+          settings.onSectionChange(next);
+        }}
         open={settings.open}
         revisionPreview={revisionPreview}
         section={settings.section}

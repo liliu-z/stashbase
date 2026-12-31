@@ -7,7 +7,9 @@ import { filesystemPath } from "../filesystem-path.ts";
 import { syncNativeRequest } from "../hosted-auth-transport.ts";
 import { LocalSyncStore, RETRIEVE_ONLY, contentDigest, type Binding, type PublicationIntent } from "./store.ts";
 import { LocalSyncCoordinator } from "./coordinator.ts";
-import { SyncLoop, type DeleteReview, type SyncOutcome } from "./loop.ts";
+import { SyncLoop, type DeleteReview, type SyncCycleMetrics, type SyncOutcome } from "./loop.ts";
+import { telemetry } from "../telemetry.ts";
+import { cloudSyncHealthReasonSchema, type TelemetryEvent } from "../../shared/protocols/http/telemetry.ts";
 import { HostedSyncTransport, type HistoryVersion, type HostedProject, type HostedUsage } from "./transport.ts";
 import {
   identifyRootAsync,
@@ -91,6 +93,31 @@ type FirstTransfer = {
   files: Map<string, number>;
   bytesTransferred: number;
 };
+type TransferBurst = {
+  generation: number;
+  startedAt: number;
+  phase: SyncCycleMetrics["phase"];
+  uploadedFiles: number;
+  downloadedFiles: number;
+  deletedFiles: number;
+  uploadedBytes: number;
+  downloadedBytes: number;
+  conflictCopies: number;
+  skippedFiles: number;
+  passes: number;
+  capture: (event: TelemetryEvent) => void;
+};
+type HealthSnapshot = {
+  generation: number;
+  status: "synced" | "offline" | "paused" | "needs-attention";
+  reason?: string;
+  exceededKey?: string;
+  degradedSince?: number;
+};
+const isDegradedSyncHealth = (
+  status: HealthSnapshot["status"],
+  reason?: string,
+): boolean => status === "needs-attention" || status === "offline" || (status === "paused" && Boolean(reason));
 type Options = {
   enabled: boolean;
   sharingEnabled?: boolean;
@@ -103,6 +130,7 @@ type Options = {
   native?: (input: unknown, signal?: AbortSignal) => Promise<boolean>;
   automatic?: boolean;
   listenEvents?: boolean;
+  recordTelemetry?: (event: TelemetryEvent) => void;
 };
 export class FileSyncService {
   private store?: LocalSyncStore;
@@ -117,6 +145,14 @@ export class FileSyncService {
     SyncOutcome & { generation: number; checkedAt?: string }
   >();
   private readonly firstTransfers = new Map<string, FirstTransfer>();
+  private readonly activeTransfers = new Map<string, TransferBurst>();
+  private readonly lastCycleMetrics = new Map<string, { generation: number; metrics: SyncCycleMetrics }>();
+  private readonly healthStates = new Map<string, HealthSnapshot>();
+  private telemetryCapture(): (event: TelemetryEvent) => void {
+    if (this.options.recordTelemetry) return this.options.recordTelemetry;
+    const scoped = telemetry.scoped();
+    return (event) => { scoped(event); };
+  }
   private beginFirstTransfer(binding: Binding, count: number, bytes: number) {
     this.firstTransfers.set(binding.id, {
       generation: binding.generation,
@@ -244,8 +280,17 @@ export class FileSyncService {
         },
         retire: (id) => {
           this.loop?.cancel(id);
-          if (id) this.firstTransfers.delete(id);
-          else this.firstTransfers.clear();
+          if (id) {
+            this.firstTransfers.delete(id);
+            this.activeTransfers.delete(id);
+            this.lastCycleMetrics.delete(id);
+            this.healthStates.delete(id);
+          } else {
+            this.firstTransfers.clear();
+            this.activeTransfers.clear();
+            this.lastCycleMetrics.clear();
+            this.healthStates.clear();
+          }
           this.approvals.clear();
           this.previews.clear();
           this.retirementReviews.clear();
@@ -280,6 +325,9 @@ export class FileSyncService {
               transfer.bytesTransferred += row.size;
             }
           }
+        },
+        onCycleMetrics: (scope, _outcome, metrics) => {
+          this.lastCycleMetrics.set(scope.id, { generation: scope.generation, metrics });
         },
         isDirty: check,
         hasDirtyEditors: (binding) => check(binding, null),
@@ -331,37 +379,182 @@ export class FileSyncService {
   }
   private async run(binding: Binding) {
     const prior = this.states.get(binding.id);
+    const existingBurst = this.activeTransfers.get(binding.id);
+    const isInitial =
+      this.firstTransfers.get(binding.id)?.generation === binding.generation ||
+      binding.syncEpoch === null ||
+      binding.bootstrapPending;
+    const burst: TransferBurst =
+      existingBurst && existingBurst.generation === binding.generation
+        ? existingBurst
+        : {
+            generation: binding.generation,
+            startedAt: performance.now(),
+            phase: isInitial ? "initial" : "delta",
+            uploadedFiles: 0,
+            downloadedFiles: 0,
+            deletedFiles: 0,
+            uploadedBytes: 0,
+            downloadedBytes: 0,
+            conflictCopies: 0,
+            skippedFiles: 0,
+            passes: 0,
+            capture: this.telemetryCapture(),
+          };
+    this.activeTransfers.set(binding.id, burst);
     this.states.set(binding.id, {
       status: "syncing",
       generation: binding.generation,
       ...(prior?.checkedAt ? { checkedAt: prior.checkedAt } : {}),
     });
-    const result = await this.loop!.run(binding);
+    this.lastCycleMetrics.delete(binding.id);
+    const outcome = await this.loop!.run(binding);
+    const recorded = this.lastCycleMetrics.get(binding.id);
+    this.lastCycleMetrics.delete(binding.id);
+    const metrics = recorded?.generation === binding.generation ? recorded.metrics : undefined;
+    if (metrics) {
+      if (metrics.phase === "reset_bootstrap") burst.phase = "reset_bootstrap";
+      burst.uploadedFiles += metrics.uploadedFiles;
+      burst.downloadedFiles += metrics.downloadedFiles;
+      burst.deletedFiles += metrics.deletedFiles;
+      burst.uploadedBytes += metrics.uploadedBytes;
+      burst.downloadedBytes += metrics.downloadedBytes;
+      burst.conflictCopies += metrics.conflictCopies;
+      burst.skippedFiles = metrics.skippedFiles;
+      burst.passes += metrics.passes;
+    }
     const fresh = this.store!.bindings().find((row) => row.id === binding.id);
-    if (
+    const stillActive = Boolean(
       fresh &&
       fresh.account === this.session()?.userId &&
       fresh.mode === "active" &&
-      (fresh.generation === binding.generation || result.status !== "paused")
-    ) {
+      (fresh.generation === binding.generation || outcome.status !== "paused"),
+    );
+    if (stillActive && fresh) {
       this.states.set(binding.id, {
-        ...result,
+        ...outcome,
         generation: fresh.generation,
-        ...(result.status === "synced"
+        ...(outcome.status === "synced"
           ? { checkedAt: new Date().toISOString() }
           : prior?.checkedAt
             ? { checkedAt: prior.checkedAt }
             : {}),
       });
-      if (result.status !== "needs-attention" || result.reason !== "bulk-delete")
+      if (outcome.status !== "needs-attention" || outcome.reason !== "bulk-delete")
         this.approvals.delete(binding.id);
       if (
-        result.status === "synced" ||
+        outcome.status === "synced" ||
         this.firstTransfers.get(binding.id)?.generation !== fresh.generation
       )
         this.firstTransfers.delete(binding.id);
     }
-    return result;
+    if (outcome.status !== "syncing") {
+      if (this.activeTransfers.get(binding.id) === burst) this.activeTransfers.delete(binding.id);
+      if (!this.closing && stillActive && fresh) {
+        const hadWork =
+          burst.uploadedFiles > 0 ||
+          burst.downloadedFiles > 0 ||
+          burst.deletedFiles > 0 ||
+          burst.conflictCopies > 0;
+        const userAbortedPause = outcome.status === "paused" && !outcome.reason;
+        if (!userAbortedPause && (burst.phase !== "delta" || hadWork)) {
+          burst.capture({
+            event: "cloud_sync_transfer",
+            phase: burst.phase,
+            outcome: outcome.status === "needs-attention" ? "needs_attention" : outcome.status,
+            ...(outcome.status !== "synced" && outcome.reason
+              ? { reason: cloudSyncHealthReasonSchema.parse(outcome.reason) }
+              : {}),
+            elapsed_ms: Math.max(0, Math.round(performance.now() - burst.startedAt)),
+            uploaded_files: burst.uploadedFiles,
+            downloaded_files: burst.downloadedFiles,
+            deleted_files: burst.deletedFiles,
+            uploaded_bytes: burst.uploadedBytes,
+            downloaded_bytes: burst.downloadedBytes,
+            conflict_copies: burst.conflictCopies,
+            skipped_files: burst.skippedFiles,
+            passes: Math.max(1, burst.passes),
+          });
+        }
+        if (!userAbortedPause) {
+          this.recordHealthTransition(fresh, outcome, burst.phase === "initial", burst.capture);
+        }
+      }
+    }
+    return outcome;
+  }
+  private recordHealthTransition(
+    binding: Binding,
+    outcome: Omit<SyncOutcome, "metrics">,
+    wasInitial: boolean,
+    capture: (event: TelemetryEvent) => void,
+  ): void {
+    if (outcome.status === "syncing") return;
+    const prevRaw = this.healthStates.get(binding.id);
+    const prev = prevRaw?.generation === binding.generation ? prevRaw : undefined;
+    const prevDegraded = prev ? isDegradedSyncHealth(prev.status, prev.reason) : false;
+    const nextDegraded = isDegradedSyncHealth(outcome.status, outcome.reason);
+    const nextExceeded = outcome.exceeded?.length ? ([...outcome.exceeded].sort() as QuotaDimension[]) : undefined;
+    const nextExceededKey = nextExceeded?.join(",");
+    if (!prevDegraded && nextDegraded) {
+      capture({
+        event: "cloud_sync_health_changed",
+        transition: "entered_degraded",
+        from_status: prev?.status ?? (wasInitial ? "syncing" : "synced"),
+        to_status: outcome.status,
+        ...(outcome.reason ? { reason: cloudSyncHealthReasonSchema.parse(outcome.reason) } : {}),
+        ...(nextExceeded ? { exceeded: nextExceeded } : {}),
+      });
+      this.healthStates.set(binding.id, {
+        generation: binding.generation,
+        status: outcome.status,
+        ...(outcome.reason ? { reason: outcome.reason } : {}),
+        ...(nextExceededKey ? { exceededKey: nextExceededKey } : {}),
+        degradedSince: performance.now(),
+      });
+      return;
+    }
+    if (prevDegraded && nextDegraded && prev) {
+      if (
+        prev.status !== outcome.status ||
+        prev.reason !== outcome.reason ||
+        prev.exceededKey !== nextExceededKey
+      ) {
+        capture({
+          event: "cloud_sync_health_changed",
+          transition: "reason_changed",
+          from_status: prev.status,
+          to_status: outcome.status,
+          ...(outcome.reason ? { reason: cloudSyncHealthReasonSchema.parse(outcome.reason) } : {}),
+          ...(nextExceeded ? { exceeded: nextExceeded } : {}),
+        });
+        this.healthStates.set(binding.id, {
+          generation: binding.generation,
+          status: outcome.status,
+          ...(outcome.reason ? { reason: outcome.reason } : {}),
+          ...(nextExceededKey ? { exceededKey: nextExceededKey } : {}),
+          degradedSince: prev.degradedSince ?? performance.now(),
+        });
+      }
+      return;
+    }
+    if (prevDegraded && outcome.status === "synced" && prev) {
+      capture({
+        event: "cloud_sync_health_changed",
+        transition: "recovered",
+        from_status: prev.status,
+        to_status: "synced",
+        ...(prev.reason ? { reason: cloudSyncHealthReasonSchema.parse(prev.reason) } : {}),
+        ...(prev.degradedSince !== undefined
+          ? { degraded_duration_ms: Math.max(0, Math.round(performance.now() - prev.degradedSince)) }
+          : {}),
+      });
+      this.healthStates.set(binding.id, { generation: binding.generation, status: "synced" });
+      return;
+    }
+    if (outcome.status === "synced") {
+      this.healthStates.set(binding.id, { generation: binding.generation, status: "synced" });
+    }
   }
   private scopeFor(root: string, epoch: string, binding?: Binding) {
     const project = createHash("sha256").update(filesystemPath.absolute(root)).digest("hex");
@@ -957,11 +1150,14 @@ export class FileSyncService {
       if (binding.mode === "active") this.store.pause(binding);
       this.loop!.cancel(binding.id);
       this.firstTransfers.delete(binding.id);
+      this.activeTransfers.delete(binding.id);
+      this.lastCycleMetrics.delete(binding.id);
       this.approvals.delete(binding.id);
       if (action === "disconnect") {
         const fresh = this.binding(root)!;
         this.store.disconnect(fresh);
         this.states.delete(binding.id);
+        this.healthStates.delete(binding.id);
       }
     } else if (action === "resume") {
       this.store.resume(binding, this.owner());

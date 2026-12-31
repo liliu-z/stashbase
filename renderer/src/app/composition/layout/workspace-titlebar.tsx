@@ -236,7 +236,7 @@ export function WorkspaceTitlebar({
       </div>
       {hasActiveFolder && (!chatHasCard || projectPublish || projectShare) ? (
         <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">
-          {projectShare && <ProjectShareIndicator row={projectShare} />}
+          {projectShare && <ProjectShareIndicator row={projectShare} surface="titlebar" />}
           {projectPublish && (
             <Tooltip content={projectPublish.tooltip} side="bottom">
               <Button

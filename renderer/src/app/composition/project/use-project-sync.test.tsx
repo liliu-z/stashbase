@@ -23,6 +23,7 @@ function mount(sharing = false) {
   const summaries = vi.fn<NonNullable<SyncSettingsPort['summaries']>>();
   const mutate = vi.fn<SyncSettingsPort['mutate']>().mockResolvedValue(undefined);
   const status = vi.fn<SyncSettingsPort['status']>();
+  const recordUsage = vi.fn();
   const ownerStatus = vi.fn<NonNullable<SyncSettingsPort['share']>['status']>().mockResolvedValue({
     available: true,
     account: 'owner@example.invalid',
@@ -96,9 +97,12 @@ function mount(sharing = false) {
       </AccountQuery>
     );
   }
-  const view = renderHook(() => useProjectSync(api, settings, sharing ? other : undefined), {
-    wrapper: Wrapper,
-  });
+  const view = renderHook(
+    () => useProjectSync(api, settings, sharing ? other : undefined, recordUsage),
+    {
+      wrapper: Wrapper,
+    },
+  );
   return {
     ...view,
     client,
@@ -107,6 +111,7 @@ function mount(sharing = false) {
     ownerStatus,
     mutate,
     openProjectSync,
+    recordUsage,
     state,
     root,
     other,
@@ -305,4 +310,25 @@ it('keeps a later failed status ahead of an earlier summary with the same succes
   const later = { ...earlier, stale: true, observedAt: '2026-12-26T10:00:01Z' };
   expect(latestShareEvidence(later, earlier)).toBe(later);
   expect(latestShareEvidence(earlier, later)).toBe(later);
+});
+
+it('records cloud_sync_action panel_opened telemetry with surface, mode, and trigger reason', async () => {
+  const { result, recordUsage, root, other } = mount(true);
+  await waitFor(() => expect(result.current.rows?.size).toBe(3));
+  result.current.rows?.get(root)?.open('publish', 'recent_projects');
+  result.current.rows?.get(other)?.open('share', 'titlebar');
+  expect(recordUsage).toHaveBeenNthCalledWith(1, {
+    event: 'cloud_sync_action',
+    surface: 'recent_projects',
+    action: 'panel_opened',
+    initial_mode: 'publish',
+    trigger_reason: 'normal',
+  });
+  expect(recordUsage).toHaveBeenNthCalledWith(2, {
+    event: 'cloud_sync_action',
+    surface: 'titlebar',
+    action: 'panel_opened',
+    initial_mode: 'share',
+    trigger_reason: 'normal',
+  });
 });

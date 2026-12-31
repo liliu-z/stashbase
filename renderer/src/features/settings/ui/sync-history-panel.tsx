@@ -10,6 +10,7 @@ import type {
 } from '@/features/settings/application/sync-ports';
 
 import { SettingsGroup, SettingsList, SettingsRow } from './rows';
+import type { CloudSyncActionInput } from './settings-types';
 import { ShareExposureReview } from './share-exposure-review';
 import { syncText as t } from './sync-copy';
 import { RestoreConfirmation } from './sync-restore-confirmation';
@@ -26,6 +27,7 @@ export function SyncHistoryPanel({
   mutate,
   sharePort,
   shareTarget,
+  onRecordAction,
 }: {
   api: SyncSettingsPort;
   root: string;
@@ -36,6 +38,7 @@ export function SyncHistoryPanel({
   mutate: (action: SyncAction, signal: AbortSignal) => Promise<void>;
   sharePort?: SharePort | undefined;
   shareTarget?: ShareTarget | undefined;
+  onRecordAction?: ((input: CloudSyncActionInput) => void) | undefined;
 }) {
   const [history, setHistory] = useState<SyncHistory | null>(null);
   const [historyPath, setHistoryPath] = useState('');
@@ -49,7 +52,8 @@ export function SyncHistoryPanel({
     relative: string | null,
     cursor: string | null = null,
     expectedVersion?: string,
-  ) =>
+  ) => {
+    if (cursor === null && !history) onRecordAction?.({ action: 'history_opened' });
     void perform(async (signal) => {
       const page = await api.history(
         root,
@@ -67,6 +71,7 @@ export function SyncHistoryPanel({
       setRestore(null);
       setReviewRestore(null);
     });
+  };
   const restoreVersion = (selection: Restore, copy: boolean, sharingFingerprint?: string) =>
     void perform(async (signal) => {
       try {
@@ -202,7 +207,10 @@ export function SyncHistoryPanel({
                   <RestoreConfirmation
                     selection={reviewRestore}
                     busy={busy || checking}
-                    onCancel={() => setReviewRestore(null)}
+                    onCancel={() => {
+                      onRecordAction?.({ action: 'restore_cancelled' });
+                      setReviewRestore(null);
+                    }}
                     onRestore={(copy) =>
                       verify((sharingFingerprint) =>
                         restoreVersion(reviewRestore, copy, sharingFingerprint),
@@ -216,7 +224,10 @@ export function SyncHistoryPanel({
             <RestoreConfirmation
               selection={reviewRestore}
               busy={busy}
-              onCancel={() => setReviewRestore(null)}
+              onCancel={() => {
+                onRecordAction?.({ action: 'restore_cancelled' });
+                setReviewRestore(null);
+              }}
               onRestore={(copy) => restoreVersion(reviewRestore, copy)}
             />
           ))}

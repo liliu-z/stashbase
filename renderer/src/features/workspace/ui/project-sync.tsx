@@ -16,7 +16,10 @@ import type { ReactElement } from 'react';
 
 import { MenuItem } from '@/components/ui/menu-item';
 import { Tooltip } from '@/components/ui/tooltip';
-import type { ProjectSyncRow } from '@/features/workspace/application/project-sync';
+import type {
+  ProjectSyncRow,
+  ProjectSyncSurface,
+} from '@/features/workspace/application/project-sync';
 import { folderName } from '@/features/workspace/domain/project';
 import { FOCUS_RING } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
@@ -123,6 +126,7 @@ export function ProjectSyncIndicator({
   disabled,
   onOpen,
   side,
+  surface = 'sidebar',
   suppressed,
 }: {
   row: ProjectSyncRow;
@@ -131,6 +135,7 @@ export function ProjectSyncIndicator({
   disabled?: boolean;
   onOpen?: () => void;
   side?: 'top' | 'bottom' | 'right' | undefined;
+  surface?: ProjectSyncSurface | undefined;
   suppressed?: boolean | undefined;
 }) {
   const shape = useShape();
@@ -158,7 +163,7 @@ export function ProjectSyncIndicator({
           event.stopPropagation();
           event.preventDefault();
           onOpen?.();
-          row.open();
+          row.open(undefined, surface);
         }}
         onPointerDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -172,7 +177,13 @@ export function ProjectSyncIndicator({
   );
 }
 
-export function ProjectShareIndicator({ row }: { row: ProjectSyncRow }) {
+export function ProjectShareIndicator({
+  row,
+  surface = 'sidebar',
+}: {
+  row: ProjectSyncRow;
+  surface?: ProjectSyncSurface | undefined;
+}) {
   if (!row.shareDescription) return null;
   return (
     <Tooltip content={row.shareDescription} side="bottom" nonInteractive>
@@ -180,7 +191,7 @@ export function ProjectShareIndicator({ row }: { row: ProjectSyncRow }) {
         type="button"
         aria-label={row.shareDescription}
         className="focus-visible:ring-ring inline-grid size-6 shrink-0 cursor-pointer place-items-center text-muted-foreground outline-none hover:bg-hover focus-visible:ring-1"
-        onClick={() => row.open('share')}
+        onClick={() => row.open('share', surface)}
       >
         <Link aria-hidden className="size-3.5" strokeWidth={1.5} />
       </button>
@@ -188,21 +199,35 @@ export function ProjectShareIndicator({ row }: { row: ProjectSyncRow }) {
   );
 }
 
-export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
+export function ProjectSyncActions({
+  row,
+  surface = 'sidebar',
+}: {
+  row: ProjectSyncRow;
+  surface?: ProjectSyncSurface | undefined;
+}) {
   return (
     <>
       {row.enableLabel && (
-        <MenuItem icon={Cloud} label={row.enableLabel} onSelect={() => row.open('publish')} />
+        <MenuItem
+          icon={Cloud}
+          label={row.enableLabel}
+          onSelect={() => row.open('publish', surface)}
+        />
       )}
       {row.connectLabel && (
-        <MenuItem icon={Link} label={row.connectLabel} onSelect={() => row.open('connect')} />
+        <MenuItem
+          icon={Link}
+          label={row.connectLabel}
+          onSelect={() => row.open('connect', surface)}
+        />
       )}
       {row.shareLabel && (
         <MenuItem
           icon={Link}
           label={row.shareLabel}
           {...(row.shareDescription ? { description: row.shareDescription } : {})}
-          onSelect={() => row.open('share')}
+          onSelect={() => row.open('share', surface)}
         />
       )}
       {row.refresh && (
@@ -225,7 +250,7 @@ export function ProjectSyncActions({ row }: { row: ProjectSyncRow }) {
         icon={Cloud}
         label={row.settingsLabel}
         {...(row.manageLabel ? { description: row.manageLabel } : {})}
-        onSelect={row.open}
+        onSelect={() => row.open(undefined, surface)}
       />
     </>
   );

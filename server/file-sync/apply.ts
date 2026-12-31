@@ -39,6 +39,8 @@ interface Landing {
 export interface ApplyOptions {
   deferTrash?: boolean;
   beforeTrash?: () => Promise<void>;
+  onConflict?: () => void;
+  onDeleted?: () => void;
 }
 const same = (file: StableFile | null, digest: string | null) => (file?.digest ?? null) === digest;
 function conflictName(nativePath: string, device: string, date: Date, number: number): string {
@@ -605,6 +607,8 @@ export class SyncApply {
         supersedes,
       );
       await this.finishIntent(scope, intent, signal, options.beforeTrash);
+      if (conflict) options.onConflict?.();
+      if (row.sha256 === null) options.onDeleted?.();
       return "applied";
     });
   }

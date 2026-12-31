@@ -138,6 +138,7 @@ function RecentRow({
           disabled={disabled}
           row={sync}
           root={member.path}
+          surface="recent_projects"
           suppressed={menu.open}
           className="z-10 col-start-2 row-start-1 self-center"
         />
@@ -180,7 +181,7 @@ function RecentRow({
         >
           {sync && (
             <>
-              <ProjectSyncActions row={sync} />
+              <ProjectSyncActions row={sync} surface="recent_projects" />
               <DropdownSeparator />
             </>
           )}

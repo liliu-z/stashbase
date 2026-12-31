@@ -1477,3 +1477,195 @@ test('negotiated media reviews bind each page and replacement to one approved sc
   await execute({ action: 'stop', generation });
   assert.equal((await state()).status?.grant, 'private');
 });
+
+test('Cloud Sync routes and background sync record operation, share, transfer, and deduplicated health telemetry without idle noise', async (t) => {
+  const { telemetryEventSchema } = await import('../../shared/protocols/http/telemetry.ts');
+  type TelemetryEvent = import('../../shared/protocols/http/telemetry.ts').TelemetryEvent;
+
+  const cloudId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const cloudEpoch = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const link = 'https://stashbase.ai/share/#telemetry-link-token';
+  let offline = false;
+  let headSeq = '0';
+  let generation = '1';
+  let shareGrant: 'private' | 'active' = 'private';
+  const events: TelemetryEvent[] = [];
+  const uploads = new Map<string, Uint8Array>();
+
+  const fixture = serviceFixture(t, async (request, init) => {
+    const url = new URL(request);
+    if (url.pathname === '/v1/sync/usage') {
+      return Response.json({ usedBytes: '0', limitBytes: '100000', projectCount: 0, projectLimit: 5, fileCount: 0, fileLimit: 100 });
+    }
+    if (url.pathname === '/v1/sync/projects' && (!init?.method || init.method === 'GET')) {
+      return Response.json({ projects: [] });
+    }
+    if (url.pathname === '/v1/sync/projects' && init?.method === 'POST') {
+      return Response.json({
+        project: {
+          id: cloudId, name: 'Notes', headSeq: '0', syncEpoch: cloudEpoch,
+          storageBytes: '0', updatedAt: '2026-01-01T00:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      });
+    }
+    if (url.pathname === `/v1/sync/projects/${cloudId}/changes`) {
+      if (offline) return Response.json({ code: 'service_unavailable' }, { status: 503 });
+      return Response.json({ syncEpoch: cloudEpoch, headSeq, through: headSeq, nextSeq: headSeq, hasMore: false, rows: [] });
+    }
+    if (url.pathname === `/v1/sync/projects/${cloudId}/uploads`) {
+      uploads.set('u-1', new Uint8Array());
+      return Response.json({
+        uploadId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        reused: true,
+        expiresAt: '2026-01-01T01:00:00.000Z',
+      });
+    }
+    if (url.pathname === `/v1/sync/projects/${cloudId}/commit`) {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      headSeq = String(BigInt(headSeq) + 1n);
+      return Response.json({
+        headSeq,
+        results: (body.mutations as { path: string }[]).map((m) => ({ path: m.path, version: headSeq })),
+      });
+    }
+    const shareBase = `/v1/shares/projects/${cloudId}`;
+    if (url.pathname === shareBase) {
+      return Response.json({
+        generation, grant: shareGrant, scopeVersion: shareGrant === 'active' ? 1 : null,
+        allowedScopes: [1, 2], availability: 'available',
+        actions: { enable: shareGrant === 'private', replace: shareGrant === 'active', copy: shareGrant === 'active', stop: shareGrant === 'active' },
+        usage: { used: '0', reserved: '0', limit: '100000', resetAt: '2026-02-01T00:00:00.000Z' },
+        changedAt: '2026-01-01T00:00:00.000Z',
+      });
+    }
+    if (url.pathname === `${shareBase}/review`) {
+      return Response.json({
+        name: 'Notes', generation, syncEpoch: cloudEpoch, headSeq: headSeq === '0' ? '1' : headSeq, scopeVersion: 1,
+        includedCount: 1, folderCount: 0, excludedCount: 0,
+        included: [{ path: 'hello.md', version: '1', kind: 'markdown', size: 5, updatedAt: '2026-01-01T00:00:00.000Z' }],
+        excluded: [],
+      });
+    }
+    if (url.pathname === `${shareBase}/enable`) {
+      shareGrant = 'active';
+      generation = String(BigInt(generation) + 1n);
+      return Response.json({ generation, url: link });
+    }
+    if (url.pathname === `${shareBase}/copy`) {
+      return Response.json({ generation, url: link });
+    }
+    if (url.pathname === `${shareBase}/stop`) {
+      shareGrant = 'private';
+      generation = String(BigInt(generation) + 1n);
+      return Response.json({ generation, grant: 'private' });
+    }
+    throw new Error('Unexpected request: ' + url.pathname);
+  });
+
+  fs.writeFileSync(path.join(fixture.root, 'hello.md'), 'hello');
+  const service = new FileSyncService({
+    enabled: true, sharingEnabled: true, shareLinksEnabled: true,
+    directory: fixture.directory, transport: fixture.transport,
+    configuredRoots: () => fixture.roots, openRoots: () => fixture.roots,
+    session: () => ({ userId: 'owner', email: 'owner@example.invalid' }),
+    native: async () => true, automatic: false, listenEvents: false,
+    recordTelemetry: (event) => {
+      events.push(telemetryEventSchema.parse(event));
+    },
+  });
+  t.after(() => service.close());
+
+  const app = express();
+  app.use(express.json());
+  mountFileSyncRoutes(app, service, {
+    accountGeneration: () => 'gen-telemetry',
+    recordTelemetry: (event) => {
+      events.push(telemetryEventSchema.parse(event));
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const post = async (pathname: string, body: unknown) => {
+    const res = await fetch(origin + pathname, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() as any };
+  };
+
+  // Passive status poll emits nothing.
+  const statusRes = await post(`/api/file-sync/project?folder=${encodeURIComponent(fixture.root)}`, { action: 'status' });
+  assert.equal(statusRes.status, 200);
+  const scope = statusRes.json.scope as string;
+  assert.equal(events.length, 0);
+
+  // Preview + enable_create record operation results with file counts and bytes.
+  const previewRes = await post(`/api/file-sync/project?folder=${encodeURIComponent(fixture.root)}`, { action: 'preview', scope });
+  assert.equal(previewRes.status, 200);
+  const enableRes = await post(`/api/file-sync/project?folder=${encodeURIComponent(fixture.root)}`, {
+    action: 'enable', scope, previewId: previewRes.json.previewId, selection: { name: 'Notes' },
+  });
+  assert.equal(enableRes.status, 200);
+
+  const opEvents = events.filter((e) => e.event === 'cloud_sync_operation_result');
+  assert.deepEqual(opEvents.map((e) => ({ action: e.action, outcome: e.outcome, file_count: e.file_count, total_bytes: e.total_bytes })), [
+    { action: 'preview', outcome: 'success', file_count: 1, total_bytes: 5 },
+    { action: 'enable_create', outcome: 'success', file_count: undefined, total_bytes: undefined },
+  ]);
+
+  const tickSync = async () => {
+    const coordinator = (service as unknown as { coordinator?: { wake(r?: string): void; tick(): Promise<void> } }).coordinator;
+    assert.ok(coordinator);
+    coordinator.wake(fixture.root);
+    await coordinator.tick();
+  };
+
+  // Initial background sync emits one cloud_sync_transfer with uploaded counts; an idle re-sync emits nothing.
+  await tickSync();
+  const transfers1 = events.filter((e) => e.event === 'cloud_sync_transfer');
+  assert.equal(transfers1.length, 1);
+  assert.equal(transfers1[0]?.phase, 'initial');
+  assert.equal(transfers1[0]?.outcome, 'synced');
+  assert.equal(transfers1[0]?.uploaded_files, 1);
+  assert.equal(transfers1[0]?.uploaded_bytes, 5);
+
+  await tickSync();
+  assert.equal(events.filter((e) => e.event === 'cloud_sync_transfer').length, 1, 'idle delta sync must not emit cloud_sync_transfer');
+
+  // Entering offline emits one entered_degraded; repeating offline stays deduplicated; recovering emits recovered with duration.
+  offline = true;
+  await tickSync();
+  await tickSync();
+  assert.equal(events.filter((e) => e.event === 'cloud_sync_health_changed').length, 1);
+  assert.equal(events.find((e) => e.event === 'cloud_sync_health_changed')?.transition, 'entered_degraded');
+  assert.equal(events.find((e) => e.event === 'cloud_sync_health_changed')?.to_status, 'offline');
+
+  offline = false;
+  await tickSync();
+  const healthEvents = events.filter((e) => e.event === 'cloud_sync_health_changed');
+  assert.equal(healthEvents.length, 2);
+  assert.equal(healthEvents[1]?.transition, 'recovered');
+  assert.equal(healthEvents[1]?.from_status, 'offline');
+  assert.equal(healthEvents[1]?.to_status, 'synced');
+  assert.equal(typeof healthEvents[1]?.degraded_duration_ms, 'number');
+
+  // Owner Share telemetry records review/enable/copy/stop while ignoring passive status.
+  const shareTarget = { project: cloudId, accountGeneration: 'gen-telemetry' };
+  const shareBefore = events.filter((e) => e.event === 'cloud_share_result').length;
+  assert.equal((await post('/api/file-sync/share', { ...shareTarget, action: 'status' })).status, 200);
+  assert.equal(events.filter((e) => e.event === 'cloud_share_result').length, shareBefore);
+  const reviewRes = await post('/api/file-sync/share', { ...shareTarget, action: 'review' });
+  assert.equal(reviewRes.status, 200);
+  assert.equal((await post('/api/file-sync/share', { ...shareTarget, action: 'enable', reviewId: reviewRes.json.reviewId })).status, 200);
+  assert.equal((await post('/api/file-sync/share', { ...shareTarget, action: 'copy', generation })).status, 200);
+  assert.equal((await post('/api/file-sync/share', { ...shareTarget, action: 'stop', generation })).status, 200);
+
+  const shareEvents = events.filter((e) => e.event === 'cloud_share_result');
+  assert.deepEqual(shareEvents.map((e) => ({ action: e.action, outcome: e.outcome, scope_version: e.scope_version, included_count: e.included_count })), [
+    { action: 'review', outcome: 'success', scope_version: 1, included_count: 1 },
+    { action: 'enable', outcome: 'success', scope_version: undefined, included_count: undefined },
+    { action: 'copy', outcome: 'success', scope_version: undefined, included_count: undefined },
+    { action: 'stop', outcome: 'success', scope_version: undefined, included_count: undefined },
+  ]);
+});

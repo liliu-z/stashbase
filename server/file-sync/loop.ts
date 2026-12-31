@@ -35,6 +35,17 @@ import { wirePath } from "./policy.ts";
 
 type SyncStatus = "synced" | "syncing" | "offline" | "paused" | "needs-attention";
 export type { DeleteReview } from "./store.ts";
+export interface SyncCycleMetrics {
+  phase: "initial" | "delta" | "reset_bootstrap";
+  uploadedFiles: number;
+  downloadedFiles: number;
+  deletedFiles: number;
+  uploadedBytes: number;
+  downloadedBytes: number;
+  conflictCopies: number;
+  skippedFiles: number;
+  passes: number;
+}
 export interface SyncOutcome {
   status: SyncStatus;
   reason?: string;
@@ -49,6 +60,7 @@ export interface SyncLoopOptions extends SyncLocalCapabilities {
   now?: () => Date;
   committed?: (binding: Binding, rows: readonly Submission[]) => void;
   inventoried?: (binding: Binding) => void;
+  onCycleMetrics?: (scope: BindingScope, outcome: SyncOutcome, metrics: SyncCycleMetrics) => void;
 }
 type Work = {
   path: string;
@@ -77,6 +89,7 @@ const MAX_DELETES_PER_PULL = 500;
 
 export class SyncLoop {
   private readonly apply: SyncApply;
+  private readonly cycleMetrics = new Map<string, SyncCycleMetrics>();
   private readonly running = new Map<
     string,
     {
@@ -200,7 +213,19 @@ export class SyncLoop {
       await this.apply.preserveSubmission(scope, pending);
       pending = undefined;
     }
-    const result = await this.apply.apply(scope, row, undefined, signal, options);
+    const metrics = this.cycleMetrics.get(scope.id);
+    const applyOptions: ApplyOptions = {
+      ...options,
+      onConflict: () => {
+        if (metrics) metrics.conflictCopies += 1;
+        options?.onConflict?.();
+      },
+      onDeleted: () => {
+        if (metrics) metrics.deletedFiles += 1;
+        options?.onDeleted?.();
+      },
+    };
+    const result = await this.apply.apply(scope, row, undefined, signal, applyOptions);
     if (result === "deferred") return false;
     if (result === "download") {
       if (row.sha256 === null) throw new SyncBlocked("invalid-tombstone");
@@ -208,7 +233,11 @@ export class SyncLoop {
       await this.current(scope, signal);
       if (data.byteLength !== row.size || contentDigest(data) !== row.sha256)
         throw new SyncBlocked("download-checksum");
-      await this.apply.apply(scope, row, data, signal, options);
+      await this.apply.apply(scope, row, data, signal, applyOptions);
+      if (metrics) {
+        metrics.downloadedFiles += 1;
+        metrics.downloadedBytes += data.byteLength;
+      }
     }
     if (pending && compare(row.version, pending.expectedVersion) > 0)
       this.store.releaseSubmission(scope, pending.id);
@@ -287,6 +316,11 @@ export class SyncLoop {
           throw new SyncBlocked("download-checksum");
         await this.current(scope, signal);
         await this.apply.prepareBlockedDestination(scope, row, blocker, target, data);
+        const metrics = this.cycleMetrics.get(scope.id);
+        if (metrics) {
+          metrics.downloadedFiles += 1;
+          metrics.downloadedBytes += data.byteLength;
+        }
       }
       const beforeTrash = () =>
         this.apply.checkBlockedDestination(scope, row.path, blocker, target);
@@ -346,7 +380,11 @@ export class SyncLoop {
       if (initial) {
         scope = this.store.beginBootstrap(scope, page.syncEpoch, page.through, reset);
         through = page.through;
-        if (reset) await this.apply.preserveStale(scope);
+        if (reset) {
+          const metrics = this.cycleMetrics.get(scope.id);
+          if (metrics) metrics.phase = "reset_bootstrap";
+          await this.apply.preserveStale(scope);
+        }
         reset = false;
       } else through = page.through;
       const deletes = page.rows.filter((row) => row.deletedAt !== null);
@@ -926,6 +964,16 @@ export class SyncLoop {
           id: submissions[index]!.id,
         })),
       );
+      const metrics = this.cycleMetrics.get(scope.id);
+      if (metrics) {
+        for (const submission of submissions) {
+          if (submission.digest === null) metrics.deletedFiles += 1;
+          else {
+            metrics.uploadedFiles += 1;
+            metrics.uploadedBytes += submission.size;
+          }
+        }
+      }
       if (submissions.some((row) => row.digest !== null))
         this.store.clearExpiredThrottle(scope, this.now());
       this.options.committed?.(scope, submissions);
@@ -943,9 +991,49 @@ export class SyncLoop {
     }
   }
   private async cycle(start: BindingScope, signal: AbortSignal): Promise<SyncOutcome> {
+    let initialPhase: SyncCycleMetrics["phase"] = "delta";
+    try {
+      const initialBinding = this.store.binding(start);
+      if (initialBinding.syncEpoch === null || initialBinding.bootstrapPending)
+        initialPhase = "initial";
+    } catch {
+      // Inactive binding will settle cleanly inside cycleBody.
+    }
+    const metrics: SyncCycleMetrics = {
+      phase: initialPhase,
+      uploadedFiles: 0,
+      downloadedFiles: 0,
+      deletedFiles: 0,
+      uploadedBytes: 0,
+      downloadedBytes: 0,
+      conflictCopies: 0,
+      skippedFiles: 0,
+      passes: 0,
+    };
+    this.cycleMetrics.set(start.id, metrics);
+    try {
+      const outcome = await this.cycleBody(start, signal, metrics);
+      try {
+        metrics.skippedFiles = this.store.skips(start).length;
+      } catch {
+        // Inactive/removed bindings have no live skip list.
+      }
+      const snapshot: SyncCycleMetrics = { ...metrics, passes: Math.max(1, metrics.passes) };
+      this.options.onCycleMetrics?.(start, outcome, snapshot);
+      return outcome;
+    } finally {
+      if (this.cycleMetrics.get(start.id) === metrics) this.cycleMetrics.delete(start.id);
+    }
+  }
+  private async cycleBody(
+    start: BindingScope,
+    signal: AbortSignal,
+    metrics: SyncCycleMetrics,
+  ): Promise<SyncOutcome> {
     let scope = start;
     try {
       for (let pass = 0; pass < 3; pass++) {
+        metrics.passes += 1;
         if (this.store.hasDeferred(scope))
           await this.scan(await this.current(scope, signal), signal);
         let pulled: { scope: Binding; complete: boolean };
@@ -961,6 +1049,7 @@ export class SyncLoop {
             );
             await this.current(scope, signal);
             this.validatePage(first, { mode: "bootstrap", after: "0" });
+            metrics.phase = "reset_bootstrap";
             scope = this.store.beginBootstrap(binding, first.syncEpoch, first.through, true);
             await this.apply.preserveStale(scope);
             continue;
@@ -1171,6 +1260,7 @@ export class SyncLoop {
           );
           await this.current(scope, signal);
           this.validatePage(page, { mode: "bootstrap", after: "0" });
+          metrics.phase = "reset_bootstrap";
           scope = this.store.beginBootstrap(latest, page.syncEpoch, page.through, true);
           await this.apply.preserveStale(scope);
           continue;
