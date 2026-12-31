@@ -6,9 +6,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { TemplateEntry } from '@/features/templates/domain/entry';
+import { splitTemplateShelf, type TemplateEntry } from '@/features/templates/domain/entry';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
+import { CustomTemplateAction } from './custom-action';
 import { TemplateEntryPage, type TemplateTargetProject } from './detail';
 import { TemplatesIndexRecovery, type TemplatesRecovery } from './index-recovery';
 import { TemplatesShop } from './shop';
@@ -50,6 +51,7 @@ export function TemplatesOverlay({
   onOpenExternal?: ((href: string) => void) | undefined;
   open: boolean;
 }) {
+  const { customEntry, shelfEntries } = splitTemplateShelf(entries);
   const entryProjects =
     entry && existingProjects.length > 0
       ? existingProjects.map((project) =>
@@ -70,7 +72,16 @@ export function TemplatesOverlay({
         width="wide"
       >
         <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>{entry ? entry.name : 'Templates'}</DialogTitle>
+          <div className="flex items-center justify-between gap-3">
+            <DialogTitle>{entry ? entry.name : 'Templates'}</DialogTitle>
+            {!entry && customEntry && (
+              <CustomTemplateAction
+                added={Boolean(addedDirs?.has(customEntry.dir.toLowerCase()))}
+                entry={customEntry}
+                onOpen={onOpen}
+              />
+            )}
+          </div>
           <DialogDescription>
             {entry ? entry.description : 'Modular folders with agent instructions.'}
           </DialogDescription>
@@ -96,7 +107,7 @@ export function TemplatesOverlay({
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <TemplatesShop addedDirs={addedDirs} entries={entries} onOpen={onOpen} />
+            <TemplatesShop addedDirs={addedDirs} entries={shelfEntries} onOpen={onOpen} />
           </div>
         )}
       </DialogContent>

@@ -191,7 +191,7 @@ export function ProjectSidebar({
         label="Open project…"
         onSelect={entry.open}
       />
-      <MenuItem className={MENU_ROW} icon={Plus} label="Create project…" onSelect={entry.create} />
+      <MenuItem className={MENU_ROW} icon={Plus} label="New project…" onSelect={entry.create} />
     </>
   );
   const hasScrollableProjects = !actionRoot && recent.length > 0;

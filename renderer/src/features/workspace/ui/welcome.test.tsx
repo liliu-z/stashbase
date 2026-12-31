@@ -320,6 +320,7 @@ describe('project welcome', () => {
     const withBand = renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
       templates: <p>Widget Handbook</p>,
+      templatesAction: <button type="button">Build your own</button>,
     });
 
     expect(
@@ -328,6 +329,7 @@ describe('project welcome', () => {
         name: 'Templates',
       }),
     ).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Build your own' })).not.toBeNull();
     expect(screen.getByText('Widget Handbook')).not.toBeNull();
     withBand.unmount();
 

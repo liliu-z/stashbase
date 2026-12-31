@@ -1,4 +1,4 @@
-import type { TemplateEntry } from '@/features/templates/domain/entry';
+import { splitTemplateShelf, type TemplateEntry } from '@/features/templates/domain/entry';
 
 import { TemplateCard } from './card';
 import { TemplatesIndexRecovery, type TemplatesRecovery } from './index-recovery';
@@ -22,11 +22,12 @@ export function TemplatesShop({
   onOpen(entry: TemplateEntry): void;
   recovery?: TemplatesRecovery | null;
 }) {
+  const { shelfEntries } = splitTemplateShelf(entries);
   return (
     <div className="@container">
       <TemplatesIndexRecovery recovery={recovery} />
-      <div className="grid grid-cols-1 gap-6 @xs:grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-4">
-        {entries.map((entry) => (
+      <div className="grid grid-cols-1 gap-5 @xs:grid-cols-2 @md:grid-cols-3 @3xl:grid-cols-4">
+        {shelfEntries.map((entry) => (
           <TemplateCard
             added={Boolean(addedDirs?.has(entry.dir.toLowerCase()))}
             entry={entry}

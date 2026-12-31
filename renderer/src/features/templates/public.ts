@@ -7,9 +7,10 @@
  * one shop with two frames rather than two shops.
  */
 export type { TemplatesIndex, TemplatesPort } from './application/ports';
-export type { TemplateEntry } from './domain/entry';
+export { splitTemplateShelf, type TemplateEntry } from './domain/entry';
 export { createTemplatesIndexAdapter } from './infrastructure/templates-api';
 export { useTemplates } from './hooks/use-templates';
+export { CustomTemplateAction } from './ui/custom-action';
 export { TemplatesOverlay } from './ui/overlay';
 export type { TemplateTargetProject } from './ui/detail';
 export { TemplatesShop } from './ui/shop';

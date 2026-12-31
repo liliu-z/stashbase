@@ -35,6 +35,8 @@ export interface ProjectWelcomeProps {
   /** The Templates band. Composed rather than owned here: the shop is its own
    *  feature, and this screen is only one of the two ways in. */
   templates?: ReactNode;
+  /** Optional right-aligned action on the Templates heading row. */
+  templatesAction?: ReactNode;
   isRestoringSession?: boolean;
   lifecycle: ProjectLifecyclePort;
   /** Platform label for revealing a folder in the file manager. */
@@ -46,6 +48,7 @@ export function ProjectWelcome({
   entry: folders,
   projectSync,
   templates,
+  templatesAction,
   isRestoringSession = false,
   lifecycle,
   revealLabel = 'Show in file manager',
@@ -198,7 +201,7 @@ export function ProjectWelcome({
                               New project
                             </span>
                             <span className="mt-0.5 block truncate text-caption text-muted-foreground">
-                              Create a fresh folder built for your agent.
+                              Create a folder with starter agent instructions.
                             </span>
                           </span>
                         </button>
@@ -241,8 +244,9 @@ export function ProjectWelcome({
 
             {templates && (
               <section className="mt-9 w-full max-w-5xl">
-                <div className="mb-2.5 flex h-7 items-center pl-1">
+                <div className="mb-2.5 flex h-7 items-center justify-between gap-3 pl-1">
                   <h2 className="text-body font-medium text-muted-foreground">Templates</h2>
+                  {templatesAction}
                 </div>
                 {templates}
               </section>

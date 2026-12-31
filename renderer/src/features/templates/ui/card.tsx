@@ -53,6 +53,14 @@ export function TemplateCard({
             src={hero}
           />
         )}
+        {entry.author && (
+          <span
+            className="pointer-events-none absolute top-0 right-0 max-w-[80%] bg-[radial-gradient(ellipse_95%_95%_at_100%_0%,rgb(255_255_255/0.95)_0%,rgb(255_255_255/0.55)_45%,transparent_90%)] pt-2.5 pr-3.5 pb-6 pl-10 text-ui-11 leading-tight text-black/45"
+            title={`Contributed by ${entry.author}`}
+          >
+            <span className="block truncate italic">by {entry.author}</span>
+          </span>
+        )}
       </span>
       <span className="relative flex flex-1 flex-col bg-surface-3 px-4 py-3">
         <span className="flex items-baseline justify-between gap-2">

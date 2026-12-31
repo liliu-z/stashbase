@@ -33,11 +33,11 @@ export function CreateProjectDialog({ request, onClose, open }: CreateProjectDia
     <Dialog onOpenChange={(next) => !next && close()} open={open}>
       <DialogContent className="max-w-[460px]">
         <DialogHeader className="pr-8">
-          <DialogTitle>Create a project</DialogTitle>
+          <DialogTitle>New project</DialogTitle>
           <DialogDescription>
             {singleTemplate
               ? 'Create a new project folder with this template included.'
-              : 'Set up a new project folder on your computer.'}
+              : 'Create a new project folder with starter agent instructions.'}
           </DialogDescription>
         </DialogHeader>
         <form

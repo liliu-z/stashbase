@@ -343,7 +343,7 @@ describe('project sidebar', () => {
 
     await choose('Open project…');
     expect(entry.open).toHaveBeenCalledOnce();
-    await choose('Create project…');
+    await choose('New project…');
     expect(entry.create).toHaveBeenCalledOnce();
     await user.click(await screen.findByRole('button', { name: 'Switch project: Research' }));
     expect(screen.queryByRole('menuitem', { name: /Import from GitHub/i })).toBeNull();

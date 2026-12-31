@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
+  CustomTemplateAction,
+  splitTemplateShelf,
   TemplatesOverlay,
   TemplatesShop,
   useTemplates,
@@ -22,6 +24,8 @@ import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 export interface TemplatesShopCommand {
   /** The shelf for the welcome screen. */
   band: ReactNode;
+  /** Optional right-aligned header action for the welcome Templates row. */
+  bandAction: ReactNode;
   /** Opens the shop while preserving the current workspace. */
   browse(): void;
   /** Whether the module list is still showing the offline bundled fallback. */
@@ -98,8 +102,9 @@ export function useTemplatesShop(
 
   const templates = useTemplates(port);
   const { refresh } = templates;
-  const shelfEntries = templates.entries;
-  const entry = shelfEntries.find((candidate) => candidate.id === entryId) ?? null;
+  const allEntries = templates.entries;
+  const { customEntry, shelfEntries } = splitTemplateShelf(allEntries);
+  const entry = allEntries.find((candidate) => candidate.id === entryId) ?? null;
 
   if (prevActivePath !== activePath) {
     setPrevActivePath(activePath);
@@ -156,24 +161,29 @@ export function useTemplatesShop(
     [onAddToProject, signalFor],
   );
 
+  const openFromWelcome = (next: TemplateEntry) => {
+    onInteractionRef.current?.({
+      surface: 'welcome',
+      action: 'template_opened',
+      templateId: next.id,
+    });
+    setEntryId(next.id);
+    setAddFailure(null);
+    setOpen(true);
+    templates.refresh();
+  };
+
   return {
     band: (
       <TemplatesShop
         entries={shelfEntries}
         recovery={templates.recovery}
-        onOpen={(next) => {
-          onInteractionRef.current?.({
-            surface: 'welcome',
-            action: 'template_opened',
-            templateId: next.id,
-          });
-          setEntryId(next.id);
-          setAddFailure(null);
-          setOpen(true);
-          templates.refresh();
-        }}
+        onOpen={openFromWelcome}
       />
     ),
+    bandAction: customEntry ? (
+      <CustomTemplateAction entry={customEntry} onOpen={openFromWelcome} />
+    ) : null,
     browse: useCallback(() => {
       onBeforeBrowse?.();
       onInteractionRef.current?.({
@@ -190,7 +200,7 @@ export function useTemplatesShop(
         addedDirs={activePath ? addedDirs : undefined}
         adding={adding}
         creating={pending}
-        entries={shelfEntries}
+        entries={allEntries}
         entry={entry}
         existingProjects={existingProjects}
         failure={addFailure}

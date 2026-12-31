@@ -585,6 +585,7 @@ function WorkspaceWindow() {
             projectSync={projectSync.rows}
             {...dependencies.project}
             templates={templates.band}
+            templatesAction={templates.bandAction}
             entry={entry}
             isRestoringSession={session.status.kind === 'restoring'}
             revealLabel={dependencies.workspace.revealLabel}

@@ -52,6 +52,19 @@ const RESEARCH: TemplateEntry = {
   sourceUrl: null,
 };
 
+const BUILD_YOUR_OWN: TemplateEntry = {
+  about: '1. Click "Build a template" and share your goal and workflow.',
+  author: 'Komal Sharma',
+  authorUrl: 'https://github.com/komalsharma220206',
+  category: 'custom',
+  description: 'Design and build your own custom template for any workflow.',
+  dir: 'build-your-own-template',
+  id: 'build-your-own-template',
+  name: 'Build Your Own Template',
+  screenshot: null,
+  sourceUrl: null,
+};
+
 function harness({
   existingFolders = [],
   folderOpen,
@@ -127,7 +140,7 @@ describe('Templates shop and Create project', () => {
 
     expect(within(page).getByRole('button', { name: 'Add to existing project' })).not.toBeNull();
     await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    const dialog = await screen.findByRole('dialog', { name: 'New project' });
     expect(
       within(dialog).getByText('Create a new project folder with this template included.'),
     ).not.toBeNull();
@@ -247,14 +260,14 @@ describe('Templates shop and Create project', () => {
     ).not.toBeNull();
   });
 
-  it('shows only Project name and Location in Create a project without a templates picker', async () => {
+  it('shows only Project name and Location in New project without a templates picker', async () => {
     const { create } = harness({ folderOpen: false });
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Create a project' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    const dialog = await screen.findByRole('dialog', { name: 'New project' });
     expect(
-      within(dialog).getByText('Set up a new project folder on your computer.'),
+      within(dialog).getByText('Create a new project folder with starter agent instructions.'),
     ).not.toBeNull();
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     expect(within(dialog).queryByText('Templates')).toBeNull();
@@ -276,15 +289,20 @@ describe('Templates shop and Create project', () => {
     );
   });
 
-  it('shows community attribution only inside the detail page and opens its profile link externally', async () => {
+  it('shows community attribution quietly on the shelf card and links the profile inside the detail page', async () => {
     const { openExternal } = harness({ folderOpen: true });
     const user = userEvent.setup();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
     const shelf = await screen.findByRole('dialog', { name: 'Templates' });
-    expect(within(shelf).queryByText(/Alex Chen/u)).toBeNull();
+    const paperCard = within(shelf).getByRole('button', { name: /Paper Wiki/u });
+    expect(within(paperCard).getByTitle('Contributed by Alex Chen').textContent).toBe(
+      'by Alex Chen',
+    );
+    const linkedinCard = within(shelf).getByRole('button', { name: /LinkedIn Posts/u });
+    expect(within(linkedinCard).queryByTitle(/^Contributed by /u)).toBeNull();
 
-    await user.click(within(shelf).getByRole('button', { name: /Paper Wiki/u }));
+    await user.click(paperCard);
     expect(within(shelf).getByText(/Contributed by/u)).not.toBeNull();
     await user.click(within(shelf).getByRole('link', { name: 'Alex Chen' }));
     expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
@@ -305,13 +323,13 @@ describe('Templates shop and Create project', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Create a project' }));
-    const createDialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    const createDialog = await screen.findByRole('dialog', { name: 'New project' });
     await user.click(within(createDialog).getByRole('button', { name: 'Cancel' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Paper Wiki/u }));
     const detail = await screen.findByRole('dialog', { name: 'Paper Wiki' });
     await user.click(within(detail).getByRole('button', { name: 'Use in new project' }));
-    const templateCreateDialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    const templateCreateDialog = await screen.findByRole('dialog', { name: 'New project' });
     await user.click(within(templateCreateDialog).getByRole('button', { name: 'Cancel' }));
 
     const tracked = recordUsage.mock.calls
@@ -396,5 +414,45 @@ describe('Templates shop and Create project', () => {
         template_id: 'linkedin-posts',
       },
     ]);
+  });
+
+  it('surfaces Build Your Own Template as a header action rather than a shelf card on Welcome and in the overlay', async () => {
+    const user = userEvent.setup();
+    const { recordUsage } = harness({
+      folderOpen: false,
+      modules: [LINKEDIN, BUILD_YOUR_OWN, RESEARCH],
+    });
+
+    const headerAction = await screen.findByRole('button', { name: 'Build your own' });
+    expect(screen.queryByRole('button', { name: /Build Your Own Template/u })).toBeNull();
+    expect(screen.getByRole('button', { name: /LinkedIn Posts/u })).not.toBeNull();
+
+    await user.click(headerAction);
+    const detail = await screen.findByRole('dialog', { name: 'Build Your Own Template' });
+    expect(
+      within(detail).getByText('Design and build your own custom template for any workflow.'),
+    ).not.toBeNull();
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'template_interaction',
+      surface: 'welcome',
+      action: 'template_opened',
+      template_id: 'build-your-own-template',
+    });
+
+    await user.click(within(detail).getByRole('button', { name: 'All templates' }));
+    const shelf = await screen.findByRole('dialog', { name: 'Templates' });
+    expect(within(shelf).queryByRole('button', { name: /Build Your Own Template/u })).toBeNull();
+    expect(within(shelf).getByRole('button', { name: 'Build your own' })).not.toBeNull();
+    cleanup();
+
+    harness({
+      existingFolders: ['build-your-own-template'],
+      folderOpen: true,
+      modules: [LINKEDIN, BUILD_YOUR_OWN],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
+    const projectShelf = await screen.findByRole('dialog', { name: 'Templates' });
+    const projectAction = within(projectShelf).getByRole('button', { name: /Build your own/u });
+    expect(within(projectAction).getByText('Added')).not.toBeNull();
   });
 });
