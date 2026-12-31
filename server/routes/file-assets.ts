@@ -1,7 +1,8 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
-import { realpath } from 'node:fs/promises';
 import { folderRoot } from '../file-paths.ts';
+import { filesystemPath } from '../filesystem-path.ts';
 import { isHeicImagePath, viewerFormatOfPath } from '../../shared/file-formats.ts';
 import { analyzeHtml } from '../html.ts';
 import { injectHtmlDataClient } from '../html-data.ts';
@@ -57,13 +58,28 @@ function allowedAssetPath(relative: string): boolean {
     !part.startsWith('.') || (part === '.images' && index < parts.length - 1));
 }
 
-async function projectAsset(relative: string) {
+async function projectAsset(relative: string): Promise<{ root: string; absolute: string; landing: string } | null> {
   if (!allowedAssetPath(relative)) return null;
   const file = await resolveAssetAsync(relative);
   if (!file) return null;
-  const [root, absolute] = await Promise.all([realpath(folderRoot()), realpath(file)]);
-  const landing = path.relative(root, absolute);
-  if (!allowedAssetPath(landing) || path.extname(relative).toLowerCase() !== path.extname(landing).toLowerCase()) return null;
+  let root: string;
+  let absolute: string;
+  try {
+    [root, absolute] = await Promise.all([
+      fs.promises.realpath(folderRoot()),
+      fs.promises.realpath(file),
+    ]);
+  } catch {
+    return null;
+  }
+  const landing = await filesystemPath.relativeAsync(root, absolute);
+  if (
+    !landing
+    || !allowedAssetPath(landing)
+    || path.extname(relative).toLowerCase() !== path.extname(landing).toLowerCase()
+  ) {
+    return null;
+  }
   return { root, absolute, landing };
 }
 
@@ -149,8 +165,17 @@ export function mountFileAssetRoutes(app: express.Express): void {
         res.setHeader('Cache-Control', 'no-cache');
         // sendFile owns stream errors, Range requests and client disconnects.
         await new Promise<void>((resolve, reject) => {
-          res.sendFile(asset.landing, { root: asset.root, dotfiles: asset.landing.split(path.sep).includes('.images') ? 'allow' : 'ignore', etag: false, lastModified: false, cacheControl: false },
-            (error) => error ? reject(error) : resolve());
+          res.sendFile(
+            asset.landing,
+            {
+              root: asset.root,
+              dotfiles: asset.landing.split('/').includes('.images') ? 'allow' : 'ignore',
+              etag: false,
+              lastModified: false,
+              cacheControl: false,
+            },
+            (error) => error ? reject(error) : resolve(),
+          );
         });
       });
     } catch (err: unknown) {
