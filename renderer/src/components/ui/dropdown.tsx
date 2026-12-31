@@ -24,6 +24,12 @@
  * did.
  */
 
-export { DropdownContent, pointAnchor, type DropdownAnchor } from './dropdown-content';
-export { DropdownMenu, DropdownTrigger } from './dropdown-menu';
+export {
+  DropdownContent,
+  DropdownSubmenuContent,
+  DropdownSubmenuTrigger,
+  pointAnchor,
+  type DropdownAnchor,
+} from './dropdown-content';
+export { DropdownMenu, DropdownSubmenu, DropdownTrigger } from './dropdown-menu';
 export { MenuLabel as DropdownLabel, MenuSeparator as DropdownSeparator } from './dropdown-parts';

@@ -24,6 +24,8 @@ interface DropdownMenuContextValue {
   open: boolean;
   /** Call from the popup's exit `onAnimationComplete`. */
   releaseOnExit: () => void;
+  /** Opens the menu directly when a trigger is clicked before hover delay settles. */
+  openMenu: () => void;
 }
 
 const DropdownMenuContext = createContext<DropdownMenuContextValue | null>(null);
@@ -46,14 +48,11 @@ interface DropdownMenuProps {
   size?: SizeVariant;
 }
 
-function DropdownMenu({
-  children,
+function useDropdownRootState({
   open: openProp,
   defaultOpen = false,
   onOpenChange,
-  disabled = false,
-  size,
-}: DropdownMenuProps) {
+}: Pick<DropdownMenuProps, 'open' | 'defaultOpen' | 'onOpenChange'>) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const open = openProp !== undefined ? openProp : internalOpen;
   // The popup stays mounted through its exit spring; see useDeferredUnmount.
@@ -67,7 +66,14 @@ function DropdownMenu({
     [openProp, onOpenChange],
   );
 
-  const ctx = useMemo(() => ({ open, releaseOnExit }), [open, releaseOnExit]);
+  const openMenu = useCallback(() => handleOpenChange(true), [handleOpenChange]);
+  const ctx = useMemo(() => ({ open, releaseOnExit, openMenu }), [open, releaseOnExit, openMenu]);
+
+  return { open, handleOpenChange, actionsRef, ctx };
+}
+
+function DropdownMenu({ size, disabled = false, children, ...rootProps }: DropdownMenuProps) {
+  const { open, handleOpenChange, actionsRef, ctx } = useDropdownRootState(rootProps);
 
   // A size prop pins the whole compound (trigger content + portalled popup —
   // React context crosses portals) to one ladder step.
@@ -92,6 +98,27 @@ function DropdownMenu({
 
 DropdownMenu.displayName = 'DropdownMenu';
 
+type DropdownSubmenuProps = Omit<DropdownMenuProps, 'size'>;
+
+function DropdownSubmenu({ disabled = false, children, ...rootProps }: DropdownSubmenuProps) {
+  const { open, handleOpenChange, actionsRef, ctx } = useDropdownRootState(rootProps);
+
+  return (
+    <DropdownMenuContext.Provider value={ctx}>
+      <Menu.SubmenuRoot
+        open={open}
+        onOpenChange={handleOpenChange}
+        actionsRef={actionsRef}
+        disabled={disabled}
+      >
+        {children}
+      </Menu.SubmenuRoot>
+    </DropdownMenuContext.Provider>
+  );
+}
+
+DropdownSubmenu.displayName = 'DropdownSubmenu';
+
 const DropdownTrigger = Menu.Trigger;
 
-export { DropdownMenu, DropdownTrigger };
+export { DropdownMenu, DropdownSubmenu, DropdownTrigger };

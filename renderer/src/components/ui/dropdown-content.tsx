@@ -14,6 +14,7 @@
 
 import { Menu } from '@base-ui/react/menu';
 import { motion } from 'framer-motion';
+import { ChevronRight } from 'lucide-react';
 import { useRef, useEffect, useMemo, forwardRef, type ReactNode, type ComponentProps } from 'react';
 
 import { Elevated } from '@/components/ui/elevated';
@@ -29,7 +30,13 @@ import {
   useMenuSurface,
   usePopupMotion,
 } from './dropdown-surface';
-import { DropdownContext, type MenuItemRenderOptions } from './menu-item';
+import {
+  DropdownContext,
+  MenuItem,
+  type MenuItemProps,
+  type MenuItemRenderOptions,
+} from './menu-item';
+import { useDropdown } from './menu-item-context';
 
 type MenuPositionerProps = ComponentProps<typeof Menu.Positioner>;
 
@@ -57,6 +64,7 @@ interface DropdownContentProps {
   side?: MenuPositionerProps['side'];
   align?: MenuPositionerProps['align'];
   sideOffset?: number;
+  alignOffset?: number;
   /** Positions the menu against this element instead of its trigger, for a
    *  menu opened from inside a panel that should clear the whole panel. */
   anchor?: MenuPositionerProps['anchor'];
@@ -110,6 +118,26 @@ function renderMenuItem({
     >
       {itemChildren}
     </Menu.Item>
+  );
+}
+
+function renderSubmenuTrigger({
+  disabled,
+  label,
+  activate,
+  element,
+  children: itemChildren,
+}: MenuItemRenderOptions) {
+  return (
+    <Menu.SubmenuTrigger
+      closeDelay={120}
+      disabled={disabled}
+      label={label}
+      onClick={activate}
+      render={element}
+    >
+      {itemChildren}
+    </Menu.SubmenuTrigger>
   );
 }
 
@@ -202,6 +230,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
       side = 'bottom',
       align = 'start',
       sideOffset = 6,
+      alignOffset,
       anchor,
       'aria-label': ariaLabel,
     },
@@ -222,6 +251,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
           side={side}
           align={align}
           sideOffset={sideOffset}
+          {...(alignOffset === undefined ? {} : { alignOffset })}
           className="z-50 outline-none"
         >
           <motion.div {...popupMotion} onAnimationComplete={releaseOnExit}>
@@ -265,4 +295,54 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
 
 DropdownContent.displayName = 'DropdownContent';
 
-export { DropdownContent };
+type DropdownSubmenuTriggerProps = Omit<
+  MenuItemProps,
+  'checked' | 'switched' | 'closeOnClick' | 'trailingAction' | 'trailingContent'
+>;
+
+/** A row inside a dropdown surface that opens a cascading submenu on hover,
+ *  click, or ArrowRight while keeping the parent menu's proximity hover. */
+const DropdownSubmenuTrigger = forwardRef<HTMLDivElement, DropdownSubmenuTriggerProps>(
+  ({ className, onSelect, trailingIcon = ChevronRight, ...props }, ref) => {
+    const parent = useDropdown();
+    const { open, openMenu } = useDropdownMenuContext();
+    const ctx = useMemo(() => ({ ...parent, renderMenuItem: renderSubmenuTrigger }), [parent]);
+    return (
+      <DropdownContext.Provider value={ctx}>
+        <MenuItem
+          ref={ref}
+          className={cn(open && parent.activeIndex === null && 'bg-hover', className)}
+          onSelect={() => {
+            openMenu();
+            onSelect?.();
+          }}
+          trailingIcon={trailingIcon}
+          {...props}
+        />
+      </DropdownContext.Provider>
+    );
+  },
+);
+
+DropdownSubmenuTrigger.displayName = 'DropdownSubmenuTrigger';
+
+const DropdownSubmenuContent = forwardRef<HTMLDivElement, DropdownContentProps>(
+  (
+    { align = 'start', alignOffset = -4, className, side = 'right', sideOffset = 4, ...props },
+    ref,
+  ) => (
+    <DropdownContent
+      ref={ref}
+      align={align}
+      alignOffset={alignOffset}
+      className={cn('w-60 min-w-0', className)}
+      side={side}
+      sideOffset={sideOffset}
+      {...props}
+    />
+  ),
+);
+
+DropdownSubmenuContent.displayName = 'DropdownSubmenuContent';
+
+export { DropdownContent, DropdownSubmenuContent, DropdownSubmenuTrigger };

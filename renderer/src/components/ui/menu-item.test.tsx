@@ -1,13 +1,21 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Cloud, CloudUpload, Link, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { expectNoA11yViolations } from '@/test/axe';
 
 import { Button } from './button';
-import { DropdownContent, DropdownMenu, DropdownTrigger } from './dropdown';
+import {
+  DropdownContent,
+  DropdownMenu,
+  DropdownSeparator,
+  DropdownSubmenu,
+  DropdownSubmenuContent,
+  DropdownSubmenuTrigger,
+  DropdownTrigger,
+} from './dropdown';
 import { MenuItem } from './menu-item';
 
 afterEach(cleanup);
@@ -170,5 +178,42 @@ describe('MenuItem rows that lead somewhere', () => {
     expect(screen.getByRole('menu')).not.toBeNull();
     expect(screen.getByRole('menuitemradio', { name: 'Deeper choice' })).not.toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Go deeper' })).toBeNull();
+  });
+});
+
+describe('DropdownSubmenu', () => {
+  it('opens a cascading submenu from the trigger row and closes both levels on item select', async () => {
+    const user = userEvent.setup();
+    const onEnable = vi.fn();
+    render(
+      openMenu(
+        <>
+          <DropdownSubmenu>
+            <DropdownSubmenuTrigger icon={Cloud} label="Cloud Sync" />
+            <DropdownSubmenuContent aria-label="Cloud Sync">
+              <MenuItem icon={CloudUpload} label="Review and enable Sync" onSelect={onEnable} />
+              <MenuItem icon={Link} label="Connect existing project" />
+              <DropdownSeparator />
+              <MenuItem icon={Settings} label="Sync settings" />
+            </DropdownSubmenuContent>
+          </DropdownSubmenu>
+          <MenuItem label="Reveal in Finder" />
+        </>,
+      ),
+    );
+
+    const trigger = screen.getByRole('menuitem', { name: 'Cloud Sync' });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(screen.queryByRole('menuitem', { name: 'Review and enable Sync' })).toBeNull();
+
+    await user.click(trigger);
+    const enable = await screen.findByRole('menuitem', { name: 'Review and enable Sync' });
+    expect(screen.getByRole('menuitem', { name: 'Connect existing project' })).not.toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Sync settings' })).not.toBeNull();
+    await expectNoA11yViolations(screen.getByRole('menu', { name: 'Cloud Sync' }));
+
+    await user.click(enable);
+    expect(onEnable).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
 });
