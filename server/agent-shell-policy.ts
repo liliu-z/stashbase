@@ -249,6 +249,16 @@ function splitCommandSegments(command: string): string[][] {
   return segments;
 }
 
+/** `command -v/-V …` (including combined `-pv`) only looks a program up without running it. */
+function isCommandLookup(tokens: string[]): boolean {
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (!/^-[pvV]+$/.test(tok)) return false;
+    if (/[vV]/.test(tok)) return true;
+  }
+  return false;
+}
+
 /** Unwrap leading `VAR=val` assignments, shell control keywords (`do`, `then`, …),
  *  and transparent wrappers (`env`, `timeout`, `xargs`, …). */
 function unwrapSegment(rawTokens: string[]): string[] {
@@ -282,6 +292,8 @@ function unwrapSegment(rawTokens: string[]): string[] {
         const flag = tokens[next]!;
         next += (flag === '-n' || flag === '-L' || flag === '-P' || flag === '-d' || flag === '-I' || flag === '-J' || flag === '-s' || flag === '-E') ? 2 : 1;
       }
+    } else if (program === 'command' && isCommandLookup(tokens)) {
+      break;
     } else {
       while (next < tokens.length && tokens[next]!.startsWith('-')) next += 1;
     }

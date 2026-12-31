@@ -93,6 +93,10 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     'git -C clean status',
     'bash -ec "ls minutes"',
     'bash scripts/check.sh -c "rm -rf drafts"',
+    'command -v rm',
+    'command -V curl',
+    'command -pv gh',
+    'command -p -v brew',
   ];
   for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -138,6 +142,9 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['git -C minutes push --force', 'shell_destructive'],
     ['bash -ec "rm -rf drafts"', 'shell_destructive'],
     ['bash -euo pipefail -c "rm -rf drafts"', 'shell_destructive'],
+    ['command rm notes.md', 'shell_destructive'],
+    ['command -p rm -v notes.md', 'shell_destructive'],
+    ['command -- rm notes.md', 'shell_destructive'],
 
     // Red line 2: sensitive credential paths.
     ['cat .env', 'shell_sensitive'],
