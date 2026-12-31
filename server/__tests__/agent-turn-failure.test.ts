@@ -49,6 +49,12 @@ test('live provider messages classify by their vocabulary', () => {
   // Connectivity.
   assert.equal(classifyAgentTurnFailure('fetch failed: getaddrinfo ENOTFOUND api.openai.com'), 'network');
   assert.equal(classifyAgentTurnFailure('connect ECONNREFUSED 127.0.0.1:443'), 'network');
+  assert.equal(
+    classifyAgentTurnFailure(
+      'Could not read the signed-in profile with api.stashbase.ai. The connection was interrupted. Check your connection and system proxy, then try again. (ERR_CONNECTION_CLOSED)',
+    ),
+    'network',
+  );
   // Claude: the installed CLI predates the chosen model (observed live on
   // 2.1.220 asked to run Fable 5.1). Its 400 must not read as a plain error,
   // and the retry it invites is the runtime's own update.

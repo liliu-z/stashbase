@@ -191,10 +191,32 @@ async function authRequest<T>(path: string, sessionToken?: string, body?: Record
   return payload;
 }
 
-async function readSession(sessionToken: string, signal: AbortSignal, initialOAuth = false): Promise<AuthSessionResponse> {
-  const value = initialOAuth
-    ? await readInitialOAuthSession<AuthSessionResponse>('/get-session', sessionToken, signal)
-    : await authRequest<AuthSessionResponse>('/get-session', sessionToken, undefined, signal);
+async function readSessionAuthRequest<T>(
+  path: '/get-session' | '/token',
+  sessionToken: string,
+  signal: AbortSignal,
+  options: { initialOAuth?: boolean; retryTransient?: boolean } = {},
+): Promise<T | null> {
+  if (options.initialOAuth) return readInitialOAuthSession<T>(path, sessionToken, signal);
+  const attempts = options.retryTransient ? ([1, 2] as const) : ([1] as const);
+  for (const attempt of attempts) {
+    signal.throwIfAborted();
+    try {
+      return await authRequest<T>(path, sessionToken, undefined, signal);
+    } catch (error) {
+      if (signal.aborted || attempt === attempts.at(-1) || !transientOAuthFailure(errorDiagnostic(error))) throw error;
+      await delay(300, undefined, { signal });
+    }
+  }
+  throw new Error('The authentication service is unavailable.');
+}
+
+async function readSession(
+  sessionToken: string,
+  signal: AbortSignal,
+  options: { initialOAuth?: boolean; retryTransient?: boolean } = {},
+): Promise<AuthSessionResponse> {
+  const value = await readSessionAuthRequest<AuthSessionResponse>('/get-session', sessionToken, signal, options);
   if (value === null) throw new HostedAuthError('Your session expired. Sign in again.', true);
   if (!value.session?.id || !value.user?.id || !value.user.email || value.user.emailVerified !== true) {
     throw Object.assign(new Error('The authentication service returned an incomplete session.'), { code: 'AUTH_SESSION_INCOMPLETE' });
@@ -213,14 +235,13 @@ function invalidApiToken(code: string): Error {
 }
 
 async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession, signal = AbortSignal.timeout(10_000), initialOAuth = false): Promise<HostedAccountSession> {
-  const value = await readSession(sessionToken, signal, initialOAuth);
+  const readOptions = { initialOAuth, retryTransient: !initialOAuth };
+  const value = await readSession(sessionToken, signal, readOptions);
   if (fallback) {
     const current = requireHostedAccountSession();
     if (value.user.id !== fallback.userId || current.accessToken !== fallback.accessToken || current.sessionToken !== fallback.sessionToken) throw new Error('The hosted account changed while its token was refreshing.');
   }
-  const result = initialOAuth
-    ? await readInitialOAuthSession<{ token: string }>('/token', sessionToken, signal)
-    : await authRequest<{ token: string }>('/token', sessionToken, undefined, signal);
+  const result = await readSessionAuthRequest<{ token: string }>('/token', sessionToken, signal, readOptions);
   // The API verifies signatures. Here we check the token's lifetime and binding
   // before caching it; decoding alone is never used to authorize an operation.
   if (!result?.token) throw invalidApiToken('AUTH_TOKEN_MISSING');

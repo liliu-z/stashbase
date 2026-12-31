@@ -41,7 +41,7 @@ const QUOTA_PATTERN =
 const RATE_LIMIT_PATTERN =
   /rate.?limit|too many (?:agent )?requests|too much short-term usage|agent_usage_recovery_limited|agent calls have unresolved accounting or repeated recent fee waivers|\b429\b|overloaded|\b529\b|throttl/i;
 const NETWORK_PATTERN =
-  /\bnetwork\b|econnrefused|econnreset|enotfound|etimedout|esockettimedout|eai_again|epipe|fetch failed|socket hang ?up|getaddrinfo|no internet|connection (error|failed|refused|reset|closed|lost)|(could not|couldn.t|unable to) (connect|reach)/i;
+  /\bnetwork\b|econnrefused|econnreset|enotfound|etimedout|esockettimedout|eai_again|epipe|err_connection_(?:closed|reset|refused|aborted|timed_out)|err_timed_out|err_internet_disconnected|err_network_changed|err_name_not_resolved|err_proxy_connection_failed|err_tunnel_connection_failed|fetch failed|socket hang ?up|getaddrinfo|no internet|connection (?:error|failed|refused|reset|closed|lost|was interrupted)|(?:could not|couldn.t|unable to) (?:connect|reach)/i;
 
 /** The hosted broker's own sentences for a profile the service refused. */
 const MODEL_CHANGED_PATTERN =

@@ -82,7 +82,8 @@ export function createHostedAuthRequest(bridge: NativeBridge) {
       if (Buffer.byteLength(body) > AUTH_REQUEST_LIMIT) throw { code: 'AUTH_REQUEST_TOO_LARGE' };
       return await relay(bridge, '/', body, options.signal, path === '/electron/token' ? OAUTH_EXCHANGE_TIMEOUT_MS : AUTH_TIMEOUT_MS);
     } catch (error) {
-      const detail = authNetworkError(options.signal.aborted ? options.signal.reason : error);
+      const signInFlow = path === '/electron/token' || path === '/email/send' || path === '/desktop/email/verify';
+      const detail = authNetworkError(options.signal.aborted ? options.signal.reason : error, { signInFlow });
       const networkStage = error && typeof error === 'object' && 'networkStage' in error ? error.networkStage : bridge.required || bridge.port ? 'relay' : 'upstream';
       const stage = path === '/electron/token' ? 'exchange the sign-in code' : path === '/token' ? 'refresh the sign-in session' : path === '/get-session' ? 'read the signed-in profile' : path === '/sign-out' ? 'sign out' : path === '/email/send' ? 'send an email code' : path === '/desktop/email/verify' ? 'verify the email code' : 'manage sign-in methods';
       throw Object.assign(new Error(`Could not ${stage} with ${new URL(AUTH_BASE_URL).hostname}. ${detail.message}`, { cause: detail }), { code: detail.code, request_id: options.requestId, networkStage });

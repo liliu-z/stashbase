@@ -1604,3 +1604,54 @@ test('native OTP and browser OAuth forward an admitted installation proof while 
   `);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('session refresh retries once on transient connection drops and never asks signed-in users to sign in again', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const { createAuthNetworkBridge } = await import('./electron/account/auth-network.ts');
+    let getSessionCalls = 0;
+    let tokenCalls = 0;
+    let alwaysFail = false;
+    const bridge = await createAuthNetworkBridge({ fetch: async (url) => {
+      const target = String(url);
+      if (alwaysFail) throw new Error('net::ERR_CONNECTION_CLOSED');
+      if (target.endsWith('/get-session')) {
+        getSessionCalls += 1;
+        if (getSessionCalls === 1) throw new Error('net::ERR_CONNECTION_CLOSED');
+        return authReply(url, { user: { id: 'user-1', email: 'person@example.com' } });
+      }
+      if (target.endsWith('/token')) {
+        tokenCalls += 1;
+        if (tokenCalls === 1) throw new Error('net::ERR_CONNECTION_RESET');
+        return authReply(url, { accessToken: 'refreshed-jwt', user: { id: 'user-1', email: 'person@example.com' } });
+      }
+      throw new Error('unexpected url: ' + target);
+    } });
+    process.env.STASHBASE_AUTH_NETWORK_PORT = String(bridge.port);
+    process.env.STASHBASE_AUTH_NETWORK_TOKEN = bridge.token;
+    const config = await import('./server/app-config.ts');
+    const account = await import('./server/hosted-account.ts');
+    try {
+      const saved = { userId: 'user-1', email: 'person@example.com', accessToken: 'old-jwt', sessionToken: 'session-1', expiresAt: 0 };
+      config.setHostedAccountSession(saved);
+      const token = await account.hostedAccessToken();
+      assert.match(token, /\.refreshed-jwt$/);
+      assert.equal(getSessionCalls, 2);
+      assert.equal(tokenCalls, 2);
+
+      alwaysFail = true;
+      config.setHostedAccountSession(saved);
+      let failure;
+      try { await account.hostedAccessToken(); } catch (error) { failure = error; }
+      assert.ok(failure instanceof Error);
+      assert.match(failure.message, /ERR_CONNECTION_CLOSED/);
+      assert.match(failure.message, /try again/i);
+      assert.doesNotMatch(failure.message, /start sign-in again/i);
+      assert.equal(account.isHostedSignInRequired(failure), false);
+      assert.deepEqual(config.getHostedAccountSession(), saved);
+    } finally {
+      bridge.close();
+    }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
