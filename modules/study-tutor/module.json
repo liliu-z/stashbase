@@ -2,17 +2,23 @@
   "id": "study-tutor",
   "name": "Study Tutor",
   "category": "learning",
-  "description": "Turn your slides and notes into one-on-one study practice.",
-  "about": "1. Open your slides or notes and click \"Quiz me\". The agent asks one question at a time, gives hints, and grades your answers.\n\n2. The agent tracks topics you miss in study-tutor/gaps.md. It clears them once you get them right.",
+  "description": "Learn any topic, book, or set of notes with a one-on-one tutor.",
+  "about": "1. Drop in notes, books, or articles (or just name a topic) and click \"Explain a topic\" for a clear, plain-language walkthrough.\n\n2. Click \"Quiz me\" to practice one question at a time with hints and feedback. Weak spots are tracked in study-tutor/gaps.md until you master them.",
   "dir": "study-tutor",
-  "order": 5,
+  "order": 4,
   "shortcuts": [
+    {
+      "id": "explain-topic",
+      "label": "Explain a topic",
+      "prompt": "Explain this topic simply: "
+    },
     {
       "id": "quiz-me",
       "label": "Quiz me"
     }
   ],
   "quickPrompts": [
+    "Explain this topic simply: ",
     "Quiz me"
   ]
 }

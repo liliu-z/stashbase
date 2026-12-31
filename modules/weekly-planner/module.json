@@ -2,10 +2,10 @@
   "id": "weekly-planner",
   "name": "Weekly Planner",
   "category": "planning",
-  "description": "Stay on top of weekly priorities, progress, and reviews.",
-  "about": "1. Click \"Plan my week\" to review open items. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click \"Weekly review\" at the end of the week. It logs what got done, notes blockers, and carries over what's left.",
+  "description": "Pick what matters this week and review how it actually went.",
+  "about": "1. Click \"Plan my week\" to sort out what's on your plate. The agent helps you pick 3 to 5 priorities and saves them in weeks/.\n\n2. Click \"Weekly review\" at the end of the week. It logs what got done, notes blockers, and carries over what's left.",
   "dir": "weekly-planner",
-  "order": 12,
+  "order": 5,
   "shortcuts": [
     {
       "id": "plan-week",

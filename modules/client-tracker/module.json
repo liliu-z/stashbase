@@ -2,7 +2,7 @@
   "id": "client-tracker",
   "name": "Client Tracker",
   "category": "clients",
-  "description": "Keep client notes, decisions, and updates in one place.",
+  "description": "Summarize client calls and draft briefs, follow-ups, and updates.",
   "about": "1. Paste your raw call notes into chat. The agent updates tracker.md and saves a dated recap in meetings/.\n\n2. Click \"Prep client brief\" before a call. Click \"Draft weekly update\" for a progress summary in updates/.",
   "dir": "client-tracker",
   "order": 11,

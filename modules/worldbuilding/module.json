@@ -2,18 +2,18 @@
   "id": "worldbuilding",
   "name": "Worldbuilding",
   "category": "writing",
-  "description": "Keep your story’s characters, lore, and timeline consistent.",
-  "about": "1. Click \"Update story world\" and share a character, event, or rule change. The agent updates world/ and flags any conflicts.\n\n2. Ask it to flesh out factions, timelines, or chapters. It draws from your existing notes in world/.",
+  "description": "Build the story world in your head with characters and lore.",
+  "about": "1. Click \"Build my story world\" and share a rough idea, character, or setting change. The agent helps shape it and saves everything in world/.\n\n2. Ask it to flesh out factions, timelines, or chapters. It keeps new details consistent with your existing notes in world/.",
   "dir": "worldbuilding",
-  "order": 6,
+  "order": 8,
   "shortcuts": [
     {
-      "id": "update-story-world",
-      "label": "Update story world",
-      "prompt": "Update the story world around this idea: "
+      "id": "build-story-world",
+      "label": "Build my story world",
+      "prompt": "Help me build or update my story world around this idea: "
     }
   ],
   "quickPrompts": [
-    "Update the story world around this idea: "
+    "Help me build or update my story world around this idea: "
   ]
 }

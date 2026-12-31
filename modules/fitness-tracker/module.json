@@ -1,11 +1,11 @@
 {
   "id": "fitness-tracker",
-  "name": "Fitness Tracker",
+  "name": "Fitness Coach",
   "category": "lifestyle",
-  "description": "Keep your training plan, meals, and progress on track.",
-  "about": "1. Click \"Build my plan\" to set workout and nutrition goals. Your routine and meal plan go in fitness-tracker/plan.md.\n\n2. Click \"Plan my meals\" for a week of meals, quick alternatives, and a shopping list tailored to your goal, preferences, and budget. You can start here without a workout plan.\n\n3. Click \"Log a session\" to record a workout, meal, or check-in and review your progress.",
+  "description": "Plan workouts, weekly meals, and groceries that fit your life.",
+  "about": "1. Click \"Build my plan\" to set workout and nutrition goals. Your routine and meal plan go in fitness-tracker/plan.md.\n\n2. Click \"Plan my meals\" for a weekly meal plan and shopping list tailored to your preferences and budget, even without a workout plan.\n\n3. Click \"Log a session\" to record a workout, meal, or check-in and review your progress.",
   "dir": "fitness-tracker",
-  "order": 13,
+  "order": 12,
   "shortcuts": [
     {
       "id": "build-plan",

@@ -1,8 +1,8 @@
 # StashBase Modules
 
-Modules are pluggable, self-contained writing and research capabilities that users can combine when creating a new StashBase project—select none for a clean starter project, one for a focused workspace, or several to assemble a tailored project.
+Modules are pluggable, self-contained writing and research capabilities that users can combine when creating a new StashBase project: select none for a clean starter project, one for a focused workspace, or several to assemble a tailored project.
 
-Contributing a module is the easiest way to become a StashBase contributor: modules are ordinary Markdown workflows, context templates, and optional local HTML dashboards—no Electron or TypeScript changes required.
+Contributing a module is the easiest way to become a StashBase contributor: modules are ordinary Markdown workflows, context templates, and optional local HTML dashboards, with no Electron or TypeScript changes required.
 
 ## How Modules Fit Into a Project
 
@@ -18,7 +18,7 @@ my-project/
 ```
 
 - **Two-tier context:** Shared background and reference notes live in `context/` at the project root (created on demand when first saved). Module-specific rules, audience, and material live inside `<dir>/` and take precedence for that module's work.
-- **Pure user files:** `module.json` and `cover.png` are used for Templates display and assembly only—they are not copied into the user's project.
+- **Pure user files:** `module.json` and `cover.png` are used for Templates display and assembly only; they are not copied into the user's project.
 
 ## Shared Starter Shell (`modules/_base/`)
 
@@ -26,7 +26,7 @@ The default starter file for every newly created project (`AGENTS.md`, plus opti
 
 Supported placeholders inside `modules/_base/` text files:
 
-- `{{PROJECT_NAME}}` — the new project's folder name
+- `{{PROJECT_NAME}}`: the new project's folder name
 
 ## Module Structure
 
@@ -68,7 +68,7 @@ StashBase scans top-level `<dir>/AGENTS.md` files at session start and loads the
 }
 ```
 
-`author` (your preferred display name) and `authorUrl` (an optional public `https://` profile or site link) are shown quietly at the bottom of the template detail page's **About** section—never on the Templates shelf cards. Official StashBase modules omit them.
+`author` (your preferred display name) is shown quietly in the top-right corner of the template card and at the bottom of the template detail page's **About** section (linked to the optional public `https://` `authorUrl`). Official StashBase modules omit them.
 
 ## Guidelines for Pull Requests
 
