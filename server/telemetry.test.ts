@@ -1522,6 +1522,10 @@ test('tool failure diagnostics retain only a bounded failure category, never too
     ['tool call denied by pre-tool hook: StashBase MCP write_file and edit_file are not enabled in built-in chats', 'permission_denied'],
     ['This workspace directory is protected in StashBase and cannot be modified.', 'permission_denied'],
     ['The reader declined this action.', 'permission_denied'],
+    ['This action was not approved.', 'permission_denied'],
+    ['The action was refused.', 'permission_denied'],
+    ['Validation failed for tool "write":\n  - content: Required', 'invalid_arguments'],
+    ['Tool "write_extra" not found', 'invalid_arguments'],
     ['The approval request was withdrawn.', 'cancelled'],
     ['No one answered the approval request in time.', 'timeout'],
     ['Tool execution aborted', 'cancelled'],
@@ -1551,6 +1555,42 @@ test('tool failure diagnostics retain only a bounded failure category, never too
     return body.event === (kind === 'timeout' || kind === 'unknown' ? 'application_error' : 'application_warning');
   }));
   assert.doesNotMatch(JSON.stringify(f.sent), /PRIVATE|document\.txt|ENOENT|EACCES/);
+  f.service.close();
+});
+
+test('Pi tool failure evidence classifies non-zero shell exit codes, timeouts, and aborts without scanning stdout', async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const { telemetry } = await import('./telemetry.ts');
+  const { attachAgentDiagnostics, beginAgentDiagnosticTurn, reportAgentRuntimeError } = await import('./error-reporting.ts');
+  const { piToolFailureEvidence } = await import('./pi-agent.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  const connection = new EventEmitter();
+  attachAgentDiagnostics(connection as any, 'stashbase');
+  beginAgentDiagnosticTurn(connection, crypto.randomUUID(), {});
+
+  const cases = [
+    ['bash-exit', 'bash', 'x'.repeat(400) + '\n\nCommand exited with code 2', { structuredContent: { exit_code: 2 } }, 'command_failed', 'application_warning', 2],
+    ['bash-timeout', 'bash', 'x'.repeat(400) + '\n\nCommand timed out after 30 seconds', undefined, 'timeout', 'application_error', undefined],
+    ['bash-abort', 'bash', 'x'.repeat(400) + '\n\nCommand aborted', undefined, 'cancelled', 'application_warning', undefined],
+    ['bash-no-code', 'bash', 'x'.repeat(400) + '\n\nCommand terminated without an exit code', undefined, 'command_failed', 'application_warning', undefined],
+  ] as const;
+
+  for (const [id, toolName, content, result] of cases) {
+    reportAgentRuntimeError('stashbase', { t: 'tool', id, name: toolName, input: { command: 'test' } }, connection);
+    reportAgentRuntimeError('stashbase', { t: 'tool-result', id, content, isError: true }, connection, piToolFailureEvidence(toolName, content, result));
+  }
+  await f.service.flush();
+  const events = f.sent.filter(({ body }) => body.properties.operation === 'tool');
+  assert.deepEqual(
+    events.map(({ body }) => [
+      body.properties.context.tool_call_id,
+      body.properties.context.tool_failure_kind,
+      body.event,
+      body.properties.diagnostic.exit_code,
+    ]),
+    cases.map(([id, , , , kind, eventName, exitCode]) => [id, kind, eventName, exitCode]),
+  );
   f.service.close();
 });
 

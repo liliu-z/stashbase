@@ -13,6 +13,7 @@ import { liveSessionSet } from './agent-session-registry.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent, agentTurnFailureFor } from './agent-turn-failure.ts';
+import type { ToolFailureEvidence } from './agent-tool-failure.ts';
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { reviewDefaultAgentPermissionDetail } from './default-agent-permissions.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
@@ -98,6 +99,29 @@ export function classifyPiLengthStop(
     message: 'The model reached its output limit before finishing. Ask for a shorter passage and try again.',
     hasVisibleText,
   };
+}
+
+/** Extract structured failure evidence from Pi's native tool results so
+ * shell exit codes and trailing status lines classify without scanning
+ * arbitrary stdout/stderr output. */
+export function piToolFailureEvidence(
+  toolName: string,
+  content: string,
+  result: unknown,
+): ToolFailureEvidence | undefined {
+  const structured = result && typeof result === 'object' && !Array.isArray(result)
+    ? (result as { structuredContent?: unknown }).structuredContent : undefined;
+  const rawExitCode = structured && typeof structured === 'object' && !Array.isArray(structured)
+    ? (structured as { exit_code?: unknown }).exit_code : undefined;
+  if (typeof rawExitCode === 'number' && Number.isSafeInteger(rawExitCode)) {
+    return { exitCode: rawExitCode };
+  }
+  if (toolName !== 'bash') return undefined;
+  const lastLine = content.trimEnd().split(/\r?\n/).at(-1)?.trim() ?? '';
+  if (/^Command timed out after \d+(?:\.\d+)? seconds\b/.test(lastLine)) return { status: 'timeout' };
+  if (lastLine === 'Command aborted') return { status: 'aborted' };
+  if (lastLine === 'Command terminated without an exit code') return { text: 'Command failed' };
+  return undefined;
 }
 
 /** Unwrap Pi's `<status>: <json>` hosted-broker error string into user-facing
@@ -430,7 +454,8 @@ export class PiPanelSession extends AgentSessionBase {
       case 'tool_execution_end': {
         const result = event.result as { content?: { type: string; text?: string }[] } | undefined;
         const content = result?.content?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []).join('\n') ?? '';
-        if (!turn.cancel.signal.aborted) this.send({ t: 'tool-result', id: event.toolCallId, content, isError: event.isError });
+        const evidence = event.isError ? piToolFailureEvidence(event.toolName, content, event.result) : undefined;
+        if (!turn.cancel.signal.aborted) this.send({ t: 'tool-result', id: event.toolCallId, content, isError: event.isError }, evidence);
         break;
       }
       case 'compaction_end':
