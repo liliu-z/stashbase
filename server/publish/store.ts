@@ -9,6 +9,7 @@ const manifestEntrySchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   size: z.number().int().nonnegative(),
   mtimeMs: z.number().nonnegative(),
+  version: z.string().optional(),
 });
 
 const targetRecordSchema = z.object({

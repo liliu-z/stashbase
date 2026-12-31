@@ -12,6 +12,7 @@ import {
 import { contentDigest } from "../cloud-upload/digest.ts";
 import { MAX_CLOUD_UPLOAD_FILE_BYTES, wirePath } from "../cloud-upload/policy.ts";
 import {
+  fileObservationVersion,
   identifyRoot,
   identifyRootAsync,
   probeEntryIdentity,
@@ -387,8 +388,8 @@ export class ProjectPublishService {
         modified += 1;
         continue;
       }
-      const mtimeMs = Math.floor(Number(stat.mtimeNs / 1_000_000n));
-      if (mtimeMs === previous.mtimeMs) {
+      // Only a version captured with the original bytes can skip a digest check.
+      if (previous.version === fileObservationVersion(stat)) {
         unchanged += 1;
         continue;
       }
@@ -914,6 +915,7 @@ export class ProjectPublishService {
           sha256: file.sha256,
           size: file.size,
           mtimeMs: file.mtimeMs,
+          version: file.version,
         })),
       };
       this.store.upsert(record);

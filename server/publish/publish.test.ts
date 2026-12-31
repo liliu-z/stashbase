@@ -243,7 +243,10 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   fs.writeFileSync(path.join(projectDir, "index.html"), "<h1>Q4 Report</h1>");
-  fs.writeFileSync(path.join(projectDir, "notes.md"), "Initial version");
+  const notes = path.join(projectDir, "notes.md");
+  fs.writeFileSync(notes, "Initial version");
+  const timestamp = 1_700_000_000;
+  fs.utimesSync(notes, timestamp, timestamp);
   fs.writeFileSync(path.join(projectDir, "AGENTS.md"), "Project agent instructions");
   fs.writeFileSync(path.join(projectDir, "CLAUDE.md"), "Project claude instructions");
   fs.writeFileSync(path.join(projectDir, ".shortcuts.json"), "[]");
@@ -288,6 +291,14 @@ test("publish lifecycle excludes private files, uploads only changed blobs, swit
   assert.equal(afterV1.target?.url, v1.publication.url);
   assert.equal(afterV1.target?.releaseNumber, 1);
   assert.equal(afterV1.target?.hasUnpublishedChanges, false);
+
+  // Editors and external tools can preserve both byte count and mtime.
+  fs.writeFileSync(notes, "Changed version");
+  fs.utimesSync(notes, timestamp, timestamp);
+  const replaced = await service.status(projectDir, { checkChanges: true });
+  assert.equal(replaced.target?.changedCounts?.modified, 1);
+  fs.writeFileSync(notes, "Initial version");
+  assert.equal((await service.status(projectDir, { checkChanges: true })).target?.hasUnpublishedChanges, false);
 
   // Modify one file + add a new file: detects unpublished changes
   fs.writeFileSync(path.join(projectDir, "notes.md"), "Updated version with fixes");
