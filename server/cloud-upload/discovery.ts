@@ -210,6 +210,35 @@ export async function readStableFile(
   }
 }
 
+/** Owned by a single inventory scan. Keep only a bounded set of stable
+ * directory listings, never the result of a file identity check. */
+export class ScanDirectoryNames {
+  private readonly entries = new Map<string, { version: string; names: Set<string> }>();
+  private count = 0;
+
+  async read(parent: string, part: string): Promise<ReadonlySet<string>> {
+    const version = fileObservationVersion(await fs.promises.lstat(parent, { bigint: true }));
+    const cached = this.entries.get(parent);
+    if (cached?.version === version && cached.names.has(part)) return cached.names;
+    if (cached) {
+      this.entries.delete(parent);
+      this.count -= cached.names.size;
+    }
+    const names = new Set(await fs.promises.readdir(parent));
+    if (version !== fileObservationVersion(await fs.promises.lstat(parent, { bigint: true })))
+      throw new Error("Sync directory changed");
+    if (this.entries.size >= 32 || this.count + names.size > 100_000) {
+      this.entries.clear();
+      this.count = 0;
+    }
+    if (names.size <= 100_000) {
+      this.entries.set(parent, { version, names });
+      this.count += names.size;
+    }
+    return names;
+  }
+}
+
 /** Readdir spelling is presentation authority. Case/Unicode folding only
  * identifies candidates; every chosen directory entry must match the inode
  * reached through the journal spelling. */
@@ -217,6 +246,7 @@ export async function verifiedSpelling(
   root: RootIdentity,
   relative: string,
   identity: string,
+  directories?: ScanDirectoryNames,
 ): Promise<string> {
   const initial = await verifiedEntry(root, relative);
   if (!initial || entryIdentity(initial.stat) !== identity)
@@ -228,11 +258,15 @@ export async function verifiedSpelling(
       bigint: true,
     });
     const wantedId = entryIdentity(wanted);
-    const names = await fs.promises.readdir(parent);
-    // The native filesystem may equate spellings outside JS's case mappings.
-    // Prefer its reported spelling and verify it against the directory entry.
-    const native = path.basename(await fs.promises.realpath(path.join(parent, part)));
-    const candidates = names.includes(part) ? [part] : names.includes(native) ? [native] : names;
+    const names = directories
+      ? await directories.read(parent, part)
+      : new Set(await fs.promises.readdir(parent));
+    // Native filesystems can equate aliases outside JS case mappings.
+    let candidates: Iterable<string> = [part];
+    if (!names.has(part)) {
+      const native = path.basename(await fs.promises.realpath(path.join(parent, part)));
+      candidates = names.has(native) ? [native] : names;
+    }
     const matches: string[] = [];
     for (const candidate of candidates)
       try {

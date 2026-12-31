@@ -10,6 +10,8 @@ import {
   discoverFiles,
   isUnmaterializedPlaceholderStat,
   readStableFile,
+  ScanDirectoryNames,
+  verifiedSpelling,
 } from "./discovery.ts";
 import {
   CloudApiError,
@@ -210,4 +212,28 @@ test("HostedCloudClient enforces account fences, 401 refresh retry, 429 retry-af
   assert.throws(() => active(), (error: unknown) => error instanceof CloudApiError && error.code === "auth");
   subject = undefined;
   assert.throws(() => client.fence("user-1")(), (error: unknown) => error instanceof CloudApiError && error.code === "auth");
+});
+
+test("one scan reuses unchanged directory names and rechecks spelling and identity after rename", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-spelling-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = Array.from({ length: 100 }, (_, i) => i + ".md");
+  for (const file of files) fs.writeFileSync(path.join(dir, file), file);
+  const root = await identifyRootAsync(dir);
+  const cache = new ScanDirectoryNames();
+  const reads = t.mock.method(fs.promises, "readdir");
+  for (const file of files) {
+    const stable = await readStableFile(root, file);
+    assert.ok(stable);
+    assert.equal(await verifiedSpelling(root, file, stable.identity, cache), file);
+  }
+  assert.equal(reads.mock.callCount(), 1);
+  const first = await readStableFile(root, "0.md");
+  assert.ok(first);
+  fs.renameSync(path.join(dir, "0.md"), path.join(dir, "0.MD"));
+  if (fs.existsSync(path.join(dir, "0.md")))
+    assert.equal(await verifiedSpelling(root, "0.md", first.identity, cache), "0.MD");
+  assert.equal(await verifiedSpelling(root, "0.MD", first.identity, cache), "0.MD");
+  assert.ok(reads.mock.callCount() > 1);
+  await assert.rejects(verifiedSpelling(root, "1.md", first.identity, cache), /identity changed/);
 });

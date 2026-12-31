@@ -8,6 +8,7 @@ import { syncAccountEpoch } from "../app-config.ts";
 import {
   discover,
   readStableSnapshot,
+  ScanDirectoryNames,
   verifiedSpelling,
   type DiscoveryEntry,
 } from "./discovery.ts";
@@ -31,6 +32,7 @@ interface Scan {
   id: string;
   counter: number;
   iterator: AsyncGenerator<DiscoveryEntry>;
+  directories: ScanDirectoryNames;
   incomplete: boolean;
   fingerprint: string;
   discoveryEpoch: number;
@@ -333,6 +335,7 @@ export class LocalSyncCoordinator {
             this.store.permits(scope, relative, view),
           ),
           incomplete: false,
+          directories: new ScanDirectoryNames(),
           fingerprint: view.fingerprint,
           discoveryEpoch: this.discoveryEpoch(scope.id),
         };
@@ -417,7 +420,7 @@ export class LocalSyncCoordinator {
                 return;
               }
               const nativePath = await withinIoBudget(
-                verifiedSpelling(binding, entry.relative, stable.identity),
+                verifiedSpelling(binding, entry.relative, stable.identity, activeScan.directories),
               );
               this.current(scope);
               const finalRoots = await this.store.inspectAsync(scope);

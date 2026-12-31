@@ -2,6 +2,7 @@ import {
   CloudFileUnavailableError,
   discoverFiles,
   readStableFile,
+  ScanDirectoryNames,
   verifiedSpelling,
   type DiscoveryEntry,
   type StableFile,
@@ -12,6 +13,7 @@ import type { Binding } from "./store.ts";
 
 export {
   CloudFileUnavailableError as SyncFileUnavailableError,
+  ScanDirectoryNames,
   verifiedSpelling,
   type DiscoveryEntry,
   type StableFile,
