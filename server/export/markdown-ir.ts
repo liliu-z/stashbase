@@ -6,10 +6,21 @@
  * inside table cells and paragraphs, and extracts StashBase-compatible TeX math
  * delimiters without hijacking currency prices like `$5 and $10`.
  */
-import { fromMarkdown } from 'mdast-util-from-markdown';
+import { fromMarkdown, type Extension as FromMarkdownExtension, type Options as FromMarkdownOptions } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import YAML from 'yaml';
+
+type MicromarkExtension = NonNullable<FromMarkdownOptions['extensions']>[number];
+type MicromarkConstruct = Exclude<
+  NonNullable<NonNullable<MicromarkExtension['text']>[number]>,
+  readonly unknown[]
+>;
+type MicromarkTokenizer = MicromarkConstruct['tokenize'];
+type MicromarkEffects = Parameters<MicromarkTokenizer>[0];
+type MicromarkState = ReturnType<MicromarkTokenizer>;
+type MicromarkCode = Parameters<MicromarkState>[0];
+type MicromarkTokenType = Parameters<MicromarkEffects['enter']>[0];
 
 const MAX_EXPORT_AST_NODES = 40_000;
 const MAX_EXPORT_AST_DEPTH = 64;
@@ -81,118 +92,497 @@ function splitExportFrontmatter(source: string): {
   return { body: source.slice(FRONTMATTER_CLOSING.lastIndex), metadata };
 }
 
-function isSpaceChar(ch: string | undefined): boolean {
-  return !ch || /\s/u.test(ch);
+function isLineEnding(code: MicromarkCode): boolean {
+  return code !== null && code < -2;
 }
 
-/** Split inline TeX formulas (`$x^2$`, `$$E=mc^2$$`, `\(x\)`, `\[x\]`) out of a
- *  plain text node while preserving currency amounts like `$5 and $10`. */
-function splitInlineMath(text: string): ExportMarkdownNode[] {
-  if (!text.includes('$') && !text.includes('\\(') && !text.includes('\\[')) {
-    return [{ type: 'text', value: text }];
+function isSpaceOrTab(code: MicromarkCode): boolean {
+  return code === -2 || code === -1 || code === 32;
+}
+
+function isWhitespace(code: MicromarkCode): boolean {
+  return code === null || code <= 32 || /\s/u.test(String.fromCodePoint(code));
+}
+
+/** Price-safe single-dollar rules matching `renderer/src/shared/runtime/markdown-math.ts`:
+ *  opening `$` must be followed by a non-space, and closing `$` must follow a
+ *  non-space and not precede an ASCII digit (keeping `$5 and $10` literal). */
+function dollarOpens(next: MicromarkCode): boolean {
+  return !isWhitespace(next) && next !== 36;
+}
+
+function dollarCloses(previous: MicromarkCode, next: MicromarkCode): boolean {
+  return !isWhitespace(previous) && !(next !== null && next >= 48 && next <= 57);
+}
+
+function consumeSpaces(
+  effects: MicromarkEffects,
+  next: MicromarkState,
+  type: MicromarkTokenType,
+  max?: number,
+): MicromarkState {
+  let size = 0;
+  return start;
+
+  function start(code: MicromarkCode): ReturnType<MicromarkState> {
+    if (isSpaceOrTab(code) && (max === undefined || size < max)) {
+      effects.enter(type);
+      return more(code);
+    }
+    return next(code);
   }
 
-  const out: ExportMarkdownNode[] = [];
-  let cursor = 0;
-  let plainStart = 0;
-
-  const flushPlain = (end: number) => {
-    if (end > plainStart) {
-      out.push({ type: 'text', value: text.slice(plainStart, end) });
+  function more(code: MicromarkCode): ReturnType<MicromarkState> {
+    if (isSpaceOrTab(code) && (max === undefined || size < max)) {
+      effects.consume(code);
+      size += 1;
+      return more;
     }
+    effects.exit(type);
+    return next(code);
+  }
+}
+
+const MATH_FLOW_CONSTRUCT: MicromarkConstruct = {
+  name: 'exportMathFlow',
+  concrete: true,
+  tokenize(effects, ok, nok) {
+    const self = this;
+    const tail = self.events[self.events.length - 1];
+    const initialSize =
+      tail && tail[1].type === 'linePrefix' ? tail[2].sliceSerialize(tail[1], true).length : 0;
+    let fenceKind: '$' | '[' = '$';
+    let sizeOpen = 0;
+    let inContent = false;
+
+    const nonLazyContinuation: MicromarkConstruct = {
+      partial: true,
+      tokenize(subEffects, subOk, subNok) {
+        return contStart;
+
+        function contStart(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code === null) return subNok(code);
+          if (inContent) subEffects.enter('mathFlowLineBreak' as MicromarkTokenType);
+          subEffects.enter('lineEnding');
+          subEffects.consume(code);
+          subEffects.exit('lineEnding');
+          if (inContent) subEffects.exit('mathFlowLineBreak' as MicromarkTokenType);
+          return contLineStart;
+        }
+
+        function contLineStart(code: MicromarkCode): ReturnType<MicromarkState> {
+          return self.parser.lazy[self.now().line] ? subNok(code) : subOk(code);
+        }
+      },
+    };
+
+    const closingFence: MicromarkConstruct = {
+      partial: true,
+      tokenize(subEffects, subOk, subNok) {
+        let size = 0;
+        const maxPrefix = self.parser.constructs.disable.null?.includes('codeIndented')
+          ? undefined
+          : 3;
+        return consumeSpaces(subEffects, beforeCloseSeq, 'linePrefix', maxPrefix);
+
+        function beforeCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+          subEffects.enter('mathFlowFence' as MicromarkTokenType);
+          subEffects.enter('mathFlowFenceSequence' as MicromarkTokenType);
+          if (fenceKind === '[') {
+            if (code !== 92) return subNok(code);
+            subEffects.consume(code);
+            return closeBracket;
+          }
+          return closeDollarSeq(code);
+        }
+
+        function closeBracket(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code !== 93) return subNok(code);
+          subEffects.consume(code);
+          subEffects.exit('mathFlowFenceSequence' as MicromarkTokenType);
+          return consumeSpaces(subEffects, afterCloseSeq, 'whitespace');
+        }
+
+        function closeDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code === 36) {
+            size += 1;
+            subEffects.consume(code);
+            return closeDollarSeq;
+          }
+          if (size < sizeOpen) return subNok(code);
+          subEffects.exit('mathFlowFenceSequence' as MicromarkTokenType);
+          return consumeSpaces(subEffects, afterCloseSeq, 'whitespace')(code);
+        }
+
+        function afterCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code === null || isLineEnding(code)) {
+            subEffects.exit('mathFlowFence' as MicromarkTokenType);
+            return subOk(code);
+          }
+          return subNok(code);
+        }
+      },
+    };
+
+    return start;
+
+    function start(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.enter('mathFlow' as MicromarkTokenType);
+      effects.enter('mathFlowFence' as MicromarkTokenType);
+      effects.enter('mathFlowFenceSequence' as MicromarkTokenType);
+      if (code === 92) {
+        fenceKind = '[';
+        effects.consume(code);
+        return openBracket;
+      }
+      return openDollarSeq(code);
+    }
+
+    function openBracket(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code !== 91) return nok(code);
+      sizeOpen = 2;
+      effects.consume(code);
+      effects.exit('mathFlowFenceSequence' as MicromarkTokenType);
+      return consumeSpaces(effects, afterOpenFence, 'whitespace');
+    }
+
+    function openDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === 36) {
+        sizeOpen += 1;
+        effects.consume(code);
+        return openDollarSeq;
+      }
+      if (sizeOpen < 2) return nok(code);
+      effects.exit('mathFlowFenceSequence' as MicromarkTokenType);
+      return consumeSpaces(effects, afterOpenFence, 'whitespace')(code);
+    }
+
+    function afterOpenFence(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (!isLineEnding(code)) return nok(code);
+      effects.exit('mathFlowFence' as MicromarkTokenType);
+      if (self.interrupt) return ok(code);
+      return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, after)(code);
+    }
+
+    function beforeNonLazyContinuation(code: MicromarkCode): ReturnType<MicromarkState> {
+      return effects.attempt(closingFence, after, contentStart)(code);
+    }
+
+    function contentStart(code: MicromarkCode): ReturnType<MicromarkState> {
+      inContent = true;
+      return (
+        initialSize
+          ? consumeSpaces(effects, beforeContentChunk, 'linePrefix', initialSize)
+          : beforeContentChunk
+      )(code);
+    }
+
+    function beforeContentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === null) return after(code);
+      if (isLineEnding(code)) {
+        return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, after)(code);
+      }
+      effects.enter('mathFlowValue' as MicromarkTokenType);
+      return contentChunk(code);
+    }
+
+    function contentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === null || isLineEnding(code)) {
+        effects.exit('mathFlowValue' as MicromarkTokenType);
+        return beforeContentChunk(code);
+      }
+      effects.consume(code);
+      return contentChunk;
+    }
+
+    function after(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.exit('mathFlow' as MicromarkTokenType);
+      return ok(code);
+    }
+  },
+};
+
+/** Tokenize inline TeX (`$x^2$`, `$$E=mc^2$$`, `\(x\)`, `\[x\]`) before
+ *  CommonMark runs so escapes (`\\`, `\{`, `\$`) and emphasis (`*`, `_`)
+ *  inside formulas stay intact, while keeping currency prices literal. */
+const MATH_TEXT_CONSTRUCT: MicromarkConstruct = {
+  name: 'exportMathText',
+  tokenize(effects, ok, nok) {
+    let dollars = 0;
+    let closing = 0;
+    let multiline = false;
+    let hasNonSpace = false;
+    let previous: MicromarkCode = null;
+
+    const closeDoubleDollar: MicromarkConstruct = {
+      partial: true,
+      tokenize(subEffects, subOk, subNok) {
+        let count = 0;
+        return startClose;
+
+        function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (!hasNonSpace) return subNok(code);
+          subEffects.enter('mathTextFence' as MicromarkTokenType);
+          return countDollars(code);
+        }
+
+        function countDollars(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code === 36) {
+            count += 1;
+            subEffects.consume(code);
+            return countDollars;
+          }
+          if (count !== 2) return subNok(code);
+          subEffects.exit('mathTextFence' as MicromarkTokenType);
+          return subOk(code);
+        }
+      },
+    };
+
+    const closeSlashDelim: MicromarkConstruct = {
+      partial: true,
+      tokenize(subEffects, subOk, subNok) {
+        return startClose;
+
+        function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (!hasNonSpace || code !== 92) return subNok(code);
+          subEffects.enter('mathTextFence' as MicromarkTokenType);
+          subEffects.consume(code);
+          return expectClosing;
+        }
+
+        function expectClosing(code: MicromarkCode): ReturnType<MicromarkState> {
+          if (code !== closing) return subNok(code);
+          subEffects.consume(code);
+          subEffects.exit('mathTextFence' as MicromarkTokenType);
+          return subOk(code);
+        }
+      },
+    };
+
+    return start;
+
+    function start(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.enter('mathText' as MicromarkTokenType);
+      effects.enter('mathTextFence' as MicromarkTokenType);
+      if (code === 36) {
+        dollars = 1;
+        multiline = true;
+        effects.consume(code);
+        return openDollars;
+      }
+      if (code === 92) {
+        effects.consume(code);
+        return openSlash;
+      }
+      return nok(code);
+    }
+
+    function openDollars(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === 36) {
+        dollars += 1;
+        if (dollars > 2) return nok(code);
+        effects.consume(code);
+        return openDollars;
+      }
+      if (dollars === 1 && !dollarOpens(code)) return nok(code);
+      if (code === null) return nok(code);
+      effects.exit('mathTextFence' as MicromarkTokenType);
+      return beforeData(code);
+    }
+
+    function openSlash(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code !== 40 && code !== 91) return nok(code);
+      closing = code === 40 ? 41 : 93;
+      multiline = code === 91;
+      effects.consume(code);
+      effects.exit('mathTextFence' as MicromarkTokenType);
+      return beforeData;
+    }
+
+    function beforeData(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === null) return nok(code);
+      if (isLineEnding(code)) {
+        if (!multiline) return nok(code);
+        effects.enter('mathTextLineBreak' as MicromarkTokenType);
+        effects.enter('lineEnding');
+        effects.consume(code);
+        effects.exit('lineEnding');
+        effects.exit('mathTextLineBreak' as MicromarkTokenType);
+        previous = code;
+        return beforeData;
+      }
+      if (dollars === 1 && code === 36) {
+        if (!hasNonSpace) return nok(code);
+        effects.enter('mathTextFence' as MicromarkTokenType);
+        effects.consume(code);
+        return closeSingleDollar;
+      }
+      if (dollars === 2 && code === 36) {
+        return effects.attempt(closeDoubleDollar, finishOk, consumeDollarAsData)(code);
+      }
+      if (closing > 0 && code === 92) {
+        return effects.attempt(closeSlashDelim, finishOk, consumeSlashAsData)(code);
+      }
+      effects.enter('mathTextData' as MicromarkTokenType);
+      return data(code);
+    }
+
+    function closeSingleDollar(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === 36 || !dollarCloses(previous, code)) return nok(code);
+      effects.exit('mathTextFence' as MicromarkTokenType);
+      effects.exit('mathText' as MicromarkTokenType);
+      return ok(code);
+    }
+
+    function finishOk(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.exit('mathText' as MicromarkTokenType);
+      return ok(code);
+    }
+
+    function consumeDollarAsData(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.enter('mathTextData' as MicromarkTokenType);
+      return consumeDollarRun(code);
+    }
+
+    function consumeDollarRun(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === 36) {
+        hasNonSpace = true;
+        previous = code;
+        effects.consume(code);
+        return consumeDollarRun;
+      }
+      return data(code);
+    }
+
+    function consumeSlashAsData(code: MicromarkCode): ReturnType<MicromarkState> {
+      effects.enter('mathTextData' as MicromarkTokenType);
+      hasNonSpace = true;
+      previous = code;
+      effects.consume(code);
+      return dataAfterSlash;
+    }
+
+    function data(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === null) return nok(code);
+      if (isLineEnding(code) || (dollars > 0 && code === 36) || (closing > 0 && code === 92)) {
+        effects.exit('mathTextData' as MicromarkTokenType);
+        return beforeData(code);
+      }
+      if (dollars > 0 && code === 92) {
+        hasNonSpace = true;
+        previous = code;
+        effects.consume(code);
+        return dataAfterSlash;
+      }
+      if (dollars === 1 && code === 96) {
+        effects.consume(code);
+        return afterBacktick;
+      }
+      if (!isWhitespace(code)) hasNonSpace = true;
+      previous = code;
+      effects.consume(code);
+      return data;
+    }
+
+    // Keep an unclosed currency amount like `$10` from swallowing a following
+    // inline code span (`` `$a*b$` ``), while still permitting LaTeX `` `` `` quotes.
+    function afterBacktick(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code !== 96) return nok(code);
+      hasNonSpace = true;
+      previous = code;
+      effects.consume(code);
+      return data;
+    }
+
+    function dataAfterSlash(code: MicromarkCode): ReturnType<MicromarkState> {
+      if (code === null) return nok(code);
+      if (isLineEnding(code)) {
+        effects.exit('mathTextData' as MicromarkTokenType);
+        return beforeData(code);
+      }
+      if (!isWhitespace(code)) hasNonSpace = true;
+      previous = code;
+      effects.consume(code);
+      return data;
+    }
+  },
+};
+
+const EXPORT_MATH_MICROMARK: MicromarkExtension = {
+  flow: {
+    36: MATH_FLOW_CONSTRUCT,
+    92: MATH_FLOW_CONSTRUCT,
+  },
+  text: {
+    36: MATH_TEXT_CONSTRUCT,
+    92: MATH_TEXT_CONSTRUCT,
+  },
+};
+
+function createExportMathMdastExtension(): FromMarkdownExtension {
+  const flowChunks: string[][] = [];
+  const textChunks: string[][] = [];
+  const textDisplay: boolean[] = [];
+  const textOpened: boolean[] = [];
+
+  return {
+    enter: {
+      mathFlow(token) {
+        flowChunks.push([]);
+        this.enter({ type: 'math', value: '', display: true } as unknown as Parameters<typeof this.enter>[0], token);
+      },
+      mathText(token) {
+        textChunks.push([]);
+        textDisplay.push(false);
+        textOpened.push(false);
+        this.enter({ type: 'math', value: '', display: false } as unknown as Parameters<typeof this.enter>[0], token);
+      },
+    } as FromMarkdownExtension['enter'],
+    exit: {
+      mathFlowValue(token) {
+        flowChunks.at(-1)?.push(this.sliceSerialize(token));
+      },
+      mathFlowLineBreak() {
+        flowChunks.at(-1)?.push('\n');
+      },
+      mathFlow(token) {
+        const chunks = flowChunks.pop() ?? [];
+        const node = this.stack[this.stack.length - 1] as unknown as ExportMarkdownNode;
+        node.value = chunks.join('').replace(/^\n+|\n+$/gu, '').trim();
+        this.exit(token);
+      },
+      mathTextFence(token) {
+        if (!textOpened.at(-1)) {
+          textOpened[textOpened.length - 1] = true;
+          const fence = this.sliceSerialize(token);
+          textDisplay[textDisplay.length - 1] = fence === '$$' || fence === '\\[';
+        }
+      },
+      mathTextData(token) {
+        textChunks.at(-1)?.push(this.sliceSerialize(token));
+      },
+      mathTextLineBreak() {
+        textChunks.at(-1)?.push('\n');
+      },
+      mathText(token) {
+        const chunks = textChunks.pop() ?? [];
+        const display = textDisplay.pop() ?? false;
+        textOpened.pop();
+        const node = this.stack[this.stack.length - 1] as unknown as ExportMarkdownNode;
+        node.display = display;
+        node.value = chunks.join('').trim();
+        this.exit(token);
+      },
+    } as FromMarkdownExtension['exit'],
   };
-
-  while (cursor < text.length) {
-    const ch = text[cursor];
-
-    // Escaped dollar `\$` stays literal.
-    if (ch === '\\' && text[cursor + 1] === '$') {
-      cursor += 2;
-      continue;
-    }
-
-    // `\( ... \)` or `\[ ... \]`
-    if (ch === '\\' && (text[cursor + 1] === '(' || text[cursor + 1] === '[')) {
-      const display = text[cursor + 1] === '[';
-      const closer = display ? '\\]' : '\\)';
-      const end = text.indexOf(closer, cursor + 2);
-      if (end > cursor + 2) {
-        const inner = text.slice(cursor + 2, end).trim();
-        if (inner) {
-          flushPlain(cursor);
-          out.push({ type: 'math', value: inner, display });
-          cursor = end + 2;
-          plainStart = cursor;
-          continue;
-        }
-      }
-      cursor += 2;
-      continue;
-    }
-
-    // `$$ ... $$`
-    if (ch === '$' && text[cursor + 1] === '$') {
-      const end = text.indexOf('$$', cursor + 2);
-      if (end > cursor + 2) {
-        const inner = text.slice(cursor + 2, end).trim();
-        if (inner) {
-          flushPlain(cursor);
-          out.push({ type: 'math', value: inner, display: true });
-          cursor = end + 2;
-          plainStart = cursor;
-          continue;
-        }
-      }
-      cursor += 2;
-      continue;
-    }
-
-    // Single `$ ... $` (Pandoc / StashBase price-safe rule)
-    if (ch === '$') {
-      const next = text[cursor + 1];
-      if (!isSpaceChar(next) && next !== '$') {
-        let search = cursor + 1;
-        let found = -1;
-        while (search < text.length) {
-          if (text[search] === '\\' && search + 1 < text.length) {
-            search += 2;
-            continue;
-          }
-          if (text[search] === '\n') break;
-          if (text[search] === '$') {
-            const prev = text[search - 1];
-            const after = text[search + 1];
-            const afterIsDigit = after !== undefined && after >= '0' && after <= '9';
-            if (!isSpaceChar(prev) && !afterIsDigit) {
-              found = search;
-            }
-            break;
-          }
-          search += 1;
-        }
-        if (found > cursor + 1) {
-          const inner = text.slice(cursor + 1, found);
-          flushPlain(cursor);
-          out.push({ type: 'math', value: inner, display: false });
-          cursor = found + 1;
-          plainStart = cursor;
-          continue;
-        }
-      }
-    }
-
-    cursor += 1;
-  }
-
-  flushPlain(text.length);
-  return out;
 }
 
 /** Normalize AST nodes:
  *  - Convert `<br>` / `<br/>` raw HTML nodes into proper `break` nodes.
  *  - Drop HTML comments: they are the writer's private notes, not document text.
  *  - Convert fenced `math` / `latex` code blocks into display `math` nodes.
- *  - Convert standalone `$$...$$` paragraphs and inline math into `math` nodes.
+ *  - Promote standalone display-math paragraphs into block `math` nodes.
  */
 function normalizeNode(node: ExportMarkdownNode): ExportMarkdownNode {
   if (node.type === 'html' && BR_HTML_TAG.test((node.value ?? '').trim())) {
@@ -207,9 +597,7 @@ function normalizeNode(node: ExportMarkdownNode): ExportMarkdownNode {
 
   const nextChildren: ExportMarkdownNode[] = [];
   for (const child of node.children) {
-    if (child.type === 'text' && child.value) {
-      nextChildren.push(...splitInlineMath(child.value));
-    } else if (child.type === 'html' && child.value?.includes('<!--')) {
+    if (child.type === 'html' && child.value?.includes('<!--')) {
       // An HTML block can hold a comment and visible text on the same line.
       const visible = child.value.replace(HTML_COMMENT, '').trim();
       if (visible) nextChildren.push(normalizeNode({ ...child, value: visible }));
@@ -279,8 +667,8 @@ export function safeExternalHref(raw: string): string | null {
 export function parseExportMarkdown(rawMarkdown: string): ExportDocument {
   const { body, metadata } = splitExportFrontmatter(rawMarkdown);
   const parsed = fromMarkdown(body, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
+    extensions: [gfm(), EXPORT_MATH_MICROMARK],
+    mdastExtensions: [gfmFromMarkdown(), createExportMathMdastExtension()],
   }) as ExportMarkdownNode;
 
   const stack = [{ node: parsed, depth: 0 }];

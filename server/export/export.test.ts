@@ -22,6 +22,7 @@ import {
   exportMarkdownToPdfHtml,
   notifyExportPublished,
 } from './index.ts';
+import { parseExportMarkdown, type ExportMarkdownNode } from './markdown-ir.ts';
 
 /** Minimal ZIP entry reader using Node's built-in zlib (avoids unlisted test deps). */
 function readZipEntries(buf: Buffer): Map<string, Buffer> {
@@ -434,4 +435,95 @@ test('internal export routes enforce token auth, return DOCX/PDF-HTML, and notif
       server.close();
     }
   });
+});
+
+function collectMathNodes(node: ExportMarkdownNode): Array<{ value: string; display: boolean }> {
+  const found: Array<{ value: string; display: boolean }> = [];
+  const visit = (current: ExportMarkdownNode) => {
+    if (current.type === 'math') {
+      found.push({ value: current.value ?? '', display: current.display === true });
+    }
+    for (const child of current.children ?? []) visit(child);
+  };
+  visit(node);
+  return found;
+}
+
+test('export preserves TeX math before CommonMark escapes and emphasis while keeping prices and escaped dollars literal', async () => {
+  const markdown = [
+    'Multiplication $a*b + c*d$, set $\\{x, y\\}$, and price inside $\\text{\\$5}$.',
+    '',
+    'Paren \\(a*b + c*d\\) and trailing slash $a\\\\$.',
+    '',
+    '\\[E = mc^2\\]',
+    '',
+    '$$\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$$',
+    '',
+    '$$',
+    'a = 1',
+    '- b = 2',
+    '',
+    'c = 3',
+    '$$',
+    '',
+    '\\[',
+    'p = 1',
+    '- q = 2',
+    '\\]',
+    '',
+    '> $$',
+    '> u = 1',
+    '> - v = 2',
+    '> $$',
+    '',
+    'Literal \\$x\\$, escaped paren \\\\(z\\\\), prices $5 and $10 ($5-$10), and code `$a*b$`.',
+  ].join('\n');
+
+  const doc = parseExportMarkdown(markdown);
+  const mathNodes = collectMathNodes(doc.root);
+  assert.deepEqual(mathNodes, [
+    { value: 'a*b + c*d', display: false },
+    { value: '\\{x, y\\}', display: false },
+    { value: '\\text{\\$5}', display: false },
+    { value: 'a*b + c*d', display: false },
+    { value: 'a\\\\', display: false },
+    { value: 'E = mc^2', display: true },
+    { value: '\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}', display: true },
+    { value: 'a = 1\n- b = 2\n\nc = 3', display: true },
+    { value: 'p = 1\n- q = 2', display: true },
+    { value: 'u = 1\n- v = 2', display: true },
+  ]);
+
+  // Verify standalone display math nodes were promoted to block level, not wrapped in paragraphs.
+  const topTypes = (doc.root.children ?? []).map((child) => child.type);
+  assert.deepEqual(topTypes, [
+    'paragraph',
+    'paragraph',
+    'math',
+    'math',
+    'math',
+    'math',
+    'blockquote',
+    'paragraph',
+  ]);
+
+  const input = { sourcePath: 'math.md', name: 'math.md', markdown };
+  const { html } = await exportMarkdownToPdfHtml(input);
+  assert.ok(!html.includes('<em>'), 'asterisks inside math must not render as emphasis');
+  assert.equal((html.match(/<mtr>/gu) ?? []).length, 2, 'matrix row break \\\\ produces two MathML rows');
+  assert.ok(
+    /<mo\b[^>]*>\{<\/mo>/u.test(html) && /<mo\b[^>]*>\}<\/mo>/u.test(html),
+    'escaped set braces render as braces',
+  );
+  assert.ok(
+    html.includes('Literal $x$, escaped paren \\(z\\), prices $5 and $10 ($5-$10), and code <code>$a*b$</code>.'),
+    'escaped dollars, escaped parens, currency prices, and code spans stay literal',
+  );
+
+  const { bytes } = await exportMarkdownToDocx(input);
+  const docXml = readZipEntries(bytes).get('word/document.xml')!.toString('utf8');
+  assert.ok(docXml.includes('a*b + c*d'), 'DOCX keeps multiplication formula intact');
+  assert.ok(docXml.includes('\\{x, y\\}'), 'DOCX keeps escaped TeX braces intact');
+  assert.ok(docXml.includes('1 &amp; 2 \\\\ 3 &amp; 4'), 'DOCX keeps matrix line break \\\\ intact');
+  assert.ok(docXml.includes('Literal $x$'), 'DOCX keeps escaped dollars literal');
 });
