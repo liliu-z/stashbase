@@ -61,6 +61,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { createCloudAgentReferenceHandler } from './composition/project/cloud-agent-reference';
 import { useProjectPublish } from './composition/project/use-project-publish';
 import { useProjectSync } from './composition/project/use-project-sync';
 import { useTemplatesShop } from './composition/templates/use-templates-shop';
@@ -456,25 +457,14 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
-              onCloudAgentReference={(root, reference, path) => {
-                const target = runtime.activeSession();
-                const state = target.store.getState();
-                if (
-                  activeFolderRef.current?.path !== root ||
-                  state.scope.path !== root ||
-                  state.agent !== 'stashbase' ||
-                  state.draftLocked
-                )
-                  return false;
-                target.setDraft(
-                  [state.draft, 'Cloud file ' + path + ' ' + reference]
-                    .filter(Boolean)
-                    .join('\n\n'),
-                );
-                chrome.settings.close();
-                chrome.navigator.selectMode('chats');
-                return true;
-              }}
+              onCloudAgentReference={createCloudAgentReferenceHandler(
+                activeFolderRef,
+                runtime,
+                () => {
+                  chrome.settings.close();
+                  chrome.navigator.selectMode('chats');
+                },
+              )}
               projectPublish={projectPublish}
               quickOpen={chrome.quickOpen}
               revisionPreview={

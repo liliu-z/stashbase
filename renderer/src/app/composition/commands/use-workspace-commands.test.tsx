@@ -68,6 +68,37 @@ describe('workspace commands: Settings', () => {
     expect(result.current.settings.open).toBe(false);
     await waitFor(() => expect(globalThis.document.activeElement).toBe(trigger));
   });
+
+  it('routes initial Cloud Sync setup to the focused dialog instead of opening Settings', () => {
+    const { result } = mountCommands();
+
+    act(() =>
+      result.current.settings.openProjectSync?.({
+        root: '/projects/novel',
+        accountGeneration: 'gen-1',
+        mode: 'publish',
+      }),
+    );
+    expect(result.current.settings.open).toBe(false);
+    expect(result.current.settings.syncDialog).toEqual({
+      root: '/projects/novel',
+      accountGeneration: 'gen-1',
+      mode: 'publish',
+    });
+
+    act(() => result.current.settings.closeSyncDialog?.());
+    expect(result.current.settings.syncDialog).toBeUndefined();
+
+    act(() =>
+      result.current.settings.openProjectSync?.({
+        root: '/projects/novel',
+        accountGeneration: 'gen-1',
+      }),
+    );
+    expect(result.current.settings.open).toBe(true);
+    expect(result.current.settings.section).toBe('sync');
+    expect(result.current.settings.syncDialog).toBeUndefined();
+  });
 });
 
 describe('workspace commands: sidebar navigator', () => {

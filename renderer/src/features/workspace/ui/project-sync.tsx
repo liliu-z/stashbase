@@ -11,9 +11,18 @@ import {
   Pause,
   RefreshCw,
   Link,
+  Settings,
+  Unlink,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import {
+  DropdownLabel,
+  DropdownSeparator,
+  DropdownSubmenu,
+  DropdownSubmenuContent,
+  DropdownSubmenuTrigger,
+} from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
 import { Tooltip } from '@/components/ui/tooltip';
 import type {
@@ -33,9 +42,30 @@ const icons = {
   'needs-attention': TriangleAlert,
 } as const;
 
+/** True once the project is bound to Cloud Sync (even while syncing, paused, or offline). */
+export function isCloudProject(row: ProjectSyncRow | undefined): boolean {
+  return Boolean(row?.status && !row.canEnable);
+}
+
 /** Normal states belong in the project details tooltip, with no reserved column. */
 export function hasSyncAttention(row: ProjectSyncRow | undefined): boolean {
   return row?.status === 'paused' || row?.status === 'offline' || row?.status === 'needs-attention';
+}
+
+/** Quiet decorative cloud mark for bound projects in normal synced/syncing states. */
+export function ProjectCloudGlyph({ row, className }: { row: ProjectSyncRow; className?: string }) {
+  if (!isCloudProject(row)) return null;
+  return (
+    <Cloud
+      aria-hidden="true"
+      className={cn(
+        'size-3.5 shrink-0 text-muted-foreground/70',
+        row.status === 'syncing' && 'motion-safe:animate-pulse',
+        className,
+      )}
+      strokeWidth={1.5}
+    />
+  );
 }
 
 function TooltipText({
@@ -199,6 +229,14 @@ export function ProjectShareIndicator({
   );
 }
 
+function hasSyncQuickActions(row: ProjectSyncRow): boolean {
+  return Boolean(row.refresh || row.toggle || row.disconnect);
+}
+
+function defaultSyncOpenMode(row: ProjectSyncRow): 'publish' | undefined {
+  return row.canEnable ? 'publish' : undefined;
+}
+
 export function ProjectSyncActions({
   row,
   surface = 'sidebar',
@@ -206,30 +244,22 @@ export function ProjectSyncActions({
   row: ProjectSyncRow;
   surface?: ProjectSyncSurface | undefined;
 }) {
-  return (
-    <>
-      {row.enableLabel && (
+  if (!hasSyncQuickActions(row)) {
+    return (
+      <>
+        {row.statusLabel && <DropdownLabel>{row.statusLabel}</DropdownLabel>}
         <MenuItem
           icon={Cloud}
-          label={row.enableLabel}
-          onSelect={() => row.open('publish', surface)}
+          label={row.canEnable ? row.actionsLabel : row.settingsLabel}
+          {...(row.manageLabel ? { description: row.manageLabel } : {})}
+          onSelect={() => row.open(defaultSyncOpenMode(row), surface)}
         />
-      )}
-      {row.connectLabel && (
-        <MenuItem
-          icon={Link}
-          label={row.connectLabel}
-          onSelect={() => row.open('connect', surface)}
-        />
-      )}
-      {row.shareLabel && (
-        <MenuItem
-          icon={Link}
-          label={row.shareLabel}
-          {...(row.shareDescription ? { description: row.shareDescription } : {})}
-          onSelect={() => row.open('share', surface)}
-        />
-      )}
+      </>
+    );
+  }
+  return (
+    <>
+      {row.statusLabel && <DropdownLabel>{row.statusLabel}</DropdownLabel>}
       {row.refresh && (
         <MenuItem
           icon={RefreshCw}
@@ -246,12 +276,59 @@ export function ProjectSyncActions({
           onSelect={row.toggle.run}
         />
       )}
+      {row.disconnect && (
+        <MenuItem
+          icon={Unlink}
+          label={row.disconnect.label}
+          disabled={Boolean(row.pending)}
+          onSelect={row.disconnect.run}
+        />
+      )}
+      <DropdownSeparator />
       <MenuItem
-        icon={Cloud}
+        icon={Settings}
         label={row.settingsLabel}
         {...(row.manageLabel ? { description: row.manageLabel } : {})}
         onSelect={() => row.open(undefined, surface)}
       />
     </>
+  );
+}
+
+export function ProjectSyncSubmenu({
+  row,
+  surface = 'sidebar',
+  triggerClassName,
+}: {
+  row: ProjectSyncRow;
+  surface?: ProjectSyncSurface | undefined;
+  triggerClassName?: string | undefined;
+}) {
+  const attentionLabel = hasSyncAttention(row)
+    ? (row.statusLabel ?? row.description.split('\n')[0])
+    : undefined;
+  if (!hasSyncQuickActions(row)) {
+    return (
+      <MenuItem
+        {...(triggerClassName ? { className: triggerClassName } : {})}
+        icon={Cloud}
+        label={row.actionsLabel}
+        {...(attentionLabel ? { description: attentionLabel, layout: 'inline' as const } : {})}
+        onSelect={() => row.open(defaultSyncOpenMode(row), surface)}
+      />
+    );
+  }
+  return (
+    <DropdownSubmenu>
+      <DropdownSubmenuTrigger
+        {...(triggerClassName ? { className: triggerClassName } : {})}
+        icon={Cloud}
+        label={row.actionsLabel}
+        {...(attentionLabel ? { description: attentionLabel, layout: 'inline' as const } : {})}
+      />
+      <DropdownSubmenuContent aria-label={row.actionsLabel}>
+        <ProjectSyncActions row={row} surface={surface} />
+      </DropdownSubmenuContent>
+    </DropdownSubmenu>
   );
 }

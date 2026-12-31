@@ -35,6 +35,7 @@ import {
   SyncTransferProgressRow,
   SyncUsageRows,
   SyncQuotaRow,
+  SyncLocalRecoveryGroups,
   SyncDiagnostics,
 } from './sync-usage';
 
@@ -138,8 +139,7 @@ export function SyncPanel({
         else {
           try {
             const current = await checkUsage(signal);
-            if (signal.aborted) return;
-            setQuota(quotaOverage(current, true));
+            if (!signal.aborted) setQuota(quotaOverage(current, true));
           } catch {
             if (!signal.aborted) setQuota([]);
           }
@@ -356,144 +356,118 @@ export function SyncPanel({
           </SettingsList>
         </SettingsGroup>
       )}
-      <SettingsGroup>
-        <SettingsList>
-          <SettingsRow
-            title={status.account ?? t('Signed out')}
-            detail={t('Sync is enabled separately for each project.')}
-          />
-          {!binding ? (
-            <SettingsRow
-              title={t('Local only')}
-              detail={t('Files remain available offline. The service can read synced files.')}
-            >
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={busy || !status.account || Boolean(status.detached)}
-                  onClick={() => loadPreview(false)}
-                  variant="secondary"
-                >
-                  {t('Review and enable Sync')}
-                </Button>
-                <Button
-                  disabled={busy || !status.account || Boolean(status.detached)}
-                  onClick={() => loadPreview(true)}
-                  variant="secondary"
-                >
-                  {t('Connect existing project')}
-                </Button>
-              </div>
-            </SettingsRow>
-          ) : (
-            <>
-              <SettingsRow
-                title={binding.progress ? t('Syncing') : syncStatusLabel(binding.status)}
-                detail={[
-                  syncReason(binding.reason, true),
-                  binding.retrieveOnly &&
-                    binding.reason !== 'retrieve-only' &&
-                    syncReason('retrieve-only'),
-                  quotaDimensions(binding.exceeded),
-                  binding.retryAt &&
-                    t('Try again after') + ' ' + new Date(binding.retryAt).toLocaleString(),
-                  binding.checkedAt &&
-                    t('Last checked') + ' ' + new Date(binding.checkedAt).toLocaleString(),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                trail={
-                  <Button
-                    disabled={busy || binding.foreign}
-                    variant="secondary"
-                    onClick={() => transfer('refresh')}
-                  >
-                    {t('Update now')}
-                  </Button>
-                }
-              />
-              {binding.progress && <SyncTransferProgressRow progress={binding.progress} />}
-              {binding.reason === 'quota' && (
-                <SyncQuotaRow
-                  exceeded={binding.exceeded ?? (usage ? quotaOverage(usage, true) : undefined)}
-                  projection={binding.projectedUsage}
-                  onManage={handleManage}
-                  onUpgrade={handleUpgrade}
-                />
-              )}
-              <SettingsRow
-                title={
-                  binding.status === 'paused'
-                    ? t('Resume on this device')
-                    : t('Pause on this device')
-                }
-                detail={t('Local changes remain editable.')}
-                trail={
-                  <Button
-                    disabled={busy || binding.foreign}
-                    onClick={() =>
-                      binding.status === 'paused'
-                        ? transfer('resume')
-                        : command({ action: 'pause' })
-                    }
-                    variant="secondary"
-                  >
-                    {binding.status === 'paused' ? t('Resume') : t('Pause')}
-                  </Button>
-                }
-              />
-              <SettingsRow
-                title={t('Disconnect this folder')}
-                detail={t(
-                  'Keep local files. Pending snapshots remain available for local recovery.',
-                )}
-                trail={
-                  <Button
-                    disabled={busy}
-                    variant="secondary"
-                    onClick={() => command({ action: 'disconnect' })}
-                  >
-                    {t('Disconnect')}
-                  </Button>
-                }
-              />
-            </>
-          )}
-        </SettingsList>
-      </SettingsGroup>
-      {!binding && status.pendingPublication && !preview && (
+      {(!preview || Boolean(binding)) && (
         <SettingsGroup>
           <SettingsList>
             <SettingsRow
-              title={t('Previous setup needs review')}
-              detail={`${status.pendingPublication.name} · ${new Date(status.pendingPublication.createdAt).toLocaleString()}`}
-            >
-              <p className="text-caption text-muted-foreground">
-                {t('Review this folder and synced projects before retrying.')}
-              </p>
-              {status.pendingPublication.project && (
-                <p className="text-caption break-all select-text">
-                  {status.pendingPublication.project}
-                </p>
-              )}
-            </SettingsRow>
-          </SettingsList>
-        </SettingsGroup>
-      )}
-      {!binding && Boolean(status.detached) && (
-        <SettingsGroup title={t('Saved recovery files')}>
-          <SettingsList>
-            <SettingsRow
-              title={status.detached + ' ' + t('pending snapshots retained')}
-              detail={t('Recover copies into this local project before connecting again.')}
-              trail={
-                <Button disabled={busy} onClick={() => command({ action: 'recover-detached' })}>
-                  {t('Recover local copies')}
-                </Button>
-              }
+              title={status.account ?? t('Signed out')}
+              detail={t('Sync is enabled separately for each project.')}
             />
+            {!binding ? (
+              <SettingsRow
+                title={t('Local only')}
+                detail={t('Files remain available offline. The service can read synced files.')}
+              >
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={busy || !status.account || Boolean(status.detached)}
+                    onClick={() => loadPreview(false)}
+                    variant="secondary"
+                  >
+                    {t('Review and enable Sync')}
+                  </Button>
+                  <Button
+                    disabled={busy || !status.account || Boolean(status.detached)}
+                    onClick={() => loadPreview(true)}
+                    variant="secondary"
+                  >
+                    {t('Connect existing project')}
+                  </Button>
+                </div>
+              </SettingsRow>
+            ) : (
+              <>
+                <SettingsRow
+                  title={binding.progress ? t('Syncing') : syncStatusLabel(binding.status)}
+                  detail={[
+                    syncReason(binding.reason, true),
+                    binding.retrieveOnly &&
+                      binding.reason !== 'retrieve-only' &&
+                      syncReason('retrieve-only'),
+                    quotaDimensions(binding.exceeded),
+                    binding.retryAt &&
+                      t('Try again after') + ' ' + new Date(binding.retryAt).toLocaleString(),
+                    binding.checkedAt &&
+                      t('Last checked') + ' ' + new Date(binding.checkedAt).toLocaleString(),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  trail={
+                    <Button
+                      disabled={busy || binding.foreign}
+                      variant="secondary"
+                      onClick={() => transfer('refresh')}
+                    >
+                      {t('Update now')}
+                    </Button>
+                  }
+                />
+                {binding.progress && <SyncTransferProgressRow progress={binding.progress} />}
+                {binding.reason === 'quota' && (
+                  <SyncQuotaRow
+                    exceeded={binding.exceeded ?? (usage ? quotaOverage(usage, true) : undefined)}
+                    projection={binding.projectedUsage}
+                    onManage={handleManage}
+                    onUpgrade={handleUpgrade}
+                  />
+                )}
+                <SettingsRow
+                  title={
+                    binding.status === 'paused'
+                      ? t('Resume on this device')
+                      : t('Pause on this device')
+                  }
+                  detail={t('Local changes remain editable.')}
+                  trail={
+                    <Button
+                      disabled={busy || binding.foreign}
+                      onClick={() =>
+                        binding.status === 'paused'
+                          ? transfer('resume')
+                          : command({ action: 'pause' })
+                      }
+                      variant="secondary"
+                    >
+                      {binding.status === 'paused' ? t('Resume') : t('Pause')}
+                    </Button>
+                  }
+                />
+                <SettingsRow
+                  title={t('Disconnect this folder')}
+                  detail={t(
+                    'Keep local files. Pending snapshots remain available for local recovery.',
+                  )}
+                  trail={
+                    <Button
+                      disabled={busy}
+                      variant="secondary"
+                      onClick={() => command({ action: 'disconnect' })}
+                    >
+                      {t('Disconnect')}
+                    </Button>
+                  }
+                />
+              </>
+            )}
           </SettingsList>
         </SettingsGroup>
       )}
+      <SyncLocalRecoveryGroups
+        status={status}
+        busy={busy}
+        hasPreview={Boolean(preview)}
+        onRecover={() => command({ action: 'recover-detached' })}
+      />
       {!binding && preview && (
         <SyncPublishReview
           key={preview.previewId}

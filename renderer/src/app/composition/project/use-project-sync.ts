@@ -31,6 +31,21 @@ function syncTriggerReason(
   return 'normal';
 }
 
+export interface ProjectSyncDisconnectDialog {
+  root: string;
+  pending: boolean;
+  failure: string | null;
+  confirm(): void;
+  cancel(): void;
+}
+
+export interface ProjectSyncRemoveDialog {
+  root: string;
+  project: string;
+  accountGeneration: string | null;
+  close(): void;
+}
+
 export function useProjectSync(
   api: SyncSettingsPort | undefined,
   settings: SettingsCommand,
@@ -76,6 +91,17 @@ export function useProjectSync(
   const inFlight = useRef(new Map<string, AbortSignal>());
   const failed = useRef(new Map<string, string>());
   const [, update] = useState(0);
+  const [disconnectTarget, setDisconnectTarget] = useState<{
+    root: string;
+    scope: string;
+    accountGeneration: string | null;
+  } | null>(null);
+  const [disconnectFailure, setDisconnectFailure] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<{
+    root: string;
+    project: string;
+    accountGeneration: string | null;
+  } | null>(null);
   useEffect(() => {
     const operations = inFlight.current;
     const failures = failed.current;
@@ -93,8 +119,74 @@ export function useProjectSync(
     generation === undefined ||
     summaries.data.accountGeneration !== generation
   ) {
-    return { rows: undefined, generation, available: false };
+    return {
+      rows: undefined,
+      generation,
+      available: false,
+      disconnectDialog: undefined,
+      removeDialog: undefined,
+    };
   }
+  const removeDialog: ProjectSyncRemoveDialog | undefined =
+    removeTarget && removeTarget.accountGeneration === generation
+      ? {
+          root: removeTarget.root,
+          project: removeTarget.project,
+          accountGeneration: removeTarget.accountGeneration,
+          close: () => setRemoveTarget(null),
+        }
+      : undefined;
+  const activeDisconnectTarget =
+    disconnectTarget && disconnectTarget.accountGeneration === generation ? disconnectTarget : null;
+  const disconnectPending = activeDisconnectTarget
+    ? inFlight.current.has(activeDisconnectTarget.root)
+    : false;
+  const disconnectDialog: ProjectSyncDisconnectDialog | undefined = activeDisconnectTarget
+    ? {
+        root: activeDisconnectTarget.root,
+        pending: disconnectPending,
+        failure: disconnectFailure,
+        cancel: () => {
+          if (inFlight.current.has(activeDisconnectTarget.root)) return;
+          setDisconnectTarget(null);
+          setDisconnectFailure(null);
+        },
+        confirm: () => {
+          const target = activeDisconnectTarget;
+          if (current.current !== target.accountGeneration || inFlight.current.has(target.root))
+            return;
+          const signal = signalFor(target.root);
+          inFlight.current.set(target.root, signal);
+          setDisconnectFailure(null);
+          update((n) => n + 1);
+          void api
+            .mutate(target.root, target.scope, { action: 'disconnect' }, signal)
+            .then(() => {
+              if (signal.aborted || current.current !== target.accountGeneration) return;
+              setDisconnectTarget(null);
+            })
+            .catch((cause) => {
+              if (signal.aborted || current.current !== target.accountGeneration) return;
+              const code = cause instanceof Error ? cause.message : 'local-error';
+              setDisconnectFailure(
+                syncReason(code, true) ?? t('Unable to change Sync. Review settings.'),
+              );
+            })
+            .finally(() => {
+              if (inFlight.current.get(target.root) === signal) {
+                inFlight.current.delete(target.root);
+                update((n) => n + 1);
+              }
+              if (!signal.aborted) {
+                void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
+                void client.invalidateQueries({
+                  queryKey: ['settings', 'file-sync', target.root],
+                });
+              }
+            });
+        },
+      }
+    : undefined;
   const rows: ProjectSyncRows = new Map(
     summaries.data.projects.map((project) => {
       const binding = project.binding;
@@ -251,13 +343,15 @@ export function useProjectSync(
       const retryAt = binding?.retryAt
         ? t('Try again after') + ' ' + new Date(binding.retryAt).toLocaleString()
         : undefined;
-      const description = [
-        binding?.progress
+      const statusSummary =
+        status === 'syncing' && binding?.progress
           ? t('Syncing') +
             ` · ${binding.progress.filesTransferred.toLocaleString()} / ${binding.progress.totalFiles.toLocaleString()} ${t('files')}`
           : status
             ? syncStatusLabel(status)
-            : t('Local only'),
+            : undefined;
+      const description = [
+        statusSummary ?? t('Local only'),
         failed.current.get(project.root) === key
           ? t('Unable to change Sync. Review settings.')
           : (reason ?? (status === 'offline' ? t('Waiting for connection') : null)),
@@ -274,11 +368,10 @@ export function useProjectSync(
         project.root,
         {
           status,
+          ...(statusSummary ? { statusLabel: statusSummary } : {}),
           description,
-          settingsLabel: t('Cloud Sync'),
-          ...(binding
-            ? { manageLabel: t(status === 'needs-attention' ? 'Review pending work' : 'Manage') }
-            : {}),
+          settingsLabel: t('Sync settings'),
+          ...(status === 'needs-attention' ? { manageLabel: t('Review pending work') } : {}),
           ...(showShareEntry
             ? {
                 shareLabel: t(canCreateLink ? 'Share' : 'Manage sharing'),
@@ -287,12 +380,7 @@ export function useProjectSync(
             : {}),
           actionsLabel: t('Cloud Sync'),
           backLabel: t('Back to projects'),
-          ...(binding
-            ? {}
-            : {
-                enableLabel: t('Review and enable Sync'),
-                connectLabel: t('Connect existing project'),
-              }),
+          ...(binding ? {} : { canEnable: true }),
           ...(canChange && binding?.status !== 'paused'
             ? {
                 refresh: {
@@ -304,11 +392,40 @@ export function useProjectSync(
               }
             : {}),
           ...(toggle ? { toggle } : {}),
+          ...(binding
+            ? {
+                disconnect:
+                  !binding.foreign && binding.project && api.unpublishReview && api.unpublish
+                    ? {
+                        label: t('Turn off Sync'),
+                        run: () => {
+                          if (current.current !== generation || !binding.project) return;
+                          setRemoveTarget({
+                            root: project.root,
+                            project: binding.project,
+                            accountGeneration: generation,
+                          });
+                        },
+                      }
+                    : {
+                        label: t('Disconnect this folder'),
+                        run: () => {
+                          if (current.current !== generation) return;
+                          setDisconnectFailure(null);
+                          setDisconnectTarget({
+                            root: project.root,
+                            scope: key,
+                            accountGeneration: generation,
+                          });
+                        },
+                      },
+              }
+            : {}),
           pending,
           open,
         },
       ] as const;
     }),
   );
-  return { rows, generation, available: true };
+  return { rows, generation, available: true, disconnectDialog, removeDialog };
 }

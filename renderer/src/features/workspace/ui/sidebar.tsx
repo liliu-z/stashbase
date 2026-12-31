@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Cloud,
   ExternalLink,
   FilePlus,
   Folder,
@@ -57,7 +58,10 @@ import { FailureLine } from '@/shared/ui/failure-notice';
 
 import {
   hasSyncAttention,
+  isCloudProject,
+  ProjectCloudGlyph,
   ProjectSyncActions,
+  ProjectSyncSubmenu,
   ProjectShareIndicator,
   ProjectSyncIndicator,
   ProjectSyncTooltip,
@@ -157,27 +161,21 @@ export function ProjectSidebar({
   const sharedNames = new Set(names.filter((name, index) => names.indexOf(name) !== index));
   const activeSync = projectSync?.get(activeFolder.path);
   const selectedSync = actionRoot ? projectSync?.get(actionRoot) : undefined;
+  const ProjectIcon = isCloudProject(activeSync) ? Cloud : Folder;
   const actionsCount = (onNewFile ? 1 : 0) + (onNewFolder ? 1 : 0) + (onCollapseAll ? 1 : 0);
   const projectActions = (
     <>
-      {activeSync && (
-        <>
-          <ProjectSyncActions row={activeSync} />
-          <DropdownSeparator />
-        </>
-      )}
+      {activeSync && <ProjectSyncSubmenu row={activeSync} triggerClassName={MENU_ROW} />}
       {projectPublish && (
-        <>
-          <MenuItem
-            className={MENU_ROW}
-            icon={Globe}
-            label={projectPublish.label}
-            {...(projectPublish.description ? { description: projectPublish.description } : {})}
-            onSelect={() => projectPublish.open('sidebar')}
-          />
-          <DropdownSeparator />
-        </>
+        <MenuItem
+          className={MENU_ROW}
+          icon={Globe}
+          label={projectPublish.label}
+          {...(projectPublish.description ? { description: projectPublish.description } : {})}
+          onSelect={() => projectPublish.open('sidebar')}
+        />
       )}
+      {(activeSync || projectPublish) && <DropdownSeparator />}
       {/* The one row about this project rather than another: where its
        *  folder sits on disk, which the name alone does not say. */}
       <MenuItem
@@ -238,10 +236,11 @@ export function ProjectSidebar({
           onClick={() => onOpenChange(!open)}
           type="button"
         >
-          <Folder
+          <ProjectIcon
             aria-hidden
             className={cn(
               'col-start-1 row-start-1 size-3.5 transition-opacity duration-fast',
+              activeSync?.status === 'syncing' && 'motion-safe:animate-pulse',
               open
                 ? 'group-hover/group-header:opacity-0 group-has-[:focus-visible]/group-header:opacity-0'
                 : 'opacity-0',
@@ -404,7 +403,7 @@ export function ProjectSidebar({
                                 setActionControlRoot(null);
                             }}
                           >
-                            {hasSyncAttention(row) && (
+                            {hasSyncAttention(row) ? (
                               <ProjectSyncIndicator
                                 row={row}
                                 root={member.path}
@@ -412,6 +411,8 @@ export function ProjectSidebar({
                                 onOpen={closeMenu}
                                 suppressed={!menuOpen}
                               />
+                            ) : (
+                              <ProjectCloudGlyph row={row} />
                             )}
                             <button
                               type="button"

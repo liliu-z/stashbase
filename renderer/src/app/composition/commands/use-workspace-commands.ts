@@ -71,7 +71,9 @@ interface ProjectSyncTarget {
 }
 export interface SettingsCommand {
   projectSync?: ProjectSyncTarget | undefined;
+  syncDialog?: ProjectSyncTarget | undefined;
   openProjectSync?(target: ProjectSyncTarget): void;
+  closeSyncDialog?(): void;
   close(): void;
   onSectionChange(id: SettingsSectionId): void;
   open: boolean;
@@ -124,9 +126,12 @@ export function useWorkspaceCommands({
   const settingsSurface = useCommandSurface();
   const [section, setSection] = useState<SettingsTarget>(DEFAULT_SECTION);
   const [projectSync, setProjectSync] = useState<ProjectSyncTarget>();
+  const [syncDialog, setSyncDialog] = useState<ProjectSyncTarget>();
+  const closeSyncDialog = useCallback(() => setSyncDialog(undefined), []);
   const presentSettings = settingsSurface.present;
   const openSettings = useCallback(
     (next: SettingsTarget = DEFAULT_SECTION) => {
+      setSyncDialog(undefined);
       setProjectSync(undefined);
       setSection(next);
       presentSettings();
@@ -136,6 +141,11 @@ export function useWorkspaceCommands({
 
   const openProjectSync = useCallback(
     (target: ProjectSyncTarget) => {
+      if (target.mode === 'publish') {
+        setSyncDialog(target);
+        return;
+      }
+      setSyncDialog(undefined);
       setProjectSync(target);
       setSection('sync');
       presentSettings();
@@ -193,11 +203,13 @@ export function useWorkspaceCommands({
     quickOpen,
     settings: {
       close: settingsSurface.close,
+      closeSyncDialog,
       onSectionChange: setSection,
       open: settingsSurface.open,
       openSettings,
       openProjectSync,
       projectSync,
+      syncDialog,
       section,
     },
     started: started && project !== null,

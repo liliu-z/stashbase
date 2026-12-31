@@ -57,6 +57,8 @@ function mount(sharing = false) {
     preview: vi.fn(),
     history: vi.fn(),
     usage: vi.fn(),
+    unpublishReview: vi.fn(),
+    unpublish: vi.fn(),
   };
   const openProjectSync = vi.fn<NonNullable<SettingsCommand['openProjectSync']>>();
   const settings: SettingsCommand = {
@@ -78,7 +80,7 @@ function mount(sharing = false) {
       {
         root: other,
         scope: 'two',
-        binding: { status: 'paused' as const, ...(sharing ? { project: 'cloud-two' } : {}) },
+        binding: { status: 'paused' as const, project: 'cloud-two' },
       },
       {
         root: '/foreign',
@@ -124,20 +126,44 @@ it('keeps project actions in English on zh-CN and executes commands without a cl
   await waitFor(() => expect(result.current.rows?.size).toBe(3));
   expect(result.current.rows?.get(root)).toMatchObject({
     status: null,
-    settingsLabel: 'Cloud Sync',
+    actionsLabel: 'Cloud Sync',
+    settingsLabel: 'Sync settings',
     description: 'Local only',
-    enableLabel: 'Review and enable Sync',
+    canEnable: true,
   });
+  expect(result.current.rows?.get(root)?.statusLabel).toBeUndefined();
+  expect(result.current.rows?.get(other)?.statusLabel).toBe('Paused');
   expect(result.current.rows?.get(other)?.toggle?.label).toBe('Resume on this device');
   expect(result.current.rows?.get('/foreign')?.description).toContain(
     'Sign in to the original account or disconnect this project.',
   );
   expect(result.current.rows?.get('/foreign')?.toggle).toBeUndefined();
+  expect(result.current.rows?.get('/foreign')?.disconnect?.label).toBe('Disconnect this folder');
+  expect(result.current.rows?.get(other)?.disconnect?.label).toBe('Turn off Sync');
+  expect(result.current.rows?.get(root)?.disconnect).toBeUndefined();
   act(() => result.current.rows?.get(root)?.open());
   expect(openProjectSync).toHaveBeenCalledWith({ root, accountGeneration: TEST_GENERATION });
   act(() => result.current.rows?.get(other)?.toggle?.run());
   expect(mutate).toHaveBeenCalledWith(other, 'two', { action: 'resume' }, expect.any(AbortSignal));
   await waitFor(() => expect(summaries.mock.calls.length).toBeGreaterThan(1));
+
+  act(() => result.current.rows?.get(other)?.disconnect?.run());
+  expect(result.current.removeDialog?.root).toBe(other);
+  expect(result.current.removeDialog?.project).toBe('cloud-two');
+  act(() => result.current.removeDialog?.close());
+  expect(result.current.removeDialog).toBeUndefined();
+
+  act(() => result.current.rows?.get('/foreign')?.disconnect?.run());
+  expect(result.current.disconnectDialog?.root).toBe('/foreign');
+  expect(mutate).toHaveBeenCalledTimes(1);
+  act(() => result.current.disconnectDialog?.confirm());
+  expect(mutate).toHaveBeenLastCalledWith(
+    '/foreign',
+    'foreign',
+    { action: 'disconnect' },
+    expect.any(AbortSignal),
+  );
+  await waitFor(() => expect(result.current.disconnectDialog).toBeUndefined());
 });
 
 it('hides rejected and retired account data and aborts its pending project command', async () => {

@@ -102,6 +102,7 @@ describe('project sidebar', () => {
     const current = vi.fn();
     const other = vi.fn();
     const resume = vi.fn();
+    const disconnect = vi.fn();
     const publish = vi.fn();
     const entry = projectEntry();
     renderProject({
@@ -113,11 +114,15 @@ describe('project sidebar', () => {
           RESEARCH.path,
           {
             status: 'synced',
+            statusLabel: 'Synced',
             description: 'Synced',
             open: current,
             settingsLabel: 'Sync settings',
             actionsLabel: 'Sync actions',
             backLabel: 'Back to projects',
+            shareLabel: 'Share',
+            refresh: { label: 'Update now', run: vi.fn() },
+            disconnect: { label: 'Disconnect this folder', run: disconnect },
           },
         ],
         [
@@ -136,7 +141,7 @@ describe('project sidebar', () => {
     });
     const user = userEvent.setup();
     const trigger = await screen.findByRole('button', { name: 'Switch project: Research' });
-    return { current, other, resume, publish, entry, user, trigger };
+    return { current, other, resume, disconnect, publish, entry, user, trigger };
   }
 
   it('keeps public publishing separate from private Sync and other project actions', async () => {
@@ -155,8 +160,12 @@ describe('project sidebar', () => {
   });
 
   it('opens Sync controls without changing the normal project switch action', async () => {
-    const { current, other, entry, user, trigger } = await renderSyncSwitcher();
+    const { current, other, disconnect, entry, user, trigger } = await renderSyncSwitcher();
     expect(screen.queryByRole('button', { name: 'Synced · Sync settings' })).toBeNull();
+    // Cloud-synced active project uses a cloud glyph instead of a plain folder in the header.
+    const foldButton = screen.getByRole('button', { name: 'Fold project' });
+    expect(foldButton.querySelector('.lucide-cloud')).not.toBeNull(); // dom-contract: decorative header cloud glyph
+    expect(foldButton.querySelector('.lucide-folder')).toBeNull(); // dom-contract: decorative header folder glyph
     expect(trigger.getAttribute('title')).toBeNull();
     expect(trigger.getAttribute('aria-description')).toBe(RESEARCH.path + '\nSynced');
     await user.hover(trigger);
@@ -164,6 +173,13 @@ describe('project sidebar', () => {
     expect(within(details).getByText(RESEARCH.path)).toBeDefined();
     expect(within(details).getByText('Synced')).toBeDefined();
     await user.click(trigger);
+    expect(screen.queryByRole('menuitem', { name: 'Sync settings' })).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: 'Sync actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Share' })).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: 'Disconnect this folder' }));
+    expect(disconnect).toHaveBeenCalledOnce();
+    await user.click(trigger);
+    await user.click(await screen.findByRole('menuitem', { name: 'Sync actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Sync settings' }));
     expect(current).toHaveBeenCalledOnce();
     await user.click(trigger);
@@ -176,6 +192,37 @@ describe('project sidebar', () => {
     await user.click(await screen.findByRole('menuitemradio', { name: /notes/i }));
     expect(entry.select).toHaveBeenCalledExactlyOnceWith(notesMember.path);
     expect(other).toHaveBeenCalledOnce();
+  });
+
+  it('shows a single direct Cloud Sync button for an unsynced active project', async () => {
+    const open = vi.fn();
+    renderProject({
+      api: { load: vi.fn(async () => activeProject) },
+      projectSync: new Map([
+        [
+          RESEARCH.path,
+          {
+            status: null,
+            description: 'Local only',
+            open,
+            settingsLabel: 'Sync settings',
+            actionsLabel: 'Cloud Sync',
+            backLabel: 'Back to projects',
+            canEnable: true,
+          },
+        ],
+      ]),
+    });
+    const user = userEvent.setup();
+    const foldButton = await screen.findByRole('button', { name: 'Fold project' });
+    expect(foldButton.querySelector('.lucide-folder')).not.toBeNull(); // dom-contract: decorative header folder glyph
+    expect(foldButton.querySelector('.lucide-cloud')).toBeNull(); // dom-contract: decorative header cloud glyph
+    await user.click(await screen.findByRole('button', { name: 'Switch project: Research' }));
+    const syncItem = await screen.findByRole('menuitem', { name: 'Cloud Sync' });
+    expect(syncItem.getAttribute('aria-haspopup')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Sync settings' })).toBeNull();
+    await user.click(syncItem);
+    expect(open).toHaveBeenCalledExactlyOnceWith('publish', 'sidebar');
   });
 
   it('uses keyboard controls on the focused project without entering it', async () => {

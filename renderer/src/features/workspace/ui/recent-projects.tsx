@@ -35,8 +35,9 @@ import { holdsTextSelection } from '@/shared/utils/click-intent';
 
 import {
   hasSyncAttention,
-  ProjectSyncActions,
+  ProjectCloudGlyph,
   ProjectSyncIndicator,
+  ProjectSyncSubmenu,
   ProjectSyncTooltip,
 } from './project-sync';
 
@@ -112,10 +113,11 @@ function RecentRow({
           title={sync ? undefined : member.path}
           type="button"
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-0 truncate text-body font-medium text-foreground select-text">
               {name}
             </span>
+            {sync && !showAttention && <ProjectCloudGlyph row={sync} />}
             {isOpening && (
               <LoaderCircle
                 aria-label="Opening"
@@ -181,7 +183,7 @@ function RecentRow({
         >
           {sync && (
             <>
-              <ProjectSyncActions row={sync} surface="recent_projects" />
+              <ProjectSyncSubmenu row={sync} surface="recent_projects" />
               <DropdownSeparator />
             </>
           )}

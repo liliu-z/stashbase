@@ -3,6 +3,7 @@ type ProjectSyncStatus = 'synced' | 'syncing' | 'paused' | 'offline' | 'needs-at
 export type ProjectSyncSurface = 'sidebar' | 'recent_projects' | 'titlebar' | 'settings';
 export interface ProjectSyncRow {
   status: ProjectSyncStatus | null;
+  statusLabel?: string;
   description: string;
   settingsLabel: string;
   manageLabel?: string;
@@ -10,10 +11,11 @@ export interface ProjectSyncRow {
   shareDescription?: string;
   actionsLabel: string;
   backLabel: string;
-  enableLabel?: string;
-  connectLabel?: string;
+  /** True when the project is local-only and clicking Cloud Sync opens setup review directly. */
+  canEnable?: boolean;
   refresh?: { label: string; run(): void };
   toggle?: { label: string; run(): void };
+  disconnect?: { label: string; run(): void };
   pending?: boolean;
   open(
     mode?: 'publish' | 'connect' | 'share' | 'resume' | 'refresh',

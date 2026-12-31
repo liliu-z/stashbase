@@ -115,7 +115,7 @@ describe('RecentProjects', () => {
           settingsLabel: 'Sync settings',
           actionsLabel: 'Sync actions',
           backLabel: 'Back to projects',
-          enableLabel: 'Enable Sync',
+          canEnable: true,
           open: openA,
         },
       ],
@@ -145,9 +145,14 @@ describe('RecentProjects', () => {
     const [local, synced] = recentList().getAllByRole('listitem');
     if (!local || !synced) throw new Error('Expected project rows');
     await user.click(within(local).getByRole('button', { name: 'Actions for Novel' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Enable Sync' }));
-    expect(openA).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menuitem', { name: 'Enable Sync' })).toBeNull();
+    const localSync = await screen.findByRole('menuitem', { name: 'Sync actions' });
+    expect(localSync.getAttribute('aria-haspopup')).toBeNull();
+    await user.click(localSync);
+    expect(openA).toHaveBeenCalledExactlyOnceWith('publish', 'recent_projects');
     fireEvent.contextMenu(within(synced).getByRole('button', { name: /^Novel/ }));
+    expect(screen.queryByRole('menuitem', { name: 'Resume Sync' })).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: 'Sync actions. Paused' }));
     const resumeItem = await screen.findByRole('menuitem', { name: 'Resume Sync' });
     act(() => resumeItem.focus());
     await user.keyboard('{Enter}');
@@ -218,10 +223,12 @@ describe('RecentProjects', () => {
         base + description + '\n' + description,
       );
       const warning = warnings.some((item) => item[1] === description);
+      const syncedNormal = !warning && description !== 'Local only';
       expect(
         Boolean(within(listItem).queryByRole('button', { name: description + ' · Sync settings' })),
       ).toBe(warning);
       expect(listItem.classList.contains('grid')).toBe(warning);
+      expect(Boolean(primary.querySelector('.lucide-cloud'))).toBe(syncedNormal); // dom-contract: decorative row cloud glyph
       await user.hover(primary);
       const info = await screen.findByRole('tooltip');
       expect(within(info).getByText(base + description)).toBeDefined();

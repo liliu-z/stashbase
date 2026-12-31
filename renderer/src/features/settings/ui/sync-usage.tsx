@@ -11,7 +11,7 @@ import type {
 } from '@/features/settings/application/sync-ports';
 import { useClipboardCopy } from '@/shared/ui/clipboard';
 
-import { SettingsRow } from './rows';
+import { SettingsGroup, SettingsList, SettingsRow } from './rows';
 import { diagnosticReason, syncText as t } from './sync-copy';
 
 export const syncBytes = (value: string | number) => {
@@ -283,6 +283,58 @@ function RefusedUsage({ projection }: { projection: SyncUsage | undefined }) {
         : t('Projected usage unknown')}{' '}
       {t('Check account usage, reduce pending additions or upgrade, then retry.')}
     </p>
+  );
+}
+
+export function SyncLocalRecoveryGroups({
+  status,
+  busy,
+  hasPreview,
+  onRecover,
+}: {
+  status: SyncStatusView;
+  busy: boolean;
+  hasPreview: boolean;
+  onRecover(): void;
+}) {
+  if (status.binding) return null;
+  return (
+    <>
+      {status.pendingPublication && !hasPreview && (
+        <SettingsGroup>
+          <SettingsList>
+            <SettingsRow
+              title={t('Previous setup needs review')}
+              detail={`${status.pendingPublication.name} · ${new Date(status.pendingPublication.createdAt).toLocaleString()}`}
+            >
+              <p className="text-caption text-muted-foreground">
+                {t('Review this folder and synced projects before retrying.')}
+              </p>
+              {status.pendingPublication.project && (
+                <p className="text-caption break-all select-text">
+                  {status.pendingPublication.project}
+                </p>
+              )}
+            </SettingsRow>
+          </SettingsList>
+        </SettingsGroup>
+      )}
+      {Boolean(status.detached) && (
+        <SettingsGroup title={t('Saved recovery files')}>
+          <SettingsList>
+            <SettingsRow
+              title={status.detached + ' ' + t('pending snapshots retained')}
+              detail={t('Recover copies into this local project before connecting again.')}
+              trail={
+                <Button disabled={busy} onClick={onRecover}>
+                  {t('Recover local copies')}
+                </Button>
+              }
+            />
+          </SettingsList>
+        </SettingsGroup>
+      )}
+    </>
   );
 }
 
