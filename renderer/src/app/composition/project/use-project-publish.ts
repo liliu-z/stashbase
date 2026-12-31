@@ -13,6 +13,7 @@ export interface ProjectPublishState {
   accountGeneration?: string | null | undefined;
   action?: ProjectPublishAction | undefined;
   available: boolean;
+  signedIn: boolean;
   dialogProps?: PublishDialogProps | undefined;
 }
 
@@ -62,8 +63,11 @@ export function useProjectPublish(
     return {
       accountGeneration: account ? (account.generation ?? null) : undefined,
       available: false,
+      signedIn: Boolean(account?.signedIn),
     };
   }
+
+  const signedIn = Boolean(account?.signedIn || status.data.account);
 
   const setOpen = (open: boolean) => setDialog(open ? { root, generation } : null);
   const target = status.data.target ?? null;
@@ -97,6 +101,7 @@ export function useProjectPublish(
   return {
     accountGeneration: generation,
     available: true,
+    signedIn,
     action: {
       label,
       description,
@@ -149,7 +154,7 @@ export function useProjectPublish(
       },
       onRefresh: handleRefresh,
       root,
-      signedIn: Boolean(account?.signedIn || status.data.account),
+      signedIn,
       status: status.data,
     },
   };

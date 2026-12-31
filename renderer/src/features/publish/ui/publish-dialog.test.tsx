@@ -408,3 +408,46 @@ it('labels owner-only pilot preview links as Private preview, hides Copy link, a
   expect(screen.queryByRole('button', { name: 'Open in browser' })).toBeNull();
   expect(screen.getByText(/Preview link unavailable/i)).toBeDefined();
 });
+
+it('does not query publications when signed out and shows the sign-in prompt instead of an offline error', async () => {
+  const user = userEvent.setup();
+  const onOpenAccount = vi.fn();
+  const port = createPort();
+
+  withQueryClient(
+    <PublishedSettingsPanel
+      api={port}
+      generation={null}
+      signedIn={false}
+      onOpenAccount={onOpenAccount}
+      onOpenExternal={vi.fn()}
+      onRefresh={vi.fn()}
+    />,
+  );
+
+  expect(port.listPublications).not.toHaveBeenCalled();
+  expect(screen.getByText('Sign in to continue publishing.')).toBeDefined();
+  expect(screen.queryByText(/Try again online/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(onOpenAccount).toHaveBeenCalledTimes(1);
+});
+
+it('shows the sign-in prompt when loading publications fails with auth', async () => {
+  const port = createPort({
+    listPublications: vi.fn().mockRejectedValue(new PublishRequestError('auth')),
+  });
+
+  withQueryClient(
+    <PublishedSettingsPanel
+      api={port}
+      generation="gen-1"
+      signedIn
+      onOpenAccount={vi.fn()}
+      onOpenExternal={vi.fn()}
+      onRefresh={vi.fn()}
+    />,
+  );
+
+  expect(await screen.findByText('Sign in to continue publishing.')).toBeDefined();
+  expect(screen.queryByText(/Try again online/)).toBeNull();
+});

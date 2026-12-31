@@ -24,7 +24,9 @@ import {
 export interface PublishedSettingsPanelProps {
   api: PublishPort;
   generation: string | null;
+  signedIn?: boolean | undefined;
   onCopyLink?: (() => void) | undefined;
+  onOpenAccount?: (() => void) | undefined;
   onOpenExternal(href: string): void;
   onRefresh(): void;
 }
@@ -32,7 +34,9 @@ export interface PublishedSettingsPanelProps {
 export function PublishedSettingsPanel({
   api,
   generation,
+  signedIn = true,
   onCopyLink,
+  onOpenAccount,
   onOpenExternal,
   onRefresh,
 }: PublishedSettingsPanelProps) {
@@ -46,8 +50,12 @@ export function PublishedSettingsPanel({
   const list = useQuery({
     queryKey: ['publish', 'publications', generation],
     queryFn: ({ signal }) => api.listPublications(generation, signal),
+    enabled: signedIn,
     retry: false,
   });
+
+  const authRequired =
+    !signedIn || (list.error instanceof PublishRequestError && list.error.code === 'auth');
 
   const handleCopy = async (pub: PublicationSummary) => {
     try {
@@ -95,150 +103,163 @@ export function PublishedSettingsPanel({
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="compact"
-          variant="secondary"
-          disabled={busy || list.isFetching}
-          onClick={() => void list.refetch()}
-        >
-          {t('Refresh')}
-        </Button>
-      </div>
-
-      {error && (
-        <p role="alert" className="text-caption text-decision">
-          {error}
-        </p>
-      )}
-      {list.isError && (
-        <p role="alert" className="text-caption text-muted-foreground">
-          {t('Unable to load published pages. Try again online.')}
-        </p>
-      )}
-      {!list.data && !list.isError && (
-        <p role="status" className="text-caption text-muted-foreground">
-          {t('Checking published pages…')}
-        </p>
-      )}
-
-      {list.data && (
+      {authRequired ? (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-caption text-muted-foreground">{publishReason('auth')}</p>
+          {onOpenAccount && (
+            <Button size="compact" onClick={onOpenAccount}>
+              {t('Sign in')}
+            </Button>
+          )}
+        </div>
+      ) : (
         <>
-          <div className={cn('border border-border bg-surface-1 p-3 text-caption', shape.item)}>
-            <p className="font-medium text-foreground">{t('Account storage')}</p>
-            <p className="mt-1 text-muted-foreground">
-              {t('Storage')}: {publishBytes(list.data.usage.usedBytes)} /{' '}
-              {publishBytes(list.data.usage.limitBytes)}
-              {list.data.usage.publicationCount !== undefined
-                ? ` · ${t('Publications')}: ${list.data.usage.publicationCount}${
-                    list.data.usage.publicationLimit !== undefined
-                      ? ` / ${list.data.usage.publicationLimit}`
-                      : ''
-                  }`
-                : ''}
-            </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="compact"
+              variant="secondary"
+              disabled={busy || list.isFetching}
+              onClick={() => void list.refetch()}
+            >
+              {t('Refresh')}
+            </Button>
           </div>
 
-          {list.data.publications.length === 0 ? (
-            <p className="text-caption text-muted-foreground">{t('No published pages yet')}</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {list.data.publications.map((pub) => {
-                const isPrivate = isPrivatePreviewUrl(pub.url);
-                const isPlaceholder = isPlaceholderPublishUrl(pub.url);
-                return (
-                  <li
-                    key={pub.id}
-                    className={cn('border border-border bg-surface-1 p-3', shape.item)}
-                  >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-body font-medium text-foreground">{pub.title}</p>
-                        {isPrivate && (
-                          <span className="text-caption text-muted-foreground">
-                            · {t('Private preview')}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-caption break-all text-muted-foreground select-text">
-                        {isPlaceholder
-                          ? t('Preview link unavailable. Refresh to fetch the updated link.')
-                          : pub.url}
-                      </p>
-                      <p className="text-caption text-muted-foreground">
-                        {pub.fileCount.toLocaleString()} {t('files')} ·{' '}
-                        {publishBytes(pub.storageBytes)} ·{' '}
-                        {new Date(pub.updatedAt).toLocaleString()}
-                      </p>
-                      <p className="text-caption break-all text-muted-foreground">
-                        {pub.boundRoot ?? t('No local folder')}
-                      </p>
-                    </div>
+          {error && (
+            <p role="alert" className="text-caption text-decision">
+              {error}
+            </p>
+          )}
+          {list.isError && (
+            <p role="alert" className="text-caption text-muted-foreground">
+              {t('Unable to load published pages. Try again online.')}
+            </p>
+          )}
+          {!list.data && !list.isError && (
+            <p role="status" className="text-caption text-muted-foreground">
+              {t('Checking published pages…')}
+            </p>
+          )}
 
-                    {confirming === pub.activeReleaseId ? (
-                      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-2">
-                        <p className="text-caption text-muted-foreground">
-                          {t(
-                            isPrivate
-                              ? 'The private preview will be removed. Local files stay untouched.'
-                              : 'Unpublishing immediately disables the public link. Your local project files remain untouched.',
-                          )}
-                        </p>
-                        <div className="flex gap-2">
-                          <Button
-                            size="compact"
-                            variant="secondary"
-                            disabled={busy}
-                            onClick={() => setConfirming(null)}
-                          >
-                            {t('Cancel')}
-                          </Button>
-                          <Button
-                            size="compact"
-                            disabled={busy}
-                            onClick={() => void handleUnpublish(pub)}
-                          >
-                            {t('Unpublish')}
-                          </Button>
+          {list.data && (
+            <>
+              <div className={cn('border border-border bg-surface-1 p-3 text-caption', shape.item)}>
+                <p className="font-medium text-foreground">{t('Account storage')}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {t('Storage')}: {publishBytes(list.data.usage.usedBytes)} /{' '}
+                  {publishBytes(list.data.usage.limitBytes)}
+                  {list.data.usage.publicationCount !== undefined
+                    ? ` · ${t('Publications')}: ${list.data.usage.publicationCount}${
+                        list.data.usage.publicationLimit !== undefined
+                          ? ` / ${list.data.usage.publicationLimit}`
+                          : ''
+                      }`
+                    : ''}
+                </p>
+              </div>
+
+              {list.data.publications.length === 0 ? (
+                <p className="text-caption text-muted-foreground">{t('No published pages yet')}</p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {list.data.publications.map((pub) => {
+                    const isPrivate = isPrivatePreviewUrl(pub.url);
+                    const isPlaceholder = isPlaceholderPublishUrl(pub.url);
+                    return (
+                      <li
+                        key={pub.id}
+                        className={cn('border border-border bg-surface-1 p-3', shape.item)}
+                      >
+                        <div className="flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-body font-medium text-foreground">{pub.title}</p>
+                            {isPrivate && (
+                              <span className="text-caption text-muted-foreground">
+                                · {t('Private preview')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-caption break-all text-muted-foreground select-text">
+                            {isPlaceholder
+                              ? t('Preview link unavailable. Refresh to fetch the updated link.')
+                              : pub.url}
+                          </p>
+                          <p className="text-caption text-muted-foreground">
+                            {pub.fileCount.toLocaleString()} {t('files')} ·{' '}
+                            {publishBytes(pub.storageBytes)} ·{' '}
+                            {new Date(pub.updatedAt).toLocaleString()}
+                          </p>
+                          <p className="text-caption break-all text-muted-foreground">
+                            {pub.boundRoot ?? t('No local folder')}
+                          </p>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {!isPrivate && !isPlaceholder && (
-                          <Button
-                            leadingIcon={copiedId === pub.id ? Check : Copy}
-                            size="compact"
-                            variant="secondary"
-                            onClick={() => void handleCopy(pub)}
-                          >
-                            {t(copiedId === pub.id ? 'Copied' : 'Copy link')}
-                          </Button>
+
+                        {confirming === pub.activeReleaseId ? (
+                          <div className="mt-3 flex flex-col gap-2 border-t border-border pt-2">
+                            <p className="text-caption text-muted-foreground">
+                              {t(
+                                isPrivate
+                                  ? 'The private preview will be removed. Local files stay untouched.'
+                                  : 'Unpublishing immediately disables the public link. Your local project files remain untouched.',
+                              )}
+                            </p>
+                            <div className="flex gap-2">
+                              <Button
+                                size="compact"
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() => setConfirming(null)}
+                              >
+                                {t('Cancel')}
+                              </Button>
+                              <Button
+                                size="compact"
+                                disabled={busy}
+                                onClick={() => void handleUnpublish(pub)}
+                              >
+                                {t('Unpublish')}
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {!isPrivate && !isPlaceholder && (
+                              <Button
+                                leadingIcon={copiedId === pub.id ? Check : Copy}
+                                size="compact"
+                                variant="secondary"
+                                onClick={() => void handleCopy(pub)}
+                              >
+                                {t(copiedId === pub.id ? 'Copied' : 'Copy link')}
+                              </Button>
+                            )}
+                            {!isPlaceholder && (
+                              <Button
+                                leadingIcon={ExternalLink}
+                                size="compact"
+                                variant="secondary"
+                                onClick={() => onOpenExternal(pub.url)}
+                              >
+                                {t('Open in browser')}
+                              </Button>
+                            )}
+                            <Button
+                              leadingIcon={Trash2}
+                              size="compact"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => setConfirming(pub.activeReleaseId)}
+                            >
+                              {t('Unpublish')}
+                            </Button>
+                          </div>
                         )}
-                        {!isPlaceholder && (
-                          <Button
-                            leadingIcon={ExternalLink}
-                            size="compact"
-                            variant="secondary"
-                            onClick={() => onOpenExternal(pub.url)}
-                          >
-                            {t('Open in browser')}
-                          </Button>
-                        )}
-                        <Button
-                          leadingIcon={Trash2}
-                          size="compact"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => setConfirming(pub.activeReleaseId)}
-                        >
-                          {t('Unpublish')}
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
         </>
       )}

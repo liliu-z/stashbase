@@ -132,6 +132,8 @@ export function WorkspaceDialogs({
                   <PublishedSettingsPanel
                     api={publishApi}
                     generation={publishGeneration}
+                    signedIn={projectPublish?.signedIn ?? false}
+                    onOpenAccount={() => settings.openSettings('account')}
                     onCopyLink={() =>
                       dependencies.recordUsage({
                         event: 'project_publish_action',
