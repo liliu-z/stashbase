@@ -82,7 +82,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     error: 'cross-origin request rejected',
   });
 
-  for (const resource of ['/asset/font.woff2', '/pdfjs-assets/worker.mjs', '/api/publish/mock/demo-1/__raw/assets/case.json']) {
+  for (const resource of ['/pdfjs-assets/worker.mjs', '/api/publish/mock/demo-1/__raw/assets/case.json']) {
     for (const method of ['GET', 'HEAD']) {
       const response = await fetch(baseUrl + resource, { method, headers: { Origin: 'null' } });
       assert.equal(response.status, 200);
@@ -95,6 +95,8 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   }
   for (const [route, method, origin] of [
     ['/api/projects', 'GET', 'null'], ['/api/projects', 'POST', 'null'],
+    ['/asset/draft.md', 'GET', 'null'], ['/asset/__window/w/image.png', 'HEAD', 'null'],
+    ['/asset/__folder/f/image.png', 'GET', 'null'],
     ['/asset/font.woff2', 'PUT', 'null'], ['/asset/font.woff2', 'OPTIONS', 'null'],
     ['/asset/font.woff2', 'GET', 'https://example.com'], ['/asset-extra/font.woff2', 'GET', 'null'],
     ['/api/publish/mock/demo-1/__chat', 'POST', 'null'],
@@ -102,6 +104,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     ['/api/publish/mock/demo-1/__raw/assets/case.json', 'GET', 'https://example.com'],
   ]) {
     const response = await fetch(baseUrl + route, { method, headers: { Origin: origin } });
+    assert.equal(response.headers.get('access-control-allow-origin'), null);
     assert.equal(response.status, 403, `${method} ${route} from ${origin}`);
   }
 });
