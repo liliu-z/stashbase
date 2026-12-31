@@ -154,6 +154,8 @@ export const IMAGE_PREVIEW_MESSAGES: Readonly<Record<ImagePreviewFailureKind, st
 };
 
 export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, string>> = {
+  encrypted:
+    'This Word document is password-protected, encrypted, or uses an older Word format. Open it in Word.',
   'invalid-response': 'Unable to render this Word document directly.',
   'scope-lost': 'That project is no longer available in this window.',
   timeout: 'Document preview took too long to render.',

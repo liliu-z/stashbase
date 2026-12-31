@@ -263,10 +263,10 @@ export const ImagePreviewError = featureErrorClass<
   'corrupt' | 'missing' | 'missing-codec' | 'timeout' | 'too-large'
 >('ImagePreviewError');
 
-export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
+export type DocxPreviewFailureKind = FeatureFailureKind<'encrypted' | 'timeout'>;
 
-export type DocxPreviewError = FeatureError<'timeout'>;
-export const DocxPreviewError = featureErrorClass<'timeout'>('DocxPreviewError');
+export type DocxPreviewError = FeatureError<'encrypted' | 'timeout'>;
+export const DocxPreviewError = featureErrorClass<'encrypted' | 'timeout'>('DocxPreviewError');
 
 export type PptxPreviewFailureKind = FeatureFailureKind<'missing'>;
 

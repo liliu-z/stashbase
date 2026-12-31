@@ -202,4 +202,24 @@ describe('DOCX preview API', () => {
       undefined,
     );
   });
+
+  it('classifies OLE compound DOCX files as encrypted without spawning a worker', async () => {
+    const createWorker = vi.fn();
+    const reportError = vi.fn();
+    const oleBytes = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+    const api = createDocxPreviewAdapter({
+      createWorker,
+      fetchRequest: vi.fn(async () => new Response(oleBytes, { status: 200 })),
+      reportError,
+    });
+
+    await expect(api.load(resource, new AbortController().signal)).rejects.toMatchObject({
+      kind: 'encrypted',
+    } satisfies Partial<DocxPreviewError>);
+    expect(createWorker).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledWith(expect.any(DocxPreviewError), 'docx-preview', {
+      severity: 'warning',
+      reason: 'encrypted',
+    });
+  });
 });

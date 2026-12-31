@@ -10,6 +10,13 @@ import type { ErrorReporter } from '@/platform/error-reporting';
 import { FeatureError } from '@/shared/domain/feature-error';
 
 const DIRECT_PREVIEW_TIMEOUT_MS = 20_000;
+const OLE_COMPOUND_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
+
+function isOleCompoundFile(arrayBuffer: ArrayBuffer): boolean {
+  if (arrayBuffer.byteLength < OLE_COMPOUND_SIGNATURE.length) return false;
+  const header = new Uint8Array(arrayBuffer, 0, OLE_COMPOUND_SIGNATURE.length);
+  return OLE_COMPOUND_SIGNATURE.every((byte, index) => header[index] === byte);
+}
 
 interface DocxWorkerClient {
   addEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
@@ -148,6 +155,9 @@ export function createDocxPreviewAdapter({
           );
         }
         const arrayBuffer = await response.arrayBuffer();
+        if (isOleCompoundFile(arrayBuffer)) {
+          throw new DocxPreviewError('encrypted', DOCX_PREVIEW_MESSAGES.encrypted);
+        }
         const runWorker = async (buffer: ArrayBuffer, fallbackOnly: boolean) => {
           const worker = await createWorker();
           if (controller.signal.aborted) {
@@ -166,10 +176,15 @@ export function createDocxPreviewAdapter({
         }
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
+        const encrypted = error instanceof DocxPreviewError && error.kind === 'encrypted';
         reportError?.(
           error,
           'docx-preview',
-          httpStatus === 404 ? { severity: 'warning', reason: 'http_404' } : undefined,
+          httpStatus === 404
+            ? { severity: 'warning', reason: 'http_404' }
+            : encrypted
+              ? { severity: 'warning', reason: 'encrypted' }
+              : undefined,
         );
         if (timedOut) {
           throw new DocxPreviewError(
