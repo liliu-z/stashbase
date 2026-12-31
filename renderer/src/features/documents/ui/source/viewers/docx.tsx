@@ -15,6 +15,7 @@ export default function DocxViewer({
   docxPreviewApi,
   name,
   navigation,
+  onAskAgent,
   onNavigate,
   onOpenExternal,
   onOpenPrepared,
@@ -25,6 +26,7 @@ export default function DocxViewer({
   | 'assetApi'
   | 'docxPreviewApi'
   | 'navigation'
+  | 'onAskAgent'
   | 'onNavigate'
   | 'onOpenExternal'
   | 'onOpenPrepared'
@@ -50,6 +52,7 @@ export default function DocxViewer({
             key={asset.version}
             name={name}
             navigation={navigation}
+            onAskAgent={onAskAgent}
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}
             resource={asset}

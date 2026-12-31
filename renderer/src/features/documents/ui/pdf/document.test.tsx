@@ -7,6 +7,7 @@ import {
   SEARCH_NOTICES,
 } from '@/features/documents/application/navigation-runtime';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { documentQueryScope } from '@/test/fakes/documents';
 
 const loaderHarness = vi.hoisted(() => ({
@@ -51,7 +52,11 @@ vi.mock('./loader', () => ({
 // behaviour is the toolbar, the page marker, and the remembered page.
 vi.mock('./page', () => ({
   PdfPage: ({ pageNumber }: { pageNumber: number }) => (
-    <div aria-label={`Page ${pageNumber}`} data-page={pageNumber} role="group" />
+    <div aria-label={`Page ${pageNumber}`} data-page={pageNumber} role="group">
+      <div className="stashbase-pdf-text-layer">
+        <span>{`Page ${pageNumber} selectable text`}</span>
+      </div>
+    </div>
   ),
 }));
 
@@ -76,6 +81,7 @@ const resource: DocumentAsset = { kind: 'source', url: 'blob:paper', version: 'v
 function renderPdf(
   pdfPage = 1,
   beforeClaim?: (navigation: ReturnType<typeof createDocumentNavigationRuntime>) => void,
+  onAskAgent?: (selection: DocumentSelection) => void,
 ) {
   const source = { folderPath: '/project/notes', path: 'paper.pdf' };
   const runtime = createDocumentRuntime({
@@ -91,7 +97,13 @@ function renderPdf(
   navigations.push(navigation);
   beforeClaim?.(navigation);
   render(
-    <PdfDocument name="paper.pdf" navigation={navigation} resource={resource} runtime={runtime} />,
+    <PdfDocument
+      name="paper.pdf"
+      navigation={navigation}
+      onAskAgent={onAskAgent}
+      resource={resource}
+      runtime={runtime}
+    />,
   );
   return { navigation, runtime };
 }
@@ -308,5 +320,68 @@ describe('PDF document viewer', () => {
     fireEvent.scroll(region);
     await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(4));
     expect(screen.getByRole('button', { name: 'Page number' }).textContent).toBe('4');
+  });
+
+  it('cites the current PDF page (text-bearing and scanned) and selected text-layer passages with page numbers', async () => {
+    loaderHarness.numPages = 3;
+    loaderHarness.pageTexts = {
+      1: [],
+      2: [{ str: 'Quarterly operating margin reached 24%.', y: 600 }],
+      3: [],
+    };
+    const onAskAgent = vi.fn();
+    renderPdf(2, undefined, onAskAgent);
+
+    await screen.findByRole('region', { name: 'paper.pdf pages' });
+
+    // One-click Cite page for current text-bearing page 2.
+    fireEvent.click(screen.getByRole('button', { name: 'Cite page 2' }));
+    await waitFor(() =>
+      expect(onAskAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: { pdfPage: 2 },
+          markdown: 'Quarterly operating margin reached 24%.',
+          source: { folderPath: '/project/notes', path: 'paper.pdf' },
+        }),
+      ),
+    );
+
+    // Highlight text in page 3's text layer and send it via Ask agent popover.
+    const page3Span = screen.getByText('Page 3 selectable text').firstChild as Text;
+    const range = document.createRange();
+    range.selectNodeContents(page3Span);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    await act(async () => {
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask agent' }));
+    expect(onAskAgent).toHaveBeenLastCalledWith({
+      location: { pdfPage: 3 },
+      markdown: 'Page 3 selectable text',
+      source: { folderPath: '/project/notes', path: 'paper.pdf' },
+    });
+  });
+
+  it('cites a scanned PDF page with no text layer in one click', async () => {
+    loaderHarness.numPages = 2;
+    loaderHarness.pageTexts = { 1: [] };
+    const onAskAgent = vi.fn();
+    renderPdf(1, undefined, onAskAgent);
+
+    await screen.findByRole('region', { name: 'paper.pdf pages' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cite page 1' }));
+
+    await waitFor(() =>
+      expect(onAskAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: { pdfPage: 1 },
+          markdown: expect.stringContaining('Page 1'),
+          source: { folderPath: '/project/notes', path: 'paper.pdf' },
+        }),
+      ),
+    );
   });
 });

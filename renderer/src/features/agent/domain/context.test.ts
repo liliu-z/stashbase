@@ -8,6 +8,7 @@ import {
   contextItemName,
   PASSAGE_QUOTE_LIMIT,
   passageContextItem,
+  passageLocatable,
   rankMentionSuggestions,
   removeContextItem,
   removeMentionText,
@@ -80,6 +81,27 @@ describe('context items', () => {
     expect(passageContextItem({ folderPath: '/Library/Research', path: 'a.md' }, ' \n ')).toBe(
       null,
     );
+  });
+
+  it('distinguishes identical quotes at different source locations and marks PDF/DOCX/PPTX locatable', () => {
+    const page2 = passageContextItem(
+      { folderPath: '/Library/Research', path: 'report.pdf' },
+      'Key figure',
+      { pdfPage: 2 },
+    );
+    const page5 = passageContextItem(
+      { folderPath: '/Library/Research', path: 'report.pdf' },
+      'Key figure',
+      { pdfPage: 5 },
+    );
+    if (!page2 || !page5) throw new Error('expected passages');
+    expect(contextItemKey(page2)).not.toBe(contextItemKey(page5));
+    expect(addContextItem([page2], page5)).toHaveLength(2);
+    expect(passageLocatable({ folderPath: '/Library/Research', path: 'a.md' })).toBe(true);
+    expect(passageLocatable({ folderPath: '/Library/Research', path: 'report.pdf' })).toBe(true);
+    expect(passageLocatable({ folderPath: '/Library/Research', path: 'contract.docx' })).toBe(true);
+    expect(passageLocatable({ folderPath: '/Library/Research', path: 'deck.pptx' })).toBe(true);
+    expect(passageLocatable({ folderPath: '/Library/Research', path: 'sales.csv' })).toBe(false);
   });
 });
 
@@ -394,6 +416,44 @@ describe('prompt rendering', () => {
     );
     expect(renderPromptContext('', [{ item: passage('a.md', 'Quote.'), resolved: null }])).toBe(
       'Selected passages:\n- /Library/Research/a.md\n  > Quote.',
+    );
+  });
+
+  it('serializes PDF page, PPTX slide, and DOCX section locations in Selected passages headers', () => {
+    const pdfPassage = passageContextItem(
+      { folderPath: '/Library/Research', path: 'report.pdf' },
+      'Revenue increased.',
+      { pdfPage: 4, pdfPageEnd: 5 },
+    );
+    const pptxPassage = passageContextItem(
+      { folderPath: '/Library/Research', path: 'deck.pptx' },
+      'Q4 Roadmap',
+      { slide: 3 },
+    );
+    const docxPassage = passageContextItem(
+      { folderPath: '/Library/Research', path: 'msa.docx' },
+      'Liability cap.',
+      { section: 'Limitation of Liability' },
+    );
+    if (!pdfPassage || !pptxPassage || !docxPassage) throw new Error('expected passages');
+    expect(
+      renderPromptContext('Compare these.', [
+        { item: pdfPassage, resolved: null },
+        { item: pptxPassage, resolved: null },
+        { item: docxPassage, resolved: null },
+      ]),
+    ).toBe(
+      [
+        'Compare these.',
+        '',
+        'Selected passages:',
+        '- /Library/Research/report.pdf (pages 4-5)',
+        '  > Revenue increased.',
+        '- /Library/Research/deck.pptx (slide 3)',
+        '  > Q4 Roadmap',
+        '- /Library/Research/msa.docx (section: Limitation of Liability)',
+        '  > Liability cap.',
+      ].join('\n'),
     );
   });
 

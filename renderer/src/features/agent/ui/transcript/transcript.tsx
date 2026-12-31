@@ -16,6 +16,7 @@ import type { AgentPermissionDecision } from '@/features/agent/domain/session-co
 import { replyTimeLabel, startOfLocalDay, transcriptDayBreaks } from '@/features/agent/domain/time';
 import type { AgentModelRefreshView } from '@/features/agent/hooks/use-agent-model-refresh';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 import { AgentActivityGroup, visibleActivitySteps } from './activity';
@@ -164,7 +165,12 @@ const TranscriptBlock = memo(function TranscriptBlock({
   onEditPrompt?: ((blockId: string) => void) | undefined;
   onOpenExternal(href: string): void;
   onOpenSource?:
-    | ((source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => void)
+    | ((
+        source: SourceReference,
+        phrase: string | null,
+        quoteFormat?: 'markdown',
+        location?: PassageLocation,
+      ) => void)
     | undefined;
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
   projectPathFor?: ((path: string) => string | null) | undefined;
@@ -306,7 +312,12 @@ export const AgentTranscript = memo(function AgentTranscript({
   /** Opens a file the Agent changed beside the chat, without selecting it
    *  on the Agent's behalf. */
   onOpenSource?:
-    | ((source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => void)
+    | ((
+        source: SourceReference,
+        phrase: string | null,
+        quoteFormat?: 'markdown',
+        location?: PassageLocation,
+      ) => void)
     | undefined;
   /** Opens what a turn changed in one file as a review inside the document. */
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;

@@ -40,6 +40,7 @@ import {
 } from '@/features/settings/public';
 import type { WorkspaceRuntime, WorkspaceSessionController } from '@/features/workspace/public';
 import { isExternalSource } from '@/shared/domain/external-source';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 import { AgentDocumentWorkspace } from './agent-document-workspace';
@@ -129,8 +130,13 @@ export function WorkspacePanes({
     [documentPorts],
   );
   const openAgentSource = useCallback(
-    (source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => {
-      if (phrase) void locatePassage(source, phrase, quoteFormat);
+    (
+      source: SourceReference,
+      phrase: string | null,
+      quoteFormat?: 'markdown',
+      location?: PassageLocation,
+    ) => {
+      if (phrase) void locatePassage(source, phrase, quoteFormat, location);
       else openSource(source);
       onShowDocuments();
     },

@@ -20,14 +20,15 @@ export function replayedBlock(
   serverOrigin: string,
 ): AgentTranscriptBlock {
   if (block.kind !== 'user' || !block.attachments) return block;
-  const attachments = block.attachments.map(({ quote, ...attachment }) => ({
+  const attachments = block.attachments.map(({ location, quote, ...attachment }) => ({
     attachment: attachment.previewUrl
       ? { ...attachment, previewUrl: new URL(attachment.previewUrl, serverOrigin).href }
       : attachment,
+    location,
     quote,
   }));
   let context: AgentContextItem[] = [];
-  for (const { attachment, quote } of attachments) {
+  for (const { attachment, location, quote } of attachments) {
     const source = attachment.previewUrl ? null : changedSource(scope, attachment.path);
     const transient: AgentContextItem = {
       dims: attachment.dims,
@@ -38,7 +39,7 @@ export function replayedBlock(
     };
     const item =
       quote !== undefined
-        ? ((source ? passageContextItem(source, quote) : null) ?? transient)
+        ? ((source ? passageContextItem(source, quote, location) : null) ?? transient)
         : source
           ? fileContextItem(source)
           : transient;

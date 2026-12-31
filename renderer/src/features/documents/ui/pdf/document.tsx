@@ -3,34 +3,78 @@
  * remembered on the document runtime, and Find is served by pdf.js text
  * content rather than the DOM.
  */
+import { TextQuote } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { ViewerToolbar, ViewerToolbarValue } from '@/components/ui/viewer-toolbar';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 
 import './document.css';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { DocumentZoom, MAX_SCALE, MIN_SCALE } from '@/features/documents/ui/document-zoom';
+import { SelectionAskPopover } from '@/features/documents/ui/selection-ask-popover';
 import { AssetStatus } from '@/features/documents/ui/source/status';
+import type { PassageLocation } from '@/shared/domain/passage';
 import { clamp } from '@/shared/utils/clamp';
 
 import { createPdfFindController, type PdfFindMatch } from './find-controller';
 import { openPdfDocument } from './loader';
 import { PdfPage } from './page';
+import { buildPdfPageCitation } from './page-citation';
 import { usePdfDocument } from './use-pdf-document';
 
 const FALLBACK_PAGE_SIZE = { height: 792, width: 612 };
 
+function elementOfNode(node: Node): Element | null {
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function pageNumberOfNode(node: Node): number | null {
+  const page = elementOfNode(node)?.closest<HTMLElement>('[data-page]');
+  const num = Number(page?.dataset.page);
+  return Number.isSafeInteger(num) && num >= 1 ? num : null;
+}
+
+function acceptPdfRange(range: Range): boolean {
+  return (
+    elementOfNode(range.startContainer)?.closest('.stashbase-pdf-text-layer') !== null &&
+    elementOfNode(range.endContainer)?.closest('.stashbase-pdf-text-layer') !== null
+  );
+}
+
+function extractPdfLocation(range: Range): PassageLocation | undefined {
+  const start = pageNumberOfNode(range.startContainer);
+  const end = pageNumberOfNode(range.endContainer);
+  const a = start ?? end;
+  const b = end ?? start;
+  if (a === null || b === null) return undefined;
+  const first = Math.min(a, b);
+  const last = Math.max(a, b);
+  return last > first ? { pdfPage: first, pdfPageEnd: last } : { pdfPage: first };
+}
+
+function formatPdfSelection(raw: string): string {
+  return raw
+    .replace(/\r\n?/gu, '\n')
+    .replace(/[ \t]+\n/gu, '\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim();
+}
+
 function PdfViewer({
   name,
   navigation,
+  onAskAgent,
   onRetry,
   runtime,
   url,
 }: {
   name: string;
   navigation: DocumentNavigationRuntime;
+  onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   onRetry(): void;
   runtime: DocumentRuntime;
   url: string;
@@ -39,6 +83,9 @@ function PdfViewer({
   const initialPage = runtime.store.getState().pdfPage;
   const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const [pagesContainer, setPagesContainer] = useState<HTMLDivElement | null>(null);
+  const [citingPage, setCitingPage] = useState(false);
+  const citeGenRef = useRef(0);
   const owner = useRef(Symbol('pdf-find'));
   const restoredUrl = useRef<string | null>(null);
   const restoreFrame = useRef(0);
@@ -55,6 +102,7 @@ function PdfViewer({
     setFit(true);
     setScale(1);
     setCurrentPage(runtime.store.getState().pdfPage);
+    setCitingPage(false);
   }
 
   const pageSize = pdf.pageSize ?? FALLBACK_PAGE_SIZE;
@@ -65,6 +113,7 @@ function PdfViewer({
   }, [pageSize.width]);
 
   useEffect(() => {
+    citeGenRef.current += 1;
     restoredUrl.current = null;
     restoreSuppressed.current = false;
     programmaticScrollTop.current = null;
@@ -76,6 +125,9 @@ function PdfViewer({
       cancelAnimationFrame(jumpFrame.current);
       jumpFrame.current = 0;
     }
+    return () => {
+      citeGenRef.current += 1;
+    };
   }, [runtime, url]);
 
   useEffect(() => {
@@ -234,6 +286,24 @@ function PdfViewer({
     }
     scrollToPage({ page });
   };
+  const citeCurrentPage = async () => {
+    if (!onAskAgent || citingPage) return;
+    const targetPage = clamp(currentPage, 1, document.numPages);
+    const generation = ++citeGenRef.current;
+    setCitingPage(true);
+    try {
+      const payload = await buildPdfPageCitation(document, targetPage, name);
+      if (citeGenRef.current !== generation) return;
+      onAskAgent({
+        ...(payload.attachment ? { attachments: [payload.attachment] } : {}),
+        location: { pdfPage: targetPage },
+        markdown: payload.markdown,
+        source: runtime.scope.source,
+      });
+    } finally {
+      if (citeGenRef.current === generation) setCitingPage(false);
+    }
+  };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={viewerRef}>
       <ViewerToolbar autoHideWithin={viewerRef} label="PDF controls">
@@ -265,7 +335,33 @@ function PdfViewer({
           }}
           scale={scale}
         />
+        {onAskAgent && (
+          <>
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+            <Button
+              aria-label={`Cite page ${currentPage}`}
+              loading={citingPage}
+              onClick={() => void citeCurrentPage()}
+              size="compact"
+              title={`Cite page ${currentPage} in Chat`}
+              variant="ghost"
+            >
+              <TextQuote aria-hidden="true" className="mr-1 size-3.5" strokeWidth={1.6} />
+              Cite page
+            </Button>
+          </>
+        )}
       </ViewerToolbar>
+      <SelectionAskPopover
+        acceptRange={acceptPdfRange}
+        container={pagesContainer}
+        extractLocation={extractPdfLocation}
+        formatText={formatPdfSelection}
+        onAskAgent={onAskAgent}
+        scrollerRef={scrollerRef}
+        source={runtime.scope.source}
+        viewerRef={viewerRef}
+      />
       <div
         aria-label={`${name} pages`}
         className="min-h-0 flex-1 overflow-auto"
@@ -273,7 +369,10 @@ function PdfViewer({
         ref={scrollerRef}
         role="region"
       >
-        <div className="flex min-w-max flex-col items-center gap-4 px-4 pb-12">
+        <div
+          className="flex min-w-max flex-col items-center gap-4 px-4 pb-12"
+          ref={setPagesContainer}
+        >
           {Array.from({ length: document.numPages }, (_, index) => (
             <PdfPage
               document={document}
@@ -292,11 +391,13 @@ function PdfViewer({
 export function PdfDocument({
   name,
   navigation,
+  onAskAgent,
   resource,
   runtime,
 }: {
   name: string;
   navigation: DocumentNavigationRuntime;
+  onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   resource: DocumentAsset;
   runtime: DocumentRuntime;
 }) {
@@ -306,6 +407,7 @@ export function PdfDocument({
       key={`${resource.version}:${attempt}`}
       name={name}
       navigation={navigation}
+      onAskAgent={onAskAgent}
       onRetry={() => setAttempt((current) => current + 1)}
       runtime={runtime}
       url={resource.url}

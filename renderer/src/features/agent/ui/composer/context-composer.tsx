@@ -33,6 +33,7 @@ import { agentSkills } from '@/features/agent/domain/session';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { isExternalSource } from '@/shared/domain/external-source';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { FailureLine } from '@/shared/ui/failure-notice';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
@@ -63,7 +64,12 @@ export interface AgentContextComposerProps {
   minRows?: number;
   onQueueChange: (queue: QueuedMessage[]) => void;
   onOpenSource?:
-    | ((source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => void)
+    | ((
+        source: SourceReference,
+        phrase: string | null,
+        quoteFormat?: 'markdown',
+        location?: PassageLocation,
+      ) => void)
     | undefined;
   onReprocess?: ((source: SourceReference) => void) | undefined;
   onRefreshSkills: () => void;

@@ -11,6 +11,7 @@ import type { AgentScope } from '@/features/agent/domain/session';
 import type { LoadSourceImage } from '@/features/agent/ui/composer/source-image-preview';
 import type { AgentTurnChangeReview } from '@/features/agent/ui/transcript/turn-changes-card';
 import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { lazySurface } from '@/shared/runtime/lazy-surface';
 import { SurfaceBoundary } from '@/shared/runtime/surface-boundary';
@@ -42,7 +43,12 @@ export interface AgentWorkspaceProps {
   /** Opens a file the Agent changed or cited beside the chat; the user chose
    *  it. A cited phrase is the passage to locate, null for the whole file. */
   onOpenSource?:
-    | ((source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => void)
+    | ((
+        source: SourceReference,
+        phrase: string | null,
+        quoteFormat?: 'markdown',
+        location?: PassageLocation,
+      ) => void)
     | undefined;
   /** Opens what an Agent turn changed in one file as a review inside that
    *  document. The documents feature owns the review, so the composition

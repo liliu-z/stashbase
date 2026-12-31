@@ -1,10 +1,11 @@
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentRuntime } from '@/features/documents/application/document-runtime';
 import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { DocxPreviewPort } from '@/features/documents/application/ports';
+import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { documentQueryScope, docxPreviewApi } from '@/test/fakes/documents';
 import { createTestQueryClient, withQueryClient } from '@/test/query';
 
@@ -16,7 +17,10 @@ const resource = {
   version: 'one',
 };
 
-function renderDocument(api: DocxPreviewPort) {
+function renderDocument(
+  api: DocxPreviewPort,
+  onAskAgent?: (selection: DocumentSelection) => void,
+) {
   const runtime = createDocumentRuntime({
     activeFolderPath: '/project',
     generation: 1,
@@ -34,6 +38,7 @@ function renderDocument(api: DocxPreviewPort) {
       api={api}
       name="report.docx"
       navigation={navigation}
+      onAskAgent={onAskAgent}
       onNavigate={onNavigate}
       onOpenExternal={onOpenExternal}
       resource={resource}
@@ -133,6 +138,38 @@ describe('DOCX document', () => {
     expect(screen.queryByTitle('report.docx HTML preview')).toBeNull();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     expect(api.load).toHaveBeenCalledTimes(2);
+    rendered.runtime.dispose();
+    rendered.navigation.dispose();
+    rendered.client.clear();
+  });
+
+  it('cites selected DOCX passages with their nearest heading section', async () => {
+    const onAskAgent = vi.fn();
+    const api = docxPreviewApi({
+      load: vi.fn(async () => ({
+        html: '<h1>Quarterly report</h1><p>Local results grew by 12%.</p>',
+      })),
+    });
+    const rendered = renderDocument(api, onAskAgent);
+    await screen.findByRole('article', { name: 'report.docx document content' });
+
+    const textNode = screen.getByText('Local results grew by 12%.').firstChild as Text;
+    const range = document.createRange();
+    range.selectNodeContents(textNode);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    await act(async () => {
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask agent' }));
+    expect(onAskAgent).toHaveBeenCalledWith({
+      location: { section: 'Quarterly report' },
+      markdown: 'Local results grew by 12%.',
+      source: { folderPath: '/project', path: 'documents/report.docx' },
+    });
     rendered.runtime.dispose();
     rendered.navigation.dispose();
     rendered.client.clear();

@@ -34,17 +34,23 @@ export interface DocumentSearchTarget extends FindOptions {
   timestampMs?: number;
 }
 
-/** A cited passage: its first occurrence, found as the reader would type it. */
+import type { PassageLocation } from '@/shared/domain/passage';
+
+/** A cited passage: its first occurrence, found as the reader would type it,
+ *  scoped to its PDF page or PPTX slide when known. */
 export function passageSearchTarget(
   phrase: string,
   quoteFormat?: 'markdown',
+  location?: PassageLocation,
 ): DocumentSearchTarget {
   return {
     caseSensitive: false,
     occurrenceIndex: 0,
+    ...(location?.pdfPage !== undefined ? { pdfPage: location.pdfPage } : {}),
     purpose: 'passage',
     ...(quoteFormat ? { quoteFormat } : {}),
     query: phrase,
+    ...(location?.slide !== undefined ? { slide: location.slide } : {}),
     wholeWord: false,
   };
 }

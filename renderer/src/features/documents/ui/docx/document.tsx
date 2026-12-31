@@ -16,12 +16,46 @@ import type { DocxDocumentAsset, DocxPreviewPort } from '@/features/documents/ap
 import { docxPreviewQuery } from '@/features/documents/application/queries';
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
 import { headingSlug, type DocumentHeading } from '@/features/documents/domain/outline';
+import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
 import { createMarkdownFindController } from '@/features/documents/ui/markdown/find-controller';
+import { SelectionAskPopover } from '@/features/documents/ui/selection-ask-popover';
 import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
+import type { PassageLocation } from '@/shared/domain/passage';
 import { NoticeStrip } from '@/shared/ui/notice';
 
 import { DocxPages } from './pages';
+
+function elementOfNode(node: Node): Element | null {
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function acceptDocxRange(range: Range): boolean {
+  return !elementOfNode(range.startContainer)?.closest('header,footer');
+}
+
+function extractDocxLocation(article: HTMLElement | null, range: Range): PassageLocation | undefined {
+  if (!article) return undefined;
+  const headings = article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,[role="heading"]');
+  let nearest: HTMLElement | null = null;
+  for (const heading of headings) {
+    if (heading === range.startContainer) {
+      nearest = heading;
+      break;
+    }
+    const relation = heading.compareDocumentPosition(range.startContainer);
+    if (
+      (relation & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY)) !==
+      0
+    ) {
+      nearest = heading;
+    } else {
+      break;
+    }
+  }
+  const text = nearest?.textContent?.replace(/\s+/gu, ' ').trim();
+  return text ? { section: text } : undefined;
+}
 
 function documentHeadings(root: HTMLElement): DocumentHeading[] {
   for (const paragraph of root.querySelectorAll('section.docx > article p[class]')) {
@@ -55,6 +89,7 @@ function DirectDocxDocument({
   html,
   name,
   navigation,
+  onAskAgent,
   onNavigate,
   onOpenExternal,
   runtime,
@@ -64,6 +99,7 @@ function DirectDocxDocument({
   html: string;
   name: string;
   navigation: DocumentNavigationRuntime;
+  onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   runtime: DocumentRuntime;
@@ -143,6 +179,15 @@ function DirectDocxDocument({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" ref={viewerRef}>
       <LinkFailureNotice failed={linkFailed} onDismiss={() => setLinkFailed(false)} />
+      <SelectionAskPopover
+        acceptRange={acceptDocxRange}
+        container={article}
+        extractLocation={(range) => extractDocxLocation(article, range)}
+        onAskAgent={onAskAgent}
+        scrollerRef={scrollerRef}
+        source={runtime.scope.source}
+        viewerRef={viewerRef}
+      />
       {css !== undefined ? (
         <DocxPages
           css={css}
@@ -176,6 +221,7 @@ export function DocxDocument({
   api,
   name,
   navigation,
+  onAskAgent,
   onNavigate,
   onOpenExternal,
   resource,
@@ -185,6 +231,7 @@ export function DocxDocument({
   api: DocxPreviewPort;
   name: string;
   navigation: DocumentNavigationRuntime;
+  onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
   onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   resource: DocxDocumentAsset;
@@ -226,6 +273,7 @@ export function DocxDocument({
       html={preview.data.html}
       name={name}
       navigation={navigation}
+      onAskAgent={onAskAgent}
       onNavigate={onNavigate}
       onOpenExternal={onOpenExternal}
       runtime={runtime}

@@ -34,6 +34,7 @@ import { AGENT_PANE_WIDTH } from '@/features/workspace/public';
 import { useIcon } from '@/lib/icon-context';
 import { SizeProvider } from '@/lib/size-context';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
+import { formatPassageLocationBadge } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
@@ -276,10 +277,12 @@ function PublishedWorkspaceLoaded({
   const handleAskSelection = useCallback((selection: DocumentSelection) => {
     const quote = selection.markdown.trim();
     if (!quote) return;
+    const badge = formatPassageLocationBadge(selection.location);
+    const where = badge ? `${selection.source.path} (${badge})` : selection.source.path;
     setChatPaneOpen(true);
     setPendingQuestion({
       id: nextQuestionId.current++,
-      text: `Explain this passage from ${selection.source.path}:\n\n> ${quote.slice(0, 400)}`,
+      text: `Explain this passage from ${where}:\n\n> ${quote.slice(0, 400)}`,
     });
   }, []);
 

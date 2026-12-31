@@ -13,11 +13,14 @@ export default function PdfViewer({
   assetApi,
   name,
   navigation,
+  onAskAgent,
   onOpenPrepared,
   renderPreparation,
   runtime,
   status,
-}: DocumentViewerProps<'assetApi' | 'navigation' | 'onOpenPrepared' | 'renderPreparation'>) {
+}: DocumentViewerProps<
+  'assetApi' | 'navigation' | 'onAskAgent' | 'onOpenPrepared' | 'renderPreparation'
+>) {
   return (
     <AssetSurface
       active={active}
@@ -35,6 +38,7 @@ export default function PdfViewer({
           key={asset.version}
           name={name}
           navigation={navigation}
+          onAskAgent={onAskAgent}
           resource={asset}
           runtime={runtime}
         />

@@ -9,6 +9,7 @@ import { SentContextTiles } from '@/features/agent/ui/composer/context-tiles';
 import { CollapsibleUserText } from '@/features/agent/ui/transcript/collapsible-user-text';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { basePathName } from '@/shared/utils/file-path';
 
@@ -44,7 +45,12 @@ export function UserMessage({
   now: number;
   onEditPrompt?: ((blockId: string) => void) | undefined;
   onOpenSource?:
-    | ((source: SourceReference, phrase: string | null, quoteFormat?: 'markdown') => void)
+    | ((
+        source: SourceReference,
+        phrase: string | null,
+        quoteFormat?: 'markdown',
+        location?: PassageLocation,
+      ) => void)
     | undefined;
   transientFile?: ((path: string) => File | undefined) | undefined;
 }) {

@@ -4,7 +4,7 @@
  * in-document Find, and Ask Agent support.
  */
 import { ImageOff, MessageSquare, Presentation } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
@@ -30,11 +30,30 @@ import {
   type FilePreviewDocumentProps,
   useFilePreview,
 } from '@/features/documents/ui/file-preview-fallback';
+import { SelectionAskPopover } from '@/features/documents/ui/selection-ask-popover';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import type { PassageLocation } from '@/shared/domain/passage';
 import { NoticeStrip } from '@/shared/ui/notice';
 
 import { createPptxFindController } from './find-controller';
+
+function elementOfNode(node: Node): Element | null {
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function acceptPptxRange(range: Range): boolean {
+  return (
+    !elementOfNode(range.startContainer)?.closest('[data-pptx-chrome="true"]') &&
+    !elementOfNode(range.endContainer)?.closest('[data-pptx-chrome="true"]')
+  );
+}
+
+function extractPptxLocation(range: Range): PassageLocation | undefined {
+  const section = elementOfNode(range.startContainer)?.closest<HTMLElement>('[data-slide-number]');
+  const slide = Number(section?.dataset.slideNumber);
+  return Number.isSafeInteger(slide) && slide >= 1 ? { slide } : undefined;
+}
 
 export type PptxDocumentProps = FilePreviewDocumentProps<PptxPreviewPort>;
 
@@ -145,8 +164,11 @@ function SlideDeckView({
   version: string;
 }) {
   const shape = useShape();
+  const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [articleElement, setArticleElement] = useState<HTMLElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
+  articleRef.current = articleElement;
   const ownerRef = useRef(Symbol(runtime.scope.id));
   const pendingAnchor = useStore(navigation.store, (state) =>
     state.pendingAnchor?.tabId === runtime.scope.id ? state.pendingAnchor.id : null,
@@ -164,7 +186,7 @@ function SlideDeckView({
   );
 
   useEffect(() => {
-    const article = articleRef.current;
+    const article = articleElement;
     const scroller = scrollerRef.current;
     if (!active || !article || !scroller) return;
     const find = createPptxFindController(article, scroller);
@@ -185,7 +207,7 @@ function SlideDeckView({
       releaseOutline();
       find.dispose();
     };
-  }, [active, headings, navigation, runtime.scope.id]);
+  }, [active, articleElement, headings, navigation, runtime.scope.id]);
 
   useEffect(() => {
     if (!active || !pendingAnchor) return;
@@ -197,9 +219,19 @@ function SlideDeckView({
 
   const askAboutSlide = (slide: PptxSlide) => {
     if (!onAskAgent) return;
-    const selectionText = articleRef.current?.ownerDocument.getSelection()?.toString().trim();
+    const selection = articleRef.current?.ownerDocument.getSelection();
+    const range = selection && !selection.isCollapsed && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const selectedSlide = range ? extractPptxLocation(range)?.slide : undefined;
+    const selectionText =
+      selectedSlide === slide.number && range && acceptPptxRange(range)
+        ? selection?.toString().trim()
+        : undefined;
     const markdown = selectionText || slideMarkdown(slide);
-    onAskAgent({ markdown, source: runtime.scope.source });
+    onAskAgent({
+      location: { slide: slide.number },
+      markdown,
+      source: runtime.scope.source,
+    });
   };
 
   if (presentation.slides.length === 0) {
@@ -223,7 +255,16 @@ function SlideDeckView({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-background" ref={viewerRef}>
+      <SelectionAskPopover
+        acceptRange={acceptPptxRange}
+        container={articleElement}
+        extractLocation={extractPptxLocation}
+        onAskAgent={onAskAgent}
+        scrollerRef={scrollerRef}
+        source={runtime.scope.source}
+        viewerRef={viewerRef}
+      />
       {presentation.truncated && (
         <NoticeStrip>
           Showing the first {presentation.slides.length} of {presentation.slideCount} slides.
@@ -247,7 +288,7 @@ function SlideDeckView({
         <article
           aria-label={`${name} presentation slides`}
           className="mx-auto flex max-w-3xl flex-col gap-5 pb-12"
-          ref={articleRef}
+          ref={setArticleElement}
         >
           {presentation.slides.map((slide) => (
             <section

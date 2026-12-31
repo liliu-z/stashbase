@@ -17,6 +17,7 @@ import {
   type WorkspaceRuntime,
   type WorkspaceScope,
 } from '@/features/workspace/public';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 export interface DocumentSources {
@@ -35,6 +36,7 @@ export interface DocumentSources {
     source: SourceReference,
     phrase: string,
     quoteFormat?: 'markdown',
+    location?: PassageLocation,
   ): Promise<boolean>;
   /** Opens a source. Browsing is the default and opens a preview, the one
    *  tab the next browse reuses; `keep` asks for a tab that stays. */
@@ -119,11 +121,16 @@ export function useDocumentSources(
   );
 
   const locatePassage = useCallback(
-    async (source: SourceReference, phrase: string, quoteFormat?: 'markdown') => {
+    async (
+      source: SourceReference,
+      phrase: string,
+      quoteFormat?: 'markdown',
+      location?: PassageLocation,
+    ) => {
       if (!workspace || !documents) return false;
       const opened = await openDocument(workspace, documents, source, {
         preview: true,
-        search: passageSearchTarget(phrase, quoteFormat),
+        search: passageSearchTarget(phrase, quoteFormat, location),
       });
       return opened !== null;
     },

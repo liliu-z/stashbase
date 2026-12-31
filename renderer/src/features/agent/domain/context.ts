@@ -13,7 +13,12 @@ import { matchFilePath } from '@/contracts/file-match';
 import { findMentionTokenRuns, removeMentionToken } from '@/contracts/mention-tokens';
 import type { AgentScope } from '@/features/agent/domain/session';
 import { isExternalSource } from '@/shared/domain/external-source';
-import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
+import {
+  normalizePassageLocation,
+  PASSAGE_QUOTE_LIMIT,
+  passageLocationKey,
+  type PassageLocation,
+} from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { isAttachmentImageName } from '@/shared/utils/attachment-image';
 import { basePathName } from '@/shared/utils/file-path';
@@ -38,9 +43,11 @@ export type AgentContextItem =
   | {
       kind: 'passage';
       source: SourceReference;
-      /** The selected Markdown, sent verbatim: a later edit to the file
+      /** The selected Markdown or text, sent verbatim: a later edit to the file
        *  cannot change what the reader asked about. */
       quote: string;
+      /** Optional structured source location (PDF page, PPTX slide, or DOCX section). */
+      location?: PassageLocation | undefined;
     }
   | {
       kind: 'transient';
@@ -74,8 +81,10 @@ export function contextItemKey(item: AgentContextItem): string {
   switch (item.kind) {
     case 'source':
       return `source:${sourceKey(item.source)}`;
-    case 'passage':
-      return `passage:${sourceKey(item.source)}#${quoteDigest(item.quote)}`;
+    case 'passage': {
+      const locationKey = passageLocationKey(item.location);
+      return `passage:${sourceKey(item.source)}#${quoteDigest(item.quote)}${locationKey ? `@${locationKey}` : ''}`;
+    }
     case 'transient':
       return `transient:${item.path}`;
   }
@@ -91,10 +100,17 @@ export function isImageAttachment(item: Extract<AgentContextItem, { kind: 'trans
   return isAttachmentImageName(contextItemName(item));
 }
 
-/** Only the Markdown editor can land on a quoted passage; rows quoted from a
- *  table open their file instead of waiting on a search the grid cannot run. */
+/** Formats whose viewers can jump directly to a quoted passage or locator.
+ *  Table selections open their file instead of waiting on a grid text search. */
 export function passageLocatable(source: SourceReference): boolean {
-  return viewerFormatOfPath(source.path) === 'md';
+  const format = viewerFormatOfPath(source.path);
+  return format === 'md' || format === 'pdf' || format === 'docx' || format === 'pptx';
+}
+
+/** Markdown quotes carry ProseMirror/Markdown syntax and use the Markdown
+ *  editor's dedicated passage locator; other formats locate plain text. */
+export function passageQuoteFormat(source: SourceReference): 'markdown' | undefined {
+  return viewerFormatOfPath(source.path) === 'md' ? 'markdown' : undefined;
 }
 
 const PASSAGE_EXCERPT_WORDS = 6;
@@ -112,9 +128,17 @@ export function passageExcerpt(quote: string): string {
 export function passageContextItem(
   source: SourceReference,
   quote: string,
+  location?: PassageLocation | null,
 ): Extract<AgentContextItem, { kind: 'passage' }> | null {
   const trimmed = quote.trim();
-  return trimmed ? { kind: 'passage', quote: trimmed, source } : null;
+  if (!trimmed) return null;
+  const normalized = normalizePassageLocation(location);
+  return {
+    kind: 'passage',
+    ...(normalized ? { location: normalized } : {}),
+    quote: trimmed,
+    source,
+  };
 }
 
 export function addContextItem(

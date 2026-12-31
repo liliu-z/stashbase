@@ -64,6 +64,82 @@ describe('Agent session history', () => {
     ]);
   });
 
+  it('replays PDF, DOCX, and PPTX passage citations with their structured locations', async () => {
+    const api = createAgentSessionAdapter(
+      httpClient({
+        effort: null,
+        messages: [
+          {
+            attachments: [
+              {
+                location: { pdfPage: 4 },
+                name: 'report.pdf',
+                path: '/project/Research/report.pdf',
+                quote: 'Quarterly margins improved.',
+              },
+              {
+                location: { section: 'Pricing' },
+                name: 'msa.docx',
+                path: '/project/Research/msa.docx',
+                quote: 'Annual renewal fee.',
+              },
+              {
+                location: { slide: 3 },
+                name: 'deck.pptx',
+                path: '/project/Research/deck.pptx',
+                quote: 'Launch goals',
+              },
+            ],
+            id: 'user-loc',
+            kind: 'user',
+            text: 'Cross-check these',
+          },
+        ],
+        protocol: 2,
+      }),
+      'http://127.0.0.1:1',
+    );
+    const replay = await api.replay(
+      {
+        agent: 'codex',
+        hasContent: true,
+        id: 'session-loc',
+        lastModified: 42,
+        scope: { kind: 'folder', path: '/project/Research' },
+        title: 'Research',
+      },
+      new AbortController().signal,
+    );
+
+    expect(replay.transcript).toEqual([
+      {
+        context: [
+          {
+            kind: 'passage',
+            location: { pdfPage: 4 },
+            quote: 'Quarterly margins improved.',
+            source: { folderPath: '/project/Research', path: 'report.pdf' },
+          },
+          {
+            kind: 'passage',
+            location: { section: 'Pricing' },
+            quote: 'Annual renewal fee.',
+            source: { folderPath: '/project/Research', path: 'msa.docx' },
+          },
+          {
+            kind: 'passage',
+            location: { slide: 3 },
+            quote: 'Launch goals',
+            source: { folderPath: '/project/Research', path: 'deck.pptx' },
+          },
+        ],
+        id: 'user-loc',
+        kind: 'user',
+        text: 'Cross-check these',
+      },
+    ]);
+  });
+
   it('replays project file attachments as bound sources while leaving external and uploaded files transient', async () => {
     const api = createAgentSessionAdapter(
       httpClient({

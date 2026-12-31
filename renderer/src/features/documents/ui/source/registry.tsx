@@ -129,6 +129,7 @@ const docx = viewerEntry({
     'assetApi',
     'docxPreviewApi',
     'navigation',
+    'onAskAgent',
     'onNavigate',
     'onOpenExternal',
     'onOpenPrepared',
@@ -160,7 +161,7 @@ const pdf = viewerEntry({
   find: true,
   icon: constantIcon(FileType2),
   outline: false,
-  services: ['assetApi', 'navigation', 'onOpenPrepared', 'renderPreparation'],
+  services: ['assetApi', 'navigation', 'onAskAgent', 'onOpenPrepared', 'renderPreparation'],
   status: assetStatus,
 });
 

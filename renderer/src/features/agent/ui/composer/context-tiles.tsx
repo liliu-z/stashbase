@@ -29,6 +29,7 @@ import { useShape } from '@/lib/shape-context';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
 import { cn } from '@/lib/utils';
+import type { PassageLocation } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 import { CHIP_FRAME, ChipRemove } from './chip';
@@ -42,6 +43,7 @@ type OpenSource = (
   source: SourceReference,
   phrase: string | null,
   quoteFormat?: 'markdown',
+  location?: PassageLocation,
 ) => void;
 
 /** What a source or passage is told: the item, why it is unavailable, and

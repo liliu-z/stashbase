@@ -215,6 +215,60 @@ it('opens a table passage at its file, since only Markdown can locate a quote', 
   expect(onOpenSource).toHaveBeenCalledWith(item.source, null);
 });
 
+it('displays PDF, DOCX, and PPTX location badges on passage chips and locates them on click', async () => {
+  const pdfItem: AgentContextItem = {
+    kind: 'passage',
+    location: { pdfPage: 4, pdfPageEnd: 5 },
+    quote: 'Revenue grew 18% year-over-year.\nSecond line.',
+    source: { folderPath: '/project', path: 'annual-report.pdf' },
+  };
+  const docxItem: AgentContextItem = {
+    kind: 'passage',
+    location: { section: 'Indemnification' },
+    quote: 'Each party shall indemnify the other.',
+    source: { folderPath: '/project', path: 'msa.docx' },
+  };
+  const pptxItem: AgentContextItem = {
+    kind: 'passage',
+    location: { slide: 3 },
+    quote: '## Slide 3: Goals\n\nShip Q3 milestone',
+    source: { folderPath: '/project', path: 'roadmap.pptx' },
+  };
+  const onOpenSource = vi.fn();
+  const { container } = render(
+    <SentContextTiles items={[pdfItem, docxItem, pptxItem]} onOpenSource={onOpenSource} />,
+  );
+
+  expect(screen.getByText('p.4–5')).not.toBeNull();
+  expect(screen.getByText('Indemnification')).not.toBeNull();
+  expect(screen.getByText('Slide 3')).not.toBeNull();
+
+  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in annual-report.pdf \(p\.4–5\)/ }));
+  expect(onOpenSource).toHaveBeenLastCalledWith(
+    pdfItem.source,
+    'Revenue grew 18% year-over-year.',
+    undefined,
+    { pdfPage: 4, pdfPageEnd: 5 },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in msa.docx \(Indemnification\)/ }));
+  expect(onOpenSource).toHaveBeenLastCalledWith(
+    docxItem.source,
+    'Each party shall indemnify the other.',
+    undefined,
+    { section: 'Indemnification' },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: /^Locate passage in roadmap.pptx \(Slide 3\)/ }));
+  expect(onOpenSource).toHaveBeenLastCalledWith(
+    pptxItem.source,
+    'Slide 3: Goals',
+    undefined,
+    { slide: 3 },
+  );
+  await expectNoA11yViolations(container);
+});
+
 it('opens a history image and keeps its filename if the preview becomes unavailable', async () => {
   const item: AgentContextItem = {
     kind: 'transient',

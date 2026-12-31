@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentRuntime } from '@/features/documents/application/document-runtime';
@@ -121,7 +121,26 @@ describe('PptxDocument', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Ask agent about slide 2' }));
     expect(onAskAgent).toHaveBeenCalledWith({
+      location: { slide: 2 },
       markdown: expect.stringContaining('## Slide 2: Metrics'),
+      source: { folderPath: '/project', path: 'decks/roadmap.pptx' },
+    });
+
+    // Selecting text inside Slide 1 offers the floating Ask agent popover with slide 1 location.
+    const slide1Text = screen.getByText('Ship native PPTX reader').lastChild as Text;
+    const range = document.createRange();
+    range.selectNodeContents(slide1Text);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    await act(async () => {
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask agent' }));
+    expect(onAskAgent).toHaveBeenLastCalledWith({
+      location: { slide: 1 },
+      markdown: 'Ship native PPTX reader',
       source: { folderPath: '/project', path: 'decks/roadmap.pptx' },
     });
   });

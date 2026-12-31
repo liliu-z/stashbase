@@ -327,6 +327,47 @@ test('lifts selected passages into quoted cards beside the file attached from th
   }]);
 });
 
+test('restores PDF page, page-range, PPTX slide, and DOCX section passage locations without stripping literal parentheses from filenames', () => {
+  const blocks = codexThreadToBlocks({
+    turns: [{
+      items: [{
+        type: 'userMessage',
+        content: [{
+          type: 'text',
+          text: [
+            'check these citations',
+            '',
+            'Selected passages:',
+            '- /Users/me/notes/report.pdf (page 4)',
+            '  > Revenue grew 18%.',
+            '- /Users/me/notes/report.pdf (pages 4-6)',
+            '  > Multi-page excerpt.',
+            '- /Users/me/notes/deck.pptx (slide 3)',
+            '  > Launch checklist',
+            '- /Users/me/notes/contract.docx (section: Indemnification)',
+            '  > Mutual indemnity clause.',
+            '- /Users/me/notes/brief (page 2).pdf',
+            '  > Literal filename with parens.',
+          ].join('\n'),
+        }],
+      }],
+    }],
+  });
+
+  assert.deepEqual(blocks, [{
+    kind: 'user',
+    id: 'c0',
+    text: 'check these citations',
+    attachments: [
+      { path: '/Users/me/notes/report.pdf', name: 'report.pdf', quote: 'Revenue grew 18%.', location: { pdfPage: 4 } },
+      { path: '/Users/me/notes/report.pdf', name: 'report.pdf', quote: 'Multi-page excerpt.', location: { pdfPage: 4, pdfPageEnd: 6 } },
+      { path: '/Users/me/notes/deck.pptx', name: 'deck.pptx', quote: 'Launch checklist', location: { slide: 3 } },
+      { path: '/Users/me/notes/contract.docx', name: 'contract.docx', quote: 'Mutual indemnity clause.', location: { section: 'Indemnification' } },
+      { path: '/Users/me/notes/brief (page 2).pdf', name: 'brief (page 2).pdf', quote: 'Literal filename with parens.' },
+    ],
+  }]);
+});
+
 test('keeps a passage from an unknown path in the prose while lifting a known one', () => {
   const blocks = transcriptToBlocks([{
     type: 'user',

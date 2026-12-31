@@ -42,6 +42,17 @@ export const agentSessionInfoSchema = z
  *  every passage it sends replays, and a longer one stays in the prose. */
 export const AGENT_SESSION_QUOTE_MAX = 16_384;
 
+const passageLocationSchema = z
+  .object({
+    pdfPage: z.number().int().positive().max(100_000).optional(),
+    pdfPageEnd: z.number().int().positive().max(100_000).optional(),
+    slide: z.number().int().positive().max(100_000).optional(),
+    section: boundedText(256).optional(),
+  })
+  .strict();
+
+export type PassageLocationWire = z.infer<typeof passageLocationSchema>;
+
 const agentSessionAttachmentSchema = z
   .object({
     path: boundedText(16_384),
@@ -50,6 +61,8 @@ const agentSessionAttachmentSchema = z
     previewUrl: boundedText(32_768).optional(),
     /** The selected passage a `Selected passages:` entry carried. */
     quote: boundedText(AGENT_SESSION_QUOTE_MAX).optional(),
+    /** Structured source locator (page, slide, or section) for a quoted passage. */
+    location: passageLocationSchema.optional(),
   })
   .strict();
 

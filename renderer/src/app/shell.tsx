@@ -236,7 +236,10 @@ function WorkspaceWindow() {
   const askAgent = (selection: DocumentSelection) => {
     void documents?.flush();
     setChatPaneOpen(true);
-    askAbout(runtime, selection.source, selection.markdown);
+    askAbout(runtime, selection.source, selection.markdown, {
+      attachments: selection.attachments,
+      location: selection.location,
+    });
   };
 
   useDocumentCommands(documents?.navigation ?? null, documents, {

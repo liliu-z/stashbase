@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { attachmentImageContentType, VIEWABLE_FILE_EXTENSIONS } from '../shared/file-formats.ts';
-import { AGENT_SESSION_QUOTE_MAX } from '../shared/protocols/http/agent-sessions.ts';
+import { AGENT_SESSION_QUOTE_MAX, type PassageLocationWire } from '../shared/protocols/http/agent-sessions.ts';
 import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './transient-attachments.ts';
 
 export interface RestoredAttachment {
@@ -12,6 +12,8 @@ export interface RestoredAttachment {
   previewUrl?: string;
   /** The passage a `Selected passages:` entry quoted from this document. */
   quote?: string;
+  /** Structured source location parsed from the passage header when present. */
+  location?: PassageLocationWire;
 }
 
 /** Rehydrate the generated `Attached files:` suffix into UI attachment data
@@ -45,22 +47,84 @@ export function restoreHistoryAttachments(text: string): { text: string; attachm
 
 const PASSAGES_MARKER = 'Selected passages:\n';
 
+const PASSAGE_HEADER_PAGE_RANGE_RE = /^(.+) \(pages (\d+)-(\d+)\)$/u;
+const PASSAGE_HEADER_PAGE_RE = /^(.+) \(page (\d+)\)$/u;
+const PASSAGE_HEADER_SLIDE_RE = /^(.+) \(slide (\d+)\)$/u;
+const PASSAGE_HEADER_SECTION_RE = /^(.+) \(section: ([^\n]+)\)$/u;
+
+function positiveLocationIndex(raw: string): number | null {
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 1 && value <= 100_000 ? value : null;
+}
+
+/** Parse a `- <path>` passage header with an optional trailing `(page N)`,
+ * `(pages M-N)`, `(slide N)`, or `(section: …)` locator. Only strips a suffix
+ * when the preceding path is itself a known document, so literal filenames
+ * containing parentheses stay intact. */
+function parsePassageHeader(raw: string): { path: string; location?: PassageLocationWire } {
+  const pageRange = PASSAGE_HEADER_PAGE_RANGE_RE.exec(raw);
+  if (pageRange) {
+    const [, candidate = '', startRaw = '', endRaw = ''] = pageRange;
+    const pdfPage = positiveLocationIndex(startRaw);
+    const pdfPageEnd = positiveLocationIndex(endRaw);
+    if (isKnownDocument(candidate) && pdfPage !== null && pdfPageEnd !== null) {
+      return {
+        path: candidate,
+        location: pdfPageEnd > pdfPage ? { pdfPage, pdfPageEnd } : { pdfPage },
+      };
+    }
+  }
+  const singlePage = PASSAGE_HEADER_PAGE_RE.exec(raw);
+  if (singlePage) {
+    const [, candidate = '', pageRaw = ''] = singlePage;
+    const pdfPage = positiveLocationIndex(pageRaw);
+    if (isKnownDocument(candidate) && pdfPage !== null) {
+      return { path: candidate, location: { pdfPage } };
+    }
+  }
+  const slideMatch = PASSAGE_HEADER_SLIDE_RE.exec(raw);
+  if (slideMatch) {
+    const [, candidate = '', slideRaw = ''] = slideMatch;
+    const slide = positiveLocationIndex(slideRaw);
+    if (isKnownDocument(candidate) && slide !== null) {
+      return { path: candidate, location: { slide } };
+    }
+  }
+  const sectionMatch = PASSAGE_HEADER_SECTION_RE.exec(raw);
+  if (sectionMatch) {
+    const [, candidate = '', sectionRaw = ''] = sectionMatch;
+    const section = sectionRaw.trim();
+    if (isKnownDocument(candidate) && section.length > 0 && section.length <= 256) {
+      return { path: candidate, location: { section } };
+    }
+  }
+  return { path: raw };
+}
+
 /** Lift the `Selected passages:` block that ends `text` (it precedes any
  * `Attached files:` suffix) into quoted attachments. Each entry is a `- path`
- * line followed by its quote, one `  > ` line per quoted line and a bare
- * `  >` for a blank one. A block with any other line is prose someone typed
- * and stays whole; an entry whose path is not a known document, or whose
+ * line (optionally followed by a `(page N)` / `(pages M-N)` / `(slide N)` /
+ * `(section: …)` locator) and its quote, one `  > ` line per quoted line and a
+ * bare `  >` for a blank one. A block with any other line is prose someone
+ * typed and stays whole; an entry whose path is not a known document, or whose
  * quote is too long to replay, stays in the prose on its own. */
 function restorePassages(text: string): { text: string; attachments: RestoredAttachment[] } {
   const found = text.lastIndexOf(`\n\n${PASSAGES_MARKER}`);
   const offset = found < 0 && text.startsWith(PASSAGES_MARKER) ? 0 : found;
   if (offset < 0) return { text, attachments: [] };
   const head = offset === 0 ? 0 : offset + 2;
-  const entries: Array<{ path: string; lines: string[]; quote: string[] }> = [];
+  const entries: Array<{ path: string; location?: PassageLocationWire; lines: string[]; quote: string[] }> = [];
   for (const line of text.slice(head + PASSAGES_MARKER.length).replace(/\n+$/u, '').split('\n')) {
     const entry = entries.at(-1);
-    if (line.startsWith('- ')) entries.push({ path: line.slice(2).trim(), lines: [line], quote: [] });
-    else if (entry && (line === '  >' || line.startsWith('  > '))) {
+    if (line.startsWith('- ')) {
+      const parsed = parsePassageHeader(line.slice(2).trim());
+      entries.push({
+        path: parsed.path,
+        ...(parsed.location ? { location: parsed.location } : {}),
+        lines: [line],
+        quote: [],
+      });
+    } else if (entry && (line === '  >' || line.startsWith('  > '))) {
       entry.lines.push(line);
       entry.quote.push(line.slice(4));
     } else return { text, attachments: [] };
@@ -69,9 +133,14 @@ function restorePassages(text: string): { text: string; attachments: RestoredAtt
   const kept: string[] = [];
   for (const entry of entries) {
     const quote = entry.quote.join('\n');
-    if (quote && quote.length <= AGENT_SESSION_QUOTE_MAX && isKnownDocument(entry.path))
-      passages.push({ path: entry.path, name: path.basename(entry.path), quote });
-    else kept.push(...entry.lines);
+    if (quote && quote.length <= AGENT_SESSION_QUOTE_MAX && isKnownDocument(entry.path)) {
+      passages.push({
+        path: entry.path,
+        name: path.basename(entry.path),
+        quote,
+        ...(entry.location ? { location: entry.location } : {}),
+      });
+    } else kept.push(...entry.lines);
   }
   const before = text.slice(0, offset);
   return {

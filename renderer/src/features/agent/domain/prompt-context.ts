@@ -6,6 +6,7 @@ import { fileCapabilitiesForPath } from '@/contracts/file-formats';
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import type { AgentId } from '@/shared/domain/agent-id';
 import { isExternalSource } from '@/shared/domain/external-source';
+import { formatPassageLocationWire } from '@/shared/domain/passage';
 
 export interface ResolvedContextFile {
   path: string;
@@ -83,14 +84,16 @@ function contextLine(
   return `- ${absolutePath(item)}`;
 }
 
-/** Each passage as its file's path with the quote indented under it, one
- *  `> ` per line, which history replay reads back line by line. */
+/** Each passage as its file's path (with optional source location) and the
+ *  quote indented under it, one `> ` per line, which history replay reads back
+ *  line by line. */
 function passageLines(item: Extract<AgentContextItem, { kind: 'passage' }>): string {
   const quote = item.quote
     .split(/\r?\n/u)
     .map((line) => (line ? `  > ${line}` : '  >'))
     .join('\n');
-  return `- ${absolutePath(item)}\n${quote}`;
+  const locationSuffix = formatPassageLocationWire(item.location);
+  return `- ${absolutePath(item)}${locationSuffix ? ` (${locationSuffix})` : ''}\n${quote}`;
 }
 
 /** The wire prompt: the typed text, then any `Selected passages:`, then the
