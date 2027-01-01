@@ -17,7 +17,10 @@
  *   --dry-run                  Print digest to stdout instead of posting to Feishu
  */
 
+import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+
+import { sendFeishuNotification } from './notify-upstream-audit-feishu.mjs';
 
 export function fmtPct(part, total) {
   if (!total) return '0%';
@@ -130,7 +133,7 @@ export function buildPatrolQueries(hours = 24) {
       WHERE event = 'application_error'
         AND properties.app_distribution = 'packaged'
         AND ${windowSql}
-        AND match(coalesce(properties.diagnostic.message, ''), '(?i)(ENOENT|SQLITE_|AppData|Application Support|chat\\.json|session\\.jsonl)')
+        AND match(coalesce(properties.diagnostic.message, ''), '(?i)(ENOENT|SQLITE_|AppData|Application Support|chat[.]json|session[.]jsonl)')
       GROUP BY source, operation, runtime, msg
       ORDER BY installs DESC, total DESC
       LIMIT 5
@@ -357,17 +360,71 @@ export function formatPatrolDigest({
   return lines.join('\n');
 }
 
+function summarizeErrorText(errorText, maxLen = 400) {
+  const raw = String(errorText ?? '').trim();
+  if (!raw) return '无详细错误输出，请查看 GitHub Actions 运行日志。';
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const errorLine = lines.find((line) => /\bError:|failed\b/i.test(line)) ?? lines[0] ?? '';
+  if (errorLine.length <= maxLen) return errorLine;
+  return `${errorLine.slice(0, maxLen - 1)}…`;
+}
+
+export function formatPatrolFailureAlert({
+  hours = 24,
+  dateLabel,
+  errorText = '',
+  runUrl = '',
+} = {}) {
+  const lines = [
+    `🔴 [StashBase 每日健康巡检失败] 过去 ${hours} 小时（${dateLabel}）`,
+    '',
+    '巡检脚本执行异常，今日巡检摘要未生成：',
+    `• 错误信息: ${summarizeErrorText(errorText)}`,
+  ];
+  if (runUrl) {
+    lines.push('', `🔗 运行日志: ${runUrl}`);
+  }
+  return lines.join('\n');
+}
+
 async function main() {
   const HOST = (process.env.POSTHOG_HOST || 'https://us.posthog.com').replace(/\/$/, '');
   const KEY = process.env.POSTHOG_PERSONAL_API_KEY;
   const PID = process.env.POSTHOG_PROJECT_ID;
-  const WEBHOOK = process.env.FEISHU_PATROL_WEBHOOK_URL;
+  const WEBHOOK = (process.env.FEISHU_PATROL_WEBHOOK_URL || '').trim();
+  const WEBHOOK_SECRET = (process.env.FEISHU_PATROL_WEBHOOK_SECRET || '').trim();
   const DASHBOARD_ID = process.env.POSTHOG_DASHBOARD_ID || '2520647';
 
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
+  const notifyFailure = args.includes('--notify-failure');
   const hoursArg = args.find((a) => a.startsWith('--hours='));
+  const errorFileArg = args.find((a) => a.startsWith('--error-file='));
+  const runUrlArg = args.find((a) => a.startsWith('--run-url='));
   const HOURS = Math.max(1, Math.min(720, Number(hoursArg?.split('=')[1] ?? 24) || 24));
+  const dateLabel = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+
+  if (notifyFailure) {
+    const errorFile = errorFileArg ? errorFileArg.slice('--error-file='.length).trim() : '';
+    const runUrl = runUrlArg ? runUrlArg.slice('--run-url='.length).trim() : '';
+    let errorText = '';
+    if (errorFile && fs.existsSync(errorFile)) {
+      errorText = fs.readFileSync(errorFile, 'utf8');
+    }
+    const text = formatPatrolFailureAlert({ hours: HOURS, dateLabel, errorText, runUrl });
+    console.log(text);
+    if (dryRun) return;
+    if (!WEBHOOK) {
+      console.log('FEISHU_PATROL_WEBHOOK_URL is not set; skipping failure alert.');
+      return;
+    }
+    const body = await sendFeishuNotification(WEBHOOK, text, { secret: WEBHOOK_SECRET });
+    console.log('Sent patrol failure alert to Feishu:', body);
+    return;
+  }
 
   if (!KEY || !PID) {
     console.error('Missing POSTHOG_PERSONAL_API_KEY or POSTHOG_PROJECT_ID');
@@ -425,7 +482,6 @@ async function main() {
     hogql(queries.agentLogin),
   ]);
 
-  const dateLabel = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   const text = formatPatrolDigest({
     hours: HOURS,
     dateLabel,
@@ -452,26 +508,8 @@ async function main() {
     return;
   }
 
-  const res = await fetch(WEBHOOK, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ msg_type: 'text', content: { text } }),
-  });
-  const body = await res.text();
-  if (!res.ok) {
-    throw new Error(`Feishu webhook failed (${res.status}): ${body}`);
-  }
-  let parsed = null;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    // Non-JSON 2xx response; treat as accepted.
-  }
-  const apiCode = parsed?.code ?? parsed?.StatusCode;
-  if (typeof apiCode === 'number' && apiCode !== 0) {
-    throw new Error(`Feishu webhook rejected message (code=${apiCode}): ${body}`);
-  }
-  console.log('Sent daily patrol to Feishu:', res.status, body);
+  const body = await sendFeishuNotification(WEBHOOK, text, { secret: WEBHOOK_SECRET });
+  console.log('Sent daily patrol to Feishu:', body);
   console.log('\n--- Preview ---\n' + text);
 }
 

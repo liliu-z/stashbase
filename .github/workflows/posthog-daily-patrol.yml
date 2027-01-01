@@ -42,6 +42,7 @@ jobs:
           POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
           POSTHOG_DASHBOARD_ID: ${{ vars.POSTHOG_DASHBOARD_ID }}
           FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          FEISHU_PATROL_WEBHOOK_SECRET: ${{ secrets.FEISHU_PATROL_WEBHOOK_SECRET }}
           HOURS_INPUT: ${{ inputs.hours || '24' }}
           DRY_RUN_INPUT: ${{ inputs.dry_run || false }}
         run: |
@@ -50,7 +51,7 @@ jobs:
           if [[ "$DRY_RUN_INPUT" == "true" ]]; then
             args+=(--dry-run)
           fi
-          node scripts/posthog-daily-patrol.mjs "${args[@]}" | tee patrol-digest.txt
+          node scripts/posthog-daily-patrol.mjs "${args[@]}" 2>&1 | tee patrol-digest.txt
           {
             echo "## Daily PostHog health patrol"
             echo ""
@@ -58,3 +59,17 @@ jobs:
             cat patrol-digest.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Feishu on patrol failure
+        if: failure() && inputs.dry_run != true
+        env:
+          FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          FEISHU_PATROL_WEBHOOK_SECRET: ${{ secrets.FEISHU_PATROL_WEBHOOK_SECRET }}
+          HOURS_INPUT: ${{ inputs.hours || '24' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/posthog-daily-patrol.mjs \
+            --notify-failure \
+            --hours="${HOURS_INPUT}" \
+            --error-file=patrol-digest.txt \
+            --run-url="${RUN_URL}"
