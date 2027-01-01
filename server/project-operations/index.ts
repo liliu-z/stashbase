@@ -57,6 +57,7 @@ export interface ProjectOperations {
     hits: SearchHit[];
     fileMatches?: ProjectFileMatch[];
     skippedUnpreparedCount?: number;
+    skippedUnsupportedCount?: number;
     sampleSkippedPaths?: Array<{ path: string; reason: string }>;
     truncated?: boolean;
     truncatedBy?: string;
@@ -269,11 +270,13 @@ export function createProjectOperations(
           ? (result.diagnostics?.truncatedBy ?? 'top_k')
           : undefined;
         const sampleSkippedPaths = result.diagnostics?.sampleSkippedPaths;
+        const skippedUnsupportedCount = result.diagnostics?.skippedOther.unsupported_files ?? 0;
         return {
           folder: scope.folderRoot,
           hits,
           ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
           ...(result.skippedUnpreparedCount ? { skippedUnpreparedCount: result.skippedUnpreparedCount } : {}),
+          ...(skippedUnsupportedCount > 0 ? { skippedUnsupportedCount } : {}),
           ...(sampleSkippedPaths && sampleSkippedPaths.length > 0 ? { sampleSkippedPaths } : {}),
           ...(result.truncated ? { truncated: true } : {}),
           ...(truncatedBy ? { truncatedBy } : {}),

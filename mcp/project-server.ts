@@ -125,6 +125,13 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         signal,
       );
       const hits = annotateSearchHitsForMcp(searchResult.hits, readToolName);
+      const notices: string[] = [];
+      if (searchResult.skippedUnpreparedCount) {
+        notices.push(`${searchResult.skippedUnpreparedCount} PDF/DOCX file(s) in this scope are not prepared yet and were skipped by keyword search.`);
+      }
+      if (searchResult.skippedUnsupportedCount && hits.length === 0) {
+        notices.push(`${searchResult.skippedUnsupportedCount} binary or unsupported file(s) in this scope were skipped by content search (filenames still appear in file_matches).`);
+      }
       return {
         content: [{
           type: 'text',
@@ -142,8 +149,11 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
               ...(searchResult.sampleSkippedPaths && searchResult.sampleSkippedPaths.length > 0
                 ? { sample_skipped_paths: searchResult.sampleSkippedPaths }
                 : {}),
-              notice: `${searchResult.skippedUnpreparedCount} PDF/DOCX file(s) in this scope are not prepared yet and were skipped by keyword search.`,
             } : {}),
+            ...(searchResult.skippedUnsupportedCount ? {
+              skipped_unsupported_count: searchResult.skippedUnsupportedCount,
+            } : {}),
+            ...(notices.length > 0 ? { notice: notices.join(' ') } : {}),
             ...(searchResult.fileMatches && searchResult.fileMatches.length > 0
               ? { file_matches: searchResult.fileMatches }
               : {}),
@@ -482,7 +492,7 @@ const BUILTIN_TOOLS = [
     {
       name: 'search_project',
       description:
-        'Search one registered project by filename and content, including current prepared Markdown for PDFs, DOCX, PPTX, transcribed audio and video recordings, and spreadsheets. ' +
+        'Search one registered project by filename and content, including current prepared Markdown for PDFs, DOCX, PPTX, transcribed audio and video recordings, spreadsheets, and plain UTF-8 text files. ' +
         'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
         'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
         'appear in `file_matches` even when file contents do not contain the query. ' +

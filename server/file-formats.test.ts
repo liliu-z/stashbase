@@ -12,6 +12,8 @@ import {
   fileCapabilitiesForPath,
   hasOnDemandDerivedSupport,
   isExternalFileViewerFormat,
+  isGenericTextSearchCandidatePath,
+  isKnownBinaryPath,
   isSearchableProjectFile,
   isTranscribableMediaPath,
   viewerFormatOfPath,
@@ -122,10 +124,24 @@ test('FILE_FORMAT_REGISTRY is the single source of truth across server and rende
   assert.equal(isSearchableProjectFile('tables/model.xlsx'), true);
   assert.equal(isSearchableProjectFile('tables/sheet.ods'), true);
   assert.equal(isSearchableProjectFile('tables/~$model.xlsx'), false);
-  assert.equal(isSearchableProjectFile('src/index.ts'), false);
+  assert.equal(isSearchableProjectFile('src/index.ts'), true);
+  assert.equal(isSearchableProjectFile('circuits/Buckconvertv2.kicad_sch'), true);
+  assert.equal(isSearchableProjectFile('Makefile'), true);
+  assert.equal(isSearchableProjectFile('archives/bundle.zip'), false);
+  assert.equal(isSearchableProjectFile('legacy/old.doc'), false);
+  assert.equal(isSearchableProjectFile('photos/board.png'), false);
+  assert.equal(isGenericTextSearchCandidatePath('circuits/Buckconvertv2.kicad_sch'), true);
+  assert.equal(isGenericTextSearchCandidatePath('Makefile'), true);
+  assert.equal(isGenericTextSearchCandidatePath('notes/plan.md'), false);
+  assert.equal(isGenericTextSearchCandidatePath('archives/bundle.zip'), false);
+  assert.equal(isGenericTextSearchCandidatePath('legacy/old.doc'), false);
+  assert.equal(isGenericTextSearchCandidatePath('tables/~$model.xlsx'), false);
+  assert.equal(isKnownBinaryPath('archives/bundle.zip'), true);
+  assert.equal(isKnownBinaryPath('circuits/Buckconvertv2.kicad_sch'), false);
   assert.equal(isSearchableCandidateName('tables/model.xlsx'), true);
   assert.equal(isSearchableCandidateName('tables/clients.csv'), true);
   assert.equal(isSearchableCandidateName('tables/~$model.xlsx'), false);
+  assert.equal(isSearchableCandidateName('circuits/Buckconvertv2.kicad_sch'), false);
   assert.equal(isSearchableCandidateName('clips/audio.mp3'), true);
   assert.equal(detectEditableTextFormat('tables/clients.csv'), 'csv');
   assert.equal(detectEditableTextFormat('tables/model.xlsx'), null);

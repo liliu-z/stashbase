@@ -260,3 +260,25 @@ test('Project Operations maps ENAMETOOLONG to 400 PATH_TOO_LONG without leaking 
       !error.message.includes('/Users/example/secret'),
   );
 });
+
+test('Project Operations exposes skippedUnsupportedCount when search skips unsupported files', async () => {
+  const operations = createProjectOperations({
+    normalizeSearchScope: normalizeFolder,
+    retrieval: {
+      search: async () => ({
+        files: [],
+        hits: [],
+        truncated: false,
+        diagnostics: {
+          scannedFiles: 0,
+          skippedUnpreparedTotal: 0,
+          skippedByReason: {},
+          sampleSkippedPaths: [],
+          skippedOther: { too_large: 0, decode_error: 0, empty_file: 0, unsupported_files: 4 },
+        },
+      }),
+    },
+  });
+  const result = await operations.search({ query: 'needle', folder: '/project' });
+  assert.equal(result.skippedUnsupportedCount, 4);
+});

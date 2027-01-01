@@ -56,6 +56,17 @@ export const AUDIO_SOURCE_EXTENSIONS = [
   ...AUDIO_ONLY_SOURCE_EXTENSIONS,
   ...VIDEO_SOURCE_EXTENSIONS,
 ] as const;
+/** Known binary containers and compiled artifacts that cannot be read or
+ *  searched as plain UTF-8 text. Unknown extensions get bounded byte
+ *  inspection instead; this is not a whitelist of text extensions. */
+export const KNOWN_BINARY_EXTENSIONS = [
+  '7z', 'a', 'apk', 'app', 'avif', 'bin', 'bmp', 'bz2', 'class',
+  'db', 'dll', 'dmg', 'dylib', 'eot', 'exe', 'gif', 'gz', 'heic',
+  'ico', 'jar', 'jpeg', 'jpg', 'lib', 'o', 'ods', 'otf', 'pdb', 'png',
+  'ppt', 'pptx', 'psd', 'pyc', 'rar', 'sqlite', 'sqlite3', 'tar',
+  'tif', 'tiff', 'ttf', 'wasm', 'webp', 'woff', 'woff2', 'xls',
+  'xlsx', 'xz', 'zip',
+] as const;
 /** Media extensions supported for explicit on-demand local transcription. */
 export const TRANSCRIBABLE_MEDIA_EXTENSIONS = AUDIO_SOURCE_EXTENSIONS;
 
@@ -426,16 +437,49 @@ export function isPptxPath(filePath: string): boolean {
   return fileCapabilitiesForPath(filePath)?.id === 'pptx';
 }
 
+const KNOWN_BINARY_EXTENSION_SET = new Set<string>(KNOWN_BINARY_EXTENSIONS);
+const CONVERTIBLE_OR_AUDIO_EXTENSION_SET = new Set<string>([
+  ...CONVERTIBLE_SOURCE_EXTENSIONS,
+  ...AUDIO_SOURCE_EXTENSIONS,
+]);
+
+/** Known binary containers, images, Office archives, convertible sources, and
+ *  audio/video files that cannot be created, overwritten, or searched as raw
+ *  UTF-8 text. Unknown extensions get bounded byte inspection instead. */
+export function isKnownBinaryPath(filePath: string): boolean {
+  const name = basenameOfPath(filePath);
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return (dot > 0 && KNOWN_BINARY_EXTENSION_SET.has(extension))
+    || CONVERTIBLE_OR_AUDIO_EXTENSION_SET.has(extension);
+}
+
+/** True when an unrecognized (`generic`) project path is eligible for
+ *  second-pass bounded UTF-8 text search — excluding registered formats
+ *  (owned by their declared `searchKind`), Office temporary lock files, known
+ *  binary containers, and legacy binary `.doc` files. */
+export function isGenericTextSearchCandidatePath(filePath: string): boolean {
+  const name = basenameOfPath(filePath);
+  if (isOfficeLockBasename(name)) return false;
+  const dot = name.lastIndexOf('.');
+  const extension = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  if (dot >= 0 && CAPABILITY_BY_EXTENSION.has(extension)) return false;
+  if (dot > 0 && (extension === 'doc' || KNOWN_BINARY_EXTENSION_SET.has(extension))) return false;
+  return true;
+}
+
 /** True when keyword search can inspect a visible project file — derived from
- *  the shared capability registry. Keeps ordinary `generic` files and Office
- *  lock files excluded while admitting workbooks and subtitles. */
+ *  the shared capability registry plus bounded generic UTF-8 text fallback.
+ *  Keeps images, known binary containers, legacy binary `.doc`, and Office
+ *  lock files excluded while admitting registered formats and generic text. */
 export function isSearchableProjectFile(
   filePath: string,
   format: ViewerFormat = viewerFormatOfPath(filePath),
 ): boolean {
   const capability = fileCapabilitiesForPath(filePath);
   if (capability) return capability.searchKind !== 'none';
-  return isRetrievableViewerFormat(format);
+  return isRetrievableViewerFormat(format) || isGenericTextSearchCandidatePath(filePath);
 }
 
 /**

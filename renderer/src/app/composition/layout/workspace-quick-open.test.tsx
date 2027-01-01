@@ -279,6 +279,13 @@ describe('workspace Quick Open composition', () => {
             path: 'src/app.ts',
             size: 10,
           },
+          {
+            availability: 'available',
+            format: 'generic',
+            kind: 'regular',
+            path: 'assets/bundle.zip',
+            size: 10,
+          },
         ],
         folderName: 'Notes',
         folders: [],
@@ -338,13 +345,14 @@ describe('workspace Quick Open composition', () => {
     const odsOption = await screen.findByRole('option', { name: 'sheet.ods, tables' });
     const csvOption = await screen.findByRole('option', { name: 'data.csv, tables' });
     const tsvOption = await screen.findByRole('option', { name: 'data.tsv, tables' });
-    const tsOption = await screen.findByRole('option', {
-      name: 'app.ts, src, excluded from Search and automatic Chat context',
+    const tsOption = await screen.findByRole('option', { name: 'app.ts, src' });
+    const zipOption = await screen.findByRole('option', {
+      name: 'bundle.zip, assets, excluded from Search and automatic Chat context',
     });
 
-    for (const option of [xlsxOption, odsOption, csvOption, tsvOption]) {
+    for (const option of [xlsxOption, odsOption, csvOption, tsvOption, tsOption]) {
       expect(option.textContent).not.toContain('Not in Search or Chat');
     }
-    expect(tsOption.textContent).toContain('Not in Search or Chat');
+    expect(zipOption.textContent).toContain('Not in Search or Chat');
   });
 });

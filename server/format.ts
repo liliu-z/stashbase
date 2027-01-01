@@ -20,13 +20,13 @@
  */
 
 import {
-  AUDIO_SOURCE_EXTENSION_ALTERNATION,
-  CONVERTIBLE_SOURCE_EXTENSION_ALTERNATION,
   FILE_FORMAT_REGISTRY,
   LEGACY_DERIVED_SOURCE_EXTENSIONS,
   NOTE_EXTENSIONS,
   fileCapabilitiesForPath,
   hasOnDemandDerivedSupport,
+  isGenericTextSearchCandidatePath,
+  isKnownBinaryPath,
   isPptxPath,
   isSpreadsheetPath,
   type DirectTextFormat,
@@ -76,9 +76,6 @@ export function matchNoteStem(rel: string): { dir: string; stem: string } | null
   const m = rel.replace(/\\/g, '/').match(NOTE_STEM_RE);
   return m ? { dir: m[1] ?? '', stem: m[2] } : null;
 }
-
-const AUDIO_PATTERN = new RegExp(`\\.(${AUDIO_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
-const CONVERTIBLE_SOURCE_PATTERN = new RegExp(`\\.(${CONVERTIBLE_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
 
 export function isDocxFile(name: string): boolean {
   return fileCapabilitiesForPath(name)?.id === 'docx';
@@ -148,10 +145,6 @@ export function searchExtensionsForTypes(types: readonly SearchTypeCategory[]): 
   return unique.flatMap((t) => SEARCH_TYPE_EXTENSIONS[t].map((ext) => `.${ext}`));
 }
 
-function pathBasename(name: string): string {
-  return name.replace(/\\/g, '/').split('/').pop() ?? name;
-}
-
 export function detectFormat(name: string): FileFormat | null {
   return fileCapabilitiesForPath(name)?.directTextFormat ?? null;
 }
@@ -178,20 +171,12 @@ export function detectViewerFormat(name: string): KnownViewerFormat | null {
 /** Known containers cannot be created or overwritten through text tools even
  * when empty or containing an ASCII-only header. Unknown names get byte
  * inspection instead; this is not a whitelist of text extensions. */
-const BINARY_EXTENSIONS = new Set([
-  '7z', 'a', 'apk', 'app', 'avif', 'bin', 'bmp', 'bz2', 'class',
-  'db', 'dll', 'dmg', 'dylib', 'eot', 'exe', 'gif', 'gz', 'heic',
-  'ico', 'jar', 'jpeg', 'jpg', 'lib', 'o', 'ods', 'otf', 'pdb', 'png',
-  'ppt', 'pptx', 'psd', 'pyc', 'rar', 'sqlite', 'sqlite3', 'tar',
-  'tif', 'tiff', 'ttf', 'wasm', 'webp', 'woff', 'woff2', 'xls',
-  'xlsx', 'xz', 'zip',
-]);
-
 export function isKnownBinaryFile(name: string): boolean {
-  const basename = pathBasename(name);
-  const dot = basename.lastIndexOf('.');
-  const extension = dot > 0 ? basename.slice(dot + 1).toLowerCase() : '';
-  return BINARY_EXTENSIONS.has(extension)
-    || CONVERTIBLE_SOURCE_PATTERN.test(basename)
-    || AUDIO_PATTERN.test(basename);
+  return isKnownBinaryPath(name);
+}
+
+/** True when an unrecognized (`generic`) file path qualifies for bounded
+ *  second-pass UTF-8 text search in `server/retrieval/grep.ts`. */
+export function isGenericTextSearchCandidate(name: string): boolean {
+  return isGenericTextSearchCandidatePath(name);
 }

@@ -653,3 +653,75 @@ test('a full page of AND matches is truncated only when another range remains', 
     if (count > 50) assert.equal(found.diagnostics?.truncatedBy, 'max_matches');
   }
 });
+
+test('keyword search scans generic UTF-8 text files (like KiCad schematics) while rejecting binaries', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-grep-generic-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'Buckconverter', 'v2'), { recursive: true });
+  // Place a multi-byte UTF-8 character ("µ") directly across the 8 KiB sniff boundary.
+  const paddedPrefix = 'a'.repeat(8191) + '10µF\n';
+  fs.writeFileSync(
+    path.join(root, 'Buckconverter', 'v2', 'Buckconvertv2.kicad_sch'),
+    `(kicad_sch (version 20231120)\n  (property "Value" "LM2596_BUCK_TARGET")\n${paddedPrefix}  (property "Footprint" "TO-263-5")\n)\n`,
+    'utf8',
+  );
+  fs.writeFileSync(path.join(root, 'Makefile'), 'build:\n\techo LM2596_BUCK_TARGET\n', 'utf8');
+  fs.writeFileSync(path.join(root, 'Buckconverter', 'v2', 'firmware.elf'), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01, 0x02]));
+  fs.writeFileSync(path.join(root, 'Buckconverter', 'v2', 'corrupt.raw'), Buffer.from([0xff, 0xfe, 0x80, 0x81]));
+  fs.writeFileSync(path.join(root, 'Buckconverter', 'v2', 'board.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  // Directory-scoped search finds UTF-8 generic text and skips unknown + known binaries cleanly.
+  const dirResult = await grepFolder('LM2596_BUCK_TARGET', root, {
+    ...plain,
+    pathPrefix: path.join(root, 'Buckconverter', 'v2'),
+    includeFileMatches: true,
+  });
+  assert.deepEqual(dirResult.files.map((file) => file.path), ['Buckconverter/v2/Buckconvertv2.kicad_sch']);
+  assert.equal(dirResult.files[0]?.matches[0]?.line, 2);
+  assert.equal(dirResult.truncated, false);
+  // board.png (known image) + firmware.elf (NUL sniff) + corrupt.raw (invalid UTF-8 sniff)
+  assert.equal(dirResult.diagnostics?.skippedOther.unsupported_files, 3);
+
+  // Explicit single-file pathPrefix also matches content past the 8 KiB sniff boundary.
+  const singleFile = await grepFolder('TO-263-5', root, {
+    ...plain,
+    pathPrefix: path.join(root, 'Buckconverter', 'v2', 'Buckconvertv2.kicad_sch'),
+    includeFileMatches: true,
+  });
+  assert.deepEqual(singleFile.files.map((file) => file.path), ['Buckconverter/v2/Buckconvertv2.kicad_sch']);
+  assert.equal(singleFile.files[0]?.matches[0]?.line, 4);
+  assert.equal(singleFile.truncated, false);
+
+  // Extensionless text files like Makefile are searched too.
+  const wholeFolder = await grepFolder('LM2596_BUCK_TARGET', root, plain);
+  assert.deepEqual(
+    wholeFolder.files.map((file) => file.path),
+    ['Buckconverter/v2/Buckconvertv2.kicad_sch', 'Makefile'],
+  );
+
+  // Explicit category extension filters keep generic files out.
+  const notesOnly = await grepFolder('LM2596_BUCK_TARGET', root, {
+    ...plain,
+    extensions: ['.md', '.txt'],
+  });
+  assert.deepEqual(notesOnly.files, []);
+});
+
+test('phase-2 generic text caps never starve registered documents in phase 1', async (t) => {
+  const root = project(t, {
+    'a-1.kicad_sch': 'shared_signal\n',
+    'a-2.kicad_sch': 'shared_signal\n',
+    'a-3.kicad_sch': 'shared_signal\n',
+    'z-notes.md': 'shared_signal\n',
+  });
+
+  const capped = await grepFolder('shared_signal', root, {
+    ...plain,
+    genericMaxDocuments: 1,
+  });
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.diagnostics?.truncatedBy, 'max_documents');
+  // z-notes.md is scanned in Phase 1 ahead of a-*.kicad_sch, so capping Phase 2
+  // to 1 file still guarantees z-notes.md + the first generic file match.
+  assert.deepEqual(capped.files.map((file) => file.path), ['a-1.kicad_sch', 'z-notes.md']);
+});

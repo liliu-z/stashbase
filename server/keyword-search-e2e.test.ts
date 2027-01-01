@@ -716,4 +716,50 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   }));
   assert.equal(mcpAudioRead.derived, true);
   assert.match(mcpAudioRead.content, /audio_transcript_beacon/);
+
+  // Generic UTF-8 engineering file (.kicad_sch) is searchable by directory and single-file path_prefix,
+  // while unsupported binary files report skipped_unsupported_count + notice on 0-hit MCP searches.
+  const circuitDir = path.join(lab, 'Buckconverter', 'v2');
+  const schematicPath = path.join(circuitDir, 'Buckconvertv2.kicad_sch');
+  fs.mkdirSync(circuitDir, { recursive: true });
+  fs.writeFileSync(
+    schematicPath,
+    '(kicad_sch (version 20231120)\n  (property "Value" "BUCK_INDUCTOR_47UH")\n)\n',
+    'utf8',
+  );
+  fs.writeFileSync(path.join(circuitDir, 'firmware.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+  fs.writeFileSync(path.join(circuitDir, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  const mcpCircuitDir = parseMcpJson<{
+    hits: Array<{ path: string; startLine?: number }>;
+    skipped_unsupported_count?: number;
+    notice?: string;
+  }>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'BUCK_INDUCTOR_47UH', folder: lab, path_prefix: circuitDir },
+  }));
+  assert.equal(mcpCircuitDir.hits.length, 1);
+  assert.equal(mcpCircuitDir.hits[0]?.path.replaceAll('\\', '/'), 'Buckconverter/v2/Buckconvertv2.kicad_sch');
+  assert.equal(mcpCircuitDir.hits[0]?.startLine, 2);
+  assert.equal(mcpCircuitDir.skipped_unsupported_count, 2);
+  assert.equal(mcpCircuitDir.notice, undefined);
+
+  const mcpCircuitFile = parseMcpJson<{ hits: Array<{ path: string; startLine?: number }> }>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'BUCK_INDUCTOR_47UH', folder: lab, path_prefix: schematicPath },
+  }));
+  assert.equal(mcpCircuitFile.hits.length, 1);
+  assert.equal(mcpCircuitFile.hits[0]?.startLine, 2);
+
+  const mcpBinaryMiss = parseMcpJson<{
+    hits: unknown[];
+    skipped_unsupported_count?: number;
+    notice?: string;
+  }>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'nonexistent_binary_token', folder: lab, path_prefix: path.join(circuitDir, 'firmware.bin') },
+  }));
+  assert.deepEqual(mcpBinaryMiss.hits, []);
+  assert.equal(mcpBinaryMiss.skipped_unsupported_count, 1);
+  assert.match(mcpBinaryMiss.notice ?? '', /binary or unsupported file\(s\).*skipped/i);
 });

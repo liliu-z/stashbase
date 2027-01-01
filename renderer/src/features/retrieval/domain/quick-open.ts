@@ -11,8 +11,8 @@ type QuickOpenAction = 'open' | 'reveal';
 type QuickOpenRetrievalAccess = 'included' | 'excluded';
 
 /** Whether retrieval reaches a file of this format/path. Supported workbooks
- *  (`.xlsx`, `.ods`) use the `generic` viewer slot yet remain searchable,
- *  whereas ordinary `generic` files stay excluded from Search. */
+ *  (`.xlsx`, `.ods`) and non-binary generic text files stay searchable, whereas
+ *  images, known binary containers, and Office lock files stay excluded. */
 export function retrievalAccessFor(format: ViewerFormat, path?: string): QuickOpenRetrievalAccess {
   const reachable = path
     ? isSearchableProjectFile(path, format)
