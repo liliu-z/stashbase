@@ -233,3 +233,52 @@ test('sessions listing bounds oversized runtime titles instead of failing valida
   assert.equal(beforeEllipsis >= 0xd800 && beforeEllipsis <= 0xdbff, false);
   assert.equal(rows[1].title, shortTitle);
 });
+
+test('AGENT_NOT_INSTALLED 412 suppresses warning diagnostics across all session history routes', async () => {
+  const notInstalled = () => Object.assign(new Error('Codex is not installed.'), { status: 412, code: 'AGENT_NOT_INSTALLED' });
+  registerAgentAdapter({
+    id: 'codex',
+    label: 'Codex',
+    vendor: 'OpenAI',
+    capabilities: {
+      connection: true, prompts: true, interrupt: true, transcript: true,
+      approvals: true, history: true, attachments: true, modes: ['auto', 'turbo'], effort: true, models: true,
+      skills: true, steering: true, titleHint: true,
+    },
+    attach: (_ws: WebSocket) => {},
+    stop: () => {},
+    stopFolder: () => {},
+    history: {
+      list: async () => { throw notInstalled(); },
+      messages: async () => { throw notInstalled(); },
+      replay: async () => { throw notInstalled(); },
+      rename: async () => { throw notInstalled(); },
+      remove: async () => { throw notInstalled(); },
+    },
+  });
+  const app = express();
+  sharedRoutes.mount(app);
+
+  for (const [routePath, params] of [
+    ['/api/agents/:agent/sessions', { agent: 'codex' }],
+    ['/api/agents/:agent/sessions/:id/messages', { agent: 'codex', id: 'session-1' }],
+    ['/api/agents/:agent/sessions/:id/replay', { agent: 'codex', id: 'session-1' }],
+  ] as const) {
+    const layer = (app as any)._router.stack.find((entry: any) => entry.route?.path === routePath);
+    assert.ok(layer, `route ${routePath} mounted`);
+    const locals: Record<string, unknown> = {};
+    let status = 200;
+    let body: unknown;
+    await new Promise<void>((resolve, reject) => {
+      const res = {
+        locals,
+        status(code: number) { status = code; return this; },
+        json(value: unknown) { body = value; resolve(); return this; },
+      };
+      Promise.resolve(layer.route.stack[0].handle({ params, query: { folder: member }, body: {} }, res, reject)).catch(reject);
+    });
+    assert.equal(status, 412, `${routePath} should return 412`);
+    assert.equal((body as { code?: string }).code, 'AGENT_NOT_INSTALLED');
+    assert.equal(locals.diagnosticReported, true, `${routePath} should mark AGENT_NOT_INSTALLED as reported`);
+  }
+});

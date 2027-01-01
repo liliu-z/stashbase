@@ -51,6 +51,13 @@ function boundSessionRow(row: unknown): unknown {
   };
 }
 
+function sendSessionError(res: express.Response, err: unknown): void {
+  if (errorCode(err) === 'AGENT_NOT_INSTALLED' && res.locals) {
+    res.locals.diagnosticReported = true;
+  }
+  sendError(res, err);
+}
+
 export function mount(app: express.Express): void {
   app.get('/api/agents/:agent/sessions', async (req, res) => {
     try {
@@ -58,17 +65,14 @@ export function mount(app: express.Express): void {
       const normalized = Array.isArray(rows) ? rows.map(boundSessionRow) : rows;
       res.json(agentSessionListResponseSchema.parse(normalized));
     } catch (err) {
-      if (errorCode(err) === 'AGENT_NOT_INSTALLED' && res.locals) {
-        res.locals.diagnosticReported = true;
-      }
-      sendError(res, err);
+      sendSessionError(res, err);
     }
   });
   app.get('/api/agents/:agent/sessions/:id/messages', async (req, res) => {
     try {
       res.json(await historyFor(req.params.agent).messages(req.params.id, historyFolderOf(req)));
     } catch (err) {
-      sendError(res, err);
+      sendSessionError(res, err);
     }
   });
   app.get('/api/agents/:agent/sessions/:id/replay', async (req, res) => {
@@ -78,7 +82,7 @@ export function mount(app: express.Express): void {
       const replay = await history.replay(req.params.id, historyFolderOf(req));
       res.json(agentSessionReplaySchema.parse(replay));
     } catch (err) {
-      sendError(res, err);
+      sendSessionError(res, err);
     }
   });
   app.patch('/api/agents/:agent/sessions/:id', async (req, res) => {
@@ -93,7 +97,7 @@ export function mount(app: express.Express): void {
       );
       res.json(agentSessionInfoSchema.parse(boundSessionRow(row)));
     } catch (err) {
-      sendError(res, err);
+      sendSessionError(res, err);
     }
   });
   app.delete('/api/agents/:agent/sessions/:id', async (req, res) => {
@@ -101,7 +105,7 @@ export function mount(app: express.Express): void {
       await historyFor(req.params.agent).remove(req.params.id, historyFolderOf(req));
       res.json(agentSessionEmptyResponseSchema.parse({}));
     } catch (err) {
-      sendError(res, err);
+      sendSessionError(res, err);
     }
   });
   app.get('/api/turn-changes', async (req, res) => {
