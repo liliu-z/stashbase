@@ -455,8 +455,9 @@ test("temporary hard links (such as iCloud staging) defer as special without cre
 
   await conn.coordinator.close();
   const reopened = new LocalSyncStore(data);
+  conn.cleanup(() => reopened.close());
   const reopenedCoordinator = owner(reopened, root);
-  t.after(() => reopenedCoordinator.close());
+  conn.cleanup(() => reopenedCoordinator.close());
   const reopenedScope = reopened.bindings()[0]!;
   await reconcile(reopenedCoordinator, reopenedScope);
   assert.equal(reopened.heldPaths(reopenedScope).length, 0);
