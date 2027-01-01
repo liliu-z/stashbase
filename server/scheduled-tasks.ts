@@ -125,12 +125,24 @@ function normalizeTaskFile(value: unknown): string | null {
   return slashed;
 }
 
-function parseTask(raw: unknown, index: number, taken: Set<string>): ParsedScheduledTask {
+function parseExplicitTaskId(raw: unknown): string {
+  if (!isRecord(raw) || typeof raw.id !== 'string') return '';
+  const trimmed = raw.id.trim();
+  return trimmed && scheduledTaskIdSchema.safeParse(trimmed).success ? trimmed : '';
+}
+
+function parseTask(
+  raw: unknown,
+  index: number,
+  taken: Set<string>,
+  seen: Set<string>,
+): ParsedScheduledTask {
   const record = isRecord(raw) ? raw : {};
   const name = typeof record.name === 'string' ? record.name.trim().slice(0, SCHEDULED_TASK_LIMITS.name) : '';
   const explicitId = typeof record.id === 'string' ? record.id.trim() : '';
-  const validId = explicitId && scheduledTaskIdSchema.safeParse(explicitId).success ? explicitId : '';
-  const duplicate = validId !== '' && taken.has(validId);
+  const validId = parseExplicitTaskId(raw);
+  const duplicate = validId !== '' && seen.has(validId);
+  if (validId) seen.add(validId);
   const id = validId && !duplicate ? validId : taskIdFromName(name || `task ${index + 1}`, taken);
   taken.add(id);
 
@@ -194,8 +206,15 @@ export function parseScheduleFile(content: string | null): ParsedSchedule {
   if (list.length > SCHEDULED_TASK_LIMITS.tasks) {
     return { ...empty, problem: `The task file lists more than ${SCHEDULED_TASK_LIMITS.tasks} tasks.`, root };
   }
+  // Reserve all valid explicit IDs before assigning derived IDs so an earlier
+  // entry without an explicit id never collides with a later task's explicit id.
   const taken = new Set<string>();
-  const tasks = list.map((entry, index) => parseTask(entry, index, taken));
+  for (const entry of list) {
+    const validId = parseExplicitTaskId(entry);
+    if (validId) taken.add(validId);
+  }
+  const seen = new Set<string>();
+  const tasks = list.map((entry, index) => parseTask(entry, index, taken, seen));
   return { entries: [...list], problem: null, root, tasks };
 }
 

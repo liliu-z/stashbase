@@ -678,3 +678,31 @@ test('parseScheduleFile strips a leading UTF-8 BOM without failing', () => {
   assert.equal(parsed.tasks.length, 1);
   assert.equal(parsed.tasks[0]?.id, 'daily');
 });
+
+test('parseScheduleFile reserves later explicit ids before deriving ids for earlier entries', () => {
+  const parsed = parseScheduleFile(JSON.stringify({
+    tasks: [
+      { name: 'Daily Digest', time: '08:00', prompt: 'Derived id collides with entry 2' },
+      { id: '  daily-digest  ', name: 'Morning Brief', time: '09:00', prompt: 'Explicit id wins' },
+      { id: 'weekly', name: 'Weekly', time: '10:00', prompt: 'Original explicit id' },
+      { id: 'weekly', name: 'Copy', time: '11:00', prompt: 'Duplicate explicit id with fallback slug Copy' },
+      { id: 'copy', name: 'Real Copy', time: '12:00', prompt: 'Explicit copy id stays valid' },
+      { id: 'bad id!', name: 'Alpha', time: '13:00', prompt: 'Invalid explicit id with fallback slug Alpha' },
+      { id: 'alpha', name: 'Real Alpha', time: '14:00', prompt: 'Explicit alpha id stays valid' },
+    ],
+  }));
+
+  assert.equal(parsed.problem, null);
+  assert.deepEqual(
+    parsed.tasks.map(({ id, name, problem }) => ({ id, name, problem })),
+    [
+      { id: 'daily-digest-2', name: 'Daily Digest', problem: null },
+      { id: 'daily-digest', name: 'Morning Brief', problem: null },
+      { id: 'weekly', name: 'Weekly', problem: null },
+      { id: 'copy-2', name: 'Copy', problem: 'Another task in this project uses the same id.' },
+      { id: 'copy', name: 'Real Copy', problem: null },
+      { id: 'alpha-2', name: 'Alpha', problem: 'A task id can use only letters, numbers, hyphens and underscores.' },
+      { id: 'alpha', name: 'Real Alpha', problem: null },
+    ],
+  );
+});
