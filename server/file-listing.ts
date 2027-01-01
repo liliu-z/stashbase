@@ -22,6 +22,7 @@ import {
 } from './indexable.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { folderRoot, resolveSafeAsync } from './file-paths.ts';
+import { markFolderOnDemandMode } from './folder-scale-mode.ts';
 import type {
   WorkspaceEntryAvailability,
   WorkspaceFileKind,
@@ -45,11 +46,25 @@ interface FolderEntry {
   /** Folder-relative POSIX path (e.g. `topic/sub`). */
   path: string;
   kind?: 'normal' | 'excluded' | 'unreadable';
+  /** True when this directory's children were deferred and should load on expand. */
+  lazy?: true;
 }
 
 export interface FolderListing {
   files: FileEntry[];
   folders: FolderEntry[];
+  truncated?: true;
+}
+
+export interface WorkspaceDirectoryChildren {
+  dir: string;
+  files: FileEntry[];
+  folders: FolderEntry[];
+}
+
+interface FolderListingBudget {
+  maxEntries: number;
+  maxElapsedMs: number;
 }
 
 export type ImmediateDirectoryEntry =
@@ -62,7 +77,12 @@ export type ImmediateDirectoryEntry =
  *  caches keep their protections, and index/Search/Agent visibility is
  *  untouched. */
 export interface FolderListingOptions {
+  budget?: FolderListingBudget;
   concurrency?: number;
+  /** Folder-relative POSIX directory paths whose immediate children must be scanned. */
+  expand?: readonly string[];
+  /** When true, only scan root and `expand` dirs, marking unexpanded subdirs `lazy: true`. */
+  shallow?: boolean;
   showHidden?: boolean;
   signal?: AbortSignal;
 }
@@ -196,19 +216,76 @@ async function scanWorkspaceFileAsync(entry: fs.Dirent, rel: string, full: strin
   };
 }
 
+function collectRequiredExpandDirs(expand: readonly string[] | undefined): Set<string> {
+  const required = new Set<string>(['']);
+  if (!expand?.length) return required;
+  const maxDirs = RUNTIME_BUDGETS.fileOperations.listingMaxExpandDirs;
+  for (const raw of expand) {
+    if (required.size >= maxDirs) break;
+    const normalized = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!normalized) continue;
+    const segments = normalized.split('/');
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..')) continue;
+    let prefix = '';
+    for (const seg of segments) {
+      prefix = prefix ? `${prefix}/${seg}` : seg;
+      required.add(prefix);
+      if (required.size >= maxDirs) break;
+    }
+  }
+  return required;
+}
+
 /** Async counterpart for request handling. It preserves the workspace tree's exact
  * classification while scanning directories with bounded concurrency, yielding
- * the shared Node event loop, and stopping promptly when the request closes. */
+ * the shared Node event loop, and stopping promptly when the request closes.
+ *
+ * When a `budget` or `shallow` mode is supplied, root and explicitly expanded
+ * directories always finish completely; once the budget is exceeded between
+ * directories, remaining subdirectories are emitted with `lazy: true` so the
+ * tree renders immediately and loads deeper branches on expand. */
 export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}): Promise<FolderListing> {
   const signal = opts.signal;
   if (signal?.aborted) throw abortError();
 
+  const root = folderRoot();
   const maybeYield = createEventLoopYielder();
   const concurrency = Math.max(1, opts.concurrency ?? FILE_LISTING_CONCURRENCY);
+  const requiredDirs = collectRequiredExpandDirs(opts.expand);
+  const budget = opts.budget;
+  const shallow = opts.shallow === true;
+  const startedAt = performance.now();
+
   const files: FileEntry[] = [];
-  const folders: FolderEntry[] = [];
-  const queue: Array<{ dir: string; prefix: string }> = [{ dir: folderRoot(), prefix: '' }];
-  let cursor = 0;
+  const folderMap = new Map<string, FolderEntry>();
+  const priorityQueue: Array<{ dir: string; prefix: string }> = [{ dir: root, prefix: '' }];
+  const bfsQueue: Array<{ dir: string; prefix: string }> = [];
+  let priorityCursor = 0;
+  let bfsCursor = 0;
+  let entryCount = 0;
+  let budgetTripped = false;
+
+  const recordFolder = (entry: FolderEntry) => {
+    const existing = folderMap.get(entry.path);
+    if (!existing) {
+      folderMap.set(entry.path, entry);
+      return;
+    }
+    // Complete scan / excluded / unreadable supersedes a provisional lazy marker.
+    if (existing.lazy && !entry.lazy) {
+      folderMap.set(entry.path, entry);
+    }
+  };
+
+  const isBudgetExceeded = (): boolean => {
+    if (budgetTripped) return true;
+    if (!budget) return false;
+    if (entryCount >= budget.maxEntries || performance.now() - startedAt >= budget.maxElapsedMs) {
+      budgetTripped = true;
+      return true;
+    }
+    return false;
+  };
 
   await new Promise<void>((resolve, reject) => {
     let active = 0;
@@ -231,13 +308,20 @@ export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}):
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
+    const deferRemainingBfs = () => {
+      while (bfsCursor < bfsQueue.length) {
+        const skipped = bfsQueue[bfsCursor++]!;
+        recordFolder({ path: skipped.prefix, lazy: true });
+      }
+    };
+
     const scanDir = async (dir: string, prefix: string) => {
       let entries: fs.Dirent[];
       try {
         entries = await fs.promises.readdir(dir, { withFileTypes: true });
       } catch {
         if (!settled && !signal?.aborted && prefix) {
-          folders.push({ path: prefix, kind: 'unreadable' });
+          recordFolder({ path: prefix, kind: 'unreadable' });
         }
         return;
       }
@@ -250,15 +334,22 @@ export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}):
           await wait;
           if (settled || signal?.aborted) return;
         }
+        entryCount += 1;
         const rel = prefix ? `${prefix}/${e.name}` : e.name;
         const full = path.join(dir, e.name);
 
         if (e.isDirectory()) {
           if (isIndexExcludedDirName(e.name)) {
-            folders.push({ path: rel, kind: 'excluded' });
+            recordFolder({ path: rel, kind: 'excluded' });
             continue;
           }
-          queue.push({ dir: full, prefix: rel });
+          if (requiredDirs.has(rel)) {
+            priorityQueue.push({ dir: full, prefix: rel });
+          } else if (shallow || isBudgetExceeded()) {
+            recordFolder({ path: rel, lazy: true });
+          } else {
+            bfsQueue.push({ dir: full, prefix: rel });
+          }
           continue;
         }
         const fileEntry = await scanWorkspaceFileAsync(e, rel, full);
@@ -267,8 +358,23 @@ export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}):
       }
 
       if (!settled && !signal?.aborted && prefix) {
-        folders.push({ path: prefix });
+        recordFolder({ path: prefix });
       }
+    };
+
+    const nextQueued = (): { dir: string; prefix: string } | undefined => {
+      if (priorityCursor < priorityQueue.length) {
+        return priorityQueue[priorityCursor++];
+      }
+      if (shallow) return undefined;
+      if (bfsCursor < bfsQueue.length) {
+        if (isBudgetExceeded()) {
+          deferRemainingBfs();
+          return undefined;
+        }
+        return bfsQueue[bfsCursor++];
+      }
+      return undefined;
     };
 
     const pump = () => {
@@ -277,26 +383,80 @@ export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}):
         onAbort();
         return;
       }
-      while (active < concurrency && cursor < queue.length && !settled) {
-        const next = queue[cursor++]!;
+      while (active < concurrency && !settled) {
+        const next = nextQueued();
+        if (!next) break;
         active += 1;
         void scanDir(next.dir, next.prefix).finally(() => {
           active -= 1;
           if (settled) return;
-          if (cursor < queue.length) pump();
-          else if (active === 0) finish();
+          pump();
         });
       }
-      if (active === 0 && cursor >= queue.length) finish();
+      if (active === 0 && priorityCursor >= priorityQueue.length) {
+        if (shallow || isBudgetExceeded()) deferRemainingBfs();
+        if (bfsCursor >= bfsQueue.length) finish();
+      }
     };
 
     pump();
   });
 
   if (signal?.aborted) throw abortError();
+  const folders = Array.from(folderMap.values());
   files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   folders.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, folders };
+  const truncated = folders.some((folder) => folder.lazy === true);
+  if (budgetTripped && !shallow) {
+    markFolderOnDemandMode(root);
+  }
+  return truncated ? { files, folders, truncated: true } : { files, folders };
+}
+
+/** Single-directory Workbench listing for lazy tree expansion (`GET /api/files/children`).
+ *  Uses the exact same visibility rules as `listFilesAndFoldersAsync` without
+ *  descending into child folders. */
+export async function listImmediateWorkspaceDirectoryAsync(
+  relDir = '',
+  opts: Pick<FolderListingOptions, 'showHidden' | 'signal'> = {},
+): Promise<WorkspaceDirectoryChildren> {
+  const signal = opts.signal;
+  if (signal?.aborted) throw abortError();
+  const prefix = relDir ? normalizeFolderRelativePath(relDir) : '';
+  const dir = prefix ? await resolveSafeAsync(prefix, 'existing', 'directory') : folderRoot();
+  const st = await fs.promises.stat(dir);
+  if (!st.isDirectory()) throw new Error('directory not found');
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  if (signal?.aborted) throw abortError();
+
+  const maybeYield = createEventLoopYielder();
+  const files: FileEntry[] = [];
+  const folders: FolderEntry[] = [];
+  for (const e of workspaceDirectoryEntries(entries, opts)) {
+    if (signal?.aborted) throw abortError();
+    const wait = maybeYield();
+    if (wait) {
+      await wait;
+      if (signal?.aborted) throw abortError();
+    }
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (isIndexExcludedDirName(e.name)) {
+        folders.push({ path: rel, kind: 'excluded' });
+      } else {
+        folders.push({ path: rel, lazy: true });
+      }
+      continue;
+    }
+    const fileEntry = await scanWorkspaceFileAsync(e, rel, full);
+    if (signal?.aborted) throw abortError();
+    files.push(fileEntry);
+  }
+
+  files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  folders.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { dir: prefix, files, folders };
 }
 
 export async function listFilesAsync(): Promise<FileEntry[]> {

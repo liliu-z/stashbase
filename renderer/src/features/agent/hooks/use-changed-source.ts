@@ -14,7 +14,8 @@ export function useChangedSource(runtime: AgentWorkspaceRuntime, scope: AgentSco
       const source = changedSource(scope, path);
       return source &&
         environment?.folderPath === source.folderPath &&
-        environment.listing.files.some((file) => file.path === source.path)
+        (environment.listing.truncated ||
+          environment.listing.files.some((file) => file.path === source.path))
         ? source
         : null;
     },

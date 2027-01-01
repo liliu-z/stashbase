@@ -440,3 +440,56 @@ describe('FileTreeLoading slow-folder escape hatch', () => {
     expect(onChooseAnotherFolder).toHaveBeenCalledOnce();
   });
 });
+
+describe('FileTree lazy directory expansion', () => {
+  it('loads immediate children on demand when expanding a lazy folder in a truncated listing', async () => {
+    const truncatedListing: WorkspaceListing = {
+      files: [
+        {
+          availability: 'available',
+          format: 'md',
+          kind: 'regular',
+          path: 'readme.md',
+          size: 12,
+        },
+      ],
+      folderName: 'Downloads',
+      folders: [{ kind: 'normal', lazy: true, path: 'invoices' }],
+      showHiddenFiles: false,
+      truncated: true,
+    };
+    const loadChildren = vi.fn(async (_folderPath: string, dir: string) => ({
+      dir,
+      files: [
+        {
+          availability: 'available' as const,
+          format: 'pdf' as const,
+          kind: 'regular' as const,
+          path: 'invoices/2026-q1.pdf',
+          size: 400,
+        },
+      ],
+      folders: [{ kind: 'normal' as const, lazy: true as const, path: 'invoices/archive' }],
+      showHiddenFiles: false,
+    }));
+    const api: FilesPort = {
+      ...treeApi(truncatedListing),
+      loadChildren,
+    };
+    renderTree(api);
+
+    const invoicesRow = await screen.findByRole('treeitem', { name: 'invoices' });
+    const user = userEvent.setup();
+    await user.click(invoicesRow);
+
+    await waitFor(() => {
+      expect(loadChildren).toHaveBeenCalledWith(
+        RESEARCH_FOLDER.path,
+        'invoices',
+        expect.any(AbortSignal),
+      );
+    });
+    expect(await screen.findByRole('treeitem', { name: '2026-q1.pdf' })).not.toBeNull();
+    expect(await screen.findByRole('treeitem', { name: 'archive' })).not.toBeNull();
+  });
+});

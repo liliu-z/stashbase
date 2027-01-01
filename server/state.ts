@@ -17,6 +17,7 @@ import {
   runWithWindowId,
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { clearFolderOnDemandMode } from './folder-scale-mode.ts';
 import {
   discoverFolderSources,
   SLOW_RECONCILE_MS,
@@ -73,6 +74,7 @@ export async function deleteFolderRuntimeState(folderRoot: string): Promise<void
   const root = filesystemPath.identity(folderRoot);
   indexWarnings.delete(root);
   folderSourceCounts.delete(root);
+  clearFolderOnDemandMode(folderRoot);
   // Never reset this to zero while an older reconcile can still observe it:
   // doing so makes a generation-0 task look current again. Retaining the
   // monotonic value is cheap and lets a later re-add start from fresh truth.
@@ -212,8 +214,12 @@ export async function runFolderSyncOperation(
     if (!shouldContinue()) return cancelledResult();
     const key = filesystemPath.identity(folderRoot);
     const previousCount = folderSourceCounts.get(key);
-    folderSourceCounts.set(key, inventory.sources.length);
-    if ((previousCount !== undefined && previousCount !== inventory.sources.length) || result.failed.length) {
+    if (!inventory.onDemand) {
+      folderSourceCounts.set(key, inventory.sources.length);
+      if ((previousCount !== undefined && previousCount !== inventory.sources.length) || result.failed.length) {
+        noteTreeChanged();
+      }
+    } else if (result.failed.length) {
       noteTreeChanged();
     }
     if (result.failed.length) {

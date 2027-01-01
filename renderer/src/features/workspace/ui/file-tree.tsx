@@ -16,6 +16,7 @@ import {
   type TreeOpenOptions,
 } from '@/features/workspace/hooks/use-file-operations';
 import { useFiles } from '@/features/workspace/hooks/use-files';
+import { useLazyDirectoryLoader } from '@/features/workspace/hooks/use-lazy-directory-loader';
 import { useReveal } from '@/features/workspace/hooks/use-reveal';
 import { useTree } from '@/features/workspace/hooks/use-tree';
 import { useShape } from '@/lib/shape-context';
@@ -112,6 +113,7 @@ export function FileTree({
 }: FileTreeProps) {
   const files = useFiles(runtime, api);
   const tree = useTree(runtime, files.data ?? EMPTY_LISTING);
+  useLazyDirectoryLoader(runtime, api, files.data, tree.expanded);
   const reveal = useReveal(runtime, api);
   const clipboard = useTreeClipboard(runtime.scope.folder.path);
   const operations = useFileOperations(runtime, api, {

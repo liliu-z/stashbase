@@ -28,6 +28,16 @@ export const RUNTIME_BUDGETS = {
      *  or starves text/PDF/DOCX matches). */
     maxUncachedSpreadsheets: 16,
     maxUncachedSpreadsheetBytes: 16 * MIB,
+    /** Head bytes sniffed before reading an unrecognized (`generic`) file in full
+     *  so unknown binary files are rejected in O(1) without megabyte reads. */
+    genericSniffBytes: 8 * KIB,
+    /** Single-file byte ceiling for second-pass generic UTF-8 text search. */
+    genericMaxFileBytes: 5 * MIB,
+    /** Separate document cap for second-pass generic UTF-8 text search so huge
+     *  code or engineering trees stay bounded and never starve registered docs. */
+    genericMaxDocuments: 2_000,
+    /** Separate cumulative byte cap for second-pass generic UTF-8 text search. */
+    genericMaxBytes: 16 * MIB,
   },
   spreadsheet: {
     cacheMaxEntries: 64,
@@ -64,10 +74,20 @@ export const RUNTIME_BUDGETS = {
     scanYieldEvery: 2_048,
     scanYieldMs: 20,
     noTextCacheMaxEntries: 2_000,
+    /** Bound automatic folder reconcile walks so huge folders switch to on-demand preparation instead of thrashing disk. */
+    syncMaxEntries: 5_000,
+    syncMaxElapsedMs: 2_500,
   },
   fileOperations: {
     listingConcurrency: 16,
+    /** Bound initial workspace tree BFS so huge folders render root/shallow rows immediately and load deeper folders on expand. */
+    listingMaxEntries: 3_000,
+    listingMaxElapsedMs: 800,
+    listingMaxExpandDirs: 64,
     linkScanBatch: 8,
+    /** Skip full-tree rename link-rewrite scans when a folder exceeds this budget. */
+    linkRewriteMaxEntries: 3_000,
+    linkRewriteMaxElapsedMs: 1_000,
   },
   turnChanges: {
     baselineTimeoutMs: 400,

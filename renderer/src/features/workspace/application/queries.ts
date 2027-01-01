@@ -1,8 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query';
 
+import type { WorkspaceListing } from '@/features/workspace/domain/tree';
 import { isScopeLostError } from '@/shared/domain/feature-error';
 
-import type { FilesPort, ProjectRegistryPort, WorkspaceQueryScope } from './ports';
+import type {
+  FilesLoadOptions,
+  FilesPort,
+  ProjectRegistryPort,
+  WorkspaceQueryScope,
+} from './ports';
 
 export const workspaceQueryKeys = {
   all: ['workspace'] as const,
@@ -55,9 +61,20 @@ export function folderListingScopeLost(queryClient: QueryClient, folderPath: str
   return isScopeLostError(queryClient.getQueryState(workspaceQueryKeys.files(folderPath))?.error);
 }
 
-export function filesQuery(api: FilesPort, folderPath: string) {
+export function folderListingTruncated(queryClient: QueryClient, folderPath: string): boolean {
+  return queryClient.getQueryData<WorkspaceListing>(workspaceQueryKeys.files(folderPath))?.truncated === true;
+}
+
+export function filesQuery(
+  api: FilesPort,
+  folderPath: string,
+  getOptions?: () => FilesLoadOptions | undefined,
+) {
   return {
-    queryFn: ({ signal }: { signal: AbortSignal }) => api.load(folderPath, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => {
+      const options = getOptions?.();
+      return options ? api.load(folderPath, signal, options) : api.load(folderPath, signal);
+    },
     queryKey: workspaceQueryKeys.files(folderPath),
     retry: false,
     staleTime: 5_000,

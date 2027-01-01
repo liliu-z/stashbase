@@ -273,6 +273,7 @@ const templateInteractionActionSchema = z.enum([
   'create_project_started',
   'create_project_cancelled',
   'add_to_project_started',
+  'add_to_folder_started',
 ]);
 const publishActionSurfaceSchema = z.enum(['titlebar', 'sidebar', 'dialog', 'settings']);
 const publishUiActionSchema = z.enum([
@@ -488,10 +489,11 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     event: z.literal('project_folder_scope'),
     stage: z.enum(['inspect', 'dialog', 'loading']),
     warning_kind: z.enum(['broad_root', 'large_folder', 'slow_folder']).optional(),
+    bucket_kind: z.enum(['personal_bucket']).optional(),
     outcome: z.enum([
       'clear', 'broad_root', 'large_folder', 'slow_folder', 'skipped_registered', 'failed_open',
-      'shown', 'open_anyway', 'choose_another', 'cancelled',
-      'slow_notice_shown', 'switch_folder',
+      'shown', 'open_anyway', 'choose_another', 'choose_suggested', 'cancelled',
+      'slow_notice_shown', 'switch_folder', 'listing_truncated',
     ]),
     elapsed_ms: z.number().nonnegative().optional(),
     ...correlation,
@@ -613,6 +615,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     folder_derived_bytes: nonNegInt,
     total_derived_bytes: nonNegInt,
     derived_disk_free_bytes: nonNegInt.optional(),
+    on_demand: z.boolean().optional(),
   }).strict(),
   z.object({
     event: z.literal('preparation_wave_finished'),

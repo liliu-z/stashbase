@@ -79,6 +79,7 @@ export function useAgentEnvironment(
         folders: listing.folders
           .filter((folder) => folder.kind === 'normal')
           .map((folder) => folder.path),
+        ...(listing.truncated ? { truncated: true as const } : {}),
       },
       openPaths: openSources
         .filter((source) => source.folderPath === folderPath)

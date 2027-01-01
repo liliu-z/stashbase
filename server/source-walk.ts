@@ -41,6 +41,12 @@ export interface SourceWalkStats {
   sampleExcludedDirs: string[];
   symlinkSkipped: number;
   cloudPlaceholderSkipped: number;
+  budgetExceeded: boolean;
+}
+
+export interface SourceWalkBudget {
+  maxEntries: number;
+  maxElapsedMs: number;
 }
 
 export function createSourceWalkStats(): SourceWalkStats {
@@ -62,6 +68,7 @@ export function createSourceWalkStats(): SourceWalkStats {
     sampleExcludedDirs: [],
     symlinkSkipped: 0,
     cloudPlaceholderSkipped: 0,
+    budgetExceeded: false,
   };
 }
 
@@ -95,11 +102,29 @@ function classifyVisibleFileFormat(name: string): keyof WalkFormatCounts {
 }
 
 export interface DiscoveryWalkState {
+  budget?: SourceWalkBudget;
+  budgetExceeded?: boolean;
+  entriesVisited?: number;
   maybeYield: () => Promise<void> | undefined;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
   root?: string;
   signal?: AbortSignal;
+  startedAt?: number;
   stats?: SourceWalkStats;
+}
+
+function hitWalkBudget(state: DiscoveryWalkState): boolean {
+  if (state.budgetExceeded) return true;
+  const budget = state.budget;
+  if (!budget) return false;
+  const entries = state.entriesVisited ?? 0;
+  const elapsed = state.startedAt === undefined ? 0 : performance.now() - state.startedAt;
+  if (entries >= budget.maxEntries || elapsed >= budget.maxElapsedMs) {
+    state.budgetExceeded = true;
+    if (state.stats) state.stats.budgetExceeded = true;
+    return true;
+  }
+  return false;
 }
 
 export async function walkSources(
@@ -110,7 +135,11 @@ export async function walkSources(
   state: DiscoveryWalkState = { maybeYield: createEventLoopYielder() },
 ): Promise<void> {
   state.signal?.throwIfAborted();
-  if (!prefix) state.root = dir;
+  if (!prefix) {
+    state.root = dir;
+    if (state.startedAt === undefined) state.startedAt = performance.now();
+  }
+  if (hitWalkBudget(state)) return;
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -130,10 +159,13 @@ export async function walkSources(
   }
   for (const e of entries) {
     state.signal?.throwIfAborted();
+    if (hitWalkBudget(state)) return;
+    state.entriesVisited = (state.entriesVisited ?? 0) + 1;
     const wait = state.maybeYield();
     if (wait) {
       await wait;
       state.signal?.throwIfAborted();
+      if (hitWalkBudget(state)) return;
     }
     if (isCloudPlaceholderName(e.name)) {
       if (state.stats) state.stats.cloudPlaceholderSkipped += 1;
@@ -155,8 +187,10 @@ export async function walkSources(
       continue;
     }
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) await walkSources(full, rel, matches, fn, state);
-    else if (e.isFile()) {
+    if (e.isDirectory()) {
+      await walkSources(full, rel, matches, fn, state);
+      if (state.budgetExceeded) return;
+    } else if (e.isFile()) {
       if (state.stats) {
         state.stats.totalVisibleFiles += 1;
         state.stats.byFormat[classifyVisibleFileFormat(e.name)] += 1;
@@ -179,10 +213,12 @@ export async function collectSourceCandidates(
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
   signal?: AbortSignal,
   stats?: SourceWalkStats,
+  budget?: SourceWalkBudget,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   const candidates: string[] = [];
   await walkSources(folderAbs, '', matches, (_rel, abs) => { candidates.push(abs); }, {
+    ...(budget ? { budget } : {}),
     maybeYield: createEventLoopYielder(),
     onUnreadableDirectory,
     signal,

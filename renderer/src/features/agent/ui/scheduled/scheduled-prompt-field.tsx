@@ -65,9 +65,9 @@ export function ScheduledPromptField({
   // A file the project no longer lists shows on its chip, the way a stale
   // mention does in Chat; the run would be refused for it.
   const statuses = useMemo(() => {
-    const listed = new Set(environment?.listing.files.map((file) => file.path));
     const next: Record<string, ContextStatus> = {};
-    if (!environment) return next;
+    if (!environment || environment.listing.truncated) return next;
+    const listed = new Set(environment.listing.files.map((file) => file.path));
     for (const file of value.files) if (!listed.has(file)) next[file] = 'stale';
     return next;
   }, [environment, value.files]);
@@ -104,7 +104,12 @@ export function ScheduledPromptField({
         onMentionAdded={(path) => {
           const current = latest.current;
           if (current.files.includes(path)) return;
-          if (!environment?.listing.files.some((file) => file.path === path)) return;
+          if (
+            !environment?.listing.truncated &&
+            !environment?.listing.files.some((file) => file.path === path)
+          ) {
+            return;
+          }
           change({ ...current, files: [...current.files, path] });
         }}
         onMentionRemoved={(path) => {

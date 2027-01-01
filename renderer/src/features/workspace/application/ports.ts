@@ -39,8 +39,13 @@ type ProjectDroppedFolderResult =
     }
   | { status: 'selected'; folderPath: string };
 
+interface SuggestedProjectFolder {
+  readonly name: string;
+  readonly path: string;
+}
+
 export type FolderScopeWarning =
-  | { kind: 'broad-root' }
+  | { kind: 'broad-root'; suggestedFolders?: readonly SuggestedProjectFolder[] | undefined }
   | { entryThreshold?: number | undefined; kind: 'large-folder' }
   | { kind: 'slow-folder' };
 
@@ -127,13 +132,40 @@ export interface CreateProjectPort {
     signal: AbortSignal,
     modules?: readonly string[],
   ): Promise<string>;
-  /** Adds a pluggable template module into an existing registered project
-   *  folder without overwriting existing files. */
-  addModule(folderPath: string, moduleId: string, signal: AbortSignal): Promise<AddedProjectModule>;
+  /** Adds a pluggable template module into an existing project folder (optionally
+   *  registering an unregistered local folder on success) without overwriting
+   *  existing files. */
+  addModule(
+    folderPath: string,
+    moduleId: string,
+    signal: AbortSignal,
+    options?: { registerIfNeeded?: boolean },
+  ): Promise<AddedProjectModule>;
+}
+
+export interface FilesLoadOptions {
+  readonly expand?: readonly string[] | undefined;
+  readonly shallow?: boolean | undefined;
+}
+
+interface WorkspaceDirectoryChildren {
+  readonly dir: string;
+  readonly files: WorkspaceListing['files'];
+  readonly folders: WorkspaceListing['folders'];
+  readonly showHiddenFiles: boolean;
 }
 
 export interface FilesPort {
-  load(folderPath: string, signal: AbortSignal): Promise<WorkspaceListing>;
+  load(
+    folderPath: string,
+    signal: AbortSignal,
+    options?: FilesLoadOptions,
+  ): Promise<WorkspaceListing>;
+  loadChildren?(
+    folderPath: string,
+    dir: string,
+    signal: AbortSignal,
+  ): Promise<WorkspaceDirectoryChildren>;
   reveal(folderPath: string, entryPath: string, signal: AbortSignal): Promise<void>;
   createInteractiveNote(
     folderPath: string,

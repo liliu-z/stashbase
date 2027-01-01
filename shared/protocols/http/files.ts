@@ -55,6 +55,8 @@ const workspaceFileSchema = z
 const workspaceFolderSchema = z
   .object({
     kind: z.enum(['normal', 'excluded', 'unreadable']).optional(),
+    /** True when this directory's children were deferred by a listing budget and should load on expand. */
+    lazy: z.literal(true).optional(),
     path: relativePathSchema,
   })
   .strict();
@@ -66,6 +68,17 @@ export const workspaceFilesSchema = z
     folders: z.array(workspaceFolderSchema),
     /** The visibility the server actually applied. Echoed so every window's
      * menu tracks server truth, including folder-explicit workspace listings. */
+    showHiddenFiles: z.boolean(),
+    /** True when the tree stopped at its scan budget or ran in shallow/expanded mode; deeper folders carry `lazy: true`. */
+    truncated: z.literal(true).optional(),
+  })
+  .strict();
+
+export const workspaceDirectoryChildrenSchema = z
+  .object({
+    dir: z.string().max(4096),
+    files: z.array(workspaceFileSchema),
+    folders: z.array(workspaceFolderSchema),
     showHiddenFiles: z.boolean(),
   })
   .strict();

@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runWithFolderRoot } from '../folder.ts';
-import { listFilesAndFoldersAsync, walkMarkdownSourcesAsync } from '../file-listing.ts';
+import {
+  listFilesAndFoldersAsync,
+  listImmediateWorkspaceDirectoryAsync,
+  walkMarkdownSourcesAsync,
+} from '../file-listing.ts';
+import { clearFolderOnDemandMode, isFolderOnDemandMode } from '../folder-scale-mode.ts';
+import { discoverFolderSources } from '../sync.ts';
 import { shouldIndexFilePath } from '../indexable.ts';
 
 test('file-listing reports the truthful workbench tree without traversing excluded infrastructure', async (t) => {
@@ -310,6 +316,61 @@ test('show-hidden async traversal yields while scanning a large eligible dot-dir
       (err: unknown) => err instanceof Error && err.name === 'AbortError',
     );
   } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('bounded listing marks deferred subtrees lazy, honors shallow/expand, and loads children on demand', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-listing-lazy-'));
+  try {
+    fs.writeFileSync(path.join(tempDir, 'root.md'), '# Root');
+    fs.mkdirSync(path.join(tempDir, 'alpha', 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(tempDir, 'alpha', 'a.md'), '# A');
+    fs.writeFileSync(path.join(tempDir, 'alpha', 'nested', 'deep.md'), '# Deep');
+    fs.mkdirSync(path.join(tempDir, 'beta'), { recursive: true });
+    fs.writeFileSync(path.join(tempDir, 'beta', 'b.md'), '# B');
+
+    // Tight entry budget finishes root completely and defers subdirectories as lazy.
+    const bounded = await runWithFolderRoot(tempDir, () =>
+      listFilesAndFoldersAsync({ budget: { maxEntries: 2, maxElapsedMs: 5_000 } }),
+    );
+    assert.equal(bounded.truncated, true);
+    assert.deepEqual(bounded.files.map((f) => f.name), ['root.md']);
+    assert.equal(bounded.folders.find((f) => f.path === 'alpha')?.lazy, true);
+    assert.equal(bounded.folders.find((f) => f.path === 'beta')?.lazy, true);
+    assert.equal(isFolderOnDemandMode(tempDir), true);
+
+    // Shallow refresh with expand loads only root and expanded dirs, keeping siblings lazy.
+    const expanded = await runWithFolderRoot(tempDir, () =>
+      listFilesAndFoldersAsync({ expand: ['alpha'], shallow: true }),
+    );
+    assert.equal(expanded.truncated, true);
+    assert.deepEqual(expanded.files.map((f) => f.name), ['alpha/a.md', 'root.md']);
+    assert.equal(expanded.folders.find((f) => f.path === 'alpha')?.lazy, undefined);
+    assert.equal(expanded.folders.find((f) => f.path === 'alpha/nested')?.lazy, true);
+    assert.equal(expanded.folders.find((f) => f.path === 'beta')?.lazy, true);
+
+    // Single-directory children endpoint returns immediate entries without recursing.
+    const children = await runWithFolderRoot(tempDir, () =>
+      listImmediateWorkspaceDirectoryAsync('alpha'),
+    );
+    assert.equal(children.dir, 'alpha');
+    assert.deepEqual(children.files.map((f) => f.name), ['alpha/a.md']);
+    assert.deepEqual(children.folders, [{ path: 'alpha/nested', lazy: true }]);
+
+    // Budgeted reconcile switches to on-demand mode cleanly and skips subsequent full walks.
+    clearFolderOnDemandMode(tempDir);
+    const firstSync = await discoverFolderSources(tempDir, {
+      budget: { maxEntries: 2, maxElapsedMs: 5_000 },
+      reason: 'folder switch',
+    });
+    assert.equal(firstSync.onDemand, true);
+    assert.equal(isFolderOnDemandMode(tempDir), true);
+    const secondSync = await discoverFolderSources(tempDir, { reason: 'manual sync' });
+    assert.equal(secondSync.onDemand, true);
+    assert.deepEqual(secondSync.sources, []);
+  } finally {
+    clearFolderOnDemandMode(tempDir);
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

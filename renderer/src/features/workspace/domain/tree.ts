@@ -27,6 +27,8 @@ export interface WorkspaceFile {
 
 export interface WorkspaceFolder {
   kind: FolderKind;
+  /** True when this folder's children were deferred by a listing budget and load on expand. */
+  lazy?: true | undefined;
   path: string;
 }
 
@@ -38,6 +40,8 @@ export interface WorkspaceListing {
    *  Read back rather than assumed, so a window's menu can never disagree with
    *  the rows it is showing. */
   showHiddenFiles: boolean;
+  /** True when the listing stopped at its scan budget or loaded shallowly; unexpanded folders carry `lazy: true`. */
+  truncated?: true | undefined;
 }
 
 interface FileNode extends WorkspaceFile {
@@ -158,32 +162,44 @@ export function buildTree(listing: WorkspaceListing): TreeNode[] {
   const roots: TreeNode[] = [];
   const folders = new Map<string, FolderNode>();
 
-  const ensureFolder = (folderPath: string, kind: FolderKind = 'normal'): FolderNode => {
+  const ensureFolder = (
+    folderPath: string,
+    kind: FolderKind = 'normal',
+    lazy?: true,
+  ): FolderNode => {
     const existing = folders.get(folderPath);
     if (existing) {
       if (kind !== 'normal') existing.kind = kind;
+      if (lazy && existing.children.length === 0) existing.lazy = true;
       return existing;
     }
     const node: FolderNode = {
       children: [],
       kind,
+      ...(lazy ? { lazy: true as const } : {}),
       name: basePathName(folderPath),
       path: folderPath,
       type: 'folder',
     };
     const parent = parentPathOf(folderPath);
-    if (parent) ensureFolder(parent).children.push(node);
-    else roots.push(node);
+    if (parent) {
+      const parentNode = ensureFolder(parent);
+      delete parentNode.lazy;
+      parentNode.children.push(node);
+    } else roots.push(node);
     folders.set(folderPath, node);
     return node;
   };
 
-  for (const folder of listing.folders) ensureFolder(folder.path, folder.kind);
+  for (const folder of listing.folders) ensureFolder(folder.path, folder.kind, folder.lazy);
   for (const file of listing.files) {
     const node: FileNode = { ...file, name: basePathName(file.path), type: 'file' };
     const parent = parentPathOf(file.path);
-    if (parent) ensureFolder(parent).children.push(node);
-    else roots.push(node);
+    if (parent) {
+      const parentNode = ensureFolder(parent);
+      delete parentNode.lazy;
+      parentNode.children.push(node);
+    } else roots.push(node);
   }
 
   const sort = (nodes: TreeNode[]) => {
@@ -250,4 +266,68 @@ export function nextTreePath(
   // not a move a reader can follow.
   const target = listNavigationTarget(key, { activeIndex, count: rows.length });
   return target === null ? null : (rows[target]?.node.path ?? null);
+}
+
+/** Merges immediate children loaded for a lazy folder into the current listing,
+ *  clearing `lazy` on `dir` while keeping deeper unexpanded subfolders lazy. */
+export function mergeDirectoryChildren(
+  listing: WorkspaceListing,
+  dir: string,
+  children: {
+    readonly files: readonly WorkspaceFile[];
+    readonly folders: readonly WorkspaceFolder[];
+    readonly showHiddenFiles?: boolean;
+  },
+): WorkspaceListing {
+  const incomingFilePaths = new Set(children.files.map((file) => file.path));
+  const incomingFolderMap = new Map(children.folders.map((folder) => [folder.path, folder]));
+
+  const nextFiles = listing.files.filter(
+    (file) => parentPathOf(file.path) !== dir && !incomingFilePaths.has(file.path),
+  );
+  nextFiles.push(...children.files);
+
+  const nextFolders: WorkspaceFolder[] = [];
+  const seenFolders = new Set<string>();
+  for (const folder of listing.folders) {
+    if (folder.path === dir) {
+      nextFolders.push({ kind: folder.kind, path: folder.path });
+      seenFolders.add(folder.path);
+      continue;
+    }
+    if (parentPathOf(folder.path) === dir) {
+      const replacement = incomingFolderMap.get(folder.path);
+      if (replacement) {
+        // Preserve already-loaded state if this child folder was previously expanded.
+        nextFolders.push(
+          folder.lazy === undefined && replacement.lazy === true
+            ? { kind: replacement.kind, path: replacement.path }
+            : replacement,
+        );
+        seenFolders.add(folder.path);
+      }
+      continue;
+    }
+    nextFolders.push(folder);
+    seenFolders.add(folder.path);
+  }
+  if (dir && !seenFolders.has(dir)) {
+    nextFolders.push({ kind: 'normal', path: dir });
+    seenFolders.add(dir);
+  }
+  for (const folder of children.folders) {
+    if (!seenFolders.has(folder.path)) {
+      nextFolders.push(folder);
+      seenFolders.add(folder.path);
+    }
+  }
+
+  const stillTruncated = nextFolders.some((folder) => folder.lazy === true);
+  return {
+    files: nextFiles,
+    folderName: listing.folderName,
+    folders: nextFolders,
+    showHiddenFiles: children.showHiddenFiles ?? listing.showHiddenFiles,
+    ...(stillTruncated ? { truncated: true as const } : {}),
+  };
 }

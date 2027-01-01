@@ -6,7 +6,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { AgentFilesChanged } from '@/features/agent/public';
-import { folderListingScopeLost, refreshFolderListing } from '@/features/workspace/public';
+import {
+  folderListingScopeLost,
+  folderListingTruncated,
+  refreshFolderListing,
+} from '@/features/workspace/public';
 import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { usePageVisible } from '@/shared/runtime/use-page-visible';
@@ -106,7 +110,13 @@ export function useFolderRefresh({
   );
 
   const pollExternalListing = useCallback(() => {
-    if (!folderPath || folderListingScopeLost(queryClient, folderPath)) return;
+    if (
+      !folderPath ||
+      folderListingScopeLost(queryClient, folderPath) ||
+      folderListingTruncated(queryClient, folderPath)
+    ) {
+      return;
+    }
     void refreshExternalListing();
   }, [folderPath, queryClient, refreshExternalListing]);
 

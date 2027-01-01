@@ -28,6 +28,8 @@ export interface AgentScopeListing {
   files: ReadonlyArray<{ path: string; format: ViewerFormat }>;
   /** Folder-relative paths of normal folders. */
   folders: readonly string[];
+  /** True when the listing was bounded by folder size and omits collapsed subtrees. */
+  truncated?: true | undefined;
 }
 
 export type AgentContextReadiness = 'current' | 'pending' | 'blocked' | 'failed' | 'cancelled';
@@ -311,6 +313,7 @@ function validateItem(item: AgentContextItem, environment: ContextEnvironment): 
   }
   if (
     environment.listing &&
+    !environment.listing.truncated &&
     !environment.listing.files.some((file) => file.path === item.source.path)
   ) {
     return { item, key, reason: 'This file is no longer in the project.', status: 'stale' };

@@ -20,6 +20,7 @@ export { useReveal } from './hooks/use-reveal';
 export {
   createWorkspaceQueryScope,
   folderListingScopeLost,
+  folderListingTruncated,
   refreshFolderListing,
 } from './application/queries';
 export { createWorkspaceRuntime, type WorkspaceRuntime } from './application/runtime';

@@ -22,6 +22,7 @@ import {
   interactiveNoteCreateResponseSchema,
   workspaceCreateEntryRequestSchema,
   workspaceDeleteEntryResponseSchema,
+  workspaceDirectoryChildrenSchema,
   workspaceEntryPathResponseSchema,
   workspaceEntryRequestSchema,
   workspaceFailureSchema,
@@ -48,9 +49,11 @@ function mapListing(listing: WorkspaceFilesWire): WorkspaceListing {
     folderName: listing.folder,
     folders: listing.folders.map((folder) => ({
       kind: folder.kind ?? 'normal',
+      ...(folder.lazy ? { lazy: true as const } : {}),
       path: folder.path,
     })),
     showHiddenFiles: listing.showHiddenFiles,
+    ...(listing.truncated ? { truncated: true as const } : {}),
   };
 }
 
@@ -149,13 +152,41 @@ const entryPathSchema: ResponseSchema<{ path: string; linksSkipped?: string[] }>
 export function createFilesAdapter(client: HttpClient): FilesPort {
   const mutate = createFileOperation(client);
   return {
-    async load(folderPath, signal) {
+    async load(folderPath, signal, options) {
+      const params = new URLSearchParams({ folder: folderPath });
+      if (options?.shallow) params.set('shallow', '1');
+      if (options?.expand?.length) {
+        for (const dir of options.expand) params.append('expand', dir);
+      }
       return mapListing(
         await request(client, {
-          ...files(`/api/files?${folderQuery(folderPath)}`, signal),
+          ...files(`/api/files?${params.toString()}`, signal),
           schema: workspaceFilesSchema,
         }),
       );
+    },
+    async loadChildren(folderPath, dir, signal) {
+      const params = new URLSearchParams({ dir, folder: folderPath });
+      const wire = await request(client, {
+        ...files(`/api/files/children?${params.toString()}`, signal),
+        schema: workspaceDirectoryChildrenSchema,
+      });
+      return {
+        dir: wire.dir,
+        files: wire.files.map((file) => ({
+          availability: file.availability ?? 'available',
+          format: file.format,
+          kind: file.entryKind ?? 'regular',
+          path: file.name,
+          size: file.size,
+        })),
+        folders: wire.folders.map((folder) => ({
+          kind: folder.kind ?? 'normal',
+          ...(folder.lazy ? { lazy: true as const } : {}),
+          path: folder.path,
+        })),
+        showHiddenFiles: wire.showHiddenFiles,
+      };
     },
     async reveal(folderPath, targetPath, signal) {
       const reveal = workspaceRevealRequestSchema.safeParse({ folderPath, path: targetPath });

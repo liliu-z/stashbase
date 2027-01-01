@@ -1,5 +1,5 @@
 import { telemetry } from '../telemetry.ts';
-import { errorCode } from '../log.ts';
+import { errorCode, logger } from '../log.ts';
 /** Active-folder file surface. This module owns note list/create/read/write
  * and reveal, then composes mutation, ordering, and asset subroutes. */
 import express from 'express';
@@ -14,7 +14,11 @@ import {
   textWriteSizeError,
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
-import { listFilesAndFoldersAsync } from '../file-listing.ts';
+import {
+  listFilesAndFoldersAsync,
+  listImmediateWorkspaceDirectoryAsync,
+} from '../file-listing.ts';
+import { RUNTIME_BUDGETS } from '../../shared/runtime-budgets.ts';
 import { detectEditableTextFormat, detectFormat, detectViewerFormat, isDelimitedTextFile, isNoteName } from '../format.ts';
 import { getWorkspacePreferences } from '../app-config.ts';
 import {
@@ -42,6 +46,7 @@ import {
   documentTextSaveRequestSchema,
   documentTextSaveResponseSchema,
   documentTextSourceResponseSchema,
+  workspaceDirectoryChildrenSchema,
   workspaceFilesSchema,
   workspaceRevealRequestSchema,
 } from '../../shared/protocols/http/files.ts';
@@ -49,6 +54,8 @@ import {
 export interface FileRouteAdapters {
   revealInFileManager(absolutePath: string): void;
 }
+
+const log = logger('routes/files');
 
 const defaultFileRouteAdapters: FileRouteAdapters = {
   revealInFileManager: revealInOsFileManager,
@@ -192,18 +199,106 @@ export function mount(
     try {
       await runWithExplicitReadFolder(req, res, async () => {
         const showHidden = getWorkspacePreferences().showHiddenFiles;
+        const rawExpand = req.query.expand;
+        const expand = Array.isArray(rawExpand)
+          ? rawExpand.filter((value): value is string => typeof value === 'string')
+          : typeof rawExpand === 'string' && rawExpand.length > 0
+            ? [rawExpand]
+            : undefined;
+        const shallow = req.query.shallow === '1' || req.query.shallow === 'true';
+        const startedAt = performance.now();
         let listing;
         try {
-          listing = await listFilesAndFoldersAsync({ showHidden, signal: controller.signal });
+          listing = await listFilesAndFoldersAsync({
+            budget: {
+              maxEntries: RUNTIME_BUDGETS.fileOperations.listingMaxEntries,
+              maxElapsedMs: RUNTIME_BUDGETS.fileOperations.listingMaxElapsedMs,
+            },
+            ...(expand ? { expand } : {}),
+            ...(shallow ? { shallow: true } : {}),
+            showHidden,
+            signal: controller.signal,
+          });
         } catch (err: unknown) {
           if (controller.signal.aborted || res.destroyed) return;
           throw err;
         }
         if (controller.signal.aborted || res.destroyed) return;
+        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+        if (listing.truncated || elapsedMs >= 300) {
+          const lazyFolders = listing.folders.filter((folder) => folder.lazy === true).length;
+          log.info('folder listing bounded', {
+            elapsed_ms: elapsedMs,
+            files: listing.files.length,
+            folders: listing.folders.length,
+            lazy_folders: lazyFolders,
+            shallow,
+            expand_count: expand?.length ?? 0,
+            truncated: Boolean(listing.truncated),
+          });
+        }
+        if (listing.truncated && !shallow) {
+          telemetry.capture({
+            event: 'project_folder_scope',
+            stage: 'loading',
+            outcome: 'listing_truncated',
+            elapsed_ms: elapsedMs,
+          });
+        }
         res.json(workspaceFilesSchema.parse({
           folder: getCurrentFolderLabel() ?? getCurrentFolderBasename(),
           files: listing.files,
           folders: listing.folders,
+          showHiddenFiles: showHidden,
+          ...(listing.truncated ? { truncated: true as const } : {}),
+        }));
+      });
+    } catch (err: unknown) {
+      if (controller.signal.aborted || res.destroyed) return;
+      sendError(res, err);
+    } finally {
+      res.removeListener('close', closed);
+    }
+  });
+
+  app.get('/api/files/children', async (req, res) => {
+    const controller = new AbortController();
+    const closed = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', closed);
+    try {
+      await runWithExplicitReadFolder(req, res, async () => {
+        const showHidden = getWorkspacePreferences().showHiddenFiles;
+        const rawDir = typeof req.query.dir === 'string' ? req.query.dir : '';
+        const startedAt = performance.now();
+        let children;
+        try {
+          children = await listImmediateWorkspaceDirectoryAsync(rawDir, {
+            showHidden,
+            signal: controller.signal,
+          });
+        } catch (err: unknown) {
+          if (controller.signal.aborted || res.destroyed) return;
+          throw err;
+        }
+        if (controller.signal.aborted || res.destroyed) return;
+        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+        if (elapsedMs >= 200) {
+          log.info('slow folder children listing', {
+            elapsed_ms: elapsedMs,
+            files: children.files.length,
+            folders: children.folders.length,
+          });
+        } else {
+          log.debug('folder children listing', {
+            elapsed_ms: elapsedMs,
+            files: children.files.length,
+            folders: children.folders.length,
+          });
+        }
+        res.json(workspaceDirectoryChildrenSchema.parse({
+          dir: children.dir,
+          files: children.files,
+          folders: children.folders,
           showHiddenFiles: showHidden,
         }));
       });

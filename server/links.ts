@@ -39,7 +39,9 @@ import { decodeString } from 'micromark-util-decode-string';
 import { replaceMentionTokens } from '../shared/mention-tokens.ts';
 import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import { detectFormat } from './format.ts';
-import { listFilesAsync } from './file-listing.ts';
+import { listFilesAndFoldersAsync } from './file-listing.ts';
+import { folderRoot } from './file-paths.ts';
+import { isFolderOnDemandMode } from './folder-scale-mode.ts';
 import { logger, errorMessage } from './log.ts';
 import { projectOperationError } from './project-operations/errors.ts';
 import { fileChanged, readTextSnapshotAsync, replaceTextSnapshotAsync, textVersion, withTextFileTransaction } from './text-file-transaction.ts';
@@ -379,7 +381,18 @@ const LINK_SCAN_BATCH = RUNTIME_BUDGETS.fileOperations.linkScanBatch;
 export async function planRenameLinksAsync(renames: RenameEntry[], skipped: string[] = [], source?: string): Promise<PlanEntry[]> {
   if (renames.length === 0) return [];
   const out: PlanEntry[] = [];
-  const files = new Set((await listFilesAsync()).map((entry) => entry.name));
+  let files: Set<string>;
+  if (isFolderOnDemandMode(folderRoot())) {
+    files = new Set<string>();
+  } else {
+    const listed = await listFilesAndFoldersAsync({
+      budget: {
+        maxEntries: RUNTIME_BUDGETS.fileOperations.linkRewriteMaxEntries,
+        maxElapsedMs: RUNTIME_BUDGETS.fileOperations.linkRewriteMaxElapsedMs,
+      },
+    });
+    files = listed.truncated ? new Set<string>() : new Set(listed.files.map((entry) => entry.name));
+  }
   const renamesCompanion = source !== undefined && renames.some((entry) =>
     entry.kind === 'folder' && posix.basename(entry.old) !== posix.basename(entry.new));
   // Apply the moved source last so a failed cascade can restore its original
