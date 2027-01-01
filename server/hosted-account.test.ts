@@ -1710,3 +1710,85 @@ test('GET /api/account/agent-usage aborts upstream work without reporting an err
   `);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('hostedAccessToken retries with a fresh attempt timeout when the first /get-session attempt times out', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const config = await import('./server/app-config.ts');
+    const account = await import('./server/hosted-account.ts');
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = ms => nativeTimeout(ms === 10_000 ? 60 : ms === 25_000 ? 1_000 : ms);
+    config.setHostedAccountSession({
+      userId: 'user-1', email: 'person@example.test',
+      accessToken: 'stale-access', sessionToken: 'session-token', expiresAt: 0,
+    });
+    let sessionCalls = 0;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/get-session')) {
+        sessionCalls++;
+        if (sessionCalls === 1) {
+          return await new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          });
+        }
+      }
+      return authReply(url, { user: { id: 'user-1', email: 'person@example.test' }, accessToken: 'fresh-access' });
+    };
+    const keepAlive = setInterval(() => {}, 25);
+    try {
+      const token = await account.hostedAccessToken();
+      assert.equal(sessionCalls, 2, 'attempt 1 timeout must not abort the outer refresh deadline before attempt 2 runs');
+      assert.equal(token, config.getHostedAccountSession().accessToken);
+      assert.notEqual(token, 'stale-access');
+    } finally {
+      clearInterval(keepAlive);
+    }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('hostedAccessToken falls back to an unexpired cached token on transient refresh errors, but never on forceRefresh, expiry, or 401', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const config = await import('./server/app-config.ts');
+    const account = await import('./server/hosted-account.ts');
+    let elapsed = 0;
+    const baseNow = Date.now();
+    const basePerf = performance.now();
+    Date.now = () => baseNow + elapsed;
+    performance.now = () => basePerf + elapsed;
+    const nowSec = Math.floor(baseNow / 1000);
+    const headers = () => ({ date: new Date(baseNow + elapsed).toUTCString() });
+    const jwt = (exp) => ['eyJhbGciOiJFUzI1NiJ9', Buffer.from(JSON.stringify({ sub: 'user-1', session_id: 'session-id', exp })).toString('base64url'), 'sig'].join('.');
+    const initialToken = jwt(nowSec + 300);
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/electron/token')) return authReply(url, { sessionToken: 'session-token' });
+      if (String(url).endsWith('/get-session')) return Response.json({ session: { id: 'session-id', expiresAt: new Date(baseNow + 3600_000).toISOString() }, user: { id: 'user-1', email: 'person@example.test', emailVerified: true } }, { headers: headers() });
+      if (String(url).endsWith('/token')) return Response.json({ token: initialToken }, { headers: headers() });
+      throw new Error('Unexpected URL: ' + url);
+    };
+    const flow = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    await account.exchangeHostedOAuthCode(flow.flowId, 'code');
+    assert.equal(await account.hostedAccessToken(), initialToken);
+
+    // Move into the 60s proactive refresh window with 45s of real validity remaining.
+    elapsed += 255_000;
+    globalThis.fetch = async () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); };
+    assert.equal(await account.hostedAccessToken(), initialToken, 'proactive refresh timeout reuses still-valid token');
+    assert.equal(account.isHostedAuthTransientError(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), true);
+
+    // Explicit forceRefresh (e.g. after gateway 401) must never return the rejected token.
+    await assert.rejects(account.hostedAccessToken({ forceRefresh: true }), /timed out/);
+
+    // Once the token is within 5s of expiry, transient refresh failure must reject rather than return an expired token.
+    elapsed += 41_000;
+    await assert.rejects(account.hostedAccessToken(), /timed out/);
+
+    // A 401 invalid session must clear the session and reject even if the cached JWT still had time left.
+    elapsed = 255_000;
+    globalThis.fetch = async () => new Response(JSON.stringify({ message: 'expired' }), { status: 401, headers: { 'content-type': 'application/json' } });
+    await assert.rejects(account.hostedAccessToken(), error => account.isHostedSignInRequired(error) && !account.isHostedAuthTransientError(error));
+    assert.equal(config.getHostedAccountSession(), undefined);
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});

@@ -214,6 +214,35 @@ test("HostedCloudClient enforces account fences, 401 refresh retry, 429 retry-af
   assert.throws(() => client.fence("user-1")(), (error: unknown) => error instanceof CloudApiError && error.code === "auth");
 });
 
+test("HostedCloudClient classifies transient token refresh errors as offline and auth errors as auth", async () => {
+  const makeClient = (token: (forceRefresh: boolean) => Promise<string>) =>
+    new HostedCloudClient({
+      origin: "http://127.0.0.1:4100",
+      allowLoopback: true,
+      subject: () => "user-1",
+      epoch: () => "epoch-1",
+      token,
+      clientVersion: () => "1.0.0",
+      fetch: async () => new Response("{}", { status: 200 }),
+    });
+
+  const timeoutClient = makeClient(async () => {
+    throw Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" });
+  });
+  await assert.rejects(
+    timeoutClient.requestJson("user-1", "GET", "/v1/publications", z.unknown(), AbortSignal.timeout(5_000)),
+    (error: unknown) => error instanceof CloudApiError && error.code === "offline",
+  );
+
+  const authClient = makeClient(async () => {
+    throw new Error("Sign in to StashBase");
+  });
+  await assert.rejects(
+    authClient.requestJson("user-1", "GET", "/v1/publications", z.unknown(), AbortSignal.timeout(5_000)),
+    (error: unknown) => error instanceof CloudApiError && error.code === "auth",
+  );
+});
+
 test("one scan reuses unchanged directory names and rechecks spelling and identity after rename", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-spelling-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

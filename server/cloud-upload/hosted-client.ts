@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { getHostedAccountSession, syncAccountEpoch } from "../app-config.ts";
-import { hostedAccessToken, stashbaseClientVersion, STASHBASE_API_URL } from "../hosted-account.ts";
+import {
+  hostedAccessToken,
+  isHostedAuthTransientError,
+  stashbaseClientVersion,
+  STASHBASE_API_URL,
+} from "../hosted-account.ts";
 
 export const cloudCounterSchema = z
   .string()
@@ -117,7 +122,9 @@ export class HostedCloudClient {
       let token: string;
       try {
         token = await this.options.token(refresh);
-      } catch {
+      } catch (error) {
+        active();
+        if (isHostedAuthTransientError(error)) throw new CloudApiError("offline");
         throw new CloudApiError("auth");
       }
       active();

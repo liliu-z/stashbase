@@ -155,6 +155,19 @@ function canReuseToken(session: HostedAccountSession): boolean {
   return session.expiresAt > authNow() / 1000 + 60;
 }
 
+/** During proactive refresh (within the 60s leeway before expiry), a transient
+ * network or timeout blip should not abort an in-flight turn while the cached
+ * token is still valid. If upstream rejects it with 401, callers retry with
+ * `forceRefresh: true`. */
+function canFallbackToCachedToken(session: HostedAccountSession): boolean {
+  if (!authClock) return false;
+  const elapsed = performance.now() - authClock.monotonic;
+  if (Math.abs(Date.now() - authClock.wall - elapsed) >= 60_000) return false;
+  return session.expiresAt > authNow() / 1000 + 5;
+}
+
+const SESSION_REFRESH_TIMEOUT_MS = 25_000;
+
 async function authRequest<T>(path: string, sessionToken?: string, body?: Record<string, unknown>, signal = AbortSignal.timeout(10_000), requestId?: string): Promise<T | null> {
   const startedAt = performance.now();
   const response = await hostedAuthRequest(path, { body, accessToken: sessionToken, signal, ...(requestId ? { requestId } : {}) });
@@ -201,8 +214,11 @@ async function readSessionAuthRequest<T>(
   const attempts = options.retryTransient ? ([1, 2] as const) : ([1] as const);
   for (const attempt of attempts) {
     signal.throwIfAborted();
+    const attemptSignal = options.retryTransient
+      ? AbortSignal.any([signal, AbortSignal.timeout(AUTH_TIMEOUT_MS)])
+      : signal;
     try {
-      return await authRequest<T>(path, sessionToken, undefined, signal);
+      return await authRequest<T>(path, sessionToken, undefined, attemptSignal);
     } catch (error) {
       if (signal.aborted || attempt === attempts.at(-1) || !transientOAuthFailure(errorDiagnostic(error))) throw error;
       await delay(300, undefined, { signal });
@@ -234,7 +250,7 @@ function invalidApiToken(code: string): Error {
   return Object.assign(new Error('The authentication service returned an invalid API token.'), { code });
 }
 
-async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession, signal = AbortSignal.timeout(10_000), initialOAuth = false): Promise<HostedAccountSession> {
+async function sessionFrom(sessionToken: string, fallback?: HostedAccountSession, signal = AbortSignal.timeout(SESSION_REFRESH_TIMEOUT_MS), initialOAuth = false): Promise<HostedAccountSession> {
   const readOptions = { initialOAuth, retryTransient: !initialOAuth };
   const value = await readSession(sessionToken, signal, readOptions);
   if (fallback) {
@@ -411,7 +427,14 @@ export function beginHostedOAuth(
 
 function transientOAuthFailure(diagnostic: ReturnType<typeof errorDiagnostic>): boolean {
   return [diagnostic, ...(diagnostic.causes ?? [])].some(item =>
-    TRANSIENT_HTTP_PROTOCOL_ERROR_CODES.has(item.code ?? '') || [502, 503, 504].includes(item.http_status ?? 0));
+    item.name === 'TimeoutError'
+    || TRANSIENT_HTTP_PROTOCOL_ERROR_CODES.has(item.code ?? '')
+    || [502, 503, 504].includes(item.http_status ?? 0));
+}
+
+export function isHostedAuthTransientError(error: unknown): boolean {
+  if (isHostedSignInRequired(error)) return false;
+  return transientOAuthFailure(errorDiagnostic(error));
 }
 
 /** Auth diagnostics must never retain the browser proof or opaque session.
@@ -772,6 +795,15 @@ export async function hostedAccessToken(options: { forceRefresh?: boolean } = {}
         setHostedAccountSession(undefined);
         dismissSignInPrompt();
         telemetry.identityChanged();
+      }
+      if (
+        !options.forceRefresh
+        && isHostedAuthTransientError(error)
+        && current
+        && `${current.userId}\0${current.sessionToken}\0${current.accessToken}` === sessionKey
+        && canFallbackToCachedToken(current)
+      ) {
+        return current.accessToken;
       }
       throw error;
     }
