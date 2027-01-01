@@ -8,6 +8,7 @@ const path = require('node:path');
 const test = require('node:test');
 const {
   SERVER_PORT_BIND_EXIT_CODE,
+  developmentSyncNativeBridgePath,
   probeServerHealth,
   reserveAvailablePort,
   createServerArguments,
@@ -16,8 +17,10 @@ const {
   startServer,
   createServerChildEnvironment,
   readDevelopmentExternalFileToken,
+  removeDevelopmentSyncNativeBridge,
   waitForStableServerProbe,
   serverStartupTimeoutMs,
+  writeDevelopmentSyncNativeBridge,
 } = require('./main-probe.cjs');
 
 const identity = { protocolVersion: 1, appRoot: '/app', resourcesPath: '/resources' };
@@ -453,6 +456,43 @@ test('main reads a development server\'s registration token only when it is well
     const token = 'a'.repeat(64);
     fs.writeFileSync(file, `${token}\n`);
     assert.equal(readDevelopmentExternalFileToken(home), token);
+  } finally {
+    fs.rmSync(home, { force: true, recursive: true });
+  }
+});
+
+test('development sync-native bridge writes atomically, honors isolated data root, and removes only matching token', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-dev-sync-bridge-'));
+  try {
+    const tokenA = 'a'.repeat(64);
+    const tokenB = 'b'.repeat(64);
+    assert.equal(writeDevelopmentSyncNativeBridge({ port: 0, token: tokenA, appRoot: '/app' }, { homeDir: home, env: {} }), false);
+    assert.equal(writeDevelopmentSyncNativeBridge({ port: 9001, token: 'short', appRoot: '/app' }, { homeDir: home, env: {} }), false);
+    assert.equal(writeDevelopmentSyncNativeBridge({ port: 9001, token: tokenA, appRoot: '' }, { homeDir: home, env: {} }), false);
+
+    assert.equal(writeDevelopmentSyncNativeBridge({ port: 9001, token: tokenA, appRoot: '/app' }, { homeDir: home, env: {} }), true);
+    const defaultFile = developmentSyncNativeBridgePath(home, {});
+    assert.equal(defaultFile, path.join(home, '.stashbase', 'dev-sync-native-bridge.json'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(defaultFile, 'utf8')), {
+      port: 9001,
+      token: tokenA,
+      appRoot: path.resolve('/app'),
+    });
+
+    // A stale Electron shutdown must not remove a newer launch's bridge file.
+    removeDevelopmentSyncNativeBridge(tokenB, { homeDir: home, env: {} });
+    assert.equal(fs.existsSync(defaultFile), true);
+    removeDevelopmentSyncNativeBridge(tokenA, { homeDir: home, env: {} });
+    assert.equal(fs.existsSync(defaultFile), false);
+
+    const isolated = path.join(home, 'isolated-data');
+    const env = { STASHBASE_LOCAL_DATA_ROOT: isolated };
+    assert.equal(writeDevelopmentSyncNativeBridge({ port: 9002, token: tokenB, appRoot: '/app' }, { homeDir: home, env }), true);
+    const isolatedFile = developmentSyncNativeBridgePath(home, env);
+    assert.equal(isolatedFile, path.join(path.resolve(isolated), 'dev-sync-native-bridge.json'));
+    assert.equal(fs.existsSync(isolatedFile), true);
+    removeDevelopmentSyncNativeBridge(tokenB, { homeDir: home, env });
+    assert.equal(fs.existsSync(isolatedFile), false);
   } finally {
     fs.rmSync(home, { force: true, recursive: true });
   }

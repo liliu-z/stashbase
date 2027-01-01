@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createAuthNetworkBridge } from '../electron/account/auth-network.ts';
-import { createHostedAuthRequest, createHostedUsageFetch, createHostedAllowanceRequest } from './hosted-auth-transport.ts';
+import {
+  createHostedAuthRequest,
+  createHostedUsageFetch,
+  createHostedAllowanceRequest,
+  createSyncNativeRequest,
+  readDevelopmentSyncNativeBridge,
+} from './hosted-auth-transport.ts';
 import { AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_BASE_URL, USAGE_RELAY_PATH, USAGE_REQUEST_LIMIT, ALLOWANCE_API_URL, ALLOWANCE_RELAY_PATH } from '../shared/hosted-auth-network.ts';
 
 test('credit relay admits only the fixed authenticated read and preserves HTTP failures and cancellation', async t => {
@@ -273,4 +282,46 @@ test('Template download reports use a fixed anonymous native destination and can
     assert.equal(result.status, 400);
   }
   assert.equal(calls.length, 1);
+});
+
+test('syncNative uses the checkout-scoped dev relay file only for unspawned development servers', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-sync-native-dev-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const received: unknown[] = [];
+  const bridge = await createAuthNetworkBridge({
+    fetch: globalThis.fetch,
+    syncNative: async (input) => {
+      received.push(input);
+      return true;
+    },
+  });
+  t.after(() => bridge.close());
+
+  const appRoot = path.join(home, 'checkout');
+  const file = path.join(home, '.stashbase', 'dev-sync-native-bridge.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ port: bridge.port, token: bridge.token, appRoot }));
+
+  // Packaged, Electron-spawned, non-dev, and foreign-checkout servers never read the file.
+  assert.equal(readDevelopmentSyncNativeBridge({ homeDir: home, appRoot, env: {} }), null);
+  assert.equal(readDevelopmentSyncNativeBridge({ homeDir: home, appRoot, env: { STASHBASE_DEV_VITE: '1', STASHBASE_PACKAGED: '1' } }), null);
+  assert.equal(readDevelopmentSyncNativeBridge({ homeDir: home, appRoot, env: { STASHBASE_DEV_VITE: '1', STASHBASE_SERVER_INSTANCE_ID: 'inst-1' } }), null);
+  assert.equal(readDevelopmentSyncNativeBridge({ homeDir: home, appRoot: path.join(home, 'other'), env: { STASHBASE_DEV_VITE: '1' } }), null);
+
+  const devEnv = { STASHBASE_DEV_VITE: '1' };
+  const readDev = () => readDevelopmentSyncNativeBridge({ homeDir: home, appRoot, env: devEnv });
+  assert.deepEqual(readDev(), { port: String(bridge.port), token: bridge.token, required: false });
+
+  // Required bridges never fall back to the dev file.
+  const requiredSend = createSyncNativeRequest({ required: true }, readDev);
+  assert.equal(await requiredSend({ kind: 'check', root: '/proj', path: null }), false);
+  assert.equal(received.length, 0);
+
+  // An external dev server uses the live Electron bridge and fails closed once Electron closes.
+  const devSend = createSyncNativeRequest({ required: false }, readDev);
+  assert.equal(await devSend({ kind: 'check', root: '/proj', path: null }), true);
+  assert.deepEqual(received, [{ kind: 'check', root: '/proj', path: null }]);
+
+  bridge.close();
+  assert.equal(await devSend({ kind: 'check', root: '/proj', path: null }), false);
 });

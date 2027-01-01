@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -424,10 +424,58 @@ function readDevelopmentExternalFileToken(homeDir = os.homedir()) {
   }
 }
 
+/** Where a source Electron launch that reused an external development server
+ * publishes its loopback `/sync-native` relay address and token for that
+ * checkout (`server/hosted-auth-transport.ts` reads the same file). Packaged
+ * builds never write or read it. */
+function developmentSyncNativeBridgePath(homeDir = os.homedir(), env = process.env) {
+  const isolatedRoot = env.STASHBASE_LOCAL_DATA_ROOT?.trim();
+  return isolatedRoot
+    ? path.join(path.resolve(isolatedRoot), 'dev-sync-native-bridge.json')
+    : path.join(homeDir, '.stashbase', 'dev-sync-native-bridge.json');
+}
+
+function writeDevelopmentSyncNativeBridge({ port, token, appRoot }, options = {}) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535
+    || typeof token !== 'string' || !/^[0-9a-f]{64}$/u.test(token)
+    || typeof appRoot !== 'string' || !appRoot.trim()) {
+    return false;
+  }
+  const file = developmentSyncNativeBridgePath(options.homeDir, options.env);
+  const directory = path.dirname(file);
+  const temp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(directory, { mode: 0o700, recursive: true });
+    fs.writeFileSync(
+      temp,
+      JSON.stringify({ port, token, appRoot: path.resolve(appRoot) }),
+      { mode: 0o600, encoding: 'utf8' },
+    );
+    fs.renameSync(temp, file);
+    return true;
+  } catch {
+    try { fs.unlinkSync(temp); } catch { /* best effort */ }
+    return false;
+  }
+}
+
+function removeDevelopmentSyncNativeBridge(expectedToken, options = {}) {
+  if (typeof expectedToken !== 'string' || !/^[0-9a-f]{64}$/u.test(expectedToken)) return;
+  const file = developmentSyncNativeBridgePath(options.homeDir, options.env);
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed?.token === expectedToken) fs.unlinkSync(file);
+  } catch {
+    // Missing or replaced by a newer dev Electron launch.
+  }
+}
+
 module.exports = {
   SERVER_PORT_BIND_EXIT_CODE,
+  developmentSyncNativeBridgePath,
   probeServerHealth,
   readDevelopmentExternalFileToken,
+  removeDevelopmentSyncNativeBridge,
   requestJson,
   readServerLogTail,
   reserveAvailablePort,
@@ -438,4 +486,5 @@ module.exports = {
   serverStartupTimeoutMs,
   startServer,
   waitForStableServerProbe,
+  writeDevelopmentSyncNativeBridge,
 };

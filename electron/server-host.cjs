@@ -10,10 +10,13 @@ const {
   createServerChildEnvironment,
   createServerSpawn,
   probeServerHealth,
+  readDevelopmentExternalFileToken,
   readServerLogTail,
+  removeDevelopmentSyncNativeBridge,
   requestJson,
   reserveAvailablePort,
   startServer,
+  writeDevelopmentSyncNativeBridge,
 } = require('./main-probe.cjs');
 
 function statIsFile(file) {
@@ -98,6 +101,7 @@ function createServerHost({
   let serverStartPromise = null;
   let preparationStorageWarning = null;
   let authNetworkBridge = null;
+  let devSyncBridgeToken = null;
 
   const serverUrl = () => `http://${serverHost}:${currentPort}`;
 
@@ -319,7 +323,25 @@ function createServerHost({
         serverStartPromise = null;
       }
       attempt.success(!child);
-      if (!child) console.log(`[electron] reusing existing server at ${serverUrl()}`);
+      if (!child) {
+        console.log(`[electron] reusing existing server at ${serverUrl()}`);
+        if (!app.isPackaged && authNetworkBridge) {
+          if (writeDevelopmentSyncNativeBridge({
+            port: authNetworkBridge.port,
+            token: authNetworkBridge.token,
+            appRoot: projectRoot,
+          })) {
+            devSyncBridgeToken = authNetworkBridge.token;
+          }
+          const devToken = readDevelopmentExternalFileToken();
+          if (devToken) {
+            void requestJson(currentPort, '/api/internal/dev-sync-native', 1000, {
+              method: 'POST',
+              headers: { 'x-stashbase-external-file-token': devToken },
+            }).catch(() => {});
+          }
+        }
+      }
     } catch (err) {
       attempt.failed(err, err?.startupContext);
       stopSpawnedServer(spawnedChild);
@@ -351,6 +373,10 @@ function createServerHost({
       lifecycleGate,
       serverProc,
       closeAuthNetwork: () => {
+        if (devSyncBridgeToken) {
+          removeDevelopmentSyncNativeBridge(devSyncBridgeToken);
+          devSyncBridgeToken = null;
+        }
         authNetworkBridge?.close();
         authNetworkBridge = null;
       },

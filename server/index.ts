@@ -61,7 +61,10 @@ import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
 import { mount as mountExternalFileRoutes } from './routes/external-files.ts';
 import { mountDocumentExportRoutes } from './routes/export.ts';
+import { EXTERNAL_FILE_REGISTRATION_TOKEN_HEADER } from '../shared/protocols/http/external-files.ts';
 import { externalFileRegistrationToken } from './external-files.ts';
+import { isDevelopmentRuntime } from './development-runtime.ts';
+import { processPrivateTokenMatches } from './process-private-token.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecycle.ts';
 import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
@@ -401,6 +404,15 @@ mountProjectRoutes(app);
 const internalMainToken = externalFileRegistrationToken();
 mountExternalFileRoutes(app, { registrationToken: internalMainToken });
 mountDocumentExportRoutes(app, { internalToken: internalMainToken });
+if (isDevelopmentRuntime()) {
+  app.post('/api/internal/dev-sync-native', (req, res) => {
+    if (!processPrivateTokenMatches(req.header(EXTERNAL_FILE_REGISTRATION_TOKEN_HEADER), internalMainToken)) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    wakeLocalSync();
+    res.status(204).end();
+  });
+}
 // Templates browsing works before any folder is open too.
 mountTemplatesRoutes(app);
 // Onboarding completion/skip preferences also run before any folder is open.

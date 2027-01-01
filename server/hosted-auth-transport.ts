@@ -1,9 +1,14 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   AUTH_PATHS, AUTH_REQUEST_LIMIT, AUTH_RESPONSE_LIMIT, AUTH_TIMEOUT_MS, OAUTH_EXCHANGE_TIMEOUT_MS,
   AUTH_BASE_URL, USAGE_RELAY_PATH, USAGE_REQUEST_LIMIT, authMethod, authNetworkError,
   ALLOWANCE_RELAY_PATH, ALLOWANCE_API_URL, TEMPLATE_DOWNLOAD_RELAY_PATH, TEMPLATE_DOWNLOAD_API_URL,
 } from '../shared/hosted-auth-network.ts';
+import { isDevelopmentRuntime } from './development-runtime.ts';
 
 type NativeBridge = { port?: string | undefined; token?: string | undefined; required: boolean };
 
@@ -138,12 +143,80 @@ export const hostedAllowanceRequest = createHostedAllowanceRequest(nativeBridge)
 delete process.env.STASHBASE_AUTH_NETWORK_PORT;
 delete process.env.STASHBASE_AUTH_NETWORK_TOKEN;
 
-/** The native sync capability has no standalone fallback. */
-export async function syncNativeRequest(input: unknown, signal?: AbortSignal): Promise<boolean> {
+const DEFAULT_APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Read the loopback `/sync-native` relay published by a source Electron host
+ * that reused this external development server (`pnpm dev`). Packaged builds
+ * and Electron-spawned servers never use this fallback. */
+export function readDevelopmentSyncNativeBridge(options: {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  appRoot?: string;
+} = {}): NativeBridge | null {
+  const env = options.env ?? process.env;
+  if (!isDevelopmentRuntime(env) || env.STASHBASE_PACKAGED === '1' || Boolean(env.STASHBASE_SERVER_INSTANCE_ID)) {
+    return null;
+  }
+  const isolatedRoot = env.STASHBASE_LOCAL_DATA_ROOT?.trim();
+  const file = isolatedRoot
+    ? path.join(path.resolve(isolatedRoot), 'dev-sync-native-bridge.json')
+    : path.join(options.homeDir ?? os.homedir(), '.stashbase', 'dev-sync-native-bridge.json');
+  const expectedAppRoot = path.resolve(options.appRoot ?? env.STASHBASE_APP_ROOT ?? DEFAULT_APP_ROOT);
   try {
-    if (!relayAvailable(nativeBridge)) return false;
-    const reply = await relay(nativeBridge, '/sync-native', JSON.stringify(input), AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]), 10_000);
-    const value = await reply.json() as { ok?: boolean };
-    return reply.ok && value.ok === true;
-  } catch { return false; }
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      port?: unknown;
+      token?: unknown;
+      appRoot?: unknown;
+    };
+    if (
+      typeof parsed.port !== 'number' ||
+      !Number.isInteger(parsed.port) ||
+      parsed.port < 1 ||
+      parsed.port > 65535 ||
+      typeof parsed.token !== 'string' ||
+      !/^[0-9a-f]{64}$/u.test(parsed.token) ||
+      typeof parsed.appRoot !== 'string' ||
+      path.resolve(parsed.appRoot) !== expectedAppRoot
+    ) {
+      return null;
+    }
+    return { port: String(parsed.port), token: parsed.token, required: false };
+  } catch {
+    return null;
+  }
 }
+
+/** The native sync capability has no standalone fallback. In `pnpm dev`, when
+ * Electron reuses an external dev server instead of spawning it, look up the
+ * owner-only dev relay file for this checkout. */
+export function createSyncNativeRequest(
+  bridge: NativeBridge,
+  readDevBridge: () => NativeBridge | null = () => null,
+) {
+  return async function syncNativeRequest(input: unknown, signal?: AbortSignal): Promise<boolean> {
+    try {
+      let target = bridge;
+      if (!relayAvailable(target)) {
+        const devBridge = !bridge.required ? readDevBridge() : null;
+        if (!devBridge || !relayAvailable(devBridge)) return false;
+        target = devBridge;
+      }
+      const reply = await relay(
+        target,
+        '/sync-native',
+        JSON.stringify(input),
+        AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
+        10_000,
+      );
+      const value = await reply.json() as { ok?: boolean };
+      return reply.ok && value.ok === true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+export const syncNativeRequest = createSyncNativeRequest(
+  nativeBridge,
+  () => readDevelopmentSyncNativeBridge(),
+);
