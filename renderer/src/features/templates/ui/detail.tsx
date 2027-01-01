@@ -1,9 +1,14 @@
 /** One Template entry's page, and the section frame its spec sheet is built
  *  from. The reasoning behind the order of the page sits on the component. */
-import { ArrowLeft, Check, ChevronDown, Folder } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Folder, FolderOpen } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { DropdownContent, DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
+import {
+  DropdownContent,
+  DropdownMenu,
+  DropdownSeparator,
+  DropdownTrigger,
+} from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
 import type { TemplateEntry } from '@/features/templates/domain/entry';
 import { useShape } from '@/lib/shape-context';
@@ -109,6 +114,7 @@ export function TemplateEntryPage({
   failure = null,
   onAddToProject,
   onBack,
+  onChooseFolderForTemplate,
   onCreateProject,
   onOpenExternal,
 }: {
@@ -119,6 +125,7 @@ export function TemplateEntryPage({
   failure?: string | null;
   onAddToProject?: ((entry: TemplateEntry, projectPath: string) => void) | undefined;
   onBack(): void;
+  onChooseFolderForTemplate?: ((entry: TemplateEntry) => void) | undefined;
   onCreateProject(entry: TemplateEntry): void;
   onOpenExternal?: ((href: string) => void) | undefined;
 }) {
@@ -254,7 +261,7 @@ export function TemplateEntryPage({
                         trailingIcon={ChevronDown}
                         variant="tertiary"
                       >
-                        Add to existing project
+                        {onChooseFolderForTemplate ? 'Add to existing…' : 'Add to existing project'}
                       </Button>
                     }
                   />
@@ -272,8 +279,29 @@ export function TemplateEntryPage({
                         />
                       );
                     })}
+                    {onChooseFolderForTemplate && (
+                      <>
+                        <DropdownSeparator />
+                        <MenuItem
+                          disabled={adding || creating}
+                          icon={FolderOpen}
+                          label="Choose folder from computer…"
+                          onSelect={() => onChooseFolderForTemplate(entry)}
+                        />
+                      </>
+                    )}
                   </DropdownContent>
                 </DropdownMenu>
+              ) : onChooseFolderForTemplate ? (
+                <Button
+                  className="shrink-0"
+                  disabled={creating}
+                  loading={adding}
+                  onClick={() => onChooseFolderForTemplate(entry)}
+                  variant="tertiary"
+                >
+                  Add to existing folder…
+                </Button>
               ) : (
                 <Button className="shrink-0" disabled variant="tertiary">
                   Add to existing project

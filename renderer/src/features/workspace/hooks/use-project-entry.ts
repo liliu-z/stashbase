@@ -47,7 +47,7 @@ const emptyDraft: Draft = {
 const COPY_LOCATION_KEY = ['project', 'copy-location'] as const;
 
 export interface FolderScopeDecisionEvent {
-  outcome: 'shown' | 'open_anyway' | 'choose_another' | 'cancelled';
+  outcome: 'shown' | 'open_anyway' | 'choose_another' | 'choose_suggested' | 'cancelled';
   warningKind: FolderScopeWarning['kind'];
 }
 
@@ -71,6 +71,7 @@ export function useProjectEntry(
   const [dialogOpen, setDialogOpen] = useState(false);
   const [folderWarning, setFolderWarning] = useState<{
     path: string;
+    pendingModuleId?: string | undefined;
     warning: FolderScopeWarning;
   } | null>(null);
   const [pendingRequest, setPendingRequest] = useState<Request | null>(null);
@@ -101,8 +102,11 @@ export function useProjectEntry(
     };
   }, []);
 
-  const run = async (request: Request, currentDraft = draft) => {
-    if (operation.current) return;
+  const run = async (
+    request: Request,
+    currentDraft = draft,
+  ): Promise<'added' | 'cancelled' | 'warning' | undefined> => {
+    if (operation.current) return 'cancelled';
     const signal = signalFor('entry');
     operation.current = signal;
     setPendingRequest(request);
@@ -116,7 +120,7 @@ export function useProjectEntry(
         if (!acquired) {
           const name = currentDraft.name?.trim() ?? '';
           const location = currentDraft.location ?? remembered.data ?? null;
-          if (!name || creator.folderNameIssue(name) || !location) return;
+          if (!name || creator.folderNameIssue(name) || !location) return 'cancelled';
           acquired = currentDraft.modules.length
             ? await creator.create(name, location, signal, currentDraft.modules)
             : await creator.create(name, location, signal);
@@ -127,45 +131,66 @@ export function useProjectEntry(
             setDraft({ ...currentDraft, location, name, path: acquired });
         }
         path = acquired;
-      } else if (request.kind === 'select' || request.kind === 'confirm-open') path = request.path;
-      else if (request.kind === 'drop') {
+      } else if (
+        request.kind === 'select' ||
+        request.kind === 'confirm-open' ||
+        request.kind === 'add-module-confirm'
+      ) {
+        path = request.path;
+      } else if (request.kind === 'drop') {
         const resolved = await picker.resolveDroppedFolder(request.file);
-        if (!mounted.current || operation.current !== signal || signal.aborted) return;
+        if (!mounted.current || operation.current !== signal || signal.aborted) return 'cancelled';
         if (resolved.status === 'failed') {
           setFailure(droppedFolderFailure(resolved.failure.kind));
-          return;
+          return 'cancelled';
         }
         path = resolved.folderPath;
       } else {
-        const trackOpen = openTrackingRef.current;
-        openTrackingRef.current = false;
+        const trackOpen = request.kind === 'open' && openTrackingRef.current;
+        if (request.kind === 'open') openTrackingRef.current = false;
         const chosen = await picker.chooseFolder();
-        if (!mounted.current || operation.current !== signal || signal.aborted) return;
+        if (!mounted.current || operation.current !== signal || signal.aborted) return 'cancelled';
         if (chosen.status === 'cancelled') {
           if (trackOpen) onEntryActionRef.current?.({ kind: 'open_folder', outcome: 'cancelled' });
-          return;
+          return 'cancelled';
         }
         if (chosen.status === 'failed') {
+          if (request.kind === 'add-module-choose') {
+            throw new Error(projectFailureMessage(chosen.failure.kind, 'opened'));
+          }
           setFailure({
             tone: 'capability',
             message: projectFailureMessage(chosen.failure.kind, 'opened'),
           });
-          return;
+          return 'cancelled';
         }
         path = chosen.folderPath;
       }
-      if ((request.kind === 'open' || request.kind === 'drop') && inspector) {
+      if (
+        (request.kind === 'open' || request.kind === 'drop' || request.kind === 'add-module-choose') &&
+        inspector
+      ) {
         const checked = await inspector
           .inspectFolder(path, signal)
           .catch(() => ({ warning: null }));
-        if (!mounted.current || operation.current !== signal || signal.aborted) return;
+        if (!mounted.current || operation.current !== signal || signal.aborted) return 'cancelled';
         if (checked.warning) {
-          setFolderWarning({ path, warning: checked.warning });
+          setFolderWarning({
+            path,
+            ...(request.kind === 'add-module-choose'
+              ? { pendingModuleId: request.moduleId }
+              : {}),
+            warning: checked.warning,
+          });
           onFolderScopeEvent?.({ outcome: 'shown', warningKind: checked.warning.kind });
-          return;
+          return 'warning';
         }
       }
-      if (signal.aborted) return;
+      if (signal.aborted) return 'cancelled';
+      if (request.kind === 'add-module-choose' || request.kind === 'add-module-confirm') {
+        await creator.addModule(path, request.moduleId, signal, { registerIfNeeded: true });
+        if (signal.aborted) return 'cancelled';
+      }
       await lifecycle.enterFolder(path, signal);
       if (mounted.current && operation.current === signal && !signal.aborted) {
         dialogOpenRef.current = false;
@@ -174,10 +199,15 @@ export function useProjectEntry(
         setFolderWarning(null);
         if (request.kind === 'create') setDraft(emptyDraft);
       }
+      return 'added';
     } catch (error) {
-      if (!mounted.current || operation.current !== signal) return;
+      if (!mounted.current || operation.current !== signal) return 'cancelled';
+      if (request.kind === 'add-module-choose') {
+        if (!signal.aborted) throw error;
+        return 'cancelled';
+      }
       if (error instanceof ProjectImportError) {
-        if (signal.aborted) return;
+        if (signal.aborted) return 'cancelled';
         const retainedFolder = error.outcome === 'retained' ? error.retainedPath : null;
         setConflict(error.destination?.directory ? error.destination.path : retainedFolder);
         setRetainedFailure(retainedFolder !== null);
@@ -185,6 +215,7 @@ export function useProjectEntry(
       } else if (!signal.aborted) {
         setFailure(projectEntryFailure(error, acquired));
       }
+      return 'cancelled';
     } finally {
       // Refresh membership even after cancellation or a failed window handoff.
       void cache.invalidateQueries({ queryKey: workspaceQueryKeys.project });
@@ -283,7 +314,8 @@ export function useProjectEntry(
     folderPath: folderWarning?.path ?? null,
     warning: folderWarning?.warning ?? null,
     failure: folderWarning ? (failure?.message ?? null) : null,
-    pending: pendingRequest?.kind === 'confirm-open',
+    pending:
+      pendingRequest?.kind === 'confirm-open' || pendingRequest?.kind === 'add-module-confirm',
     cancel: () => {
       if (folderWarning) {
         onFolderScopeEvent?.({ outcome: 'cancelled', warningKind: folderWarning.warning.kind });
@@ -294,6 +326,7 @@ export function useProjectEntry(
     },
     chooseAnother: () => {
       if (operation.current) return;
+      const pendingModuleId = folderWarning?.pendingModuleId;
       if (folderWarning) {
         onFolderScopeEvent?.({
           outcome: 'choose_another',
@@ -302,12 +335,41 @@ export function useProjectEntry(
       }
       setFailure(null);
       setFolderWarning(null);
-      void run({ kind: 'open' });
+      void run(
+        pendingModuleId
+          ? { kind: 'add-module-choose', moduleId: pendingModuleId }
+          : { kind: 'open' },
+      ).catch(() => undefined);
     },
     openAnyway: () => {
       if (!folderWarning || operation.current) return;
       onFolderScopeEvent?.({ outcome: 'open_anyway', warningKind: folderWarning.warning.kind });
-      void run({ kind: 'confirm-open', path: folderWarning.path });
+      void run(
+        folderWarning.pendingModuleId
+          ? {
+              kind: 'add-module-confirm',
+              moduleId: folderWarning.pendingModuleId,
+              path: folderWarning.path,
+            }
+          : { kind: 'confirm-open', path: folderWarning.path },
+      );
+    },
+    openSuggested: (suggestedPath: string) => {
+      if (!folderWarning || operation.current) return;
+      onFolderScopeEvent?.({
+        outcome: 'choose_suggested',
+        warningKind: folderWarning.warning.kind,
+      });
+      setFailure(null);
+      void run(
+        folderWarning.pendingModuleId
+          ? {
+              kind: 'add-module-confirm',
+              moduleId: folderWarning.pendingModuleId,
+              path: suggestedPath,
+            }
+          : { kind: 'confirm-open', path: suggestedPath },
+      );
     },
   };
   return {
@@ -315,6 +377,10 @@ export function useProjectEntry(
     isPending: pendingRequest !== null,
     pendingRequest,
     folderWarningDialog,
+    addTemplateToFolder: async (moduleId) => {
+      const outcome = await run({ kind: 'add-module-choose', moduleId });
+      return outcome ?? 'cancelled';
+    },
     create: () => {
       if (operation.current || dialogOpenRef.current) return;
       if (!draft.path) setDraft(emptyDraft);

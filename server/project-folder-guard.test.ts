@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  classifyBroadRootFolder,
+  inspectFolderTreeSize,
   inspectProjectFolderEntry,
   isBroadRootFolder,
 } from './project-folder-guard.ts';
@@ -52,26 +54,57 @@ test('isBroadRootFolder flags system, volume, home, and personal roots without f
   assert.equal(isBroadRootFolder('C:\\Users\\person\\Documents\\Book', { homeDir: winHome, platform: 'win32' }), false);
 });
 
-test('inspectProjectFolderEntry warns on broad roots and skips already-registered projects', async () => {
+test('classifyBroadRootFolder separates system-or-home roots from personal buckets', () => {
+  const macHome = '/Users/person';
+  assert.equal(classifyBroadRootFolder(macHome, { homeDir: macHome, platform: 'darwin' }), 'system-or-home');
+  assert.equal(classifyBroadRootFolder('/Users/person/Library', { homeDir: macHome, platform: 'darwin' }), 'system-or-home');
+  assert.equal(classifyBroadRootFolder('/Users/person/Applications', { homeDir: macHome, platform: 'darwin' }), 'system-or-home');
+  assert.equal(classifyBroadRootFolder('/Users/person/Downloads', { homeDir: macHome, platform: 'darwin' }), 'personal-bucket');
+  assert.equal(classifyBroadRootFolder('/Users/person/Documents', { homeDir: macHome, platform: 'darwin' }), 'personal-bucket');
+
+  const winHome = 'C:/Users/person';
+  assert.equal(classifyBroadRootFolder('C:\\Users\\person\\AppData', { homeDir: winHome, platform: 'win32' }), 'system-or-home');
+  assert.equal(classifyBroadRootFolder('C:\\Users\\person\\Downloads', { homeDir: winHome, platform: 'win32' }), 'personal-bucket');
+});
+
+test('inspectProjectFolderEntry warns on system-or-home roots with personal folder suggestions and lets personal buckets open directly', async () => {
   await withTempDir(async (root) => {
     const docs = path.join(root, 'Documents');
+    const downloads = path.join(root, 'Downloads');
     const project = path.join(docs, 'Essay');
     await fs.mkdir(project, { recursive: true });
+    await fs.mkdir(downloads, { recursive: true });
     await fs.writeFile(path.join(project, 'draft.md'), 'hello', 'utf8');
 
-    const broad = await inspectProjectFolderEntry(docs, {
+    const homeResult = await inspectProjectFolderEntry(root, {
       homeDir: () => root,
       isRegistered: async () => false,
     });
-    assert.deepEqual(broad.warning, { kind: 'broad-root' });
-    assert.equal(broad.outcome, 'broad_root');
+    assert.equal(homeResult.outcome, 'broad_root');
+    assert.equal(homeResult.warning?.kind, 'broad-root');
+    assert.deepEqual(
+      homeResult.warning?.kind === 'broad-root' ? homeResult.warning.suggestedFolders : undefined,
+      [
+        { name: 'Downloads', path: downloads.replace(/\\/g, '/') },
+        { name: 'Documents', path: docs.replace(/\\/g, '/') },
+      ],
+    );
 
-    const registered = await inspectProjectFolderEntry(docs, {
+    const registered = await inspectProjectFolderEntry(root, {
       homeDir: () => root,
       isRegistered: async () => true,
     });
     assert.equal(registered.warning, null);
     assert.equal(registered.outcome, 'skipped_registered');
+
+    // Personal buckets and project subfolders open directly without a blocking pre-entry warning.
+    const personal = await inspectProjectFolderEntry(docs, {
+      homeDir: () => root,
+      isRegistered: async () => false,
+    });
+    assert.equal(personal.warning, null);
+    assert.equal(personal.outcome, 'clear');
+    assert.equal(personal.bucketKind, 'personal_bucket');
 
     const sub = await inspectProjectFolderEntry(project, {
       homeDir: () => root,
@@ -79,10 +112,17 @@ test('inspectProjectFolderEntry warns on broad roots and skips already-registere
     });
     assert.equal(sub.warning, null);
     assert.equal(sub.outcome, 'clear');
+    assert.equal(sub.bucketKind, undefined);
+
+    const missing = await inspectProjectFolderEntry(path.join(root, 'missing'), {
+      isRegistered: async () => false,
+    });
+    assert.equal(missing.warning, null);
+    assert.equal(missing.outcome, 'failed_open');
   });
 });
 
-test('inspectProjectFolderEntry stops at entry threshold and ignores excluded caches and hidden dirs', async () => {
+test('inspectFolderTreeSize stops at entry threshold and ignores excluded caches and hidden dirs', async () => {
   await withTempDir(async (root) => {
     const project = path.join(root, 'MyProject');
     const excluded = path.join(project, 'node_modules', 'pkg');
@@ -97,42 +137,29 @@ test('inspectProjectFolderEntry stops at entry threshold and ignores excluded ca
       await fs.writeFile(path.join(project, `note-${i}.md`), '', 'utf8');
     }
 
-    const inspect = () => inspectProjectFolderEntry(project, {
-      entryThreshold: 10,
-      homeDir: () => '/nonexistent-home',
-      isRegistered: async () => false,
-    });
+    const probe = () => inspectFolderTreeSize(project, { entryThreshold: 10 });
     // Only visible entries count. Exactly ten is fine, even with hidden caches.
     await fs.mkdir(path.join(project, 'notes'));
-    const atLimit = await inspect();
-    assert.equal(atLimit.warning, null);
+    const atLimit = await probe();
     assert.equal(atLimit.outcome, 'clear');
 
     // A directory alone can cross the limit without adding another file.
     await fs.mkdir(path.join(project, 'receipts'));
-    const large = await inspect();
-    assert.deepEqual(large.warning, { entryThreshold: 10, kind: 'large-folder' });
+    const large = await probe();
     assert.equal(large.outcome, 'large_folder');
+    assert.equal(large.entryThreshold, 10);
   });
 });
 
-test('inspectProjectFolderEntry fails open on missing paths and warns on slow or sprawling timed-out trees', async () => {
+test('inspectFolderTreeSize flags slow or sprawling timed-out trees without flagging tiny cold folders', async () => {
   await withTempDir(async (root) => {
-    const missing = await inspectProjectFolderEntry(path.join(root, 'missing'), {
-      isRegistered: async () => false,
-    });
-    assert.equal(missing.warning, null);
-    assert.equal(missing.outcome, 'failed_open');
-
     // A tiny flat folder that finishes in-memory after a one-off disk wake-up stays clear.
     const tinyFlat = path.join(root, 'TinyFlat');
     await fs.mkdir(tinyFlat, { recursive: true });
     await fs.writeFile(path.join(tinyFlat, 'only.md'), '# hi', 'utf8');
     let clock = 0;
-    const coldTiny = await inspectProjectFolderEntry(tinyFlat, {
+    const coldTiny = await inspectFolderTreeSize(tinyFlat, {
       entryThreshold: 100,
-      homeDir: () => '/nonexistent-home',
-      isRegistered: async () => false,
       now: () => {
         clock += 150;
         return clock;
@@ -140,7 +167,6 @@ test('inspectProjectFolderEntry fails open on missing paths and warns on slow or
       timeBudgetMs: 100,
       timeoutMinEntries: 50,
     });
-    assert.equal(coldTiny.warning, null);
     assert.equal(coldTiny.outcome, 'clear');
 
     const sprawling = path.join(root, 'Sprawling');
@@ -152,11 +178,9 @@ test('inspectProjectFolderEntry fails open on missing paths and warns on slow or
 
     // Slow disk that exhausts the budget with unread subdirectories warns as slow-folder.
     clock = 0;
-    const slowUnfinished = await inspectProjectFolderEntry(sprawling, {
+    const slowUnfinished = await inspectFolderTreeSize(sprawling, {
       concurrency: 1,
       entryThreshold: 100,
-      homeDir: () => '/nonexistent-home',
-      isRegistered: async () => false,
       now: () => {
         clock += 60;
         return clock;
@@ -164,16 +188,13 @@ test('inspectProjectFolderEntry fails open on missing paths and warns on slow or
       timeBudgetMs: 100,
       timeoutMinEntries: 50,
     });
-    assert.deepEqual(slowUnfinished.warning, { kind: 'slow-folder' });
     assert.equal(slowUnfinished.outcome, 'slow_folder');
 
     // Sprawling tree that already crossed timeoutMinEntries with queued subdirs warns as large-folder.
     clock = 0;
-    const timedOutLarge = await inspectProjectFolderEntry(sprawling, {
+    const timedOutLarge = await inspectFolderTreeSize(sprawling, {
       concurrency: 1,
       entryThreshold: 100,
-      homeDir: () => '/nonexistent-home',
-      isRegistered: async () => false,
       now: () => {
         clock += 60;
         return clock;
@@ -181,7 +202,6 @@ test('inspectProjectFolderEntry fails open on missing paths and warns on slow or
       timeBudgetMs: 100,
       timeoutMinEntries: 2,
     });
-    assert.deepEqual(timedOutLarge.warning, { kind: 'large-folder' });
     assert.equal(timedOutLarge.outcome, 'large_folder');
   });
 });

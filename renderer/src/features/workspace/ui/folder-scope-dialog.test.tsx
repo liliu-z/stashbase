@@ -83,4 +83,35 @@ describe('FolderScopeDialog', () => {
       await screen.findByRole('heading', { name: 'This folder is slow to scan or very large' }),
     ).not.toBeNull();
   });
+
+  it('offers one-click suggested folder shortcuts for broad system-or-home roots', async () => {
+    const openSuggested = vi.fn();
+    render(
+      <FolderScopeDialog
+        dialog={{
+          cancel: vi.fn(),
+          chooseAnother: vi.fn(),
+          failure: null,
+          folderPath: '/Users/person',
+          open: true,
+          openAnyway: vi.fn(),
+          openSuggested,
+          pending: false,
+          warning: {
+            kind: 'broad-root',
+            suggestedFolders: [
+              { name: 'Downloads', path: '/Users/person/Downloads' },
+              { name: 'Documents', path: '/Users/person/Documents' },
+            ],
+          },
+        }}
+        homeDirectory="/Users/person"
+      />,
+    );
+
+    const downloadsButton = await screen.findByRole('button', { name: 'Downloads' });
+    const user = userEvent.setup();
+    await user.click(downloadsButton);
+    expect(openSuggested).toHaveBeenCalledWith('/Users/person/Downloads');
+  });
 });

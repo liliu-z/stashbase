@@ -26,6 +26,7 @@ import {
   getProjectRegistrySnapshot,
   isProjectFolderRemovalInProgress,
   notifyFolderSwitch,
+  registerProjectFolderAsync,
   removeRecentAsync,
   openProjectFolder,
 } from '../folder.ts';
@@ -369,12 +370,43 @@ export function mount(app: express.Express): void {
     res.once('close', abort);
     const record = telemetry.scoped();
     try {
-      const root = await projectRoot(request.data.folderPath);
+      let root: string;
+      let needsRegistration = false;
+      if (request.data.registerIfNeeded) {
+        const candidate = filesystemPath.isAbsolute(request.data.folderPath)
+          ? filesystemPath.absolute(request.data.folderPath)
+          : null;
+        if (!candidate) {
+          res.status(400).json({ code: 'INVALID_PROJECT', error: 'Invalid folder path.' });
+          return;
+        }
+        const registered = await exactConfiguredProjectRootAsync(candidate);
+        if (registered) {
+          root = registered;
+        } else {
+          if (isProjectFolderRemovalInProgress(candidate)) {
+            res.status(409).json({ code: 'INVALID_PROJECT', error: 'Project folder is being removed.' });
+            return;
+          }
+          const stat = await fs.promises.stat(candidate).catch(() => null);
+          if (!stat?.isDirectory()) {
+            res.status(404).json({ code: 'INVALID_PROJECT', error: 'Folder is no longer available.' });
+            return;
+          }
+          root = candidate;
+          needsRegistration = true;
+        }
+      } else {
+        root = await projectRoot(request.data.folderPath);
+      }
       const added = await addModuleToProject({
         folderPath: root,
         moduleId: request.data.moduleId,
         signal: controller.signal,
       });
+      if (needsRegistration) {
+        await registerProjectFolderAsync(root, { signal: controller.signal });
+      }
       record({
         event: 'template_download_completed',
         template_id: added.moduleId,
@@ -424,6 +456,7 @@ export function mount(app: express.Express): void {
           stage: 'inspect',
           outcome: result.outcome,
           elapsed_ms: result.elapsedMs,
+          ...(result.bucketKind ? { bucket_kind: result.bucketKind } : {}),
           ...(warningKind ? { warning_kind: warningKind } : {}),
         });
         res.json({ warning: result.warning });

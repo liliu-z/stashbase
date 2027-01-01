@@ -34,8 +34,20 @@ export const projectInspectFolderRequestSchema = z
   })
   .strict();
 
+const suggestedProjectFolderSchema = z
+  .object({
+    name: folderNameSchema,
+    path: folderPathSchema,
+  })
+  .strict();
+
 const projectInspectFolderWarningSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('broad-root') }).strict(),
+  z
+    .object({
+      kind: z.literal('broad-root'),
+      suggestedFolders: z.array(suggestedProjectFolderSchema).max(6).optional(),
+    })
+    .strict(),
   z
     .object({
       entryThreshold: z.number().int().positive().optional(),
@@ -125,6 +137,7 @@ export const projectAddModuleRequestSchema = z
   .object({
     folderPath: folderPathSchema,
     moduleId: z.string().trim().regex(MODULE_ID_RE),
+    registerIfNeeded: z.boolean().optional(),
   })
   .strict();
 

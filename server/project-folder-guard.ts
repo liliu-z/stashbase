@@ -36,14 +36,12 @@ const INSPECT_TIMEOUT_MIN_ENTRIES = RUNTIME_BUDGETS.projectInspection.timeoutMin
 const INSPECT_CONCURRENCY = RUNTIME_BUDGETS.projectInspection.concurrency;
 
 const HOME_BUCKET_NAMES = [
-  'Applications',
   'Desktop',
   'Documents',
   'Downloads',
   'Dropbox',
   'Google Drive',
   'iCloud Drive',
-  'Library',
   'Movies',
   'Music',
   'OneDrive',
@@ -51,8 +49,19 @@ const HOME_BUCKET_NAMES = [
   'Videos',
 ] as const;
 
-const WINDOWS_HOME_BUCKET_NAMES = [
+const HOME_SYSTEM_BUCKET_NAMES = [
+  'Applications',
+  'Library',
+] as const;
+
+const WINDOWS_HOME_SYSTEM_BUCKET_NAMES = [
   'AppData',
+] as const;
+
+const SUGGESTED_PERSONAL_FOLDER_NAMES = [
+  'Downloads',
+  'Desktop',
+  'Documents',
 ] as const;
 
 const WINDOWS_ONEDRIVE_PERSONAL_BUCKETS = new Set([
@@ -135,13 +144,18 @@ export function classifyBroadRootFolder(
     const home = fsPath.absolute(rawHome);
     const normalizedHome = normalize(home);
     if (normalizedHome === candidate) return 'system-or-home';
+    for (const systemBucket of HOME_SYSTEM_BUCKET_NAMES) {
+      if (normalize(fsPath.join(home, systemBucket)) === candidate) return 'system-or-home';
+    }
+    if (platform === 'win32') {
+      for (const systemBucket of WINDOWS_HOME_SYSTEM_BUCKET_NAMES) {
+        if (normalize(fsPath.join(home, systemBucket)) === candidate) return 'system-or-home';
+      }
+    }
     for (const bucket of HOME_BUCKET_NAMES) {
       if (normalize(fsPath.join(home, bucket)) === candidate) return 'personal-bucket';
     }
     if (platform === 'win32') {
-      for (const bucket of WINDOWS_HOME_BUCKET_NAMES) {
-        if (normalize(fsPath.join(home, bucket)) === candidate) return 'personal-bucket';
-      }
       // Windows personal/org OneDrive roots (`OneDrive - Company`) and the
       // redirected top-level Desktop/Documents/Pictures buckets inside them.
       if (candidate.startsWith(`${normalizedHome}/`)) {
@@ -180,6 +194,7 @@ type FolderScopeInspectOutcome =
   | 'failed_open';
 
 export interface ProjectFolderInspectResult {
+  bucketKind?: 'personal_bucket';
   elapsedMs: number;
   outcome: FolderScopeInspectOutcome;
   warning: ProjectFolderScopeWarning | null;
@@ -341,6 +356,34 @@ export async function inspectFolderTreeSize(
   return { outcome: 'clear', count };
 }
 
+async function suggestedPersonalFolders(
+  homeDir: string,
+  platform: FilesystemPlatform,
+  excludeAbs: string,
+  signal?: AbortSignal,
+): Promise<Array<{ name: string; path: string }>> {
+  const fsPath = platform === filesystemPath.platform ? filesystemPath : createFilesystemPath({ platform });
+  if (!homeDir || !fsPath.isAbsolute(homeDir)) return [];
+  const home = fsPath.absolute(homeDir);
+  const excludeNorm = platform === 'posix'
+    ? stripTrailingSlash(fsPath.absolute(excludeAbs))
+    : stripTrailingSlash(fsPath.absolute(excludeAbs)).toLowerCase();
+  const suggestions: Array<{ name: string; path: string }> = [];
+  for (const name of SUGGESTED_PERSONAL_FOLDER_NAMES) {
+    if (signal?.aborted) break;
+    const candidate = fsPath.join(home, name);
+    const candidateNorm = platform === 'posix'
+      ? stripTrailingSlash(candidate)
+      : stripTrailingSlash(candidate).toLowerCase();
+    if (candidateNorm === excludeNorm) continue;
+    const stat = await fs.promises.stat(candidate).catch(() => null);
+    if (stat?.isDirectory()) {
+      suggestions.push({ name, path: candidate });
+    }
+  }
+  return suggestions;
+}
+
 export async function inspectProjectFolderEntry(
   rawPath: string,
   deps: ProjectFolderGuardDeps = {},
@@ -351,7 +394,9 @@ export async function inspectProjectFolderEntry(
   const finishResult = (
     outcome: FolderScopeInspectOutcome,
     warning: ProjectFolderScopeWarning | null,
+    bucketKind?: 'personal_bucket',
   ): ProjectFolderInspectResult => ({
+    ...(bucketKind ? { bucketKind } : {}),
     elapsedMs: Math.max(0, Math.round(now() - started)),
     outcome,
     warning,
@@ -376,24 +421,16 @@ export async function inspectProjectFolderEntry(
 
   const homeDir = deps.homeDir?.() ?? os.homedir();
   const platform = deps.platform ?? filesystemPath.platform;
-  if (isBroadRootFolder(abs, { homeDir, platform })) {
-    return finishResult('broad_root', { kind: 'broad-root' });
-  }
-  const real = await fs.promises.realpath(abs).catch(() => null);
-  if (real && isBroadRootFolder(real, { homeDir, platform })) {
-    return finishResult('broad_root', { kind: 'broad-root' });
-  }
-
-  const probe = await inspectFolderTreeSize(abs, deps, signal);
-  if (probe.outcome === 'aborted') return finishResult('failed_open', null);
-  if (probe.outcome === 'large_folder') {
-    return finishResult('large_folder', {
-      ...(probe.entryThreshold !== undefined ? { entryThreshold: probe.entryThreshold } : {}),
-      kind: 'large-folder',
+  const absKind = classifyBroadRootFolder(abs, { homeDir, platform });
+  const real = absKind ? null : await fs.promises.realpath(abs).catch(() => null);
+  const broadKind = absKind ?? (real ? classifyBroadRootFolder(real, { homeDir, platform }) : null);
+  if (broadKind === 'system-or-home') {
+    const suggested = await suggestedPersonalFolders(homeDir, platform, abs, signal);
+    if (signal?.aborted) return finishResult('failed_open', null);
+    return finishResult('broad_root', {
+      kind: 'broad-root',
+      ...(suggested.length > 0 ? { suggestedFolders: suggested } : {}),
     });
   }
-  if (probe.outcome === 'slow_folder') {
-    return finishResult('slow_folder', { kind: 'slow-folder' });
-  }
-  return finishResult('clear', null);
+  return finishResult('clear', null, broadKind === 'personal-bucket' ? 'personal_bucket' : undefined);
 }

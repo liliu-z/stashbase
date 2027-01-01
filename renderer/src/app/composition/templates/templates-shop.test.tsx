@@ -69,10 +69,12 @@ function harness({
   existingFolders = [],
   folderOpen,
   modules = [LINKEDIN, RESEARCH],
+  recentProjects,
 }: {
   existingFolders?: readonly string[];
   folderOpen: boolean;
   modules?: readonly TemplateEntry[];
+  recentProjects?: ReturnType<typeof projectRegistrySnapshot>['projects'];
 }) {
   const create = vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`);
   const addModule = vi.fn(async (_folderPath: string, moduleId: string) => ({
@@ -84,6 +86,7 @@ function harness({
   const lifecycle = projectLifecycle();
   const recordUsage = vi.fn();
   const chooseFolder = vi.fn(async () => ({ status: 'cancelled' as const }));
+  const inspectFolder = vi.fn(async () => ({ warning: null }));
   const dependencies = appDependencies({
     recordUsage,
     templates: templatesPort({
@@ -97,9 +100,11 @@ function harness({
         }),
         lifecycle,
         project: projectApi({
+          inspectFolder,
           load: vi.fn(async () => ({
             ...snapshot,
             activeFolder: folderOpen ? snapshot.activeFolder : null,
+            ...(recentProjects !== undefined ? { projects: recentProjects } : {}),
           })),
         }),
       }),
@@ -118,7 +123,7 @@ function harness({
       <App dependencies={dependencies} />
     </Providers>,
   );
-  return { addModule, chooseFolder, create, lifecycle, openExternal, recordUsage };
+  return { addModule, chooseFolder, create, inspectFolder, lifecycle, openExternal, recordUsage };
 }
 
 describe('Templates shop and Create project', () => {
@@ -138,7 +143,7 @@ describe('Templates shop and Create project', () => {
     expect(within(page).getByText('Why I made this.')).not.toBeNull();
     expect(within(page).queryByText(/Contributed by/u)).toBeNull();
 
-    expect(within(page).getByRole('button', { name: 'Add to existing project' })).not.toBeNull();
+    expect(within(page).getByRole('button', { name: 'Add to existing…' })).not.toBeNull();
     await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
     const dialog = await screen.findByRole('dialog', { name: 'New project' });
     expect(
@@ -173,8 +178,8 @@ describe('Templates shop and Create project', () => {
     fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
     const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
 
-    await user.click(within(page).getByRole('button', { name: 'Add to existing project' }));
-    const menu = await screen.findByRole('menu', { name: 'Add to existing project' });
+    await user.click(within(page).getByRole('button', { name: 'Add to existing…' }));
+    const menu = await screen.findByRole('menu', { name: 'Add to existing…' });
     await user.click(
       within(menu).getByRole('menuitem', { name: new RegExp(RESEARCH_FOLDER.name) }),
     );
@@ -216,7 +221,7 @@ describe('Templates shop and Create project', () => {
     await user.click(within(shelf).getByRole('button', { name: /LinkedIn Posts/u }));
     const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
     expect(within(page).getByRole('button', { name: 'Use in new project' })).not.toBeNull();
-    expect(within(page).queryByRole('button', { name: 'Add to existing project' })).toBeNull();
+    expect(within(page).queryByRole('button', { name: /Add to existing/u })).toBeNull();
 
     await user.click(within(page).getByRole('button', { name: 'Add to current project' }));
     await waitFor(() =>
@@ -454,5 +459,93 @@ describe('Templates shop and Create project', () => {
     const projectShelf = await screen.findByRole('dialog', { name: 'Templates' });
     const projectAction = within(projectShelf).getByRole('button', { name: /Build your own/u });
     expect(within(projectAction).getByText('Added')).not.toBeNull();
+  });
+
+  it('lets a first-time Welcome user add any template to an existing folder on disk', async () => {
+    const { addModule, chooseFolder, lifecycle } = harness({
+      folderOpen: false,
+      recentProjects: [],
+    });
+    chooseFolder.mockResolvedValueOnce({
+      folderPath: '/home/person/Downloads',
+      status: 'selected',
+    } as never);
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: /LinkedIn Posts/u });
+    fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
+
+    await user.click(within(page).getByRole('button', { name: 'Add to existing folder…' }));
+    await waitFor(() =>
+      expect(addModule).toHaveBeenCalledWith(
+        '/home/person/Downloads',
+        'linkedin-posts',
+        expect.any(AbortSignal),
+        { registerIfNeeded: true },
+      ),
+    );
+    await waitFor(() =>
+      expect(lifecycle.enterFolder).toHaveBeenCalledWith(
+        '/home/person/Downloads',
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it('offers Choose folder from computer inside Add to existing and guides broad roots to suggested folders', async () => {
+    const { addModule, chooseFolder, inspectFolder, lifecycle, recordUsage } = harness({
+      folderOpen: false,
+    });
+    chooseFolder.mockResolvedValueOnce({
+      folderPath: '/home/person',
+      status: 'selected',
+    } as never);
+    inspectFolder.mockResolvedValueOnce({
+      warning: {
+        kind: 'broad-root',
+        suggestedFolders: [{ name: 'Downloads', path: '/home/person/Downloads' }],
+      },
+    } as never);
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: /LinkedIn Posts/u });
+    fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
+    const page = await screen.findByRole('dialog', { name: 'LinkedIn Posts' });
+
+    await user.click(within(page).getByRole('button', { name: 'Add to existing…' }));
+    const menu = await screen.findByRole('menu', { name: 'Add to existing…' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Choose folder from computer…' }));
+
+    const scopeDialog = await screen.findByRole('dialog', { name: /Open person as a project/u });
+    expect(addModule).not.toHaveBeenCalled();
+
+    await user.click(within(scopeDialog).getByRole('button', { name: 'Downloads' }));
+    await waitFor(() =>
+      expect(addModule).toHaveBeenCalledWith(
+        '/home/person/Downloads',
+        'linkedin-posts',
+        expect.any(AbortSignal),
+        { registerIfNeeded: true },
+      ),
+    );
+    await waitFor(() =>
+      expect(lifecycle.enterFolder).toHaveBeenCalledWith(
+        '/home/person/Downloads',
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'template_interaction',
+      surface: 'welcome',
+      action: 'add_to_folder_started',
+      template_id: 'linkedin-posts',
+    });
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'project_folder_scope',
+      stage: 'dialog',
+      outcome: 'choose_suggested',
+      warning_kind: 'broad_root',
+    });
   });
 });

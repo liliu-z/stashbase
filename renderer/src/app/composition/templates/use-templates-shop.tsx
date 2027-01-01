@@ -37,7 +37,11 @@ type TemplateInteractionEvent =
   | { readonly surface: 'welcome' | 'sidebar'; readonly action: 'browse_opened' }
   | {
       readonly surface: 'welcome' | 'sidebar';
-      readonly action: 'template_opened' | 'create_project_started' | 'add_to_project_started';
+      readonly action:
+        | 'template_opened'
+        | 'create_project_started'
+        | 'add_to_project_started'
+        | 'add_to_folder_started';
       readonly templateId: string;
     };
 
@@ -46,6 +50,10 @@ export interface TemplatesShopOptions {
   readonly addedDirs?: ReadonlySet<string> | undefined;
   /** Registered existing projects the user can copy a template into. */
   readonly existingProjects?: readonly TemplateTargetProject[] | undefined;
+  /** Installs one template into a local folder picked by the user from disk. */
+  readonly onAddToChosenFolder?:
+    | ((entry: TemplateEntry) => Promise<'added' | 'cancelled' | 'warning'>)
+    | undefined;
   /** Installs one template into the chosen existing project folder. */
   readonly onAddToProject?:
     | ((entry: TemplateEntry, projectPath: string, signal: AbortSignal) => Promise<void>)
@@ -71,6 +79,7 @@ export function useTemplatesShop(
 ): TemplatesShopCommand {
   const addedDirs = options?.addedDirs;
   const existingProjects = options?.existingProjects;
+  const onAddToChosenFolder = options?.onAddToChosenFolder;
   const onAddToProject = options?.onAddToProject;
   const onBeforeBrowse = options?.onBeforeBrowse;
   const onInteraction = options?.onInteraction;
@@ -161,6 +170,45 @@ export function useTemplatesShop(
     [onAddToProject, signalFor],
   );
 
+  const handleChooseFolderForTemplate = useCallback(
+    (selected: TemplateEntry) => {
+      if (!onAddToChosenFolder || addingSignalRef.current) return;
+      onInteractionRef.current?.({
+        surface: activePathRef.current ? 'sidebar' : 'welcome',
+        action: 'add_to_folder_started',
+        templateId: selected.id,
+      });
+      const signal = signalFor('add');
+      addingSignalRef.current = signal;
+      setAdding(true);
+      setAddFailure(null);
+      void (async () => {
+        try {
+          const outcome = await onAddToChosenFolder(selected);
+          if (
+            outcome === 'added' &&
+            mountedRef.current &&
+            addingSignalRef.current === signal &&
+            !signal.aborted
+          ) {
+            setOpen(false);
+            setEntryId(null);
+          }
+        } catch (error) {
+          if (mountedRef.current && addingSignalRef.current === signal && !signal.aborted) {
+            setAddFailure(projectAddModuleFailure(error));
+          }
+        } finally {
+          if (addingSignalRef.current === signal) {
+            addingSignalRef.current = null;
+            if (mountedRef.current) setAdding(false);
+          }
+        }
+      })();
+    },
+    [onAddToChosenFolder, signalFor],
+  );
+
   const openFromWelcome = (next: TemplateEntry) => {
     onInteractionRef.current?.({
       surface: 'welcome',
@@ -211,6 +259,7 @@ export function useTemplatesShop(
           cancelAdd();
           setEntryId(null);
         }}
+        onChooseFolderForTemplate={onAddToChosenFolder ? handleChooseFolderForTemplate : undefined}
         onClose={() => {
           cancelAdd();
           setOpen(false);

@@ -32,10 +32,13 @@ export interface FolderWarningDialogView {
   cancel(): void;
   chooseAnother(): void;
   openAnyway(): void;
+  openSuggested?: ((path: string) => void) | undefined;
 }
 
 export type EntryRequest =
   | { kind: 'open' | 'create' }
+  | { kind: 'add-module-choose'; moduleId: string }
+  | { kind: 'add-module-confirm'; moduleId: string; path: string }
   | { kind: 'confirm-open'; path: string }
   | { kind: 'drop'; file: File }
   | { kind: 'select'; path: string };
@@ -45,6 +48,7 @@ export interface ProjectEntry {
   isPending: boolean;
   pendingRequest: EntryRequest | null;
   folderWarningDialog: FolderWarningDialogView;
+  addTemplateToFolder(moduleId: string): Promise<'added' | 'cancelled' | 'warning'>;
   create(): void;
   createWithModules(moduleIds: readonly string[], suggestedName?: string): void;
   open(): void;

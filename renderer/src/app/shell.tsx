@@ -379,6 +379,7 @@ function WorkspaceWindow() {
     {
       addedDirs: installedModuleDirs,
       existingProjects,
+      onAddToChosenFolder: (mod) => entry.addTemplateToFolder(mod.id),
       onAddToProject: handleAddTemplate,
       onBeforeBrowse: handleBeforeBrowseTemplates,
       onInteraction: (interaction) => {

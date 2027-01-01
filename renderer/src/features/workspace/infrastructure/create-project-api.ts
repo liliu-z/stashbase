@@ -98,8 +98,12 @@ export function createProjectCreationAdapter(client: HttpClient): CreateProjectP
         retainedPath ?? null,
       );
     },
-    async addModule(folderPath, moduleId, signal) {
-      const input = projectAddModuleRequestSchema.parse({ folderPath, moduleId });
+    async addModule(folderPath, moduleId, signal, options) {
+      const input = projectAddModuleRequestSchema.parse({
+        folderPath,
+        moduleId,
+        ...(options?.registerIfNeeded ? { registerIfNeeded: true } : {}),
+      });
       let response;
       try {
         response = await client.request({

@@ -28,6 +28,7 @@ export function TemplatesOverlay({
   unavailable = false,
   onAddToProject,
   onBack,
+  onChooseFolderForTemplate,
   onClose,
   onCreateProject,
   onOpen,
@@ -45,6 +46,7 @@ export function TemplatesOverlay({
   unavailable?: boolean;
   onAddToProject?: ((entry: TemplateEntry, projectPath: string) => void) | undefined;
   onBack(): void;
+  onChooseFolderForTemplate?: ((entry: TemplateEntry) => void) | undefined;
   onClose(): void;
   onCreateProject(entry: TemplateEntry): void;
   onOpen(entry: TemplateEntry): void;
@@ -102,6 +104,7 @@ export function TemplatesOverlay({
             failure={failure}
             onAddToProject={onAddToProject}
             onBack={onBack}
+            onChooseFolderForTemplate={onChooseFolderForTemplate}
             onCreateProject={onCreateProject}
             onOpenExternal={onOpenExternal}
           />

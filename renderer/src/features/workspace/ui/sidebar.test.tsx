@@ -45,6 +45,7 @@ function projectEntry(overrides: Partial<ProjectEntry> = {}): ProjectEntry {
       pending: false,
       warning: null,
     },
+    addTemplateToFolder: vi.fn(async () => 'cancelled' as const),
     create: vi.fn(),
     createWithModules: vi.fn(),
     open: vi.fn(),
