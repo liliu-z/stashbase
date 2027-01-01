@@ -24,6 +24,10 @@ test('classifyShellSessionBuckets groups commands into coarse categories and kee
   assert.equal(classifyShellSessionBuckets('sudo apt install jq'), null);
   assert.equal(classifyShellSessionBuckets('git reset --hard'), null);
   assert.equal(classifyShellSessionBuckets('git push --force'), null);
+  assert.equal(classifyShellSessionBuckets('git restore notes.md'), null);
+  assert.equal(classifyShellSessionBuckets('git checkout -- notes.md'), null);
+  assert.equal(classifyShellSessionBuckets('git checkout .'), null);
+  assert.equal(classifyShellSessionBuckets('git stash drop'), null);
   assert.equal(classifyShellSessionBuckets('cat .env'), null);
   assert.equal(classifyShellSessionBuckets('echo x > .git/HEAD'), null);
   assert.equal(classifyShellSessionBuckets(''), null);

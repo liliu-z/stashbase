@@ -97,6 +97,12 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     'command -V curl',
     'command -pv gh',
     'command -p -v brew',
+    'git checkout main',
+    'git switch draft',
+    'git restore --staged notes.md',
+    'git stash list',
+    'npx tsc --noEmit',
+    'uvx ruff check',
   ];
   for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -145,6 +151,15 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['command rm notes.md', 'shell_destructive'],
     ['command -p rm -v notes.md', 'shell_destructive'],
     ['command -- rm notes.md', 'shell_destructive'],
+    ['git restore notes.md', 'shell_destructive'],
+    ['git restore --staged --worktree notes.md', 'shell_destructive'],
+    ['git checkout .', 'shell_destructive'],
+    ['git checkout -- notes.md', 'shell_destructive'],
+    ['git checkout HEAD -- notes.md', 'shell_destructive'],
+    ['git checkout -f main', 'shell_destructive'],
+    ['git switch --discard-changes main', 'shell_destructive'],
+    ['git stash drop', 'shell_destructive'],
+    ['git stash clear', 'shell_destructive'],
 
     // Red line 2: sensitive credential paths.
     ['cat .env', 'shell_sensitive'],

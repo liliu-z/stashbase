@@ -403,6 +403,32 @@ function isGitForcePush(rest: string[]): boolean {
   return rest.some((arg) => arg === '-f' || arg === '--force' || arg.startsWith('--force-with-lease') || arg.startsWith('+'));
 }
 
+/** Git forms that discard worktree changes or stashed work without a prompt
+ *  of their own: `restore <path>`, `checkout -- <path>` / `.` / `-f`,
+ *  `switch --discard-changes`, `stash drop|clear`. Routine forms stay
+ *  allowed: `checkout -b`, `checkout <branch>`, `restore --staged`,
+ *  `stash list`. */
+function isGitDiscard(sub: string | undefined, rest: string[]): boolean {
+  if (sub === 'restore') {
+    const staged = rest.some((arg) => arg === '--staged' || /^-[A-Za-z]*S/.test(arg));
+    const worktree = rest.some((arg) => arg === '--worktree' || /^-[A-Za-z]*W/.test(arg));
+    return rest.some((arg) => !arg.startsWith('-')) && (!staged || worktree);
+  }
+  if (sub === 'checkout') {
+    const dashDash = rest.indexOf('--');
+    return rest.some((arg) => arg === '-f' || arg === '--force' || arg === '.')
+      || (dashDash >= 0 && dashDash < rest.length - 1);
+  }
+  if (sub === 'switch') {
+    return rest.some((arg) => arg === '-f' || arg === '--force' || arg === '--discard-changes');
+  }
+  if (sub === 'stash') {
+    const action = rest.find((arg) => !arg.startsWith('-'))?.toLowerCase();
+    return action === 'drop' || action === 'clear';
+  }
+  return false;
+}
+
 function isRecursiveOrForceDelete(program: string, args: string[]): boolean {
   if (HARD_DESTRUCTIVE_PROGRAMS.has(program)) return true;
   if (program === 'rm') {
@@ -420,6 +446,7 @@ function isRecursiveOrForceDelete(program: string, args: string[]): boolean {
   if (program === 'git') {
     const { sub, rest } = gitSubcommand(args);
     if (sub === 'clean') return true;
+    if (isGitDiscard(sub, rest)) return true;
     if (sub === 'reset' && rest.includes('--hard')) return true;
     if (sub === 'push' && isGitForcePush(rest)) return true;
   }
@@ -443,6 +470,7 @@ function classifyInvocationSync(inv: { program: string; args: string[]; opaqueSu
     if (sub === 'clean' || sub === 'rm') return 'shell_destructive';
     if (sub === 'reset' && rest.includes('--hard')) return 'shell_destructive';
     if (sub === 'branch' && rest.some((arg) => arg === '-D' || arg === '--force')) return 'shell_destructive';
+    if (isGitDiscard(sub, rest)) return 'shell_destructive';
     return null;
   }
   if (NETWORK_PROGRAMS.has(program)) return 'shell_network';
