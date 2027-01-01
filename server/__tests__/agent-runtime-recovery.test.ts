@@ -232,3 +232,35 @@ test('a timed-out child keeps one failure until late pipe closure releases owner
   assert.equal(events[1].attempt_id, events[0].attempt_id);
   assert.equal(events[1].pipes_closed, true);
 });
+
+test('retireAgentProcess waits for a pending Windows taskkill tree teardown after child close', async (t) => {
+  const child = ownAgentProcess(spawn(process.execPath, ['-e', "process.stdout.write('ready');setInterval(()=>{},1000)"], {
+    detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+  }), { runtime: 'codex', purpose: 'chat', processStartId: '22222222-2222-4222-8222-222222222222' });
+  await once(child.stdout, 'data');
+  t.after(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
+
+  const termination: { method: 'taskkill'; taskkill_state: 'pending' | 'finished'; fallback_attempted: boolean } = {
+    method: 'taskkill',
+    taskkill_state: 'pending',
+    fallback_attempted: false,
+  };
+  let completed = false;
+  void agentProcessClosed(child).then(() => { completed = true; });
+
+  const closing = retireAgentProcess(child, 'session_closed', {
+    terminateTree: (proc) => {
+      proc.kill('SIGKILL');
+      return termination;
+    },
+  });
+
+  await once(child, 'close');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(completed, false, 'process ownership must stay fenced while Windows taskkill is still pending');
+
+  termination.taskkill_state = 'finished';
+  await closing;
+  await agentProcessClosed(child);
+  assert.equal(completed, true);
+});

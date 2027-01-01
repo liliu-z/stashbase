@@ -22,6 +22,7 @@ interface OwnedProcess {
   completion: Promise<void>;
   finish(): void;
   retirement?: Promise<void>;
+  termination?: ProcessTermination;
   poll?: ReturnType<typeof setInterval>;
   context?: AgentProcessContext;
   processStartId: string;
@@ -39,7 +40,7 @@ function groupExists(child: ChildProcess): boolean {
 }
 
 function inspect(child: ChildProcess, owner: OwnedProcess): void {
-  if (!owner.closed || groupExists(child) || owner.finished) return;
+  if (!owner.closed || groupExists(child) || owner.termination?.taskkill_state === 'pending' || owner.finished) return;
   owner.finished = true;
   clearInterval(owner.poll);
   processes.delete(child);
@@ -78,7 +79,11 @@ export function agentProcessClosed(child: ChildProcess): Promise<void> {
 }
 
 /** One termination attempt and one timeout fact, even when several owners await it. */
-export function retireAgentProcess(child: ChildProcess, reason: AgentStopReason = 'session_closed'): Promise<void> {
+export function retireAgentProcess(
+  child: ChildProcess,
+  reason: AgentStopReason = 'session_closed',
+  options?: { terminateTree?: typeof terminateExtractorTree },
+): Promise<void> {
   ownAgentProcess(child);
   const owner = owners.get(child)!;
   if (owner.finished) return Promise.resolve();
@@ -127,7 +132,8 @@ export function retireAgentProcess(child: ChildProcess, reason: AgentStopReason 
     });
     owner.poll = setInterval(() => inspect(child, owner), 25);
     owner.poll.unref();
-    termination = terminateExtractorTree(child);
+    termination = (options?.terminateTree ?? terminateExtractorTree)(child);
+    owner.termination = termination;
     inspect(child, owner);
   });
   // Detached callers are safe; awaited callers still receive the original failure.

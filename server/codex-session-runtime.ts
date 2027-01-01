@@ -67,6 +67,7 @@ import {
   codexEffortOption,
   codexMcpSessionKey,
   codexThreadModel,
+  isActiveWriterConflictError,
   isAlreadyIdleInterruptError,
   toolNameFromRequest,
   toolOutputDeltaFromParams,
@@ -82,6 +83,10 @@ import { runWithWindowId } from './folder.ts';
 import { errorMessage, logger } from './log.ts';
 
 const log = logger('codex-agent');
+
+const ACTIVE_WRITER_RETRY_DELAY_MS = 400;
+const ACTIVE_WRITER_CONFLICT_MESSAGE =
+  'This Codex conversation is currently in use by another Codex process. Close the other Codex window or terminal session and try again, or start a new chat.';
 
 interface CodexThreadWriter {
   proc: ChildProcessWithoutNullStreams;
@@ -189,6 +194,7 @@ export class CodexSession extends AgentSessionBase {
     private onDispose?: (session: CodexSession) => void,
     private spawnProcess: typeof spawnCodexAppServerProcess = spawnCodexAppServerProcess,
     private requestTimeoutMs: number = CODEX_RPC_REQUEST_TIMEOUT_MS,
+    private activeWriterRetryDelayMs: number = ACTIVE_WRITER_RETRY_DELAY_MS,
   ) {
     super('codex', ws, windowId);
     this.resumeThreadId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
@@ -596,12 +602,9 @@ export class CodexSession extends AgentSessionBase {
         resumed: Boolean(this.resumeThreadId),
       }),
     };
-    const result = await this.request(
-      this.resumeThreadId ? 'thread/resume' : 'thread/start',
-      this.resumeThreadId
-        ? { ...common, threadId: this.resumeThreadId }
-        : { ...common, threadSource: 'user' },
-    ) as JsonObject;
+    const result = this.resumeThreadId
+      ? await this.resumeThreadWithRetry({ ...common, threadId: this.resumeThreadId })
+      : await this.request('thread/start', { ...common, threadSource: 'user' }) as JsonObject;
     const thread = result.thread as JsonObject | undefined;
     const id = stringValue(thread?.id);
     if (!id) throw new Error('Codex app-server did not return a thread id.');
@@ -640,6 +643,27 @@ export class CodexSession extends AgentSessionBase {
       }
     }
     return id;
+  }
+
+  private async resumeThreadWithRetry(params: JsonObject): Promise<JsonObject> {
+    try {
+      return await this.request('thread/resume', params) as JsonObject;
+    } catch (err: unknown) {
+      if (!isActiveWriterConflictError(err) || this.closed) throw err;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.activeWriterRetryDelayMs);
+        timer.unref?.();
+      });
+      if (this.closed) throw new Error('Codex session closed.');
+      try {
+        return await this.request('thread/resume', params) as JsonObject;
+      } catch (retryErr: unknown) {
+        if (isActiveWriterConflictError(retryErr)) {
+          throw new Error(ACTIVE_WRITER_CONFLICT_MESSAGE, { cause: retryErr });
+        }
+        throw retryErr;
+      }
+    }
   }
 
   private async claimThreadWriter(threadId: string): Promise<void> {

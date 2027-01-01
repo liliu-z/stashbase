@@ -2239,3 +2239,67 @@ test('Codex forward-compatibility: preserves unknown permission keys, tolerates 
   assert.deepEqual(seenParams[1]?.capabilities, { experimentalApi: true });
   connection.close();
 });
+
+test('Codex retries thread/resume once on transient active-writer conflict and explains persistent conflicts', async (t) => {
+  for (const persistent of [false, true]) await t.test(persistent ? 'persistent conflict' : 'transient conflict recovers', async (t) => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-codex-writer-retry-'));
+    await runWithWindowId('writer-retry-window', () => openProjectFolder(folder));
+    let resumeAttempts = 0;
+    const proc = new FakeCodexProcess();
+    proc.stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString('utf8').split('\n')) {
+        if (!line.trim()) continue;
+        const req = JSON.parse(line) as { id?: number; method: string; params?: { threadId?: string } };
+        if (req.id == null) continue;
+        if (req.method === 'initialize') {
+          proc.stdout.write(`${JSON.stringify({ id: req.id, result: { userAgent: 'codex/test' } })}\n`);
+        } else if (req.method === 'model/list' || req.method === 'skills/list') {
+          proc.stdout.write(`${JSON.stringify({ id: req.id, result: { data: [] } })}\n`);
+        } else if (req.method === 'thread/resume') {
+          resumeAttempts += 1;
+          if (persistent || resumeAttempts === 1) {
+            proc.stdout.write(`${JSON.stringify({ id: req.id, error: { code: -32600, message: `thread ${req.params?.threadId} already has an active writer` } })}\n`);
+          } else {
+            proc.stdout.write(`${JSON.stringify({ id: req.id, result: { thread: { id: req.params?.threadId, cwd: folder } } })}\n`);
+          }
+        }
+      }
+    });
+    const ws = new FakeWebSocket();
+    const session = new CodexSession(
+      ws as unknown as WebSocket,
+      'writer-retry-window',
+      undefined,
+      'thread-conflict-1',
+      undefined,
+      undefined,
+      folder,
+      undefined,
+      () => proc as unknown as ChildProcessWithoutNullStreams,
+      undefined,
+      10,
+    );
+    t.after(() => {
+      session.dispose();
+      runWithWindowId('writer-retry-window', () => clearCurrentFolder());
+      fs.rmSync(folder, { recursive: true, force: true });
+    });
+    session.begin();
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const events = ws.sent.map(value => JSON.parse(value));
+      if (events.some(event => event.t === 'ready' || event.t === 'exit')) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const events = ws.sent.map(value => JSON.parse(value));
+    assert.equal(resumeAttempts, 2);
+    if (persistent) {
+      const exit = events.find(event => event.t === 'exit');
+      assert.ok(exit, 'persistent active writer should exit cleanly with guidance');
+      assert.match(exit.message, /currently in use by another Codex process/i);
+    } else {
+      assert.equal(events.some(event => event.t === 'ready'), true);
+      assert.equal(events.some(event => event.t === 'exit'), false);
+    }
+  });
+});

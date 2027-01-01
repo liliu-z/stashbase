@@ -48,6 +48,10 @@ export function isAlreadyIdleInterruptError(err: unknown): boolean {
   return errorMessage(err).trim().toLowerCase() === 'no active turn to interrupt';
 }
 
+export function isActiveWriterConflictError(err: unknown): boolean {
+  return /\balready has an active writer\b/i.test(errorMessage(err));
+}
+
 export function toolNameFromRequest(params: JsonObject): string {
   return [stringValue(params.namespace), stringValue(params.tool)].filter(Boolean).join(':') || 'tool';
 }
