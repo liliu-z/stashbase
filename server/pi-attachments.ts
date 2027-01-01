@@ -385,7 +385,7 @@ export function planPiTurnEndContextEdits(
 
 /** Pi has text and image blocks. Keep the gateway's existing PDF wire format at
  * the provider boundary, using only this session's admitted attachment bytes. */
-export function withPiPdfParts(
+function withPiPdfParts(
   payload: unknown,
   manager: SessionManager,
   retiredPdfIds?: ReadonlySet<string>,
