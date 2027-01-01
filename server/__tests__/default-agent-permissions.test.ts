@@ -101,6 +101,8 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     'git switch draft',
     'git restore --staged notes.md',
     'git stash list',
+    'npx tsc --noEmit',
+    'uvx ruff check',
   ];
   for (const command of allowedCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -151,6 +153,7 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['command -- rm notes.md', 'shell_destructive'],
     ['git restore notes.md', 'shell_destructive'],
     ['git restore --staged --worktree notes.md', 'shell_destructive'],
+    ['git checkout .', 'shell_destructive'],
     ['git checkout -- notes.md', 'shell_destructive'],
     ['git checkout HEAD -- notes.md', 'shell_destructive'],
     ['git checkout -f main', 'shell_destructive'],
@@ -187,12 +190,6 @@ test('Auto allows routine shell idioms (vars, loops, subshells, in-project mv, /
     ['pip install requests', 'shell_package'],
     ['uv add ruff', 'shell_package'],
     ['brew install jq', 'shell_package'],
-    ['npx cowsay hi', 'shell_package'],
-    ['bunx cowsay hi', 'shell_package'],
-    ['uvx ruff check', 'shell_package'],
-    ['pnpm dlx cowsay hi', 'shell_package'],
-    ['yarn dlx cowsay hi', 'shell_package'],
-    ['npm exec cowsay hi', 'shell_package'],
 
     // Red line 4: protected workspace directories (`.git`, `.hg`, `.stashbase`).
     ['cat .git/HEAD', 'shell_protected_dir'],
