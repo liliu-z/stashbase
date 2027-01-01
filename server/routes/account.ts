@@ -177,12 +177,19 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
   });
 
   app.get('/api/account/agent-usage', async (req, res) => {
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
     try {
       checkAccountGeneration(req);
       if (!getHostedAccountSession()) return res.status(401).json({ error: 'Sign in first.' });
-      res.json(await fetchHostedAgentAllowance());
+      res.json(await fetchHostedAgentAllowance({
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+      }));
     } catch (error: unknown) {
-      hostedServiceFailure(res, error);
+      if (!controller.signal.aborted) hostedServiceFailure(res, error);
+    } finally {
+      res.off('close', cancel);
     }
   });
 

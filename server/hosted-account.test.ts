@@ -1655,3 +1655,58 @@ test('session refresh retries once on transient connection drops and never asks 
   `);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('GET /api/account/agent-usage aborts upstream work without reporting an error when the client disconnects', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const express = (await import('express')).default;
+    const { mount } = await import('./server/routes/account.ts');
+    const { httpErrorReporting } = await import('./server/error-reporting.ts');
+    const config = await import('./server/app-config.ts');
+    config.setHostedAccountSession({
+      userId: 'disconnect-test', email: 'disconnect@example.test',
+      accessToken: 'private-access', sessionToken: 'private-refresh', expiresAt: 4102444800000,
+    });
+    const localFetch = globalThis.fetch;
+    let upstreamStarted;
+    const started = new Promise(resolve => { upstreamStarted = resolve; });
+    let upstreamAborted;
+    const aborted = new Promise(resolve => { upstreamAborted = resolve; });
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('/api/auth/')) return authReply(url, { user: { id: 'disconnect-test', email: 'disconnect@example.test' } });
+      upstreamStarted();
+      return await new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) { reject(new Error('missing signal')); return; }
+        signal.addEventListener('abort', () => { upstreamAborted(signal.reason?.name ?? 'AbortError'); reject(signal.reason); }, { once: true });
+      });
+    };
+    const captured = [];
+    const app = express();
+    app.use(httpErrorReporting({
+      captureError: (error, context) => captured.push({ level: 'error', error: String(error), ...context }),
+      captureWarning: (error, context) => captured.push({ level: 'warning', error: String(error), ...context }),
+    }));
+    mount(app, { appReturnToken: 'test' });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      const client = new AbortController();
+      const pending = localFetch('http://127.0.0.1:' + server.address().port + '/api/account/agent-usage', { signal: client.signal });
+      await started;
+      client.abort();
+      await assert.rejects(pending, { name: 'AbortError' });
+      const abortReason = await Promise.race([
+        aborted,
+        new Promise(resolve => setTimeout(() => resolve('still-running'), 2000)),
+      ]);
+      assert.equal(abortReason, 'AbortError');
+      await new Promise(resolve => setTimeout(resolve, 50));
+      assert.deepEqual(captured, []);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
