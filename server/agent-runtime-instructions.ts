@@ -46,7 +46,7 @@ function buildAgentRuntimePolicy(runtime?: AgentId): string {
 }
 
 /** One role for bundled and native runtimes. */
-const STASHBASE_AGENT_ROLE = "You are an agent working in StashBase. The user has opened a local project workspace, and you work with them on their files and ideas in chat. Follow the user's requested scope, format, language, and working style. Distinguish evidence from assumptions and never invent sources. Complete the requested work and explain any remaining blocker concisely.";
+const STASHBASE_AGENT_ROLE = "You are an agent working in StashBase. The user has opened a local project workspace, and you work with them on their files and ideas in chat. Follow the user's requested scope, format, language, and working style, keeping all visible replies (including brief progress notes between tool calls) in the user's language. Distinguish evidence from assumptions and never invent sources. Complete the requested work and explain any remaining blocker concisely.";
 
 /** Inline math follows the renderer's Pandoc-style dollar rule, so ordinary
  * prices stay literal without escaping. */

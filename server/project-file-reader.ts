@@ -586,13 +586,27 @@ function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'
   const kind = sourceFormat.toUpperCase();
   const stopped = stoppedConversion(sourceAbs);
   if (stopped?.status !== 'cancelled' && (enqueuedNow || isConversionPending(sourceAbs))) {
+    if (sourceFormat === 'docx') {
+      return routeError(
+        `Prepared text for this ${kind} is still being prepared; on-demand extraction is queued, so wait briefly and retry read_file instead of reading the raw binary DOCX directly (do not bulk-poll large numbers of pending files).`,
+        409,
+        'CONVERSION_NOT_READY',
+      );
+    }
     return routeError(
-      `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported, only when immediate inspection of this single file is essential—do not bulk-read multiple pending files with native tools (wait for background preparation or inform the user).`,
+      `Prepared text for this ${kind} is still being prepared; on-demand extraction is queued, so for a small number of specific files you can retry read_file shortly, or read the original file directly at ${sourceAbs} with native tools if supported only when immediate inspection of this single file is essential—do not bulk-read multiple pending files with native tools.`,
       409,
       'CONVERSION_NOT_READY',
     );
   }
   if (!stopped) {
+    if (sourceFormat === 'docx') {
+      return routeError(
+        `Prepared text for this ${kind} is not ready; retry read_file to trigger on-demand extraction instead of reading the raw binary DOCX directly.`,
+        409,
+        'CONVERSION_NOT_READY',
+      );
+    }
     return routeError(
       `Prepared text for this ${kind} is not ready; read the original file directly at ${sourceAbs} with native tools if supported.`,
       409,

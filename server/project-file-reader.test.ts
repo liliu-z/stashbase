@@ -149,7 +149,12 @@ test('prepared reads expose only source identity and require current complete ou
       });
       assert.ok(preparation);
       try {
-        await unavailable('CONVERSION_NOT_READY', /still being prepared/);
+        await unavailable(
+          'CONVERSION_NOT_READY',
+          format === 'docx'
+            ? /still being prepared; on-demand extraction is queued.*retry read_file instead of reading the raw binary DOCX directly/i
+            : /still being prepared; on-demand extraction is queued.*retry read_file shortly.*read the original file directly/i,
+        );
       } finally {
         clearInterval(keepAlive);
         finish();
@@ -558,11 +563,11 @@ test('read_file falls back to fast JS text extraction for pending text PDFs and 
     assert.equal(window.partial, true);
     assert.equal(window.version, undefined);
 
-    // Scanned PDF (no embedded text layer) still returns 409 with anti-bulk-native-read guidance.
+    // Scanned PDF (no embedded text layer) still returns 409 with on-demand retry + anti-bulk-native-read guidance.
     await assert.rejects(readProjectFile(scannedPdf), {
       status: 409,
       code: 'CONVERSION_NOT_READY',
-      message: /still being prepared; read the original file directly.*do not bulk-read multiple pending files/i,
+      message: /still being prepared; on-demand extraction is queued.*retry read_file shortly.*read the original file directly.*do not bulk-read multiple pending files/i,
     });
   } finally {
     releaseJobs();

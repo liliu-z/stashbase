@@ -16,12 +16,13 @@ import {
   removeRecentAsync,
 } from '../folder.ts';
 
-test('the shared agent policy gives every runtime one dollar-math convention', () => {
+test('the shared agent policy gives every runtime one dollar-math convention and consistent reply language', () => {
   const instructions = composeAgentRuntimeInstructions();
 
   assert.match(instructions, /Use `\$\.\.\.\$` for inline formulas, with no space just inside the dollar signs/u);
   assert.match(instructions, /Write dollar amounts such as \$5 or \$50-\$100 normally/u);
   assert.doesNotMatch(instructions, /\\\(|\\\$/u, 'neither the \\(...\\) form nor escaped dollars are requested');
+  assert.match(instructions, /keeping all visible replies \(including brief progress notes between tool calls\) in the user's language/u);
 });
 
 test('composeAgentRuntimeInstructions names StashBase project tools using each runtime vocabulary', () => {
