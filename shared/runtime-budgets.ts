@@ -54,6 +54,10 @@ export const RUNTIME_BUDGETS = {
     maxIndexableBytes: 8 * MIB,
     /** Maximum size of a single transient chat attachment read by the built-in Agent. */
     maxAgentAttachmentBytes: 8 * MIB,
+    /** Maximum size of a single inline image sent to Claude/Agent vision APIs (Anthropic 5 MB limit). */
+    maxAgentImageBytes: 5 * MIB,
+    /** Maximum single-image edge length accepted by Claude/Agent vision APIs. */
+    maxAgentImageDimensionPx: 8_000,
     /** Maximum PDF pages accepted by the built-in Agent in one message or native PDF read (provider limit). */
     maxAgentPdfPages: 100,
     /** Yield the shared Node event loop during large directory scans. */
@@ -122,12 +126,20 @@ export const RUNTIME_BUDGETS = {
     maxShellTimeoutSeconds: 600,
     /** Estimated/reported context token watermark where Pi starts pruning older tool outputs via `context_edit` at turn boundaries. */
     contextPruneTriggerTokens: 120_000,
-    /** Higher watermark for mid-tool-loop text pruning so active tool loops stay append-only for prompt caching and thinking prefix binding. */
-    contextPruneMidTurnTriggerTokens: 150_000,
     /** Recent tool-result tokens kept unpruned when trimming older tool outputs. */
     contextPruneProtectTokens: 32_000,
     /** Minimum text length for an old `toolResult` to be pruned when context is under pressure. */
     contextPruneMinToolChars: 4_000,
+    /** Estimated tokens retained after compaction; kept compact so CJK conversations (which underestimate by ~6x) still fit after compaction. */
+    compactionKeepRecentTokens: 10_000,
+    /** Minimum `max_tokens` floor sent to the hosted gateway so context clamping never collapses below Claude thinking headroom. */
+    minMaxTokensFloor: 4_096,
+    /** Consecutive identical tool calls before Pi breaks out of a model doom loop. */
+    doomLoopRepeatThreshold: 5,
+    /** Bounded automatic retries for short-delay HTTP 429 rate limits inside the local hosted broker. */
+    rateLimitMaxRetries: 2,
+    /** Maximum `Retry-After` delay (ms) the local hosted broker waits automatically on HTTP 429. */
+    rateLimitMaxRetryAfterMs: 15_000,
   },
   projectInspection: {
     largeFolderEntryThreshold: 3_000,

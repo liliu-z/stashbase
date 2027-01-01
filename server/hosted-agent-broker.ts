@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import {
   hostedAccessToken,
   stashbaseClientVersion,
@@ -64,12 +65,23 @@ const PROVIDER_OUTAGES: Record<string, string> = {
     "The StashBase Agent's model provider has reached its limit for now. Try again later, or switch to another agent.",
 };
 
+const SYNTHETIC_TOOL_IMAGE_TEXT = 'Attached image(s) from tool result:';
+
 /** Honor a short server delay without holding a turn through a long outage. */
-function outageRetryDelay(header: string | null): number | undefined {
+function retryDelay(header: string | null, maxMs: number): number | undefined {
   if (!header) return undefined;
   const delay = /^\d+$/.test(header) ? Number(header) * 1_000
     : header.endsWith(' GMT') ? Date.parse(header) - Date.now() : Number.NaN;
-  return Number.isFinite(delay) && delay <= 5_000 ? Math.max(0, delay) : undefined;
+  return Number.isFinite(delay) && delay <= maxMs ? Math.max(0, delay) : undefined;
+}
+
+function outageRetryDelay(header: string | null): number | undefined {
+  return retryDelay(header, 5_000);
+}
+
+function rateLimitRetryDelay(header: string | null): number | undefined {
+  if (!header) return 1_000;
+  return retryDelay(header, RUNTIME_BUDGETS.pi.rateLimitMaxRetryAfterMs);
 }
 
 interface GatewayError {
@@ -183,6 +195,14 @@ function sameUserContent(a: unknown, b: unknown): boolean {
   }
 }
 
+function isSyntheticToolImageUserMessage(messages: readonly ChatMessage[], index: number): boolean {
+  const message = messages[index];
+  if (message?.role !== 'user' || index <= 0 || messages[index - 1]?.role !== 'tool') return false;
+  if (!Array.isArray(message.content) || message.content.length < 2) return false;
+  const first = message.content[0] as { type?: unknown; text?: unknown } | undefined;
+  return first?.type === 'text' && first.text === SYNTHETIC_TOOL_IMAGE_TEXT;
+}
+
 /** Merge consecutive `role: "user"` messages left behind when Pi skips an
  *  interrupted (`aborted`) or failed (`error`) assistant entry. Strict
  *  alternating-role gateways reject consecutive user turns with 422.
@@ -217,7 +237,7 @@ function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
   if (changed) {
     let lastUserIndex = -1;
     for (let i = merged.length - 1; i >= 0; i--) {
-      if (merged[i]?.role === 'user') {
+      if (merged[i]?.role === 'user' && !isSyntheticToolImageUserMessage(merged, i)) {
         lastUserIndex = i;
         break;
       }
@@ -230,6 +250,9 @@ function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
         if (entry?.role === 'assistant') {
           delete entry.reasoning_details;
           delete entry.reasoning_opaque;
+          delete entry.reasoning_content;
+          delete entry.reasoning;
+          delete entry.reasoning_text;
         }
       }
     }
@@ -270,18 +293,23 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   let hasPriorReply = false;
   if (Array.isArray(payload.messages)) {
     if (coalesceConsecutiveUserMessages(payload.messages)) changed = true;
-    for (const message of payload.messages) {
+    for (let i = 0; i < payload.messages.length; i++) {
+      const message = payload.messages[i]!;
       if (message?.role === 'assistant') {
         hasPriorReply = true;
         unreadMedia = false;
       }
       if (!Array.isArray(message?.content)) continue;
+      // Disk-backed `read` tool media is serialized by Pi as a synthetic `user` message
+      // immediately after `role: "tool"`. It can be re-read from disk and must not block
+      // overflow compaction into a terminal 422 attachment refusal.
+      const isToolResultMedia = isSyntheticToolImageUserMessage(payload.messages, i);
       message.content = message.content.map((part: unknown) => {
         if (!part || typeof part !== 'object') return part;
         const input = part as { type?: string; file?: { file_data?: unknown }; image_url?: { url?: unknown } };
         if (input.type !== 'file' && input.type !== 'image_url') return part;
         mediaParts++;
-        if (message.role !== 'assistant') unreadMedia = true;
+        if (message.role !== 'assistant' && !isToolResultMedia) unreadMedia = true;
         const data = input.type === 'file' ? input.file?.file_data : input.image_url?.url;
         if (typeof data !== 'string') return part;
         const start = data.startsWith('data:') ? data.indexOf(';base64,') : -1;
@@ -585,6 +613,16 @@ export class HostedAgentBroker {
         return upstream;
       };
       let upstream = await authenticatedCall();
+      let rateLimitRetries = 0;
+      while (upstream.status === 429 && rateLimitRetries < RUNTIME_BUDGETS.pi.rateLimitMaxRetries) {
+        const delayMs = rateLimitRetryDelay(upstream.headers.get('retry-after'));
+        if (delayMs === undefined) break;
+        rateLimitRetries++;
+        await upstream.body?.cancel().catch(() => {});
+        log.warn(`rate-limited (429); waiting ${delayMs}ms before retry ${rateLimitRetries}/${RUNTIME_BUDGETS.pi.rateLimitMaxRetries}`);
+        await wait(delayMs, undefined, { signal });
+        upstream = await authenticatedCall();
+      }
       let outagePayload: GatewayError | null | undefined;
       const delay = upstream.status === 503 && attempt === 1
         ? outageRetryDelay(upstream.headers.get('retry-after')) : undefined;
@@ -642,11 +680,12 @@ export class HostedAgentBroker {
         else diagnostic?.fail(gatewayFailure);
         // Fail before a lossy replay, preserving the saved prompt and pausing
         // the queue for user recovery.
-        if (upstream.status === 413) capture({
+        const isContextOverflowStatus = upstream.status === 413 || upstreamCode === 'agent_context_too_large';
+        if (isContextOverflowStatus) capture({
           event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId, via: 'gateway',
           request_bytes: body.byteLength, media_parts: prepared.mediaParts, media_encoded_bytes: prepared.mediaEncodedBytes,
         });
-        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(prepared) : undefined;
+        const mediaRefusal = isContextOverflowStatus ? unreadMediaRefusal(prepared) : undefined;
         if (mediaRefusal) {
           terminal({
             message: `${mediaRefusal} This turn has stopped; its saved history is unchanged.`,
@@ -654,6 +693,9 @@ export class HostedAgentBroker {
           });
           return;
         }
+        // Normalize non-413 `agent_context_too_large` refusals to 413 so Pi's
+        // built-in `isContextOverflow` always triggers automatic compaction.
+        const effectiveStatus = isContextOverflowStatus ? 413 : upstream.status;
         if (modelRefusal) {
           terminal({ message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode! });
           return;
@@ -690,7 +732,7 @@ export class HostedAgentBroker {
             : upstreamMessage;
         const retryAfter = upstream.status === 429 || upstream.status === 503
           ? upstream.headers.get('retry-after') : null;
-        writeJson(response, upstream.status, {
+        writeJson(response, effectiveStatus, {
           error: {
             message: upstream.status === 402
               ? allowanceMessage

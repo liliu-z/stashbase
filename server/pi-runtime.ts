@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentSession, ExtensionFactory, SessionBeforeCompactEvent, SessionManager, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { RUNTIME_BUDGETS } from '../shared/runtime-budgets.ts';
 import type { AgentRuntimeDescriptor } from './agent-contract.ts';
 import { getHostedAccountSession } from './app-config.ts';
 import { DEFAULT_HOSTED_AGENT_PROFILE, type HostedAgentProfile } from './hosted-agent-models.ts';
@@ -9,8 +10,10 @@ import { appDataRoot } from './local-data.ts';
 import { isPathWithinWorkspace } from './agent-file-permissions.ts';
 import {
   piAnsweredPdfPromptIds,
+  piRetiredPdfIds,
   planPiTurnEndContextEdits,
   preparePiProviderRequest,
+  retirePiPdfIds,
   type PiNativeMediaBudget,
 } from './pi-attachments.ts';
 
@@ -70,10 +73,15 @@ export async function createBundledPiSession(options: {
     16_384,
     Math.min(contextWindow - targetThreshold, Math.floor(contextWindow * 0.35)),
   );
-  const retiredPdfIds = new Set<string>();
+  const retiredPdfIds = piRetiredPdfIds(manager);
+  const minMaxTokens = Math.min(maxTokens, RUNTIME_BUDGETS.pi.minMaxTokensFloor);
   const settingsManager = sdk.SettingsManager.inMemory({
     retry: { enabled: false, provider: { maxRetries: 0 } },
-    compaction: { enabled: true, reserveTokens },
+    compaction: {
+      enabled: true,
+      reserveTokens,
+      keepRecentTokens: RUNTIME_BUDGETS.pi.compactionKeepRecentTokens,
+    },
     cacheWarming: 'off',
     enableAnalytics: false,
     enableSkillCommands: false,
@@ -140,11 +148,13 @@ export async function createBundledPiSession(options: {
       pi.on('before_provider_request', event => preparePiProviderRequest(event.payload, manager, {
         retiredPdfIds,
         resumed: Boolean(options.resumed),
+        minMaxTokens,
+        maxTokensLimit: maxTokens,
       }));
       pi.on('session_before_compact', event => {
         if (!options.allowCompaction(event)) return { cancel: true };
-        if (event.reason === 'overflow') {
-          for (const id of piAnsweredPdfPromptIds(manager)) retiredPdfIds.add(id);
+        if (event.reason === 'overflow' || event.reason === 'threshold') {
+          retirePiPdfIds(manager, piAnsweredPdfPromptIds(manager), retiredPdfIds);
         }
         return undefined;
       });

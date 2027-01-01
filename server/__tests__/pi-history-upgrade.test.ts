@@ -546,3 +546,45 @@ test('Pi conversation resume reports clean 404 on missing chats and hands off ow
   assert.equal(handedOff.info.id, id);
   handedOff.close();
 });
+
+test('upgrade sanitizes non-Anthropic legacy tool call IDs consistently across toolCall and toolResult', async (t) => {
+  assert.equal(process.env.STASHBASE_ISOLATED_AGENTS, '1');
+  const fixture = fs.mkdtempSync(path.join(process.env.HOME!, 'legacy-tool-ids-'));
+  const previousRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  process.env.STASHBASE_LOCAL_DATA_ROOT = fixture;
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousRoot;
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+  const folder = path.join(fixture, 'project');
+  fs.mkdirSync(folder);
+  const source = path.join(fixture, 'opencode', 'data', 'opencode', 'opencode.db');
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  const store = new DatabaseSync(source);
+  const id = 'ses_fixture_tool_ids';
+  const badCallId = `call.with:slashes/and|pipes/${'x'.repeat(80)}`;
+  try {
+    store.exec(`CREATE TABLE session (id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, summary_diffs TEXT);
+      CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+      CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, data TEXT);`);
+    store.prepare('INSERT INTO session VALUES (?, ?, ?, 1, 2, NULL)').run(id, folder, 'Bad IDs');
+    store.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run('m1', id, 1, JSON.stringify({ role: 'user' }));
+    store.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run('p1', 'm1', id, JSON.stringify({ type: 'text', text: 'Run tool' }));
+    store.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run('m2', id, 2, JSON.stringify({ role: 'assistant' }));
+    store.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run('p2', 'm2', id, JSON.stringify({
+      type: 'tool', tool: 'read', callID: badCallId, state: { status: 'completed', input: { path: 'a.md' }, output: 'ok' },
+    }));
+  } finally { store.close(); }
+
+  await importOpenCodeHistory();
+  const lines = fs.readFileSync(path.join(piSessionPath(id), 'session.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line) as { type?: string; message?: { role?: string; toolCallId?: string; content?: Array<{ type?: string; id?: string }> } });
+  const assistantCallId = lines.find(e => e.type === 'message' && e.message?.role === 'assistant')
+    ?.message?.content?.find(part => part.type === 'toolCall')?.id;
+  const resultCallId = lines.find(e => e.type === 'message' && e.message?.role === 'toolResult')
+    ?.message?.toolCallId;
+  assert.ok(assistantCallId, 'expected imported toolCall id');
+  assert.equal(assistantCallId, resultCallId, 'toolCall id and toolResult toolCallId must stay paired');
+  assert.match(assistantCallId, /^[a-zA-Z0-9_-]{1,64}$/, 'sanitized toolCall id must satisfy Anthropic regex');
+});

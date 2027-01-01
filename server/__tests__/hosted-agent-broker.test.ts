@@ -1199,3 +1199,81 @@ test('broker ignores trailing ERR_STREAM_PREMATURE_CLOSE when client closes righ
     'completed stream must not emit application_error on trailing premature close',
   );
 });
+
+test('broker retries short-delay HTTP 429 rate limits, normalizes non-413 agent_context_too_large to 413, and does not misclassify Pi synthetic tool-result media as unread user attachments', async (t) => {
+  let calls = 0;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async () => {
+      calls++;
+      if (calls === 1) {
+        return Response.json(
+          { error: { code: 'agent_rate_limited', message: 'Slow down' } },
+          { status: 429, headers: { 'retry-after': '0' } },
+        );
+      }
+      if (calls === 2) {
+        return new Response('data: {"choices":[{"delta":{"content":"recovered-429"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      if (calls === 3) {
+        return Response.json(
+          { error: { code: 'agent_context_too_large', message: 'Prompt exceeds context limit.' } },
+          { status: 400 },
+        );
+      }
+      return Response.json(
+        { error: { code: 'agent_context_too_large', message: 'Too large.' } },
+        { status: 413 },
+      );
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('pi-broker-hardening')!;
+  broker.beginTurn('pi-broker-hardening', '00000000-0000-4000-8000-000000000041');
+
+  // 1. Short-delay 429 retries automatically and succeeds.
+  const r1 = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: true }),
+  });
+  assert.equal(r1.status, 200);
+  assert.match(await r1.text(), /recovered-429/);
+
+  // 2. Non-413 `agent_context_too_large` normalizes to 413 so Pi triggers overflow compaction.
+  broker.beginTurn('pi-broker-hardening', '00000000-0000-4000-8000-000000000042');
+  const r2 = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'huge text' }], stream: true }),
+  });
+  assert.equal(r2.status, 413);
+
+  // 3. Pi synthetic tool-result image user message hitting 413 stays 413 (not terminal 422 attachment refusal).
+  broker.beginTurn('pi-broker-hardening', '00000000-0000-4000-8000-000000000043');
+  const r3 = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'user', content: 'Read project PDF' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'toolu_1', type: 'function', function: { name: 'read', arguments: '{"path":"a.pdf"}' } }] },
+        { role: 'tool', tool_call_id: 'toolu_1', content: 'Read PDF file: a.pdf' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Attached image(s) from tool result:' },
+            { type: 'image_url', image_url: { url: 'data:application/pdf;base64,JVBERi0xLjQ=' } },
+          ],
+        },
+      ],
+      stream: true,
+    }),
+  });
+  assert.equal(r3.status, 413, 'disk-backed tool-result media must stay 413 so Pi can compact and recover');
+});

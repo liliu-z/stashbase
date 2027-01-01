@@ -182,8 +182,11 @@ function assertStrictHostedWireRequest(
       assert.ok(hasNonEmptyContent(msg.content), `${pos} user message must have non-empty content`);
       if (Array.isArray(msg.content)) {
         for (const part of msg.content) {
-          const block = part as { type?: string; file?: unknown; image_url?: { url?: string } };
+          const block = part as { type?: string; text?: unknown; file?: unknown; image_url?: { url?: string } };
           assert.notEqual(block.type, 'file', `${pos} broker must adapt PDF file parts to image_url`);
+          if (block.type === 'text') {
+            assert.ok(typeof block.text === 'string' && block.text.length > 0, `${pos} text content blocks must be non-empty for Anthropic`);
+          }
           if (block.type === 'image_url') {
             const url = block.image_url?.url ?? '';
             assert.match(url, /^data:(?:image\/(?:png|jpeg|gif|webp)|application\/pdf);base64,[A-Za-z0-9+/]+=*$/i, `${pos} invalid media data URL`);
@@ -861,4 +864,139 @@ test('Pi enforces clean 64 KiB line-window truncation on huge multilingual reads
   assert.equal((await panel.wait('turn-end', postOffset)).isError, false);
   const postReq = harness.requests.at(-1)!;
   assert.ok((postReq.max_tokens ?? 0) >= 8_000, `expected healthy max_tokens after 128k compaction, got ${postReq.max_tokens}`);
+});
+
+test('Pi preserves active-turn signatures across tool-image reads, omits empty text on PDF-only prompts, persists retired PDFs across restart, and breaks doom loops', { timeout: 60_000 }, async (t) => {
+  const project = fs.mkdtempSync(path.join(process.env.HOME!, 'pi-haiku-hardening-'));
+  await registerProjectFolderAsync(project);
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+
+  const samplePng = path.join(project, 'icon.png');
+  fs.copyFileSync('build/icons/16x16.png', samplePng);
+  const sampleMd = path.join(project, 'note.md');
+  fs.writeFileSync(sampleMd, 'Short note.\n');
+
+  const uploadApp = express();
+  attachUploads(uploadApp);
+  const uploader = uploadApp.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => uploader.once('listening', resolve));
+  const addr = uploader.address();
+  assert.ok(addr && typeof addr === 'object');
+  const batches = new Set<string>();
+  t.after(async () => {
+    uploader.closeAllConnections();
+    await new Promise<void>(resolve => uploader.close(() => resolve()));
+    for (const dir of batches) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const upload = async (name: string, bytes: Uint8Array) => {
+    const form = new FormData();
+    form.set('folder', project);
+    form.set('files', new Blob([new Uint8Array(bytes)]), name);
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/agent/attach`, { method: 'POST', body: form });
+    assert.equal(res.status, 200);
+    const { files } = await res.json() as { files: { path: string }[] };
+    batches.add(path.dirname(files[0]!.path));
+    return files[0]!.path;
+  };
+
+  const profile: HostedAgentProfile = {
+    id: 'claude-haiku-5-5',
+    version: 1,
+    displayName: 'Claude Haiku 5.5',
+    contextTokenLimit: 1_000_000,
+    outputTokenLimit: 32_000,
+    isDefault: true,
+  };
+
+  let nextHandler: (req: WireRequest) => Response = () => sse([{ content: 'ok' }], 'stop');
+  const harness = createLongContextHarness(t, {
+    profile,
+    handler: (req) => nextHandler(req),
+  });
+
+  const panel = await harness.openPanel(project, 'haiku-hardening-1');
+  const { id } = await panel.wait('session-id');
+
+  // 1. PDF-only prompt (empty text) must NOT emit an empty `{ type: 'text', text: '' }` block.
+  const pdfPath = await upload('only.pdf', attachmentPdf());
+  const t1Offset = panel.events.length;
+  nextHandler = () => sse([{ content: 'Summarized PDF.' }], 'stop', { prompt_tokens: 15_000, completion_tokens: 120 });
+  panel.command({ t: 'prompt', text: '', attachments: [pdfPath] });
+  assert.equal((await panel.wait('turn-end', t1Offset)).isError, false);
+  const pdfOnlyReq = harness.requests.at(-1)!;
+  assert.match(JSON.stringify(pdfOnlyReq.messages!.at(-1)), /data:application\/pdf;base64,/);
+
+  // 2. Overflow compaction retires answered PDF and persists that retirement across session restart.
+  for (let i = 0; i < 3; i++) {
+    const off = panel.events.length;
+    nextHandler = () => sse([{ content: `Draft ${i}` }], 'stop', { prompt_tokens: 40_000 + i * 20_000, completion_tokens: 100 });
+    panel.command({ t: 'prompt', text: `Turn ${i}: ${'Paragraph content for compaction history. '.repeat(900)}` });
+    assert.equal((await panel.wait('turn-end', off)).isError, false);
+  }
+  const compactOff = panel.events.length;
+  let compactCalls = 0;
+  nextHandler = () => {
+    compactCalls++;
+    if (compactCalls === 1) {
+      return Response.json({ error: { code: 'agent_context_too_large', message: 'Context too large' } }, { status: 400 });
+    }
+    if (compactCalls === 2) {
+      return sse([{ content: 'Compacted summary covering only.pdf.' }], 'stop', { prompt_tokens: 20_000, completion_tokens: 150 });
+    }
+    return sse([{ content: 'Recovered after non-413 overflow.' }], 'stop', { prompt_tokens: 12_000, completion_tokens: 120 });
+  };
+  panel.command({ t: 'prompt', text: 'Continue without old PDF.' });
+  assert.equal((await panel.wait('turn-end', compactOff)).isError, false);
+
+  panel.close();
+  await stopPiRuntime();
+
+  // 3. After restart/resume:
+  //    (a) retired PDF must stay retired (not resurrected from disk!)
+  //    (b) reading a project PNG mid-turn emits a synthetic tool-image `user` message,
+  //        yet must NOT strip the active turn's own valid thinking signature!
+  const resumed = await harness.openPanel(project, 'haiku-hardening-2', id);
+  const imgOff = resumed.events.length;
+  let imgStep = 0;
+  nextHandler = () => {
+    imgStep++;
+    if (imgStep === 1) {
+      return sse([
+        ...signedThinkingDelta('Inspecting icon.png now.', 'sig_active_img_read'),
+        { tool_calls: [{ index: 0, id: 'toolu_png', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'icon.png' }) } }] },
+      ], 'tool_calls', { prompt_tokens: 14_000, completion_tokens: 100 });
+    }
+    return sse([
+      ...signedThinkingDelta('Saw the 16x16 icon.', 'sig_active_img_done'),
+      { content: 'Inspected icon.png.' },
+    ], 'stop', { prompt_tokens: 16_000, completion_tokens: 100 });
+  };
+  resumed.command({ t: 'prompt', text: 'Inspect icon.png.' });
+  assert.equal((await resumed.wait('turn-end', imgOff)).isError, false);
+
+  const afterImgReq = harness.requests.at(-1)!;
+  assert.doesNotMatch(JSON.stringify(afterImgReq), /data:application\/pdf;base64,/, 'retired PDF must stay retired after session restart');
+  const activeTurnSigs = afterImgReq.messages!
+    .filter(m => m.role === 'assistant')
+    .flatMap(m => m.reasoning_details ?? [])
+    .map(d => d.signature);
+  assert.deepEqual(activeTurnSigs, ['sig_active_img_read'], 'synthetic tool-image user message must not strip active-turn thinking signature');
+
+  // 4. Doom-loop breaker stops 5 identical consecutive tool calls cleanly.
+  const loopOff = resumed.events.length;
+  let loopStep = 0;
+  nextHandler = () => {
+    loopStep++;
+    if (loopStep <= 5) {
+      return sse([
+        { tool_calls: [{ index: 0, id: `toolu_loop_${loopStep}`, type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'note.md' }) } }] },
+      ], 'tool_calls', { prompt_tokens: 17_000, completion_tokens: 50 });
+    }
+    return sse([{ content: 'Stopped repeating.' }], 'stop', { prompt_tokens: 18_000, completion_tokens: 50 });
+  };
+  resumed.command({ t: 'prompt', text: 'Read note.md.' });
+  assert.equal((await resumed.wait('turn-end', loopOff)).isError, false);
+  const fifthResult = resumed.events.slice(loopOff).find(e => e.t === 'tool-result' && e.id === 'toolu_loop_5');
+  assert.ok(fifthResult && fifthResult.t === 'tool-result' && fifthResult.isError);
+  assert.match(fifthResult.content, /Stopped repeated identical read tool call/);
 });

@@ -13,7 +13,7 @@ import { createProjectMcpServer } from '../mcp/project-server.ts';
 import { createProjectOperations } from './project-operations/index.ts';
 import { currentAgentProjectFolder, withAgentProjectScope } from './project-request-scope.ts';
 import { attributedAgentSession } from './agent-session-registry.ts';
-import { MAX_AGENT_ATTACHMENT_BYTES } from './agent-attachments.ts';
+import { MAX_AGENT_IMAGE_BYTES, MAX_AGENT_IMAGE_DIMENSION_PX } from './agent-attachments.ts';
 import { registeredRootForAbs, runWithWindowId } from './folder.ts';
 import { analyzeHtml } from './html.ts';
 import { isDerivedNoteName } from './format.ts';
@@ -23,12 +23,13 @@ import { isPathWithinWorkspace, isProtectedProjectWriteTarget } from './agent-fi
 import { filesystemPath } from './filesystem-path.ts';
 import { type PiNativeMediaBudget, readPiPdf } from './pi-attachments.ts';
 import { hasReadyPreparedTextForNativeRead } from './project-file-reader.ts';
-import { rasterImageType } from './raster-image.ts';
+import { isAnimatedPng, rasterImageDimensions, rasterImageType } from './raster-image.ts';
 
 const exec = promisify(execFile);
 const TEXT_LIMIT = 64 * 1024;
 const FETCH_LIMIT = 5 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8 * 1024;
+const IMAGE_HEADER_BYTES = 64 * 1024;
 const EXTRACTABLE_BINARY_FORMAT_IDS = new Set(['docx', 'spreadsheet', 'pptx', 'audio-video']);
 const CHILD_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TMP', 'TEMP', 'TMPDIR',
   'LANG', 'LANGUAGE', 'TZ', 'TERM', 'COLORTERM', 'SHELL', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']);
@@ -286,8 +287,20 @@ export async function assertPiNativeReadable(resolvedPath: string, signal?: Abor
     const sample = head.subarray(0, bytesRead);
     const image = rasterImageType(sample);
     if (image && image !== 'image/avif') {
-      if (stat.size > MAX_AGENT_ATTACHMENT_BYTES) {
-        throw new Error('The image is larger than the Agent’s 8 MiB attachment limit. Resize or export a smaller image before reading it.');
+      if (image === 'image/png' && isAnimatedPng(sample)) {
+        throw new Error(`Cannot read animated PNG "${path.basename(resolvedPath)}" directly. Export a static PNG or JPEG before reading it.`);
+      }
+      if (stat.size > MAX_AGENT_IMAGE_BYTES) {
+        throw new Error('The image is larger than the Agent’s 5 MiB image limit. Resize or export a smaller image before reading it.');
+      }
+      let dims = rasterImageDimensions(sample);
+      if (!dims && image === 'image/jpeg' && stat.size > bytesRead) {
+        const headerBuf = Buffer.alloc(Math.min(stat.size, IMAGE_HEADER_BYTES));
+        const { bytesRead: headerRead } = await handle.read(headerBuf, 0, headerBuf.length, 0);
+        dims = rasterImageDimensions(headerBuf.subarray(0, headerRead));
+      }
+      if (dims && (dims.width > MAX_AGENT_IMAGE_DIMENSION_PX || dims.height > MAX_AGENT_IMAGE_DIMENSION_PX)) {
+        throw new Error(`The image "${path.basename(resolvedPath)}" (${dims.width}×${dims.height} px) exceeds the Agent’s ${MAX_AGENT_IMAGE_DIMENSION_PX} px dimension limit. Resize or crop it before reading.`);
       }
       return { imageBytes: stat.size };
     }
@@ -503,9 +516,48 @@ async function fetchPiPage(input: { url: string; format?: string; timeout?: numb
   return output.length > TEXT_LIMIT ? `${output.slice(0, TEXT_LIMIT)}\n[output truncated]` : output;
 }
 
+function canonicalizeForFingerprint(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeForFingerprint);
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalizeForFingerprint((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function stableToolFingerprint(name: string, input: Record<string, unknown>): string {
+  try {
+    return `${name}:${JSON.stringify(canonicalizeForFingerprint(input))}`;
+  } catch {
+    return name;
+  }
+}
+
 export function piPermissionExtension(review: (name: string, id: string, input: Record<string, unknown>) => Promise<boolean>): ExtensionFactory {
   return pi => {
+    let lastFingerprint = '';
+    let repeatCount = 0;
+    pi.on('agent_start', () => {
+      lastFingerprint = '';
+      repeatCount = 0;
+    });
     pi.on('tool_call', async (event, ctx) => {
+      const fingerprint = stableToolFingerprint(event.toolName, event.input);
+      if (fingerprint === lastFingerprint) {
+        repeatCount++;
+        if (repeatCount >= RUNTIME_BUDGETS.pi.doomLoopRepeatThreshold) {
+          return {
+            block: true,
+            reason: `Stopped repeated identical ${event.toolName} tool call after ${repeatCount} attempts. Re-read the previous tool output and try a different approach or ask the user.`,
+          };
+        }
+      } else {
+        lastFingerprint = fingerprint;
+        repeatCount = 1;
+      }
       try {
         ctx.signal?.throwIfAborted();
         const allowed = await review(event.toolName, event.toolCallId, event.input);

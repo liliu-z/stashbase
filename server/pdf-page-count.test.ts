@@ -315,10 +315,40 @@ test('Pi tool guardrails truncate oversized read_file output, bound shell timeou
   try {
     const hugePng = path.join(root, 'huge.png');
     fs.writeFileSync(hugePng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    fs.truncateSync(hugePng, 8 * 1024 * 1024 + 1);
+    fs.truncateSync(hugePng, 5 * 1024 * 1024 + 1);
     await assert.rejects(
       assertPiNativeReadable(await fs.promises.realpath(hugePng), AbortSignal.timeout(5000)),
-      /image is larger than the Agent[’']s 8 MiB attachment limit/i,
+      /image is larger than the Agent[’']s 5 MiB image limit/i,
+    );
+
+    // Oversized PNG dimensions (> 8000 px) rejected before reaching Claude API.
+    const widePng = path.join(root, 'wide.png');
+    const ihdr = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(ihdr, 0);
+    ihdr.writeUInt32BE(13, 8);
+    ihdr.write('IHDR', 12, 'ascii');
+    ihdr.writeUInt32BE(9000, 16);
+    ihdr.writeUInt32BE(100, 20);
+    fs.writeFileSync(widePng, ihdr);
+    await assert.rejects(
+      assertPiNativeReadable(await fs.promises.realpath(widePng), AbortSignal.timeout(5000)),
+      /exceeds the Agent[’']s 8000 px dimension limit/i,
+    );
+
+    // Animated PNG (acTL chunk before IDAT) rejected instead of falling through to UTF-8 text read.
+    const apng = path.join(root, 'anim.png');
+    const apngBuf = Buffer.alloc(8 + 25 + 20);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(apngBuf, 0);
+    apngBuf.writeUInt32BE(13, 8);
+    apngBuf.write('IHDR', 12, 'ascii');
+    apngBuf.writeUInt32BE(16, 16);
+    apngBuf.writeUInt32BE(16, 20);
+    apngBuf.writeUInt32BE(8, 33);
+    apngBuf.write('acTL', 37, 'ascii');
+    fs.writeFileSync(apng, apngBuf);
+    await assert.rejects(
+      assertPiNativeReadable(await fs.promises.realpath(apng), AbortSignal.timeout(5000)),
+      /animated PNG/i,
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

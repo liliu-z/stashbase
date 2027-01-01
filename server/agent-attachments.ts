@@ -8,10 +8,12 @@ import { extractDocxInWorker } from './docx.ts';
 import { detectViewerFormat } from './format.ts';
 import { pptxAgentText, pptxFilePreviewFromBuffer } from './pptx-preview.ts';
 import { countPdfPages } from './pdf-page-count.ts';
-import { rasterImageType } from './raster-image.ts';
+import { isAnimatedPng, rasterImageDimensions, rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
 export const MAX_AGENT_ATTACHMENT_BYTES = RUNTIME_BUDGETS.indexing.maxAgentAttachmentBytes;
+export const MAX_AGENT_IMAGE_BYTES = RUNTIME_BUDGETS.indexing.maxAgentImageBytes;
+export const MAX_AGENT_IMAGE_DIMENSION_PX = RUNTIME_BUDGETS.indexing.maxAgentImageDimensionPx;
 export const MAX_AGENT_PDF_PAGES = RUNTIME_BUDGETS.indexing.maxAgentPdfPages;
 const MAX_TEXT_CHARACTERS = 200_000;
 
@@ -47,6 +49,18 @@ export async function prepareAgentAttachments(
     if (!bytes.length) throw new Error(`${filename} is empty. Choose a file with content.`);
     let mime = mediaType(bytes);
     let content = bytes;
+    if (mime?.startsWith('image/')) {
+      if (mime === 'image/png' && isAnimatedPng(bytes)) {
+        throw new Error(`${filename} is an animated PNG, which the StashBase Agent cannot inspect directly. Export a static PNG or JPEG and attach it again.`);
+      }
+      if (bytes.length > MAX_AGENT_IMAGE_BYTES) {
+        throw new Error(`${filename} exceeds the StashBase Agent’s 5 MiB image limit. Resize or compress the image before attaching it.`);
+      }
+      const dims = rasterImageDimensions(bytes);
+      if (dims && (dims.width > MAX_AGENT_IMAGE_DIMENSION_PX || dims.height > MAX_AGENT_IMAGE_DIMENSION_PX)) {
+        throw new Error(`${filename} (${dims.width}×${dims.height} px) exceeds the StashBase Agent’s ${MAX_AGENT_IMAGE_DIMENSION_PX} px image dimension limit. Resize or crop the image before attaching it.`);
+      }
+    }
     if (mime === 'application/pdf') {
       const pages = countPdfPages(bytes);
       if (pages !== null) {

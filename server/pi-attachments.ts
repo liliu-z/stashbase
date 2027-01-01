@@ -10,7 +10,9 @@ import { filesystemPath } from './filesystem-path.ts';
 import { countPdfPages } from './pdf-page-count.ts';
 
 const PI_PROMPT_ENTRY = 'stashbase-prompt';
+const PI_RETIRED_PDF_ENTRY = 'stashbase-retired-pdfs';
 const MARKER = /\n\n\[StashBase attachment reference ([\da-f-]{36})\]$/u;
+const SYNTHETIC_TOOL_IMAGE_TEXT = 'Attached image(s) from tool result:';
 
 interface PiPromptDetails {
   id: string;
@@ -49,6 +51,37 @@ export function piPromptDetails(manager: SessionManager): Map<string, PiPromptDe
 
 export function piPromptAttachmentId(text: string): string | undefined {
   return text.match(MARKER)?.[1];
+}
+
+/** Load previously retired user-attached PDF prompt IDs persisted on the active branch. */
+export function piRetiredPdfIds(manager: SessionManager): Set<string> {
+  const retired = new Set<string>();
+  for (const entry of manager.getBranch()) {
+    if (entry.type !== 'custom' || entry.customType !== PI_RETIRED_PDF_ENTRY) continue;
+    const data = entry.data as { ids?: unknown } | undefined;
+    if (!Array.isArray(data?.ids)) continue;
+    for (const id of data.ids) {
+      if (typeof id === 'string' && id) retired.add(id);
+    }
+  }
+  return retired;
+}
+
+/** Persist newly retired PDF prompt IDs so resumed chats never resurrect them. */
+export function retirePiPdfIds(
+  manager: SessionManager,
+  ids: Iterable<string>,
+  retired: Set<string>,
+): void {
+  const added: string[] = [];
+  for (const id of ids) {
+    if (!id || retired.has(id)) continue;
+    retired.add(id);
+    added.push(id);
+  }
+  if (added.length > 0) {
+    manager.appendCustomEntry(PI_RETIRED_PDF_ENTRY, { ids: added });
+  }
 }
 
 /** Tracks cumulative raw media (PDFs & images) currently alive in Pi's active
@@ -304,7 +337,9 @@ export function planPiTurnEndContextEdits(
     return drafts;
   }
 
-  if (options.message.stopReason !== 'stop' && options.message.stopReason !== 'toolUse') return [];
+  // Never mutate prefix mid-tool-loop (`toolUse`): keeping active tool loops
+  // strictly append-only preserves Claude prompt caches and thinking prefix bindings.
+  if (options.message.stopReason !== 'stop') return [];
   const currentTokens = usageContextTokens(options.message);
   const triggerTokens = Math.min(
     RUNTIME_BUDGETS.pi.contextPruneTriggerTokens,
@@ -336,17 +371,7 @@ export function planPiTurnEndContextEdits(
     });
   }
 
-  // 2. Prune older oversized text toolResults while protecting recent tool context.
-  //    Wait until turn boundaries (`stop`) at the normal watermark so active
-  //    tool loops stay append-only (preserving prompt caches and thinking
-  //    prefix bindings); prune mid-loop (`toolUse`) only under high pressure.
-  const midTurnTextTrigger = Math.min(
-    RUNTIME_BUDGETS.pi.contextPruneMidTurnTriggerTokens,
-    Math.floor(options.contextWindow * 0.78),
-  );
-  if (options.message.stopReason === 'toolUse' && currentTokens < midTurnTextTrigger) {
-    return drafts;
-  }
+  // 2. Prune older oversized text toolResults at turn boundaries while protecting recent tool context.
   const protectChars = RUNTIME_BUDGETS.pi.contextPruneProtectTokens * 4;
   const minPruneChars = RUNTIME_BUDGETS.pi.contextPruneMinToolChars;
   let recentToolChars = 0;
@@ -410,14 +435,23 @@ function withPiPdfParts(
       const cleaned = block.text.replace(MARKER, '');
       if (retiredPdfIds?.has(id)) {
         const names = attachment.pdfs.map(pdf => pdf.filename).join(', ');
-        const note = names ? `\n\n[Earlier attached PDF omitted after context limit: ${names}.]` : '';
-        return [{ ...block, text: `${cleaned}${note}` }];
+        const note = names
+          ? `[Earlier attached PDF omitted after context limit: ${names}.]`
+          : '[Earlier attached PDF omitted after context limit.]';
+        const text = cleaned.trim().length > 0 ? `${cleaned}\n\n${note}` : note;
+        return [{ ...block, text }];
+      }
+      const pdfParts = attachment.pdfs.map(({ filename, data }) => ({
+        type: 'file', file: { filename, file_data: `data:application/pdf;base64,${data}` },
+      }));
+      // Avoid emitting empty `{ type: 'text', text: '' }` blocks on PDF-only prompts,
+      // which Anthropic Messages API rejects with HTTP 400.
+      if (cleaned.trim().length === 0 && pdfParts.length > 0) {
+        return pdfParts;
       }
       return [
         { ...block, text: cleaned },
-        ...attachment.pdfs.map(({ filename, data }) => ({
-          type: 'file', file: { filename, file_data: `data:application/pdf;base64,${data}` },
-        })),
+        ...pdfParts,
       ];
     });
     message.content = replaced;
@@ -425,9 +459,29 @@ function withPiPdfParts(
   return request;
 }
 
-/** Count how many assistant messages in the current projection were generated
- *  before the latest compaction entry, and whether any earlier context edit
- *  mutated the active branch prefix. */
+function isSyntheticToolImageUserMessage(
+  messages: ReadonlyArray<{ role?: string; content?: unknown }>,
+  index: number,
+): boolean {
+  const message = messages[index];
+  if (message?.role !== 'user' || index <= 0 || messages[index - 1]?.role !== 'tool') return false;
+  if (!Array.isArray(message.content) || message.content.length < 2) return false;
+  const first = message.content[0] as { type?: unknown; text?: unknown } | undefined;
+  return first?.type === 'text' && first.text === SYNTHETIC_TOOL_IMAGE_TEXT;
+}
+
+/** Whether a projected assistant message actually survives `pi-ai`'s
+ *  `transformMessages` + `convertMessages` into the outgoing wire array. */
+function assistantSurvivesWireSerialization(message: AssistantMessage): boolean {
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') return false;
+  return message.content.some(part =>
+    (part.type === 'text' && part.text.trim().length > 0) || part.type === 'toolCall',
+  );
+}
+
+/** Count how many wire-visible assistant messages in the current projection were
+ *  generated before the latest compaction entry, and whether any earlier context
+ *  edit mutated the active branch prefix. */
 function piPrefixMutationState(manager: SessionManager): {
   hasPrefixMutation: boolean;
   preCompactionAssistantCount: number;
@@ -450,7 +504,9 @@ function piPrefixMutationState(manager: SessionManager): {
       const idx = branchIndexById.get(entry.sourceEntry.id);
       if (idx === undefined || idx >= latestCompactionIdx) continue;
       for (const message of entry.messages) {
-        if (message.role === 'assistant') preCompactionAssistantCount++;
+        if (message.role === 'assistant' && assistantSurvivesWireSerialization(message)) {
+          preCompactionAssistantCount++;
+        }
       }
     }
   }
@@ -460,18 +516,38 @@ function piPrefixMutationState(manager: SessionManager): {
   };
 }
 
-/** Strip replayed thinking signatures (`reasoning_details` / `reasoning_opaque`)
- *  that are guaranteed stale after a conversation prefix mutation (compaction,
- *  `context_edit`, retired PDFs, or session resume). Always keeps active-turn
- *  thinking blocks intact unless they predate a compaction checkpoint. */
+function stripAssistantReasoningFields(message: Record<string, unknown>): void {
+  delete message.reasoning_details;
+  delete message.reasoning_opaque;
+  delete message.reasoning_content;
+  delete message.reasoning;
+  delete message.reasoning_text;
+}
+
+/** Strip replayed thinking signatures/fields that are guaranteed stale after a
+ *  conversation prefix mutation (compaction, `context_edit`, retired PDFs, or
+ *  session resume), and enforce a safe `max_tokens` floor so context clamping
+ *  never collapses below Claude thinking headroom. */
 export function preparePiProviderRequest(
   payload: unknown,
   manager: SessionManager,
-  options?: { retiredPdfIds?: ReadonlySet<string>; resumed?: boolean },
+  options?: {
+    retiredPdfIds?: ReadonlySet<string>;
+    resumed?: boolean;
+    minMaxTokens?: number;
+    maxTokensLimit?: number;
+  },
 ): unknown {
   const updated = withPiPdfParts(payload, manager, options?.retiredPdfIds) ?? payload;
   if (!updated || typeof updated !== 'object') return updated;
-  const request = updated as { messages?: Array<{ role?: string; reasoning_details?: unknown; reasoning_opaque?: unknown }> };
+  const request = updated as {
+    max_tokens?: unknown;
+    messages?: Array<{ role?: string; content?: unknown; [key: string]: unknown }>;
+  };
+  if (typeof request.max_tokens === 'number' && options?.minMaxTokens && request.max_tokens < options.minMaxTokens) {
+    const cap = options.maxTokensLimit ?? options.minMaxTokens;
+    request.max_tokens = Math.min(cap, options.minMaxTokens);
+  }
   if (!Array.isArray(request.messages) || request.messages.length === 0) return updated;
 
   const { hasPrefixMutation, preCompactionAssistantCount } = piPrefixMutationState(manager);
@@ -480,10 +556,12 @@ export function preparePiProviderRequest(
     || Boolean(options?.resumed);
   if (!stripPriorTurns && preCompactionAssistantCount === 0) return updated;
 
-  let lastUserIndex = -1;
+  // Skip Pi's synthetic tool-result image `user` messages so reading an image/PDF
+  // mid-turn never strips the active turn's own valid thinking signature.
+  let lastRealUserIndex = -1;
   for (let i = request.messages.length - 1; i >= 0; i--) {
-    if (request.messages[i]?.role === 'user') {
-      lastUserIndex = i;
+    if (request.messages[i]?.role === 'user' && !isSyntheticToolImageUserMessage(request.messages, i)) {
+      lastRealUserIndex = i;
       break;
     }
   }
@@ -494,9 +572,8 @@ export function preparePiProviderRequest(
     if (message?.role !== 'assistant') continue;
     const isPreCompaction = assistantSeen < preCompactionAssistantCount;
     assistantSeen++;
-    if (isPreCompaction || (stripPriorTurns && i < lastUserIndex)) {
-      delete message.reasoning_details;
-      delete message.reasoning_opaque;
+    if (isPreCompaction || (stripPriorTurns && i < lastRealUserIndex)) {
+      stripAssistantReasoningFields(message);
     }
   }
   return updated;

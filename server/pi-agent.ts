@@ -189,6 +189,7 @@ export class PiPanelSession extends AgentSessionBase {
   private turn?: PiTurn;
   private conversationResumable = false;
   private profile = DEFAULT_HOSTED_AGENT_PROFILE;
+  private rawContextLimit = 128_000;
   private contextWindow = 128_000;
   private outputTokenLimit = 16_000;
   private access: AgentAccessMode;
@@ -278,7 +279,8 @@ export class PiPanelSession extends AgentSessionBase {
     if (this.disposed) return;
     const profile = defaultHostedAgentProfile(profiles);
     this.profile = profile?.id ?? DEFAULT_HOSTED_AGENT_PROFILE;
-    this.contextWindow = Math.min(profile?.contextTokenLimit ?? 128_000, 200_000);
+    this.rawContextLimit = profile?.contextTokenLimit ?? 128_000;
+    this.contextWindow = Math.min(this.rawContextLimit, 200_000);
     this.outputTokenLimit = profile?.outputTokenLimit ?? 16_000;
     prepared();
     this.session = await createBundledPiSession({
@@ -287,13 +289,19 @@ export class PiPanelSession extends AgentSessionBase {
       instructions: () => this.sessionRuntimeInstructions(this.cwd, { resumed: Boolean(this.options.resume) }),
       tools: [...local, ...this.projectTools.tools],
       extensions: [piPermissionExtension(this.review.bind(this)), this.fileDiffExtension()],
-      allowCompaction: ({ reason }) => {
+      allowCompaction: ({ reason, preparation }) => {
         const turn = this.turn;
         if (!turn || !this.conversation || turn.cancel.signal.aborted) return false;
         // Unread user attachments can belong to an earlier prompt.
         // Fresh user attachments may not yet be present in the projection at preflight.
         if ((turn.hasNewMedia && !turn.sawReply) || piContextHasUnreadMedia(this.conversation.manager)) return false;
         if (turn.error && (reason !== 'overflow' || turn.partialFailure)) return false;
+        // Defer proactive split-turn compaction when the model still has real gateway headroom,
+        // so active tool loops stay append-only for prompt caching and thinking preservation.
+        const gatewaySafeInput = Math.max(0, this.rawContextLimit - this.outputTokenLimit - 8_192);
+        if (reason === 'threshold' && preparation.isSplitTurn && preparation.tokensBefore < gatewaySafeInput) {
+          return false;
+        }
         if (reason === 'overflow') {
           this.send({ t: 'notice', message: 'The model context limit was reached. The agent is trying to compact the conversation.' });
         } else if (reason === 'threshold') {

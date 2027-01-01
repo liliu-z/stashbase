@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import type { AssistantMessage, ImageContent, JsonObject, TextContent, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
@@ -81,7 +81,25 @@ function legacyAttachment(part: LegacyPart, limit = Number.POSITIVE_INFINITY): P
   return { path: reference, filename, mime: part.mime, bytes: Buffer.from(encoded, 'base64') };
 }
 
-function importMessage(manager: SessionManager, row: LegacyMessage, data: LegacyMessageData, parts: LegacyPart[], blocks: SessionBlock[]): void {
+const ANTHROPIC_TOOL_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** Normalize legacy tool call IDs so resumed OpenCode chats satisfy Anthropic's
+ *  strict `^[a-zA-Z0-9_-]{1,64}$` tool_use_id constraint. */
+function sanitizeImportedToolCallId(rawId: string, used: Map<string, string>): string {
+  const existing = used.get(rawId);
+  if (existing) return existing;
+  if (ANTHROPIC_TOOL_ID_RE.test(rawId)) {
+    used.set(rawId, rawId);
+    return rawId;
+  }
+  const hash = createHash('sha256').update(rawId).digest('hex').slice(0, 12);
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'tool';
+  const normalized = `${cleaned.slice(0, 64 - 1 - hash.length)}_${hash}`;
+  used.set(rawId, normalized);
+  return normalized;
+}
+
+function importMessage(manager: SessionManager, row: LegacyMessage, data: LegacyMessageData, parts: LegacyPart[], blocks: SessionBlock[], toolIdMap: Map<string, string>): void {
   const text = (type: string) => parts.flatMap(part =>
     part.type === type && !part.synthetic && typeof part.text === 'string' ? [part.text] : []).join('');
   const timestamp = row.time_created;
@@ -128,7 +146,8 @@ function importMessage(manager: SessionManager, row: LegacyMessage, data: Legacy
     blocks.push({ kind: 'tool', id: callID, name: piToolName(tool), input, status,
       ...(result === undefined ? {} : { result }) });
     if (status === 'cancelled') continue;
-    const call: ToolCall = { type: 'toolCall', id: callID, name: tool, arguments: input };
+    const safeCallId = sanitizeImportedToolCallId(callID, toolIdMap);
+    const call: ToolCall = { type: 'toolCall', id: safeCallId, name: tool, arguments: input };
     content.push(call);
     const resultContent: ToolResultMessage['content'] = [{ type: 'text', text: result ?? '' }];
     // Native OpenCode Read stores images and PDFs on the completed tool state.
@@ -147,7 +166,7 @@ function importMessage(manager: SessionManager, row: LegacyMessage, data: Legacy
       else resultContent.push({ type: 'text', text: `Saved attachment ${attachment.filename} has an unsupported media type.` });
     }
     toolMessages.push({
-      role: 'toolResult', toolCallId: callID, toolName: tool,
+      role: 'toolResult', toolCallId: safeCallId, toolName: tool,
       content: resultContent, isError: status === 'error', timestamp,
     });
   }
@@ -273,6 +292,7 @@ async function importDatabase(source: string, root: string, marker: string): Pro
         const manager = SessionManager.inMemory(chat.directory);
         const blocks: SessionBlock[] = [];
         const messageDiffs: Record<string, unknown>[] = [];
+        const toolIdMap = new Map<string, string>();
         for (const row of messages.iterate(chat.id) as Iterable<LegacyMessage>) {
           const data = typeof row.data === 'string' ? safeJsonParse<LegacyMessageData>(row.data) : undefined;
           if (!data || typeof data !== 'object') continue;
@@ -280,7 +300,7 @@ async function importDatabase(source: string, root: string, marker: string): Pro
             const parsed = typeof part.data === 'string' ? safeJsonParse<LegacyPart>(part.data) : undefined;
             return parsed && typeof parsed === 'object' ? [parsed] : [];
           });
-          importMessage(manager, row, data, content, blocks);
+          importMessage(manager, row, data, content, blocks, toolIdMap);
           if (data.role === 'user' && Array.isArray(data.summary?.diffs)) messageDiffs.push(...data.summary.diffs);
         }
         const sessionDiffs = typeof chat.summary_diffs === 'string'
