@@ -190,6 +190,7 @@ function sameUserContent(a: unknown, b: unknown): boolean {
  *  text, image, and PDF parts in chronological order. */
 function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
   let changed = false;
+  let earliestMutatedIndex = -1;
   const merged: ChatMessage[] = [];
   let lastUserContent: unknown;
   for (const message of messages) {
@@ -200,6 +201,7 @@ function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
       continue;
     }
     changed = true;
+    if (earliestMutatedIndex === -1) earliestMutatedIndex = merged.length - 1;
     if (sameUserContent(lastUserContent, message.content)) {
       continue;
     }
@@ -213,6 +215,24 @@ function coalesceConsecutiveUserMessages(messages: ChatMessage[]): boolean {
     lastUserContent = message.content;
   }
   if (changed) {
+    let lastUserIndex = -1;
+    for (let i = merged.length - 1; i >= 0; i--) {
+      if (merged[i]?.role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    // Coalescing mutates the conversation prefix ahead of subsequent prior-turn
+    // assistant replies, invalidating prefix-bound thinking signatures.
+    if (earliestMutatedIndex >= 0 && lastUserIndex > earliestMutatedIndex) {
+      for (let i = earliestMutatedIndex + 1; i < lastUserIndex; i++) {
+        const entry = merged[i];
+        if (entry?.role === 'assistant') {
+          delete entry.reasoning_details;
+          delete entry.reasoning_opaque;
+        }
+      }
+    }
     messages.length = 0;
     messages.push(...merged);
   }

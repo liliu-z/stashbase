@@ -720,6 +720,54 @@ test('hosted broker coalesces consecutive user messages and deduplicates repeate
   });
 });
 
+test('coalescing consecutive user turns strips invalidated prior-turn reasoning_details downstream', async (t) => {
+  const forwarded: unknown[] = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'token',
+    fetch: async (_url, init) => {
+      forwarded.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    },
+    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('coalesce-thinking-test')!;
+  broker.beginTurn('coalesce-thinking-test', '00000000-0000-4000-8000-000000000098');
+
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'Aborted turn' },
+        { role: 'user', content: 'Retried turn' },
+        {
+          role: 'assistant',
+          content: 'Answered after retry',
+          reasoning_details: [{ type: 'reasoning.text', format: 'stashbase-anthropic-v1', text: 'old', signature: 'sig_stale' }],
+        },
+        { role: 'user', content: 'Next question' },
+      ],
+      stream: true,
+    }),
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.deepEqual(forwarded[0], {
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'Aborted turn\n\nRetried turn' },
+      { role: 'assistant', content: 'Answered after retry' },
+      { role: 'user', content: 'Next question' },
+    ],
+    stream: true,
+  });
+});
+
 for (const [label, suffix, expected] of [
   ['unknown finish', 'data: {"choices":[{"delta":{},"finish_reason":"unknown"}]}\n\ndata: [DONE]\n\n', /"finish_reasons":\["unknown"\]/],
   ['stream error', 'data: {"error":{"code":"provider_overloaded","message":"Upstream overloaded token=fixture-secret"}}\n\n', /provider_overloaded/],

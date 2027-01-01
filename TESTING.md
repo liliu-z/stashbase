@@ -18,7 +18,9 @@ and release verification in StashBase.
 - Add focused unit tests for high-consequence invariants (data loss, source conflicts, project isolation, permissions, cancellation, duplicate execution) and extend existing acceptance scenarios rather than repeating the same assertion at every layer.
 
 For the bundled Agent upgrade, `pnpm test:pi:native` exercises the controlled
-Pi runtime, approval scope, history import and interruption/reconnect behavior.
+Pi runtime, approval scope, history import, interruption/reconnect behavior, and
+long-context pruning, threshold/overflow compaction, signed thinking replay, and
+strict hosted-gateway wire invariants (`pi-long-context-native-smoke.test.ts`).
 Set `STASHBASE_TEST_OPENCODE_BINARY` to the absolute path of an independently
 installed, pinned OpenCode 1.18.19 executable to also create a real legacy
 conversation store in a temporary home, migrate it and resume it through Pi.

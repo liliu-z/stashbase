@@ -10,7 +10,7 @@ import { isPathWithinWorkspace } from './agent-file-permissions.ts';
 import {
   piAnsweredPdfPromptIds,
   planPiTurnEndContextEdits,
-  withPiPdfParts,
+  preparePiProviderRequest,
   type PiNativeMediaBudget,
 } from './pi-attachments.ts';
 
@@ -46,6 +46,7 @@ export async function createBundledPiSession(options: {
   manager: SessionManager;
   broker: { apiKey: string; baseUrl: string };
   profile?: HostedAgentProfile;
+  resumed?: boolean;
   mediaBudget?: PiNativeMediaBudget;
   extensions: ExtensionFactory[];
   tools: ToolDefinition[];
@@ -58,10 +59,21 @@ export async function createBundledPiSession(options: {
   const { broker, profile, cwd, manager, mediaBudget } = options;
   const home = piPrivateHome();
   const modelId = profile?.id ?? DEFAULT_HOSTED_AGENT_PROFILE;
-  const contextWindow = Math.min(profile?.contextTokenLimit ?? 128_000, 200_000);
+  const rawContextLimit = profile?.contextTokenLimit ?? 128_000;
+  const contextWindow = Math.min(rawContextLimit, 200_000);
+  const maxTokens = profile?.outputTokenLimit ?? 16_000;
+  // Trigger proactive threshold compaction before input + maxOutputTokens hits
+  // the hosted gateway's 413 admission cliff, without shrinking 1M-context models early.
+  const gatewaySafeInput = Math.max(0, rawContextLimit - maxTokens - 8_192);
+  const targetThreshold = Math.min(contextWindow - 16_384, gatewaySafeInput);
+  const reserveTokens = Math.max(
+    16_384,
+    Math.min(contextWindow - targetThreshold, Math.floor(contextWindow * 0.35)),
+  );
   const retiredPdfIds = new Set<string>();
   const settingsManager = sdk.SettingsManager.inMemory({
     retry: { enabled: false, provider: { maxRetries: 0 } },
+    compaction: { enabled: true, reserveTokens },
     cacheWarming: 'off',
     enableAnalytics: false,
     enableSkillCommands: false,
@@ -75,7 +87,7 @@ export async function createBundledPiSession(options: {
     models: [{
       id: modelId, name: profile?.displayName ?? 'StashBase Agent',
       reasoning: true, input: ['text', 'image'],
-      contextWindow, maxTokens: profile?.outputTokenLimit ?? 16_000,
+      contextWindow, maxTokens,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false,
         supportsStrictMode: false, maxTokensField: 'max_tokens' },
@@ -125,7 +137,10 @@ export async function createBundledPiSession(options: {
           return { content: [{ type: 'text', text: `Skill directory: ${skill.baseDir}\n\n${body}` }], details: undefined };
         },
       });
-      pi.on('before_provider_request', event => withPiPdfParts(event.payload, manager, retiredPdfIds));
+      pi.on('before_provider_request', event => preparePiProviderRequest(event.payload, manager, {
+        retiredPdfIds,
+        resumed: Boolean(options.resumed),
+      }));
       pi.on('session_before_compact', event => {
         if (!options.allowCompaction(event)) return { cancel: true };
         if (event.reason === 'overflow') {

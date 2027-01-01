@@ -282,7 +282,8 @@ export class PiPanelSession extends AgentSessionBase {
     this.outputTokenLimit = profile?.outputTokenLimit ?? 16_000;
     prepared();
     this.session = await createBundledPiSession({
-      cwd: this.cwd, manager: this.conversation.manager, broker: channel, profile, mediaBudget,
+      cwd: this.cwd, manager: this.conversation.manager, broker: channel, profile,
+      resumed: Boolean(this.options.resume), mediaBudget,
       instructions: () => this.sessionRuntimeInstructions(this.cwd, { resumed: Boolean(this.options.resume) }),
       tools: [...local, ...this.projectTools.tools],
       extensions: [piPermissionExtension(this.review.bind(this)), this.fileDiffExtension()],

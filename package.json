@@ -136,7 +136,7 @@
     "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/cloud-upload/cloud-upload.test.ts server/file-sync/local-sync.test.ts server/file-sync/loop.test.ts server/file-sync/project-sync.test.ts server/publish/publish.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:pi:native",
     "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs",
     "verify:external-surfaces": "node --import tsx scripts/verify-external-surfaces.mjs",
-    "test:pi:native": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/pi-native-smoke.test.ts server/__tests__/pi-history-upgrade.test.ts server/__tests__/pi-auto-permission.test.ts"
+    "test:pi:native": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/__tests__/pi-native-smoke.test.ts server/__tests__/pi-long-context-native-smoke.test.ts server/__tests__/pi-history-upgrade.test.ts server/__tests__/pi-auto-permission.test.ts"
   },
   "build": {
     "appId": "com.stashbase.app",

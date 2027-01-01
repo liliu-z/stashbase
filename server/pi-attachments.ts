@@ -336,8 +336,17 @@ export function planPiTurnEndContextEdits(
     });
   }
 
-  // 2. Prune older oversized text toolResults while protecting recent tool context
-  //    (only when below the full-compaction line or when savings are substantial).
+  // 2. Prune older oversized text toolResults while protecting recent tool context.
+  //    Wait until turn boundaries (`stop`) at the normal watermark so active
+  //    tool loops stay append-only (preserving prompt caches and thinking
+  //    prefix bindings); prune mid-loop (`toolUse`) only under high pressure.
+  const midTurnTextTrigger = Math.min(
+    RUNTIME_BUDGETS.pi.contextPruneMidTurnTriggerTokens,
+    Math.floor(options.contextWindow * 0.78),
+  );
+  if (options.message.stopReason === 'toolUse' && currentTokens < midTurnTextTrigger) {
+    return drafts;
+  }
   const protectChars = RUNTIME_BUDGETS.pi.contextPruneProtectTokens * 4;
   const minPruneChars = RUNTIME_BUDGETS.pi.contextPruneMinToolChars;
   let recentToolChars = 0;
@@ -414,4 +423,81 @@ export function withPiPdfParts(
     message.content = replaced;
   }
   return request;
+}
+
+/** Count how many assistant messages in the current projection were generated
+ *  before the latest compaction entry, and whether any earlier context edit
+ *  mutated the active branch prefix. */
+function piPrefixMutationState(manager: SessionManager): {
+  hasPrefixMutation: boolean;
+  preCompactionAssistantCount: number;
+} {
+  const branch = manager.getBranch();
+  let latestCompactionIdx = -1;
+  for (let i = branch.length - 1; i >= 0; i--) {
+    if (branch[i]?.type === 'compaction') {
+      latestCompactionIdx = i;
+      break;
+    }
+  }
+  const projection = manager.buildSessionProjection();
+  const hasContextEdit = projection.entries.some(entry => entry.sourceEntry.type === 'context_edit');
+  let preCompactionAssistantCount = 0;
+  if (latestCompactionIdx >= 0) {
+    const branchIndexById = new Map<string, number>();
+    for (let i = 0; i < branch.length; i++) branchIndexById.set(branch[i]!.id, i);
+    for (const entry of projection.entries) {
+      const idx = branchIndexById.get(entry.sourceEntry.id);
+      if (idx === undefined || idx >= latestCompactionIdx) continue;
+      for (const message of entry.messages) {
+        if (message.role === 'assistant') preCompactionAssistantCount++;
+      }
+    }
+  }
+  return {
+    hasPrefixMutation: latestCompactionIdx >= 0 || hasContextEdit,
+    preCompactionAssistantCount,
+  };
+}
+
+/** Strip replayed thinking signatures (`reasoning_details` / `reasoning_opaque`)
+ *  that are guaranteed stale after a conversation prefix mutation (compaction,
+ *  `context_edit`, retired PDFs, or session resume). Always keeps active-turn
+ *  thinking blocks intact unless they predate a compaction checkpoint. */
+export function preparePiProviderRequest(
+  payload: unknown,
+  manager: SessionManager,
+  options?: { retiredPdfIds?: ReadonlySet<string>; resumed?: boolean },
+): unknown {
+  const updated = withPiPdfParts(payload, manager, options?.retiredPdfIds) ?? payload;
+  if (!updated || typeof updated !== 'object') return updated;
+  const request = updated as { messages?: Array<{ role?: string; reasoning_details?: unknown; reasoning_opaque?: unknown }> };
+  if (!Array.isArray(request.messages) || request.messages.length === 0) return updated;
+
+  const { hasPrefixMutation, preCompactionAssistantCount } = piPrefixMutationState(manager);
+  const stripPriorTurns = hasPrefixMutation
+    || Boolean(options?.retiredPdfIds?.size)
+    || Boolean(options?.resumed);
+  if (!stripPriorTurns && preCompactionAssistantCount === 0) return updated;
+
+  let lastUserIndex = -1;
+  for (let i = request.messages.length - 1; i >= 0; i--) {
+    if (request.messages[i]?.role === 'user') {
+      lastUserIndex = i;
+      break;
+    }
+  }
+
+  let assistantSeen = 0;
+  for (let i = 0; i < request.messages.length; i++) {
+    const message = request.messages[i];
+    if (message?.role !== 'assistant') continue;
+    const isPreCompaction = assistantSeen < preCompactionAssistantCount;
+    assistantSeen++;
+    if (isPreCompaction || (stripPriorTurns && i < lastUserIndex)) {
+      delete message.reasoning_details;
+      delete message.reasoning_opaque;
+    }
+  }
+  return updated;
 }

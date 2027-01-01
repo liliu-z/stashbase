@@ -120,8 +120,10 @@ export const RUNTIME_BUDGETS = {
     defaultShellTimeoutSeconds: 120,
     /** Upper bound (seconds) on model-supplied shell timeouts. */
     maxShellTimeoutSeconds: 600,
-    /** Estimated/reported context token watermark where Pi starts pruning older tool outputs via `context_edit`. */
+    /** Estimated/reported context token watermark where Pi starts pruning older tool outputs via `context_edit` at turn boundaries. */
     contextPruneTriggerTokens: 120_000,
+    /** Higher watermark for mid-tool-loop text pruning so active tool loops stay append-only for prompt caching and thinking prefix binding. */
+    contextPruneMidTurnTriggerTokens: 150_000,
     /** Recent tool-result tokens kept unpruned when trimming older tool outputs. */
     contextPruneProtectTokens: 32_000,
     /** Minimum text length for an old `toolResult` to be pruned when context is under pressure. */
