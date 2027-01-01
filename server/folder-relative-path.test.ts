@@ -78,11 +78,11 @@ test('writable paths on Windows refuse names Windows cannot store, with the reas
 });
 
 test('portable project names and Windows writable paths reject device aliases', () => {
-  for (const name of ['CON', 'nul.txt', 'AUX', 'PRN', 'COM1', 'lpt9.md', 'COM¹', 'LPT².txt', 'com³']) {
+  for (const name of ['CON', 'nul.txt', 'AUX', 'PRN', 'COM1', 'lpt9.md', 'COM¹', 'LPT².txt', 'com³', 'CONIN$', 'conout$.md']) {
     assert.match(validateFolderName(name) ?? '', /reserved for a Windows device/);
     assert.throws(() => normalizeFolderRelativePath(name, { writable: true, platform: 'win32' }), /reserved for a device/);
   }
-  for (const name of ['Console', 'COM10', 'LPT0', 'COM4 project', 'Client Notes']) {
+  for (const name of ['Console', 'COM10', 'LPT0', 'COM4 project', 'Client Notes', 'CONIN', 'CONOUT']) {
     assert.equal(validateFolderName(name), null);
   }
 });

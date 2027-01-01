@@ -19,10 +19,14 @@ export type MutationTarget = { path: string } | { error: string; status: number 
  *  only its parent, which must already be a folder: a stale listing never
  *  recreates a folder that is gone. A folder never moves into itself. */
 export async function moveTargetAsync(oldPath: string, rawDir: string): Promise<MutationTarget> {
-  const dir = rawDir.replace(/\/+$/, '');
+  let dir = rawDir.replace(/\/+$/, '');
   if (dir) {
     try {
-      normalizeFolderRelativePath(dir, { allowQuotes: true, label: 'dir', writable: true });
+      // Keep the normalized spelling: validation alone lets "Folder\\sub"
+      // or "a//b" through, and the checks below (a folder moving into
+      // itself, the caller's no-op comparison) compare against the
+      // canonical path, so the raw spelling would slip past both.
+      dir = normalizeFolderRelativePath(dir, { allowQuotes: true, label: 'dir', writable: true });
     } catch (err: unknown) {
       return { error: errorMessage(err), status: 400 };
     }
