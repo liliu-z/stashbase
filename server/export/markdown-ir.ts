@@ -22,6 +22,18 @@ type MicromarkState = ReturnType<MicromarkTokenizer>;
 type MicromarkCode = Parameters<MicromarkState>[0];
 type MicromarkTokenType = Parameters<MicromarkEffects['enter']>[0];
 
+const T = {
+  flow: 'mathFlow' as MicromarkTokenType,
+  flowFence: 'mathFlowFence' as MicromarkTokenType,
+  flowFenceSeq: 'mathFlowFenceSequence' as MicromarkTokenType,
+  flowValue: 'mathFlowValue' as MicromarkTokenType,
+  flowBreak: 'mathFlowLineBreak' as MicromarkTokenType,
+  text: 'mathText' as MicromarkTokenType,
+  textFence: 'mathTextFence' as MicromarkTokenType,
+  textData: 'mathTextData' as MicromarkTokenType,
+  textBreak: 'mathTextLineBreak' as MicromarkTokenType,
+} as const;
+
 const MAX_EXPORT_AST_NODES = 40_000;
 const MAX_EXPORT_AST_DEPTH = 64;
 
@@ -143,382 +155,488 @@ function consumeSpaces(
   }
 }
 
-const MATH_FLOW_CONSTRUCT: MicromarkConstruct = {
-  name: 'exportMathFlow',
-  concrete: true,
-  tokenize(effects, ok, nok) {
-    const self = this;
-    const tail = self.events[self.events.length - 1];
-    const initialSize =
-      tail && tail[1].type === 'linePrefix' ? tail[2].sliceSerialize(tail[1], true).length : 0;
-    let fenceKind: '$' | '[' = '$';
-    let sizeOpen = 0;
-    let inContent = false;
+/** Check whether a closing flow fence line (`$$` or `\]`, optionally inside
+ *  blockquote/list prefixes) exists at or after `fromOffset` in `source`. */
+function hasClosingFlowFence(source: string, fromOffset: number, fence: string): boolean {
+  const isDollar = fence.startsWith('$');
+  let pos = fromOffset;
+  while (pos < source.length) {
+    const idx = source.indexOf(fence, pos);
+    if (idx < 0) return false;
+    let lineStart = idx;
+    while (lineStart > 0 && source.charCodeAt(lineStart - 1) !== 10 && source.charCodeAt(lineStart - 1) !== 13) {
+      lineStart -= 1;
+    }
+    let lineEnd = idx + fence.length;
+    while (lineEnd < source.length && source.charCodeAt(lineEnd) !== 10 && source.charCodeAt(lineEnd) !== 13) {
+      lineEnd += 1;
+    }
+    const prefix = source.slice(lineStart, idx);
+    const suffix = source.slice(idx + fence.length, lineEnd);
+    if (/^[ \t>]*$/u.test(prefix) && (isDollar ? /^\$*[ \t]*$/u : /^[ \t]*$/u).test(suffix)) {
+      return true;
+    }
+    pos = idx + fence.length;
+  }
+  return false;
+}
 
-    const nonLazyContinuation: MicromarkConstruct = {
-      partial: true,
-      tokenize(subEffects, subOk, subNok) {
-        return contStart;
+/** Check whether a run of `count` backticks starting before `fromOffset` has a
+ *  matching closing run of exact length `count` on the same line (forming a
+ *  CommonMark inline code span rather than a lone LaTeX quote like `` `hi' ``). */
+function hasClosingBacktickRunOnLine(source: string, fromOffset: number, count: number): boolean {
+  let i = fromOffset;
+  while (i < source.length) {
+    const ch = source.charCodeAt(i);
+    if (ch === 10 || ch === 13) return false;
+    if (ch === 96) {
+      let run = 1;
+      while (i + run < source.length && source.charCodeAt(i + run) === 96) run += 1;
+      if (run === count) return true;
+      i += run;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
 
-        function contStart(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code === null) return subNok(code);
-          if (inContent) subEffects.enter('mathFlowLineBreak' as MicromarkTokenType);
-          subEffects.enter('lineEnding');
-          subEffects.consume(code);
-          subEffects.exit('lineEnding');
-          if (inContent) subEffects.exit('mathFlowLineBreak' as MicromarkTokenType);
-          return contLineStart;
-        }
+/** Build a per-document micromark math extension so unclosed delimiters fail
+ *  fast in O(N) without quadratic backtracking or swallowing the document. */
+function createExportMathMicromark(source: string): MicromarkExtension {
+  let noFlowDollarFrom = Number.POSITIVE_INFINITY;
+  let noFlowBracketFrom = Number.POSITIVE_INFINITY;
+  let noSingleDollarBefore = -1;
+  let noDoubleDollarBefore = -1;
+  let noParenBefore = -1;
+  let noBracketBefore = -1;
 
-        function contLineStart(code: MicromarkCode): ReturnType<MicromarkState> {
-          return self.parser.lazy[self.now().line] ? subNok(code) : subOk(code);
-        }
-      },
-    };
+  const mathFlowConstruct: MicromarkConstruct = {
+    name: 'exportMathFlow',
+    concrete: true,
+    tokenize(effects, ok, nok) {
+      const self = this;
+      const tail = self.events[self.events.length - 1];
+      const initialSize =
+        tail && tail[1].type === 'linePrefix' ? tail[2].sliceSerialize(tail[1], true).length : 0;
+      let fenceKind: '$' | '[' = '$';
+      let sizeOpen = 0;
+      let inContent = false;
+      let hasNonSpace = false;
 
-    const closingFence: MicromarkConstruct = {
-      partial: true,
-      tokenize(subEffects, subOk, subNok) {
-        let size = 0;
-        const maxPrefix = self.parser.constructs.disable.null?.includes('codeIndented')
-          ? undefined
-          : 3;
-        return consumeSpaces(subEffects, beforeCloseSeq, 'linePrefix', maxPrefix);
+      const nonLazyContinuation: MicromarkConstruct = {
+        partial: true,
+        tokenize(subEffects, subOk, subNok) {
+          return contStart;
 
-        function beforeCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
-          subEffects.enter('mathFlowFence' as MicromarkTokenType);
-          subEffects.enter('mathFlowFenceSequence' as MicromarkTokenType);
-          if (fenceKind === '[') {
-            if (code !== 92) return subNok(code);
+          function contStart(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code === null) return subNok(code);
+            if (inContent) subEffects.enter(T.flowBreak);
+            subEffects.enter('lineEnding');
             subEffects.consume(code);
-            return closeBracket;
+            subEffects.exit('lineEnding');
+            if (inContent) subEffects.exit(T.flowBreak);
+            return contLineStart;
           }
-          return closeDollarSeq(code);
-        }
 
-        function closeBracket(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code !== 93) return subNok(code);
-          subEffects.consume(code);
-          subEffects.exit('mathFlowFenceSequence' as MicromarkTokenType);
-          return consumeSpaces(subEffects, afterCloseSeq, 'whitespace');
-        }
+          function contLineStart(code: MicromarkCode): ReturnType<MicromarkState> {
+            return self.parser.lazy[self.now().line] ? subNok(code) : subOk(code);
+          }
+        },
+      };
 
-        function closeDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code === 36) {
-            size += 1;
+      const closingFence: MicromarkConstruct = {
+        partial: true,
+        tokenize(subEffects, subOk, subNok) {
+          let size = 0;
+          const maxPrefix = self.parser.constructs.disable.null?.includes('codeIndented')
+            ? undefined
+            : 3;
+          return consumeSpaces(subEffects, beforeCloseSeq, 'linePrefix', maxPrefix);
+
+          function beforeCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+            subEffects.enter(T.flowFence);
+            subEffects.enter(T.flowFenceSeq);
+            if (fenceKind === '[') {
+              if (code !== 92) return subNok(code);
+              subEffects.consume(code);
+              return closeBracket;
+            }
+            return closeDollarSeq(code);
+          }
+
+          function closeBracket(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code !== 93) return subNok(code);
             subEffects.consume(code);
-            return closeDollarSeq;
+            subEffects.exit(T.flowFenceSeq);
+            return consumeSpaces(subEffects, afterCloseSeq, 'whitespace');
           }
-          if (size < sizeOpen) return subNok(code);
-          subEffects.exit('mathFlowFenceSequence' as MicromarkTokenType);
-          return consumeSpaces(subEffects, afterCloseSeq, 'whitespace')(code);
-        }
 
-        function afterCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code === null || isLineEnding(code)) {
-            subEffects.exit('mathFlowFence' as MicromarkTokenType);
+          function closeDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code === 36) {
+              size += 1;
+              subEffects.consume(code);
+              return closeDollarSeq;
+            }
+            if (size < sizeOpen) return subNok(code);
+            subEffects.exit(T.flowFenceSeq);
+            return consumeSpaces(subEffects, afterCloseSeq, 'whitespace')(code);
+          }
+
+          function afterCloseSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code === null || isLineEnding(code)) {
+              subEffects.exit(T.flowFence);
+              return subOk(code);
+            }
+            return subNok(code);
+          }
+        },
+      };
+
+      return start;
+
+      function start(code: MicromarkCode): ReturnType<MicromarkState> {
+        effects.enter(T.flow);
+        effects.enter(T.flowFence);
+        effects.enter(T.flowFenceSeq);
+        if (code === 92) {
+          fenceKind = '[';
+          effects.consume(code);
+          return openBracket;
+        }
+        return openDollarSeq(code);
+      }
+
+      function openBracket(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code !== 91) return nok(code);
+        sizeOpen = 2;
+        effects.consume(code);
+        effects.exit(T.flowFenceSeq);
+        return consumeSpaces(effects, afterOpenFence, 'whitespace');
+      }
+
+      function openDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === 36) {
+          sizeOpen += 1;
+          effects.consume(code);
+          return openDollarSeq;
+        }
+        if (sizeOpen < 2) return nok(code);
+        effects.exit(T.flowFenceSeq);
+        return consumeSpaces(effects, afterOpenFence, 'whitespace')(code);
+      }
+
+      function afterOpenFence(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (!isLineEnding(code)) return nok(code);
+        const offset = self.now().offset;
+        if (fenceKind === '[') {
+          if (offset >= noFlowBracketFrom || !hasClosingFlowFence(source, offset, '\\]')) {
+            noFlowBracketFrom = Math.min(noFlowBracketFrom, offset);
+            return nok(code);
+          }
+        } else {
+          const expected = '$'.repeat(sizeOpen);
+          if ((sizeOpen === 2 && offset >= noFlowDollarFrom) || !hasClosingFlowFence(source, offset, expected)) {
+            if (sizeOpen === 2) noFlowDollarFrom = Math.min(noFlowDollarFrom, offset);
+            return nok(code);
+          }
+        }
+        effects.exit(T.flowFence);
+        if (self.interrupt) return ok(code);
+        return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, failUnclosed)(code);
+      }
+
+      function beforeNonLazyContinuation(code: MicromarkCode): ReturnType<MicromarkState> {
+        return effects.attempt(closingFence, afterClosed, contentStart)(code);
+      }
+
+      function contentStart(code: MicromarkCode): ReturnType<MicromarkState> {
+        inContent = true;
+        return (
+          initialSize
+            ? consumeSpaces(effects, beforeContentChunk, 'linePrefix', initialSize)
+            : beforeContentChunk
+        )(code);
+      }
+
+      function beforeContentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === null) return nok(code);
+        if (isLineEnding(code)) {
+          return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, failUnclosed)(code);
+        }
+        effects.enter(T.flowValue);
+        return contentChunk(code);
+      }
+
+      function contentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === null || isLineEnding(code)) {
+          effects.exit(T.flowValue);
+          return beforeContentChunk(code);
+        }
+        if (!isWhitespace(code)) hasNonSpace = true;
+        effects.consume(code);
+        return contentChunk;
+      }
+
+      function failUnclosed(code: MicromarkCode): ReturnType<MicromarkState> {
+        return nok(code);
+      }
+
+      function afterClosed(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (!hasNonSpace) return nok(code);
+        effects.exit(T.flow);
+        return ok(code);
+      }
+    },
+  };
+
+  /** Tokenize inline TeX (`$x^2$`, `$$E=mc^2$$`, `\(x\)`, `\[x\]`) before
+   *  CommonMark runs so escapes (`\\`, `\{`, `\$`) and emphasis (`*`, `_`)
+   *  inside formulas stay intact, while keeping currency prices literal. */
+  const mathTextConstruct: MicromarkConstruct = {
+    name: 'exportMathText',
+    tokenize(effects, ok, nok) {
+      const self = this;
+      const startOffset = self.now().offset;
+      let dollars = 0;
+      let closing = 0;
+      let multiline = false;
+      let hasNonSpace = false;
+      let previous: MicromarkCode = null;
+      let pendingBackticks = 0;
+
+      const closeDoubleDollar: MicromarkConstruct = {
+        partial: true,
+        tokenize(subEffects, subOk, subNok) {
+          let count = 0;
+          return startClose;
+
+          function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (!hasNonSpace) return subNok(code);
+            subEffects.enter(T.textFence);
+            return countDollars(code);
+          }
+
+          function countDollars(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code === 36) {
+              count += 1;
+              subEffects.consume(code);
+              return countDollars;
+            }
+            if (count !== 2) return subNok(code);
+            subEffects.exit(T.textFence);
             return subOk(code);
           }
-          return subNok(code);
-        }
-      },
-    };
+        },
+      };
 
-    return start;
+      const closeSlashDelim: MicromarkConstruct = {
+        partial: true,
+        tokenize(subEffects, subOk, subNok) {
+          return startClose;
 
-    function start(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.enter('mathFlow' as MicromarkTokenType);
-      effects.enter('mathFlowFence' as MicromarkTokenType);
-      effects.enter('mathFlowFenceSequence' as MicromarkTokenType);
-      if (code === 92) {
-        fenceKind = '[';
-        effects.consume(code);
-        return openBracket;
-      }
-      return openDollarSeq(code);
-    }
-
-    function openBracket(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code !== 91) return nok(code);
-      sizeOpen = 2;
-      effects.consume(code);
-      effects.exit('mathFlowFenceSequence' as MicromarkTokenType);
-      return consumeSpaces(effects, afterOpenFence, 'whitespace');
-    }
-
-    function openDollarSeq(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === 36) {
-        sizeOpen += 1;
-        effects.consume(code);
-        return openDollarSeq;
-      }
-      if (sizeOpen < 2) return nok(code);
-      effects.exit('mathFlowFenceSequence' as MicromarkTokenType);
-      return consumeSpaces(effects, afterOpenFence, 'whitespace')(code);
-    }
-
-    function afterOpenFence(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (!isLineEnding(code)) return nok(code);
-      effects.exit('mathFlowFence' as MicromarkTokenType);
-      if (self.interrupt) return ok(code);
-      return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, after)(code);
-    }
-
-    function beforeNonLazyContinuation(code: MicromarkCode): ReturnType<MicromarkState> {
-      return effects.attempt(closingFence, after, contentStart)(code);
-    }
-
-    function contentStart(code: MicromarkCode): ReturnType<MicromarkState> {
-      inContent = true;
-      return (
-        initialSize
-          ? consumeSpaces(effects, beforeContentChunk, 'linePrefix', initialSize)
-          : beforeContentChunk
-      )(code);
-    }
-
-    function beforeContentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === null) return after(code);
-      if (isLineEnding(code)) {
-        return effects.attempt(nonLazyContinuation, beforeNonLazyContinuation, after)(code);
-      }
-      effects.enter('mathFlowValue' as MicromarkTokenType);
-      return contentChunk(code);
-    }
-
-    function contentChunk(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === null || isLineEnding(code)) {
-        effects.exit('mathFlowValue' as MicromarkTokenType);
-        return beforeContentChunk(code);
-      }
-      effects.consume(code);
-      return contentChunk;
-    }
-
-    function after(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.exit('mathFlow' as MicromarkTokenType);
-      return ok(code);
-    }
-  },
-};
-
-/** Tokenize inline TeX (`$x^2$`, `$$E=mc^2$$`, `\(x\)`, `\[x\]`) before
- *  CommonMark runs so escapes (`\\`, `\{`, `\$`) and emphasis (`*`, `_`)
- *  inside formulas stay intact, while keeping currency prices literal. */
-const MATH_TEXT_CONSTRUCT: MicromarkConstruct = {
-  name: 'exportMathText',
-  tokenize(effects, ok, nok) {
-    let dollars = 0;
-    let closing = 0;
-    let multiline = false;
-    let hasNonSpace = false;
-    let previous: MicromarkCode = null;
-
-    const closeDoubleDollar: MicromarkConstruct = {
-      partial: true,
-      tokenize(subEffects, subOk, subNok) {
-        let count = 0;
-        return startClose;
-
-        function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (!hasNonSpace) return subNok(code);
-          subEffects.enter('mathTextFence' as MicromarkTokenType);
-          return countDollars(code);
-        }
-
-        function countDollars(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code === 36) {
-            count += 1;
+          function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (!hasNonSpace || code !== 92) return subNok(code);
+            subEffects.enter(T.textFence);
             subEffects.consume(code);
-            return countDollars;
+            return expectClosing;
           }
-          if (count !== 2) return subNok(code);
-          subEffects.exit('mathTextFence' as MicromarkTokenType);
-          return subOk(code);
+
+          function expectClosing(code: MicromarkCode): ReturnType<MicromarkState> {
+            if (code !== closing) return subNok(code);
+            subEffects.consume(code);
+            subEffects.exit(T.textFence);
+            return subOk(code);
+          }
+        },
+      };
+
+      function failAtBoundary(code: MicromarkCode): ReturnType<MicromarkState> {
+        const endOffset = self.now().offset;
+        if (dollars === 1) noSingleDollarBefore = Math.max(noSingleDollarBefore, endOffset);
+        else if (dollars === 2) noDoubleDollarBefore = Math.max(noDoubleDollarBefore, endOffset);
+        else if (closing === 41) noParenBefore = Math.max(noParenBefore, endOffset);
+        else if (closing === 93) noBracketBefore = Math.max(noBracketBefore, endOffset);
+        return nok(code);
+      }
+
+      return start;
+
+      function start(code: MicromarkCode): ReturnType<MicromarkState> {
+        effects.enter(T.text);
+        effects.enter(T.textFence);
+        if (code === 36) {
+          dollars = 1;
+          effects.consume(code);
+          return openDollars;
         }
-      },
-    };
-
-    const closeSlashDelim: MicromarkConstruct = {
-      partial: true,
-      tokenize(subEffects, subOk, subNok) {
-        return startClose;
-
-        function startClose(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (!hasNonSpace || code !== 92) return subNok(code);
-          subEffects.enter('mathTextFence' as MicromarkTokenType);
-          subEffects.consume(code);
-          return expectClosing;
+        if (code === 92) {
+          effects.consume(code);
+          return openSlash;
         }
+        return nok(code);
+      }
 
-        function expectClosing(code: MicromarkCode): ReturnType<MicromarkState> {
-          if (code !== closing) return subNok(code);
-          subEffects.consume(code);
-          subEffects.exit('mathTextFence' as MicromarkTokenType);
-          return subOk(code);
+      function openDollars(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === 36) {
+          dollars += 1;
+          if (dollars > 2) return nok(code);
+          effects.consume(code);
+          return openDollars;
         }
-      },
-    };
-
-    return start;
-
-    function start(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.enter('mathText' as MicromarkTokenType);
-      effects.enter('mathTextFence' as MicromarkTokenType);
-      if (code === 36) {
-        dollars = 1;
-        multiline = true;
-        effects.consume(code);
-        return openDollars;
-      }
-      if (code === 92) {
-        effects.consume(code);
-        return openSlash;
-      }
-      return nok(code);
-    }
-
-    function openDollars(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === 36) {
-        dollars += 1;
-        if (dollars > 2) return nok(code);
-        effects.consume(code);
-        return openDollars;
-      }
-      if (dollars === 1 && !dollarOpens(code)) return nok(code);
-      if (code === null) return nok(code);
-      effects.exit('mathTextFence' as MicromarkTokenType);
-      return beforeData(code);
-    }
-
-    function openSlash(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code !== 40 && code !== 91) return nok(code);
-      closing = code === 40 ? 41 : 93;
-      multiline = code === 91;
-      effects.consume(code);
-      effects.exit('mathTextFence' as MicromarkTokenType);
-      return beforeData;
-    }
-
-    function beforeData(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === null) return nok(code);
-      if (isLineEnding(code)) {
-        if (!multiline) return nok(code);
-        effects.enter('mathTextLineBreak' as MicromarkTokenType);
-        effects.enter('lineEnding');
-        effects.consume(code);
-        effects.exit('lineEnding');
-        effects.exit('mathTextLineBreak' as MicromarkTokenType);
-        previous = code;
-        return beforeData;
-      }
-      if (dollars === 1 && code === 36) {
-        if (!hasNonSpace) return nok(code);
-        effects.enter('mathTextFence' as MicromarkTokenType);
-        effects.consume(code);
-        return closeSingleDollar;
-      }
-      if (dollars === 2 && code === 36) {
-        return effects.attempt(closeDoubleDollar, finishOk, consumeDollarAsData)(code);
-      }
-      if (closing > 0 && code === 92) {
-        return effects.attempt(closeSlashDelim, finishOk, consumeSlashAsData)(code);
-      }
-      effects.enter('mathTextData' as MicromarkTokenType);
-      return data(code);
-    }
-
-    function closeSingleDollar(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === 36 || !dollarCloses(previous, code)) return nok(code);
-      effects.exit('mathTextFence' as MicromarkTokenType);
-      effects.exit('mathText' as MicromarkTokenType);
-      return ok(code);
-    }
-
-    function finishOk(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.exit('mathText' as MicromarkTokenType);
-      return ok(code);
-    }
-
-    function consumeDollarAsData(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.enter('mathTextData' as MicromarkTokenType);
-      return consumeDollarRun(code);
-    }
-
-    function consumeDollarRun(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === 36) {
-        hasNonSpace = true;
-        previous = code;
-        effects.consume(code);
-        return consumeDollarRun;
-      }
-      return data(code);
-    }
-
-    function consumeSlashAsData(code: MicromarkCode): ReturnType<MicromarkState> {
-      effects.enter('mathTextData' as MicromarkTokenType);
-      hasNonSpace = true;
-      previous = code;
-      effects.consume(code);
-      return dataAfterSlash;
-    }
-
-    function data(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === null) return nok(code);
-      if (isLineEnding(code) || (dollars > 0 && code === 36) || (closing > 0 && code === 92)) {
-        effects.exit('mathTextData' as MicromarkTokenType);
+        if (dollars === 1) {
+          if (startOffset < noSingleDollarBefore || !dollarOpens(code)) return nok(code);
+          multiline = false;
+        } else {
+          if (startOffset < noDoubleDollarBefore) return nok(code);
+          multiline = true;
+        }
+        if (code === null) return nok(code);
+        effects.exit(T.textFence);
         return beforeData(code);
       }
-      if (dollars > 0 && code === 92) {
+
+      function openSlash(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code !== 40 && code !== 91) return nok(code);
+        closing = code === 40 ? 41 : 93;
+        multiline = code === 91;
+        if (closing === 41 && startOffset < noParenBefore) return nok(code);
+        if (closing === 93 && startOffset < noBracketBefore) return nok(code);
+        effects.consume(code);
+        effects.exit(T.textFence);
+        return beforeData;
+      }
+
+      function beforeData(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === null) return failAtBoundary(code);
+        if (isLineEnding(code)) {
+          if (!multiline) return failAtBoundary(code);
+          effects.enter(T.textBreak);
+          effects.enter('lineEnding');
+          effects.consume(code);
+          effects.exit('lineEnding');
+          effects.exit(T.textBreak);
+          previous = code;
+          return beforeData;
+        }
+        if (dollars === 1 && code === 36) {
+          if (!hasNonSpace) return nok(code);
+          effects.enter(T.textFence);
+          effects.consume(code);
+          return closeSingleDollar;
+        }
+        if (dollars === 2 && code === 36) {
+          return effects.attempt(closeDoubleDollar, finishOk, consumeDollarAsData)(code);
+        }
+        if (closing > 0 && code === 92) {
+          return effects.attempt(closeSlashDelim, finishOk, consumeSlashAsData)(code);
+        }
+        effects.enter(T.textData);
+        return data(code);
+      }
+
+      function closeSingleDollar(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === 36 || !dollarCloses(previous, code)) return nok(code);
+        effects.exit(T.textFence);
+        effects.exit(T.text);
+        return ok(code);
+      }
+
+      function finishOk(code: MicromarkCode): ReturnType<MicromarkState> {
+        effects.exit(T.text);
+        return ok(code);
+      }
+
+      function consumeDollarAsData(code: MicromarkCode): ReturnType<MicromarkState> {
+        effects.enter(T.textData);
+        return consumeDollarRun(code);
+      }
+
+      function consumeDollarRun(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === 36) {
+          hasNonSpace = true;
+          previous = code;
+          effects.consume(code);
+          return consumeDollarRun;
+        }
+        return data(code);
+      }
+
+      function consumeSlashAsData(code: MicromarkCode): ReturnType<MicromarkState> {
+        effects.enter(T.textData);
         hasNonSpace = true;
         previous = code;
         effects.consume(code);
         return dataAfterSlash;
       }
-      if (dollars === 1 && code === 96) {
+
+      function consumeBacktickRun(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (pendingBackticks > 0 && code === 96) {
+          pendingBackticks -= 1;
+          hasNonSpace = true;
+          previous = code;
+          effects.consume(code);
+          return pendingBackticks > 0 ? consumeBacktickRun : data;
+        }
+        return data(code);
+      }
+
+      function data(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === null) return failAtBoundary(code);
+        if (isLineEnding(code) || (dollars > 0 && code === 36) || (closing > 0 && code === 92)) {
+          effects.exit(T.textData);
+          return beforeData(code);
+        }
+        if (dollars > 0 && code === 92) {
+          hasNonSpace = true;
+          previous = code;
+          effects.consume(code);
+          return dataAfterSlash;
+        }
+        // Keep an unclosed currency amount like `$10` from swallowing a
+        // following inline code span (`` `$a*b$` `` or `` ``$a*b$`` ``), while
+        // permitting unpaired LaTeX quote backticks like `` $\text{`hi'}$ ``.
+        if (dollars === 1 && code === 96) {
+          const runStart = self.now().offset;
+          let run = 1;
+          while (runStart + run < source.length && source.charCodeAt(runStart + run) === 96) {
+            run += 1;
+          }
+          if (hasClosingBacktickRunOnLine(source, runStart + run, run)) return nok(code);
+          pendingBackticks = run;
+          return consumeBacktickRun(code);
+        }
+        if (!isWhitespace(code)) hasNonSpace = true;
+        previous = code;
         effects.consume(code);
-        return afterBacktick;
+        return data;
       }
-      if (!isWhitespace(code)) hasNonSpace = true;
-      previous = code;
-      effects.consume(code);
-      return data;
-    }
 
-    // Keep an unclosed currency amount like `$10` from swallowing a following
-    // inline code span (`` `$a*b$` ``), while still permitting LaTeX `` `` `` quotes.
-    function afterBacktick(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code !== 96) return nok(code);
-      hasNonSpace = true;
-      previous = code;
-      effects.consume(code);
-      return data;
-    }
-
-    function dataAfterSlash(code: MicromarkCode): ReturnType<MicromarkState> {
-      if (code === null) return nok(code);
-      if (isLineEnding(code)) {
-        effects.exit('mathTextData' as MicromarkTokenType);
-        return beforeData(code);
+      function dataAfterSlash(code: MicromarkCode): ReturnType<MicromarkState> {
+        if (code === null) return failAtBoundary(code);
+        if (isLineEnding(code)) {
+          effects.exit(T.textData);
+          return beforeData(code);
+        }
+        if (!isWhitespace(code)) hasNonSpace = true;
+        previous = code;
+        effects.consume(code);
+        return data;
       }
-      if (!isWhitespace(code)) hasNonSpace = true;
-      previous = code;
-      effects.consume(code);
-      return data;
-    }
-  },
-};
+    },
+  };
 
-const EXPORT_MATH_MICROMARK: MicromarkExtension = {
-  flow: {
-    36: MATH_FLOW_CONSTRUCT,
-    92: MATH_FLOW_CONSTRUCT,
-  },
-  text: {
-    36: MATH_TEXT_CONSTRUCT,
-    92: MATH_TEXT_CONSTRUCT,
-  },
-};
+  return {
+    flow: {
+      36: mathFlowConstruct,
+      92: mathFlowConstruct,
+    },
+    text: {
+      36: mathTextConstruct,
+      92: mathTextConstruct,
+    },
+  };
+}
 
 function createExportMathMdastExtension(): FromMarkdownExtension {
   const flowChunks: string[][] = [];
@@ -667,7 +785,7 @@ export function safeExternalHref(raw: string): string | null {
 export function parseExportMarkdown(rawMarkdown: string): ExportDocument {
   const { body, metadata } = splitExportFrontmatter(rawMarkdown);
   const parsed = fromMarkdown(body, {
-    extensions: [gfm(), EXPORT_MATH_MICROMARK],
+    extensions: [gfm(), createExportMathMicromark(body)],
     mdastExtensions: [gfmFromMarkdown(), createExportMathMdastExtension()],
   }) as ExportMarkdownNode;
 

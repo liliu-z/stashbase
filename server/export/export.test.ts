@@ -527,3 +527,57 @@ test('export preserves TeX math before CommonMark escapes and emphasis while kee
   assert.ok(docXml.includes('1 &amp; 2 \\\\ 3 &amp; 4'), 'DOCX keeps matrix line break \\\\ intact');
   assert.ok(docXml.includes('Literal $x$'), 'DOCX keeps escaped dollars literal');
 });
+
+test('export math keeps unclosed/empty fences, multiline prices, code spans, and LaTeX quotes safe in linear time', async () => {
+  const unclosedDoc = parseExportMarkdown([
+    '\\[',
+    'Regular **bold** paragraph after an unclosed bracket.',
+    '',
+    '$$',
+    'Second **bold** paragraph after an unclosed double dollar.',
+  ].join('\n'));
+  assert.deepEqual(collectMathNodes(unclosedDoc.root), []);
+
+  const emptyFenceDoc = parseExportMarkdown('$$\n$$\n\n\\[\n\\]');
+  assert.deepEqual(collectMathNodes(emptyFenceDoc.root), []);
+
+  const markdown = [
+    '预算$5',
+    '公式$x^2$',
+    '',
+    'Price is $10 and code ``$a*b$`` here.',
+    '',
+    "Quotes $\\text{`hi'}$ and $\\text{``hello''}$.",
+  ].join('\n');
+
+  const doc = parseExportMarkdown(markdown);
+  assert.deepEqual(collectMathNodes(doc.root), [
+    { value: 'x^2', display: false },
+    { value: "\\text{`hi'}", display: false },
+    { value: "\\text{``hello''}", display: false },
+  ]);
+
+  const { html: unclosedHtml } = await exportMarkdownToPdfHtml({
+    sourcePath: 'unclosed.md',
+    name: 'unclosed.md',
+    markdown: '\\[\nRegular **bold** paragraph.\n\n$$\nSecond **bold** paragraph.',
+  });
+  assert.equal((unclosedHtml.match(/<strong>bold<\/strong>/gu) ?? []).length, 2, 'unclosed \\[ and $$ do not swallow later Markdown');
+
+  const { html } = await exportMarkdownToPdfHtml({
+    sourcePath: 'edge-math.md',
+    name: 'edge-math.md',
+    markdown,
+  });
+  assert.ok(html.includes('预算$5\n公式'), 'single-dollar price on prior line does not capture next line formula');
+  assert.ok(
+    html.includes('Price is $10 and code <code>$a*b$</code> here.'),
+    'unclosed currency amount does not swallow double-backtick inline code spans',
+  );
+
+  // Repeated unclosed `\(` / `\[` delimiters must fail fast without quadratic backtracking.
+  const startedAt = performance.now();
+  const unclosed = parseExportMarkdown('\\( '.repeat(2_000) + '\n\n' + '\\[ '.repeat(2_000));
+  assert.deepEqual(collectMathNodes(unclosed.root), []);
+  assert.ok(performance.now() - startedAt < 2_000, 'unclosed math delimiters parse in linear time');
+});
