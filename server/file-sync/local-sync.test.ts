@@ -435,6 +435,46 @@ test("never infer delete from a formerly eligible file growing oversized, becomi
   assert.ok(!store.mutations(scope).some((row) => row.kind === "delete"));
 });
 
+test("temporary hard links (such as iCloud staging) defer as special without creating a permanent scope hold", async (t) => {
+  const conn = harness(t);
+  const { root, temp, data, store, scope, scan } = conn;
+  await confirmed(conn, "users.md", "initial");
+  const file = path.join(root, "users.md");
+  fs.writeFileSync(file, "edited before cloud staging");
+  const stagingLink = path.join(temp, "icloud-stage.md");
+  fs.linkSync(file, stagingLink);
+
+  // Even a fresh store restart (running `refreshScope` -> `isolate`) while
+  // `nlink === 2` must not lock `users.md` into `scope_hold`.
+  await scan();
+  assert.equal(store.heldPaths(scope).length, 0);
+  assert.equal(store.entries(scope).find((row) => row.path === "users.md")?.state, "held");
+  assert.equal(store.skips(scope).find((row) => row.nativePath === "users.md")?.reason, "special");
+  assert.equal(store.binding(scope).health, "review");
+  assert.deepEqual(store.mutations(scope), []);
+
+  await conn.coordinator.close();
+  const reopened = new LocalSyncStore(data);
+  const reopenedCoordinator = owner(reopened, root);
+  t.after(() => reopenedCoordinator.close());
+  const reopenedScope = reopened.bindings()[0]!;
+  await reconcile(reopenedCoordinator, reopenedScope);
+  assert.equal(reopened.heldPaths(reopenedScope).length, 0);
+  assert.equal(reopened.skips(reopenedScope).find((row) => row.nativePath === "users.md")?.reason, "special");
+  assert.equal(reopened.binding(reopenedScope).health, "review");
+
+  // Once the transient hard link disappears, the next scan recovers cleanly.
+  fs.unlinkSync(stagingLink);
+  await reconcile(reopenedCoordinator, reopenedScope);
+  assert.equal(reopened.heldPaths(reopenedScope).length, 0);
+  assert.equal(reopened.binding(reopenedScope).health, "ready");
+  assert.equal(reopened.entries(reopenedScope).find((row) => row.path === "users.md")?.state, "live");
+  assert.deepEqual(
+    reopened.mutations(reopenedScope).map(({ kind, path: p }) => ({ kind, path: p })),
+    [{ kind: "upsert", path: "users.md" }],
+  );
+});
+
 test("missing, replaced and remounted roots preserve prior state and cannot form delete candidates", async (t) => {
   const conn = harness(t);
   const { root, store, scope, scan, temp } = conn;

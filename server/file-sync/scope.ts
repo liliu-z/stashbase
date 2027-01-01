@@ -232,9 +232,15 @@ export function relativeContains(
   );
 }
 
-/** Check each existing ancestor by physical identity. A moved paused root
- * remains reserved even if no registered project spelling points to it. */
-export function permitsPath(
+/** Check whether a path stays inside the binding's syncable project scope
+ * (policy, nested/reserved projects, and verified in-root ancestors).
+ * Transient or special leaf file states (such as a temporary hard link created
+ * by macOS iCloud Drive while staging an upload) do not fail scope membership:
+ * callers that read, observe, apply, or delete a file still enforce
+ * `permitsPath` / `readStableFile` (`nlink === 1`), while discovery classifies
+ * those leaves as recoverable `"special"` skips instead of permanent
+ * `scope_hold` exclusions. */
+export function permitsScopePath(
   binding: Binding,
   scope: ProjectScope,
   relative: string,
@@ -263,21 +269,45 @@ export function permitsPath(
       } catch (error) {
         return (error as NodeJS.ErrnoException).code === "ENOENT";
       }
-      if (
-        stat.isSymbolicLink() ||
-        String(stat.dev) !== binding.physical.split(":")[0]
-      )
-        return false;
+      if (String(stat.dev) !== binding.physical.split(":")[0]) return false;
+      const isLeaf = index === parts.length - 1;
+      if (stat.isSymbolicLink()) {
+        if (!isLeaf) return false;
+        continue;
+      }
       if (stat.isDirectory()) {
         if (scope.reserved.has(directoryId(stat))) return false;
-      } else if (
-        index !== parts.length - 1 ||
-        !stat.isFile() ||
-        stat.nlink !== 1n
-      )
+      } else if (!isLeaf) {
         return false;
+      }
     }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Check each existing ancestor by physical identity and verify that any
+ * existing leaf is an ordinary single-link file (or unreserved directory).
+ * A moved paused root remains reserved even if no registered project spelling
+ * points to it. */
+export function permitsPath(
+  binding: Binding,
+  scope: ProjectScope,
+  relative: string,
+): boolean {
+  if (!permitsScopePath(binding, scope, relative)) return false;
+  const absolute = filesystemPath.join(binding.root, relative);
+  try {
+    let stat: fs.BigIntStats;
+    try {
+      stat = fs.lstatSync(absolute, { bigint: true });
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    if (stat.isSymbolicLink()) return false;
+    if (stat.isDirectory()) return !scope.reserved.has(directoryId(stat));
+    return stat.isFile() && stat.nlink === 1n;
   } catch {
     return false;
   }

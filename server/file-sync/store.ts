@@ -31,6 +31,7 @@ import {
   inspectProjectScopeAsync,
   scopeInputs,
   permitsPath,
+  permitsScopePath,
   relativeContains,
   type ProjectScope,
 } from "./scope.ts";
@@ -545,7 +546,7 @@ export class LocalSyncStore {
       ...this.pendingApplies(scope).map((row) => row.nativePath),
     ]);
     for (const candidate of paths)
-      if (!permitsPath(binding, view, candidate)) this.holdPath(scope, candidate);
+      if (!permitsScopePath(binding, view, candidate)) this.holdPath(scope, candidate);
   }
   refreshScope(scope: BindingScope, proof?: ProjectScope): ProjectScope {
     const view = this.transaction(() => {
@@ -609,6 +610,13 @@ export class LocalSyncStore {
       return true;
     }
     return false;
+  }
+  permitsScope(scope: BindingScope, relative: string, view?: ProjectScope): boolean {
+    const binding = this.active(scope);
+    return (
+      !this.pathHeld(scope, relative) &&
+      permitsScopePath(binding, this.inspect(scope, view), relative)
+    );
   }
   permits(scope: BindingScope, relative: string, view?: ProjectScope): boolean {
     const binding = this.active(scope);
@@ -1341,7 +1349,7 @@ export class LocalSyncStore {
         collision ||
         this.entries(scope).some((row) => row.state === "held") ||
         this.skips(scope).some((row) => row.reason !== "excluded") ||
-        this.holds(scope).some((row) => permitsPath(binding, view, row));
+        this.holds(scope).some((row) => permitsScopePath(binding, view, row));
       this.db
         .prepare("UPDATE sync_bindings SET dirty=0,health=? WHERE id=?")
         .run(review ? "review" : "ready", scope.id);

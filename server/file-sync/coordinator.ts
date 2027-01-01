@@ -332,7 +332,7 @@ export class LocalSyncCoordinator {
           id: randomUUID(),
           counter: binding.changeCounter,
           iterator: discover(binding, view.nested, (relative) =>
-            this.store.permits(scope, relative, view),
+            this.store.permitsScope(scope, relative, view),
           ),
           incomplete: false,
           directories: new ScanDirectoryNames(),
@@ -408,7 +408,7 @@ export class LocalSyncCoordinator {
               !valid(currentRoots.fingerprint) ||
               !currentRoots.available ||
               !currentRoots.registered ||
-              !this.store.permits(scope, entry.relative, currentRoots)
+              !this.store.permitsScope(scope, entry.relative, currentRoots)
             ) {
               activeScan.incomplete = true;
               return;
