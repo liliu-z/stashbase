@@ -29,10 +29,16 @@ export async function readUtf8FileBoundedAsync(absPath: string, maxBytes = MAX_T
 export async function readFileBytesBoundedAsync(absPath: string, maxBytes = MAX_TEXT_READ_BYTES): Promise<Buffer> {
   // Opening a FIFO must not block before the regular-file check below.
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
-  const handle = await fs.promises.open(absPath, flags);
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(absPath, flags);
+  } catch (err: unknown) {
+    if (errorCode(err) === 'EISDIR') throw new HttpError('path is not a file', 400, 'NOT_REGULAR_FILE');
+    throw err;
+  }
   try {
     const stat = await handle.stat();
-    if (!stat.isFile()) throw Object.assign(new Error('path is not a file'), { code: 'NOT_REGULAR_FILE' });
+    if (!stat.isFile()) throw new HttpError('path is not a file', 400, 'NOT_REGULAR_FILE');
     if (stat.size > maxBytes) throw textReadSizeError(stat.size, maxBytes);
     const chunks: Buffer[] = [];
     let total = 0;

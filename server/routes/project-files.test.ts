@@ -563,3 +563,31 @@ test('a keyword search stops when its client disconnects, without an error respo
   const reason = await Promise.race([stoppedWith, wait(2_000).then(() => 'still running')]);
   assert.equal((reason as Error).name, 'AbortError', 'the search saw the request close');
 });
+
+test('GET /api/project/file returns 400 NOT_REGULAR_FILE for a directory path instead of 500', async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-dir-read-'));
+  const folder = path.join(scratch, 'project');
+  const subDir = path.join(folder, 'notes-dir');
+  fs.mkdirSync(subDir, { recursive: true });
+  t.after(async () => {
+    await removeRecentAsync(folder).catch(() => {});
+    fs.rmSync(scratch, { force: true, recursive: true });
+  });
+  await registerProjectFolderAsync(folder);
+
+  const app = express();
+  mount(app, createProjectOperations());
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/api/project/file?path=${encodeURIComponent(subDir)}`,
+  );
+  assert.equal(response.status, 400);
+  const body = await response.json() as { code?: string; error?: string };
+  assert.equal(body.code, 'NOT_REGULAR_FILE');
+  assert.match(body.error ?? '', /not a file/i);
+});
