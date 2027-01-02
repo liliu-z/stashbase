@@ -1,6 +1,6 @@
 /** Windows reserves these device basenames even when followed by an extension. */
 export function windowsReservedDeviceName(segment: string): string | null {
-  return /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.exec(segment)?.[1]?.toUpperCase() ?? null;
+  return /^(conin\$|conout\$|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.exec(segment)?.[1]?.toUpperCase() ?? null;
 }
 
 /**
