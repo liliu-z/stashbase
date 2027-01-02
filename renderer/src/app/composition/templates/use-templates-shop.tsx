@@ -136,12 +136,16 @@ export function useTemplatesShop(
     setAddFailure(null);
   }, [signalFor]);
 
-  const handleAddToProject = useCallback(
-    (selected: TemplateEntry, projectPath: string) => {
-      if (!onAddToProject || addingSignalRef.current) return;
+  const runTemplateAdd = useCallback(
+    (
+      action: 'add_to_project_started' | 'add_to_folder_started',
+      selected: TemplateEntry,
+      execute: (signal: AbortSignal) => Promise<boolean>,
+    ) => {
+      if (addingSignalRef.current) return;
       onInteractionRef.current?.({
         surface: activePathRef.current ? 'sidebar' : 'welcome',
-        action: 'add_to_project_started',
+        action,
         templateId: selected.id,
       });
       const signal = signalFor('add');
@@ -150,43 +154,9 @@ export function useTemplatesShop(
       setAddFailure(null);
       void (async () => {
         try {
-          await onAddToProject(selected, projectPath, signal);
-          if (mountedRef.current && addingSignalRef.current === signal && !signal.aborted) {
-            setOpen(false);
-            setEntryId(null);
-          }
-        } catch (error) {
-          if (mountedRef.current && addingSignalRef.current === signal && !signal.aborted) {
-            setAddFailure(projectAddModuleFailure(error));
-          }
-        } finally {
-          if (addingSignalRef.current === signal) {
-            addingSignalRef.current = null;
-            if (mountedRef.current) setAdding(false);
-          }
-        }
-      })();
-    },
-    [onAddToProject, signalFor],
-  );
-
-  const handleChooseFolderForTemplate = useCallback(
-    (selected: TemplateEntry) => {
-      if (!onAddToChosenFolder || addingSignalRef.current) return;
-      onInteractionRef.current?.({
-        surface: activePathRef.current ? 'sidebar' : 'welcome',
-        action: 'add_to_folder_started',
-        templateId: selected.id,
-      });
-      const signal = signalFor('add');
-      addingSignalRef.current = signal;
-      setAdding(true);
-      setAddFailure(null);
-      void (async () => {
-        try {
-          const outcome = await onAddToChosenFolder(selected);
+          const shouldClose = await execute(signal);
           if (
-            outcome === 'added' &&
+            shouldClose &&
             mountedRef.current &&
             addingSignalRef.current === signal &&
             !signal.aborted
@@ -206,7 +176,30 @@ export function useTemplatesShop(
         }
       })();
     },
-    [onAddToChosenFolder, signalFor],
+    [signalFor],
+  );
+
+  const handleAddToProject = useCallback(
+    (selected: TemplateEntry, projectPath: string) => {
+      if (!onAddToProject) return;
+      runTemplateAdd('add_to_project_started', selected, async (signal) => {
+        await onAddToProject(selected, projectPath, signal);
+        return true;
+      });
+    },
+    [onAddToProject, runTemplateAdd],
+  );
+
+  const handleChooseFolderForTemplate = useCallback(
+    (selected: TemplateEntry) => {
+      if (!onAddToChosenFolder) return;
+      runTemplateAdd(
+        'add_to_folder_started',
+        selected,
+        async () => (await onAddToChosenFolder(selected)) === 'added',
+      );
+    },
+    [onAddToChosenFolder, runTemplateAdd],
   );
 
   const openFromWelcome = (next: TemplateEntry) => {

@@ -1,10 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { FilesPort } from '@/features/workspace/application/ports';
-import {
-  filesQuery,
-  folderListingTruncated,
-} from '@/features/workspace/application/queries';
+import { filesQuery, folderListingTruncated } from '@/features/workspace/application/queries';
 import type { WorkspaceRuntime } from '@/features/workspace/application/runtime';
 
 export function useFiles(runtime: WorkspaceRuntime | null, api: FilesPort) {

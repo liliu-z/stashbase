@@ -15,6 +15,7 @@ import {
   type ExpandedFolders,
   type WorkspaceListing,
 } from '@/features/workspace/domain/tree';
+import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 export function useLazyDirectoryLoader(
   runtime: WorkspaceRuntime,
@@ -25,18 +26,19 @@ export function useLazyDirectoryLoader(
   const queryClient = useQueryClient();
   const folderPath = runtime.scope.folder.path;
   const generation = runtime.scope.generation;
-  const inFlightRef = useRef(new Map<string, AbortController>());
+  const signalFor = useRequestSignals<string>();
+  const inFlightRef = useRef(new Map<string, AbortSignal>());
   const failedRef = useRef(new Set<string>());
 
   useEffect(() => {
-    const controllers = inFlightRef.current;
+    const signals = inFlightRef.current;
     const failed = failedRef.current;
     return () => {
-      for (const controller of controllers.values()) controller.abort();
-      controllers.clear();
+      for (const path of signals.keys()) signalFor(path);
+      signals.clear();
       failed.clear();
     };
-  }, [folderPath, generation]);
+  }, [folderPath, generation, signalFor]);
 
   useEffect(() => {
     if (!listing?.truncated || !api.loadChildren) return;
@@ -53,28 +55,29 @@ export function useLazyDirectoryLoader(
 
     const capturedScope = runtime.capture();
     for (const folder of lazyExpanded) {
-      const controller = new AbortController();
-      inFlightRef.current.set(folder.path, controller);
-      void loadChildren(folderPath, folder.path, controller.signal)
+      const signal = signalFor(folder.path);
+      inFlightRef.current.set(folder.path, signal);
+      void loadChildren(folderPath, folder.path, signal)
         .then((children) => {
-          if (controller.signal.aborted) return;
+          if (signal.aborted) return;
           runtime.accept(capturedScope, () => {
             queryClient.setQueryData<WorkspaceListing>(
               workspaceQueryKeys.files(folderPath),
-              (current) => (current ? mergeDirectoryChildren(current, folder.path, children) : current),
+              (current) =>
+                current ? mergeDirectoryChildren(current, folder.path, children) : current,
             );
           });
         })
         .catch(() => {
-          if (!controller.signal.aborted) {
+          if (!signal.aborted) {
             failedRef.current.add(folder.path);
           }
         })
         .finally(() => {
-          if (inFlightRef.current.get(folder.path) === controller) {
+          if (inFlightRef.current.get(folder.path) === signal) {
             inFlightRef.current.delete(folder.path);
           }
         });
     }
-  }, [api.loadChildren, expanded, folderPath, listing, queryClient, runtime]);
+  }, [api.loadChildren, expanded, folderPath, listing, queryClient, runtime, signalFor]);
 }

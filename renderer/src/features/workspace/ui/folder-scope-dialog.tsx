@@ -38,8 +38,7 @@ export function FolderScopeDialog({ dialog, homeDirectory }: FolderScopeDialogPr
   const isBroadRoot = warning?.kind === 'broad-root';
   const isSlowFolder = warning?.kind === 'slow-folder';
   const threshold = warning?.kind === 'large-folder' ? warning.entryThreshold : undefined;
-  const suggestedFolders =
-    warning?.kind === 'broad-root' ? (warning.suggestedFolders ?? []) : [];
+  const suggestedFolders = warning?.kind === 'broad-root' ? (warning.suggestedFolders ?? []) : [];
 
   const title = isBroadRoot
     ? broadRootTitle(folderPath ?? '')

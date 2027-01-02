@@ -167,7 +167,9 @@ export function useProjectEntry(
         path = chosen.folderPath;
       }
       if (
-        (request.kind === 'open' || request.kind === 'drop' || request.kind === 'add-module-choose') &&
+        (request.kind === 'open' ||
+          request.kind === 'drop' ||
+          request.kind === 'add-module-choose') &&
         inspector
       ) {
         const checked = await inspector
@@ -177,9 +179,7 @@ export function useProjectEntry(
         if (checked.warning) {
           setFolderWarning({
             path,
-            ...(request.kind === 'add-module-choose'
-              ? { pendingModuleId: request.moduleId }
-              : {}),
+            ...(request.kind === 'add-module-choose' ? { pendingModuleId: request.moduleId } : {}),
             warning: checked.warning,
           });
           onFolderScopeEvent?.({ outcome: 'shown', warningKind: checked.warning.kind });
@@ -339,7 +339,9 @@ export function useProjectEntry(
         pendingModuleId
           ? { kind: 'add-module-choose', moduleId: pendingModuleId }
           : { kind: 'open' },
-      ).catch(() => undefined);
+      ).catch(() => {
+        // swallowed: add-module-choose rethrows only for direct callers; the warning dialog already closed and run records ordinary open failures.
+      });
     },
     openAnyway: () => {
       if (!folderWarning || operation.current) return;

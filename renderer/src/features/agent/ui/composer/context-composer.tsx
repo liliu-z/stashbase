@@ -224,10 +224,7 @@ export function AgentContextComposer({
 
   const onMentionAdded = (path: string) => {
     if (scope.kind !== 'folder') return;
-    if (
-      !scoped?.listing.truncated &&
-      !scoped?.listing.files.some((file) => file.path === path)
-    ) {
+    if (!scoped?.listing.truncated && !scoped?.listing.files.some((file) => file.path === path)) {
       return;
     }
     bindSource({ folderPath: scope.path, path });

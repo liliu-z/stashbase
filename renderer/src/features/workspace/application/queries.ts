@@ -62,7 +62,10 @@ export function folderListingScopeLost(queryClient: QueryClient, folderPath: str
 }
 
 export function folderListingTruncated(queryClient: QueryClient, folderPath: string): boolean {
-  return queryClient.getQueryData<WorkspaceListing>(workspaceQueryKeys.files(folderPath))?.truncated === true;
+  return (
+    queryClient.getQueryData<WorkspaceListing>(workspaceQueryKeys.files(folderPath))?.truncated ===
+    true
+  );
 }
 
 export function filesQuery(
