@@ -7,6 +7,7 @@ import type {
   SharePort,
   ShareTarget,
 } from '@/features/settings/application/share-ports';
+import { isScopeLostError } from '@/shared/domain/feature-error';
 import { RENDERER_POLLING_INTERVALS } from '@/shared/domain/polling-intervals';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { useWindowActivity } from '@/shared/runtime/use-window-focus';
@@ -41,13 +42,19 @@ async function checkShare(
   port: SharePort,
   target: ShareTarget,
   signal: AbortSignal,
-): Promise<ShareOwnerState> {
+): Promise<{ state: ShareOwnerState; scopeLost: boolean }> {
   try {
-    return await port.status(target, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
-  } catch {
+    return {
+      state: await port.status(target, AbortSignal.any([signal, AbortSignal.timeout(15_000)])),
+      scopeLost: false,
+    };
+  } catch (error) {
     signal.throwIfAborted();
     // Sharing is independent of local writes. An unsuccessful check cannot establish privacy.
-    return { available: true, stale: true, account: '', observedAt: new Date().toISOString() };
+    return {
+      state: { available: true, stale: true, account: '', observedAt: new Date().toISOString() },
+      scopeLost: isScopeLostError(error),
+    };
   }
 }
 
@@ -72,19 +79,41 @@ const IDLE_INTERVAL = RENDERER_POLLING_INTERVALS.shareIdleMs;
 export function useShareState(port: SharePort | undefined, target: ShareTarget, enabled = true) {
   const client = useQueryClient();
   const key = shareQueryKey(target);
+  const targetIdentity = JSON.stringify(key);
   const lastActivity = useRef(Date.now());
+  const scopeLostTarget = useRef<string | null>(null);
+  const refreshedScopeTarget = useRef<string | null>(null);
   useWindowActivity(
     () => {
       const wasIdle = Date.now() - lastActivity.current >= IDLE_INTERVAL;
       lastActivity.current = Date.now();
-      if (wasIdle && client.getQueryData<ShareOwnerState>(key)?.available !== false)
+      if (
+        wasIdle &&
+        scopeLostTarget.current !== targetIdentity &&
+        client.getQueryData<ShareOwnerState>(key)?.available !== false
+      )
         void client.invalidateQueries({ queryKey: key, exact: true });
     },
     Boolean(port && enabled),
   );
   const fetchState = async (signal: AbortSignal) => {
     if (!port) return { available: false, account: '' };
-    const next = await checkShare(port, target, signal);
+    const { state: next, scopeLost } = await checkShare(port, target, signal);
+    if (scopeLost) {
+      scopeLostTarget.current = targetIdentity;
+      // Trigger one parent sync refresh per lost target so a legitimately stale
+      // scope or accountGeneration can recover without looping when the root
+      // remains unverified on disk.
+      if (refreshedScopeTarget.current !== targetIdentity) {
+        refreshedScopeTarget.current = targetIdentity;
+        void client.invalidateQueries({ queryKey: ['file-sync', 'projects'] });
+        if (target.root) {
+          void client.invalidateQueries({ queryKey: ['settings', 'file-sync', target.root] });
+        }
+      }
+    } else if (scopeLostTarget.current === targetIdentity) {
+      scopeLostTarget.current = null;
+    }
     const prior = client.getQueryData<ShareOwnerState>(key);
     if (next.stale && !next.status && !next.pending && prior?.available && prior.status)
       return { ...prior, stale: true, observedAt: next.observedAt };
@@ -96,7 +125,7 @@ export function useShareState(port: SharePort | undefined, target: ShareTarget, 
     enabled: Boolean(port && enabled),
     networkMode: 'always',
     refetchInterval: (request) =>
-      request.state.data?.available === false
+      request.state.data?.available === false || scopeLostTarget.current === targetIdentity
         ? false
         : focusManager.isFocused() &&
             onlineManager.isOnline() &&
@@ -105,8 +134,8 @@ export function useShareState(port: SharePort | undefined, target: ShareTarget, 
           : IDLE_INTERVAL,
     refetchIntervalInBackground: true,
     refetchOnMount: 'always',
-    refetchOnReconnect: 'always',
-    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: () => (scopeLostTarget.current === targetIdentity ? false : 'always'),
+    refetchOnWindowFocus: () => (scopeLostTarget.current === targetIdentity ? false : 'always'),
     retry: false,
   });
   const update = async (signal: AbortSignal) => {
