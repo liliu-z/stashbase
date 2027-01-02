@@ -895,6 +895,9 @@ function checkNativeToolFailureEvidence(id) {
   ] : [
     { frame: { toolCallId: 'probe', status: 'failed', rawOutput: { exitCode: 1 }, content: [{ type: 'text', text: 'probe output' }] }, kind: 'command_failed', exitCode: 1 },
     { frame: { tool_call_id: 'probe', status: 'failed', raw_output: { error: { code: 'EACCES' } } }, kind: 'permission_denied', errorCode: 'EACCES' },
+    { frame: { toolCallId: 'probe', status: 'failed', rawOutput: 'file does not exist', content: [{ type: 'content', content: { type: 'text', text: 'file does not exist' } }] }, kind: 'not_found' },
+    { frame: { toolCallId: 'probe', status: 'failed', rawOutput: 'permission check failed for read_file "a": user denied permission for read_file(a)' }, kind: 'permission_denied' },
+    { frame: { toolCallId: 'probe', status: 'failed', rawOutput: { output: 'Command was terminated by signal or canceled.\n\nNo output from the command.', exit_code: -1 } }, kind: 'cancelled', exitCode: -1 },
     { frame: { toolCallId: 'probe', status: 'cancelled' }, kind: 'cancelled' },
   ];
   for (const { frame, kind, exitCode, errorCode } of fixtures) {

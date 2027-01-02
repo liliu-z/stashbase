@@ -659,7 +659,19 @@ test('Antigravity classifies structured tool failures and user cancellation with
   };
   complete('exit-code', 'execute', { rawOutput: { exitCode: 7, output: 'PRIVATE_STDOUT' } });
   complete('permission', 'edit', { raw_output: { error: { code: 'EACCES', message: 'PRIVATE_PATH' } } });
+  complete('permission-check', 'read', {
+    rawOutput: 'permission check failed for read_file "PRIVATE_PATH": user denied permission for read_file(PRIVATE_PATH)',
+    content: [{ type: 'content', content: { type: 'text', text: 'permission check failed for read_file "PRIVATE_PATH": user denied permission for read_file(PRIVATE_PATH)' } }],
+  });
   complete('missing-file', 'edit', { rawOutput: { stderr: 'ENOENT: PRIVATE_PATH' } });
+  complete('does-not-exist', 'read', {
+    rawOutput: 'file does not exist',
+    content: [{ type: 'content', content: { type: 'text', text: 'file does not exist' } }],
+  });
+  complete('cmd-canceled', 'execute', {
+    rawOutput: { output: 'Command was terminated by signal or canceled.\n\nNo output from the command.', exit_code: -1 },
+    content: [{ type: 'content', content: { type: 'text', text: 'Command was terminated by signal or canceled.\n\nNo output from the command.' } }],
+  });
   complete('bad-args', 'edit', { rawOutput: { error: { code: -32602, message: 'PRIVATE_ARGUMENTS' } } });
   complete('unknown', 'edit', { rawOutput: { error: { code: 'PRIVATE_VENDOR_CODE', message: 'PRIVATE_REASON' } } });
   complete('explicit-cancel', 'execute', { status: 'cancelled' });
@@ -682,7 +694,10 @@ test('Antigravity classifies structured tool failures and user cancellation with
   }), [
     ['exit-code', 'application_warning', 'command_failed', 7, undefined],
     ['permission', 'application_warning', 'permission_denied', undefined, 'EACCES'],
+    ['permission-check', 'application_warning', 'permission_denied', undefined, undefined],
     ['missing-file', 'application_warning', 'not_found', undefined, 'ENOENT'],
+    ['does-not-exist', 'application_warning', 'not_found', undefined, undefined],
+    ['cmd-canceled', 'application_warning', 'cancelled', -1, undefined],
     ['bad-args', 'application_warning', 'invalid_arguments', undefined, '-32602'],
     ['unknown', 'application_error', 'unknown', undefined, undefined],
     ['explicit-cancel', 'application_warning', 'cancelled', undefined, undefined],
