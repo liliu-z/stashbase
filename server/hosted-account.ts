@@ -19,9 +19,11 @@ export type {
 } from '../shared/account.ts';
 import {
   getHostedAccountSession,
+  isTransientWindowsConfigLockError,
   setHostedAccountSession,
   type HostedAccountSession,
 } from './app-config.ts';
+import { logger } from './log.ts';
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 import { hostedAuthRequest, hostedAllowanceRequest } from './hosted-auth-transport.ts';
 import { installationAttribution } from './installation-attribution.ts';
@@ -32,6 +34,8 @@ import type { CloudReferralCheckoutInput } from '../shared/protocols/http/referr
 
 export const STASHBASE_API_URL = 'https://api.stashbase.ai';
 const CLIENT_VERSION = packageJson.version;
+const log = logger('hosted-account');
+const REFRESH_CONFIG_LOCK_RETRY_DELAYS_MS = [150, 400, 800] as const;
 
 interface AuthUser {
   id?: string;
@@ -773,6 +777,43 @@ export function hostedOAuthStatus(flowId: string): HostedOAuthStatus {
   return { state: 'pending' };
 }
 
+/** @public Exercised inside isolated child processes in hosted-account.test.ts. */
+export async function persistRefreshedHostedSession(
+  refreshed: HostedAccountSession,
+  sessionKey: string,
+  options: {
+    delaysMs?: readonly number[];
+    isLockError?: (err: unknown) => boolean;
+    persist?: (session: HostedAccountSession) => void;
+    readSession?: () => HostedAccountSession | undefined;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<boolean> {
+  const delays = options.delaysMs ?? REFRESH_CONFIG_LOCK_RETRY_DELAYS_MS;
+  const isLockError = options.isLockError ?? isTransientWindowsConfigLockError;
+  const persist = options.persist ?? setHostedAccountSession;
+  const readSession = options.readSession ?? requireHostedAccountSession;
+  const sleep = options.sleep ?? ((ms: number) => delay(ms));
+
+  for (let attempt = 0; ; attempt += 1) {
+    const current = readSession();
+    if (!current || `${current.userId}\0${current.sessionToken}\0${current.accessToken}` !== sessionKey) {
+      throw new Error('The hosted account changed while its token was refreshing.');
+    }
+    try {
+      persist(refreshed);
+      return true;
+    } catch (error) {
+      if (!isLockError(error)) throw error;
+      if (attempt >= delays.length) {
+        log.warn('could not persist refreshed account token while config was temporarily locked; using in-memory token:', error);
+        return false;
+      }
+      await sleep(delays[attempt]!);
+    }
+  }
+}
+
 export async function hostedAccessToken(options: { forceRefresh?: boolean } = {}): Promise<string> {
   const session = requireHostedAccountSession();
   if (!options.forceRefresh && canReuseToken(session)) return session.accessToken;
@@ -782,11 +823,7 @@ export async function hostedAccessToken(options: { forceRefresh?: boolean } = {}
   const promise = (async () => {
     try {
       const refreshed = await sessionFrom(session.sessionToken, session);
-      const current = requireHostedAccountSession();
-      if (`${current.userId}\0${current.sessionToken}\0${current.accessToken}` !== sessionKey) {
-        throw new Error('The hosted account changed while its token was refreshing.');
-      }
-      setHostedAccountSession(refreshed);
+      await persistRefreshedHostedSession(refreshed, sessionKey);
       return refreshed.accessToken;
     } catch (error) {
       const current = getHostedAccountSession();

@@ -1792,3 +1792,70 @@ test('hostedAccessToken falls back to an unexpired cached token on transient ref
   `);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('persistRefreshedHostedSession retries transient Windows config locks and degrades to in-memory token if the lock persists', () => {
+  const result = runIsolated(`
+    const assert = (await import('node:assert/strict')).default;
+    const account = await import('./server/hosted-account.ts');
+    const base = {
+      userId: 'user-1', email: 'person@example.test',
+      accessToken: 'old-access', sessionToken: 'session-token', expiresAt: 1000,
+    };
+    const refreshed = { ...base, accessToken: 'new-access', expiresAt: 2000 };
+    const sessionKey = base.userId + '\\0' + base.sessionToken + '\\0' + base.accessToken;
+    const lockErr = Object.assign(new Error('config locked'), { code: 'CONFIG_NOT_WRITABLE' });
+    const permErr = Object.assign(new Error('permission denied'), { code: 'CONFIG_NOT_WRITABLE' });
+
+    // Succeeds after transient locks clear.
+    let attempts = 0;
+    const sleeps = [];
+    const saved = await account.persistRefreshedHostedSession(refreshed, sessionKey, {
+      delaysMs: [10, 20],
+      isLockError: (err) => err === lockErr,
+      readSession: () => base,
+      sleep: async (ms) => { sleeps.push(ms); },
+      persist: () => { if (++attempts < 3) throw lockErr; },
+    });
+    assert.equal(saved, true);
+    assert.equal(attempts, 3);
+    assert.deepEqual(sleeps, [10, 20]);
+
+    // Persistent transient lock degrades cleanly instead of failing the caller with 500.
+    let persistentAttempts = 0;
+    const fallback = await account.persistRefreshedHostedSession(refreshed, sessionKey, {
+      delaysMs: [10, 20],
+      isLockError: (err) => err === lockErr,
+      readSession: () => base,
+      sleep: async () => {},
+      persist: () => { persistentAttempts += 1; throw lockErr; },
+    });
+    assert.equal(fallback, false);
+    assert.equal(persistentAttempts, 3);
+
+    // Non-lock config errors still fail closed.
+    await assert.rejects(
+      account.persistRefreshedHostedSession(refreshed, sessionKey, {
+        delaysMs: [10],
+        isLockError: (err) => err === lockErr,
+        readSession: () => base,
+        sleep: async () => {},
+        persist: () => { throw permErr; },
+      }),
+      /permission denied/,
+    );
+
+    // Account switch during a lock backoff must not overwrite the newer session.
+    let current = base;
+    await assert.rejects(
+      account.persistRefreshedHostedSession(refreshed, sessionKey, {
+        delaysMs: [10],
+        isLockError: (err) => err === lockErr,
+        readSession: () => current,
+        sleep: async () => { current = { ...base, userId: 'user-2' }; },
+        persist: () => { throw lockErr; },
+      }),
+      /hosted account changed/,
+    );
+  `);
+  assert.equal(result.status, 0, result.stderr);
+});
