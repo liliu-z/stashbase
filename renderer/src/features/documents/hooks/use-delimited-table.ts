@@ -17,7 +17,6 @@ import {
   TABLE_PAGE_ROWS,
 } from '@/features/documents/application/queries';
 import type { DelimitedTablePage, TableReadEncoding } from '@/features/documents/domain/table';
-import { isScopeLostError } from '@/shared/domain/feature-error';
 
 import { useDocumentRefresh } from './use-document-refresh';
 import { usePreparedRead } from './use-prepared-read';
@@ -51,7 +50,7 @@ export function useDelimitedTable(
   const prepared = usePreparedRead(headQuery.queryKey);
   const head = useQuery({ ...headQuery, refetchOnMount: !prepared });
   const { refetch } = head;
-  useDocumentRefresh(active && !isScopeLostError(head.error), refetch, prepared);
+  useDocumentRefresh(active, refetch, prepared, head.error);
 
   // A save from the source view changes the file; read the table again then
   // rather than at the next poll.

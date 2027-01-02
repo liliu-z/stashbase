@@ -11,7 +11,6 @@ import { RefreshFailedBanner } from '@/features/documents/ui/banner';
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
 import { formatFileSize } from '@/features/documents/ui/generic/presentation';
 import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
-import { isScopeLostError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -62,7 +61,7 @@ export function useFilePreview<Preview>(
 ) {
   const prepared = usePreparedRead(query.queryKey);
   const preview = useQuery({ ...query, refetchOnMount: !prepared });
-  useDocumentRefresh(active && !isScopeLostError(preview.error), preview.refetch, prepared);
+  useDocumentRefresh(active, preview.refetch, prepared, preview.error);
   const source = runtime.scope.source;
   const name = source.path.split('/').at(-1) ?? source.path;
   const reveal = useFilePreviewReveal(source, onReveal);

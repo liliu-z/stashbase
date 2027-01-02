@@ -2,7 +2,11 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentRuntime } from '@/features/documents/application/document-runtime';
-import { DocumentSaveError, type DocumentSourcePort } from '@/features/documents/application/ports';
+import {
+  DocumentSaveError,
+  DocumentSourceError,
+  type DocumentSourcePort,
+} from '@/features/documents/application/ports';
 import { createDocumentQueryScope } from '@/features/documents/application/queries';
 import { sourceApi, textSource } from '@/test/fakes/documents';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
@@ -265,4 +269,44 @@ it('does not replace an accepted save with an older in-flight refresh', async ()
   });
   await tick(1);
   expect(runtime.store.getState().editor).toMatchObject({ value: 'saved draft', version: 'v3' });
+});
+
+it('pauses 2 s polling on missing files and resumes after focus recovers the file', async () => {
+  const { api, runtime, result } = await mount();
+  vi.mocked(api.load).mockClear();
+  vi.mocked(api.load).mockRejectedValue(new DocumentSourceError('missing', 'File not found.'));
+
+  await tick();
+  expect(result.current.source.isError).toBe(true);
+  expect(api.load).toHaveBeenCalledTimes(1);
+
+  // Subsequent 2 s intervals must not hammer 404 while the file remains missing.
+  await tick(10_000);
+  expect(api.load).toHaveBeenCalledTimes(1);
+
+  // Window focus rechecks once and resumes normal polling if the file returns.
+  vi.mocked(api.load).mockResolvedValue(textSource({ content: 'restored', version: 'v2' }));
+  act(() => window.dispatchEvent(new Event('focus')));
+  await tick(1);
+  expect(result.current.source.isError).toBe(false);
+  expect(runtime.store.getState().editor?.value).toBe('restored');
+  expect(api.load).toHaveBeenCalledTimes(2);
+
+  vi.mocked(api.load).mockResolvedValue(textSource({ content: 'later edit', version: 'v3' }));
+  await tick();
+  expect(runtime.store.getState().editor?.value).toBe('later edit');
+});
+
+it('pauses both polling and focus refresh when project scope is lost', async () => {
+  const { api, result } = await mount();
+  vi.mocked(api.load).mockClear();
+  vi.mocked(api.load).mockRejectedValue(new DocumentSourceError('scope-lost', 'Scope lost.'));
+
+  await tick();
+  expect(result.current.source.isError).toBe(true);
+  expect(api.load).toHaveBeenCalledTimes(1);
+
+  act(() => window.dispatchEvent(new Event('focus')));
+  await tick(6_000);
+  expect(api.load).toHaveBeenCalledTimes(1);
 });
