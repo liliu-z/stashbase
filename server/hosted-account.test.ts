@@ -1777,7 +1777,12 @@ test('hostedAccessToken falls back to an unexpired cached token on transient ref
     assert.equal(await account.hostedAccessToken(), initialToken, 'proactive refresh timeout reuses still-valid token');
     assert.equal(account.isHostedAuthTransientError(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), true);
 
+    globalThis.fetch = async () => { throw Object.assign(new Error('net::ERR_QUIC_PROTOCOL_ERROR'), { code: 'ERR_QUIC_PROTOCOL_ERROR' }); };
+    assert.equal(await account.hostedAccessToken(), initialToken, 'proactive refresh QUIC failure reuses still-valid token');
+    assert.equal(account.isHostedAuthTransientError(Object.assign(new Error('net::ERR_QUIC_PROTOCOL_ERROR'), { code: 'ERR_QUIC_PROTOCOL_ERROR' })), true);
+
     // Explicit forceRefresh (e.g. after gateway 401) must never return the rejected token.
+    globalThis.fetch = async () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); };
     await assert.rejects(account.hostedAccessToken({ forceRefresh: true }), /timed out/);
 
     // Once the token is within 5s of expiry, transient refresh failure must reject rather than return an expired token.

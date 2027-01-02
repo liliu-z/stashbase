@@ -1660,9 +1660,21 @@ test('http.account transient network/proxy timeouts report as warnings while rel
     res.locals.diagnosticError = Object.assign(new Error('Could not refresh Agent credits (ETIMEDOUT)'), { code: 'ETIMEDOUT' });
     res.status(502).json({ error: 'Could not refresh Agent credits (ETIMEDOUT)' });
   });
+  app.get('/api/account/quic', (_req, res) => {
+    res.locals.diagnosticError = Object.assign(new Error('Could not read the signed-in profile (ERR_QUIC_PROTOCOL_ERROR)'), { code: 'ERR_QUIC_PROTOCOL_ERROR' });
+    res.status(502).json({ error: 'Could not read the signed-in profile (ERR_QUIC_PROTOCOL_ERROR)' });
+  });
+  app.get('/api/account/http2', (_req, res) => {
+    res.locals.diagnosticError = Object.assign(new Error('Could not refresh Agent credits (ERR_HTTP2_PROTOCOL_ERROR)'), { code: 'ERR_HTTP2_PROTOCOL_ERROR' });
+    res.status(502).json({ error: 'Could not refresh Agent credits (ERR_HTTP2_PROTOCOL_ERROR)' });
+  });
   app.get('/api/account/bridge', (_req, res) => {
     res.locals.diagnosticError = Object.assign(new Error('Auth bridge unavailable'), { code: 'AUTH_BRIDGE_UNAVAILABLE' });
     res.status(502).json({ error: 'Auth bridge unavailable' });
+  });
+  app.get('/api/account/upstream-502', (_req, res) => {
+    res.locals.diagnosticError = Object.assign(new Error('The agent credits service failed (HTTP 502).'), { http_status: 502 });
+    res.status(502).json({ error: 'The agent credits service failed (HTTP 502).' });
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -1670,14 +1682,22 @@ test('http.account transient network/proxy timeouts report as warnings while rel
   assert.ok(address && typeof address === 'object');
   try {
     await fetch(`http://127.0.0.1:${address.port}/api/account/credits`);
+    await fetch(`http://127.0.0.1:${address.port}/api/account/quic`);
+    await fetch(`http://127.0.0.1:${address.port}/api/account/http2`);
     await fetch(`http://127.0.0.1:${address.port}/api/account/bridge`);
+    await fetch(`http://127.0.0.1:${address.port}/api/account/upstream-502`);
     await f.service.flush();
     const warnings = f.sent.filter(({ body }) => body.event === 'application_warning');
     const errors = f.sent.filter(({ body }) => body.event === 'application_error');
-    assert.equal(warnings.length, 1);
-    assert.equal(warnings[0].body.properties.operation, 'http.account');
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].body.properties.operation, 'http.account');
+    assert.equal(warnings.length, 3);
+    assert.deepEqual(warnings.map(({ body }) => body.properties.diagnostic.code), [
+      'ETIMEDOUT',
+      'ERR_QUIC_PROTOCOL_ERROR',
+      'ERR_HTTP2_PROTOCOL_ERROR',
+    ]);
+    for (const warning of warnings) assert.equal(warning.body.properties.operation, 'http.account');
+    assert.equal(errors.length, 2);
+    for (const error of errors) assert.equal(error.body.properties.operation, 'http.account');
   } finally {
     f.service.close();
     server.closeAllConnections();

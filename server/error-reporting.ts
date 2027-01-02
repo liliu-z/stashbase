@@ -16,7 +16,10 @@ import {
   httpDiagnosticRoute,
   validHttpRequestId,
 } from '../shared/protocols/http/request-diagnostics.ts';
-import { hasTransientNetworkCause } from '../shared/network-errors.ts';
+import {
+  TRANSIENT_HTTP_PROTOCOL_ERROR_CODES,
+  hasTransientNetworkCause,
+} from '../shared/network-errors.ts';
 import { STASHBASE_MCP_WRITE_TOOLS } from '../shared/stashbase-mcp-tools.ts';
 import { shellOperation } from './default-agent-permissions.ts';
 import { classifyToolFailure, type ToolFailureEvidence } from './agent-tool-failure.ts';
@@ -25,7 +28,8 @@ import { classifyToolFailure, type ToolFailureEvidence } from './agent-tool-fail
 const HTTP_OPERATION_FEATURES: ReadonlySet<string> = new Set(['asset', ...HTTP_DIAGNOSTIC_FEATURES]);
 
 function isAccountNetworkFailure(operation: string, error: unknown): boolean {
-  return operation === 'http.account' && hasTransientNetworkCause(error);
+  return operation === 'http.account'
+    && hasTransientNetworkCause(error, { codes: TRANSIENT_HTTP_PROTOCOL_ERROR_CODES });
 }
 
 /** A refused request (4xx) is an expected outcome such as a save conflict or a

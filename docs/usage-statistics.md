@@ -322,7 +322,7 @@ Release XML contents do not determine severity. Check warnings share a one-hour 
 since periodic checks are fifteen minutes apart. The first warning is immediate;
 later reports carry the repeat count. Identity, source version and diagnostic
 remain separate aggregation keys. Certificate, integrity, installation, and unexpected check/download
-failures retain error severity. Transient local network/proxy timeouts on `http.account` likewise report
+failures retain error severity. Transient local network, proxy, and HTTP/2/QUIC protocol errors on `http.account` likewise report
 as warnings rather than `application_error`, while desktop relay and unexpected upstream 5xx stay errors.
 The native `account-clock-skew` warning (`AUTH_CLOCK_SKEW`) reports one episode
 when the authentication service's response `Date` differs from the device clock

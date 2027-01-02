@@ -33,13 +33,14 @@ const TRANSIENT_NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   'NETWORK_ERROR',
 ]);
 
-/** Additional transient HTTP/2 and framing codes seen on upstream OAuth exchanges. */
+/** Additional transient HTTP/2, HTTP/3 (QUIC), and framing codes seen on upstream HTTPS requests. */
 export const TRANSIENT_HTTP_PROTOCOL_ERROR_CODES: ReadonlySet<string> = new Set([
   ...TRANSIENT_NETWORK_ERROR_CODES,
   'ERR_SOCKET_NOT_CONNECTED',
   'ERR_EMPTY_RESPONSE',
   'ERR_HTTP2_PROTOCOL_ERROR',
   'ERR_HTTP2_STREAM_ERROR',
+  'ERR_QUIC_PROTOCOL_ERROR',
   'ERR_CONTENT_LENGTH_MISMATCH',
   'ERR_INCOMPLETE_CHUNKED_ENCODING',
 ]);
